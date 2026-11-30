@@ -16,8 +16,8 @@
 2. npx와 Claude Code·Codex 마켓플레이스는 둘 다 `tourbut/fullops`의 **기본 브랜치(main)** 를 읽는다. 그래서 main에 `package.json`, 실행기, 마켓플레이스 카탈로그 둘, 그리고 바이너리가 든 `dist/native/fullops`가 있어야 한다. **결정(D1·D2): 릴리스 커밋에서만 main에 `dist/native/fullops`와 카탈로그 둘을 싣는다. 릴리스 커밋은 릴리스 워크플로가 연 PR을 사람이 머지해서 들어간다(1.8절).** `package.json`과 실행기 `npx/fullops.cjs`는 이제 있다. 배포본과 카탈로그는 첫 릴리스 커밋 전이라 아직 없다. 그때까지 npx는 "배포본이 없다"고 알리고 멈추고, 마켓플레이스 설치는 동작하지 않는다.
 3. **Orca 패널(fullops-panel)도 따로 배포한다.** 패널은 `panel/` 하위 폴더에 있고 Orca의 git 직접 설치(`orca plugin install tourbut/fullops`)는 저장소 루트만 설치한다. **결정(D4·D5): 이 저장소 루트의 카탈로그 `orca-catalog.json`(`source.path: "panel"`)으로 배포하고, 패널 버전은 커밋 ref로 가리킨다. 설치 키는 `tourbut.fullops-panel`.** 패널은 코드를 실행하는 플러그인이라 설치할 때 사람이 Orca에서 승인(`--approve <지문>`)해야 한다. npx 실행기는 패널 설치 명령을 안내만 한다.
 4. 옛 판은 여러 레포에서 계속 돈다. 두 판은 플러그인 이름과 레포 표식이 달라 함께 있어도 된다. 레포를 하나씩 `fullops migrate --from-python`으로 옮긴다. 옛 표식 `.fullops-squad/fullops.json`이 있는 곳은 다음과 같다 [확인: 파일 목록]:
-   - `D:/workspace`의 레포 6개: `erden-godot`, `erden-unity`, `erden-s06-click-gui-sandbox-20261006`, `KnowsLink`, `jevpet`, `Fullops-Squad-plugin`(옛 판 원본 저장소).
-   - `C:/Users/shin/orca/workspaces`의 워크트리 15개: `erden-godot/{arch,art,coor,dev,dev_harness,ops,tester}`, `KnowsLink/{coor,designer,dev,ops,tester}`, `KnowsLink/.fullops-review-…`, `jevpet/notify-nori-relay`, `Fullops-Squad-plugin/dev`. 이것들은 `D:/workspace` 레포의 git 워크트리다. 표식은 브랜치마다 있으므로 주 체크아웃을 옮겨도 각 워크트리의 브랜치가 전환 커밋을 받기 전까지는 옛 표식이 남는다.
+   - `D:/workspace`의 레포 6개: `erden-godot`, `erden-unity`, `erden-s06-click-gui-sandbox-20261006`, `KnowsLink`, 실사용 레포 하나, `Fullops-Squad-plugin`(옛 판 원본 저장소).
+   - `C:/Users/shin/orca/workspaces`의 워크트리 15개: `erden-godot/{arch,art,coor,dev,dev_harness,ops,tester}`, `KnowsLink/{coor,designer,dev,ops,tester}`, `KnowsLink/.fullops-review-…`, 실사용 레포의 워크트리 하나, `Fullops-Squad-plugin/dev`. 이것들은 `D:/workspace` 레포의 git 워크트리다. 표식은 브랜치마다 있으므로 주 체크아웃을 옮겨도 각 워크트리의 브랜치가 전환 커밋을 받기 전까지는 옛 표식이 남는다.
    
    모든 레포와 워크트리를 옮기고 2주가 지난 뒤에 PC의 옛 판을 지운다. 옛 판 원본 저장소(`Fullops-Squad-plugin`)와 `fullops-meter`는 당분간 남긴다(5절 D8).
 5. 릴리스, 태그, main에 바이너리 커밋, 카탈로그 공개는 모두 **사람 승인이 필요**하다. 이 문서는 그 순서만 제안한다.
@@ -234,7 +234,7 @@ claude plugin list --json; codex plugin list --json; grok plugin list --json; ag
 | **공용**: grok 폴더 신뢰 5개 | `~/.grok/trusted_folders.toml` | 옛 `grok_trust.py` 또는 grok 화면(가릴 수 없다) | **쓴다** | **지우지 않는다** |
 | agy | (없음) | - | - | 옛 판은 agy에 아무것도 남기지 않았다 [확인: `agy plugin list --json`, `~/.agy` 없음] |
 
-### 2.2 레포 쪽(레포마다. jevpet은 파일 이름만 확인)
+### 2.2 레포 쪽(레포마다. 실사용 레포는 파일 이름만 확인)
 
 아래 표의 자리는 전환 전의 옛 자리(`.fullops-squad/`)다. 2.1.0부터 `migrate --from-python`은 전환 끝에 레포 폴더를 `.fullops/`로 옮기고(design.md 13.6절의 표), 2.0.x에서 이미 전환한 레포는 `fullops migrate --layout`으로 옮긴다. 옮긴 뒤 `fullops.json.py-1.24.0`은 `.fullops/` 아래에 있다.
 
@@ -315,7 +315,7 @@ design.md 13.4의 순서를 따른다.
 
 **2-0. 전제 확인**
 - 이 PC의 모든 레포와 워크트리에 `.fullops-squad/fullops.json`이 없다(남은 것은 `fullops.json.py-1.24.0`뿐이다). 다음 두 가지를 모두 한다.
-  1. 레포마다 `git worktree list`로 모든 워크트리를 얻고, 각 워크트리에 `.fullops-squad/fullops.json`이 없는지 본다. 표식은 브랜치마다 있으므로 주 체크아웃만 보면 놓친다. 대상 레포: `D:/workspace`의 `erden-godot`, `erden-unity`, `erden-s06-click-gui-sandbox-20261006`, `KnowsLink`, `jevpet`, `Fullops-Squad-plugin`.
+  1. 레포마다 `git worktree list`로 모든 워크트리를 얻고, 각 워크트리에 `.fullops-squad/fullops.json`이 없는지 본다. 표식은 브랜치마다 있으므로 주 체크아웃만 보면 놓친다. 대상 레포: `D:/workspace`의 `erden-godot`, `erden-unity`, `erden-s06-click-gui-sandbox-20261006`, `KnowsLink`, 실사용 레포 하나, `Fullops-Squad-plugin`.
   2. `git worktree list`에 잡히지 않는 것까지 보려고 `C:/Users/shin/orca/workspaces` 아래를 따로 훑는다(`marketplace-cache`는 뺀다). 2026-11-15 현재 15곳에 옛 표식이 있다(0절 4번 목록). `KnowsLink/.fullops-review-…` 같은 임시 리뷰 워크트리는 전환 대신 지워도 되는지 사람이 정한다.
 - `Fullops-Squad-plugin`(옛 판 원본)은 D8대로 당분간 남긴다. 이 레포와 그 워크트리가 아직 옛 판으로 돌고 있으면(옛 표식이 있으면) 2단계 전체를 미룬다.
 - 옛 판 세션(Claude Code, Codex, grok)을 모두 닫는다.

@@ -32,7 +32,7 @@
 | G3 | 무관한 도구 호출은 git·Orca 프로세스 0개, 파일 쓰기 0회로 끝난다. 예외는 셋이다: 세션에서 그 이벤트의 첫 호출이 남기는 실행 표식 하나, 프롬프트 이벤트가 없는 호스트(agy)에서 사용자 입력이 바뀐 뒤 첫 호출이 쓰는 세션 파일 한 번(7.5절 "프롬프트 이벤트가 없는 호스트"), 사용량 기록 한 줄(6.2.4절. 읽지 않고 `O_APPEND` 한 번) | `cargo xtask bench`의 프로세스 수 |
 | G4 | hook과 흐름 명령이 실행 중 Python·Node를 쓰지 않는다. 예외는 둘이다: `fullops install`의 사용자 스킬 설치 단계가 부르는 `npx`, 그리고 `fullops-motion` 스킬의 `render.mjs`(영상을 렌더할 때 사람이나 에이전트가 `node`로 직접 실행한다. hook과 CLI는 부르지 않는다)(14절) | 배포본의 `.py`·`.js`·`.cjs`·`.mjs`가 `skills/fullops-motion/render.mjs` 하나뿐이다(Orca 패널 제외). `xtask dist`가 검사한다 |
 | G5 | 어떤 차단이든 규칙 ID와 탈출구가 문구에 있고, 사후에 `fullops why`로 확인할 수 있다 | 시나리오 단언 |
-| G6 | jevpet 전환이 명령 하나, 되돌리기가 명령 하나다 | 이행 왕복 시나리오 |
+| G6 | 실사용 레포의 전환이 명령 하나, 되돌리기가 명령 하나다 | 이행 왕복 시나리오 |
 
 ### 2.2 성능 목표
 
@@ -3292,7 +3292,7 @@ M1·M2와 Codex의 Stop 동작은 1.24.0도 실제 세션에서 확인하지 못
 | DF-32 | dispatch가 묶인 세션의 X-03은 Orca 조회(`worker-show`, 3초)로도 정산이 확인되지 않을 때 막고, 조회가 시간 초과되거나 실패하면(`Unknown`) 통과한다. 1.24.0은 Orca 상태와 무관하게 로컬 상태만으로 한 번 막고 반복 Stop에서 경고로 놓아 주었다 | PostToolUse hook이 없어(DF-2) 날것 `worker_done` 전송을 로컬에서 알 수 없다. Orca가 답하지 않으면 `worker_done`도 보낼 수 없으므로 막아도 풀 길이 없다. Orca가 답하면 X-03이 막으므로 알림의 목적은 지켜지고, 잃는 것은 Orca가 3초 넘게 느린 경우의 알림 한 번이다 |
 | DF-33 | DOC-003(공통 front matter)이 인박스·로그·템플릿·`rules/`·`FULLOPS.md`·`PLANS.md`를 보지 않는다(8.11절 표). 1.24.0은 `rules/common/`과 `_`로 시작하는 파일만 빼고 바뀐 `.fullops-squad` Markdown 전부에 요구했다 | 인박스는 6.1.3절의 자기 front matter가 있고, 로그는 `done`이 쓰는 기록이며, `PLANS.md`·`FULLOPS.md`·`rules/`는 `init`이 까는 지도·규칙 글이라 산출물이 아니다. 1.24.0에서는 이 글을 손으로 고친 커밋마다 lint가 ERROR로 막아 `deliverables.py --stamp`를 거쳐야 했다. 산출물·맥락 문서(`contexts/`, `project.md`, 보고서)의 front matter 요구는 그대로다 |
 | DF-34 | lint 명령마다 `timeout_seconds`를 둘 수 있다(없으면 설정의 `timeout_seconds`, 8.11절 8번). 1.24.0은 설정 전체의 값 하나만 썼다 | 느린 명령 하나 때문에 전체 상한을 늘리지 않고, 멈춘 명령을 짧게 끊어 게이트가 오래 묶이지 않게 한다. 상한을 넘으면 `timeout`으로 실패시켜 막는 것은 같다 |
-| DF-35 | QA 폴더의 lint 규칙 QA-001(압축·영상·trace 금지)과 QA-002(이미지 12장·1MB)가 있다(8.11절). 1.24.0에는 없다 | jevpet의 `docs/evaluations`가 약 850MB였다(QA 이미지 191MB). 판정에 쓰지 않은 원본은 `raw/`에 두고 커밋하지 않는다 |
+| DF-35 | QA 폴더의 lint 규칙 QA-001(압축·영상·trace 금지)과 QA-002(이미지 12장·1MB)가 있다(8.11절). 1.24.0에는 없다 | 실사용 레포의 `docs/evaluations`가 약 850MB였다(QA 이미지 191MB). 판정에 쓰지 않은 원본은 `raw/`에 두고 커밋하지 않는다 |
 
 ### 12.4 합격 기준
 
@@ -3387,12 +3387,12 @@ M1·M2와 Codex의 Stop 동작은 1.24.0도 실제 세션에서 확인하지 못
 
 **2.1.0: 되돌리기는 옛 자리에서만 한다.** 되돌리기 기록(`migrate.json`)의 경로가 `.fullops-squad/` 기준이라 `.fullops/fullops.toml`이 있는 레포에서 `--rollback`은 `FullOps[migrate]`(종료 코드 2)로 거절하고 순서를 낸다: 자리 옮김 커밋(`fullops: .fullops 자리로 옮김`)을 `git revert`하고, `.fullops/`에 남은 추적되지 않는 `.env*`·`local/`을 `.fullops-squad/`로 손으로 옮긴 뒤 다시 실행한다. revert 뒤의 레포는 옛 자리의 2.x 레포(비활성. 13.6절)이고, `--rollback`은 `discover`를 거치지 않고 자리만 지어 `state.json`을 읽어 전제(빈 인박스, 통합 대기 없음)를 본다. 그 뒤는 위와 같다. 범위 밖인 것: 자리 옮김 뒤에 `.fullops/` 아래를 고친 커밋이 있으면 revert가 충돌할 수 있고 사람이 푼다. 자리 옮김이 추적에서 뺀 파일은 revert가 되살리고 `.fullops/local/legacy/`의 사본은 남는다. 2.0.x에서 전환을 마치고 따로 `migrate --layout`을 한 레포도 같은 순서다.
 
-### 13.4 jevpet 전환 순서
+### 13.4 실사용 레포 전환 순서
 
 1. `cargo xtask compare`가 회귀 0건이고 실환경 점검을 마쳤다.
-2. jevpet 사본에서 `migrate --dry-run`을 돌려 보고서(읽지 못한 표식 줄, 컴파일 실패 규칙, `PLANS.md` 문법 오류)를 정리한다.
+2. 그 레포의 사본에서 `migrate --dry-run`을 돌려 보고서(읽지 못한 표식 줄, 컴파일 실패 규칙, `PLANS.md` 문법 오류)를 정리한다.
 3. 사람이 전환을 승인한다.
-4. 과제 경계에서 jevpet의 인박스를 비우고 Python판 `integration.py settle`을 돌린다.
+4. 과제 경계에서 그 레포의 인박스를 비우고 Python판 `integration.py settle`을 돌린다.
 5. `fullops install`로 새 플러그인과 의존을 그 PC의 호스트들에 설치하고 `fullops doctor`를 본다. Codex는 `/hooks`에서 한 번 신뢰한다. 역할을 grok이나 agy로 돌리는 레포는 그 호스트에서 실환경 점검 12·13번을 한 뒤에 전환한다. grok은 원본 레포의 폴더를 신뢰한다(`/hooks-trust`).
 6. `fullops migrate --from-python`(전환 커밋과 자리 옮김 커밋을 만든다. 2.1.0) → 보고서와 커밋 확인 → push → 역할 워크트리 동기화 → 새 세션. 2.0.x에서 이미 전환한 레포는 과제 경계에서 `fullops migrate --layout`만 한다(13.6절).
 7. 과제 하나를 끝까지 돌리고 `fullops why`로 판정을 확인한다.
