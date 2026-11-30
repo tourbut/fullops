@@ -64,6 +64,9 @@ jobs:
             targets: aarch64-apple-darwin,x86_64-apple-darwin
           - os: ubuntu-latest
             targets: x86_64-unknown-linux-gnu
+          # 교차 빌드 없이 arm64 러너에서 바로 빌드한다
+          - os: ubuntu-24.04-arm
+            targets: aarch64-unknown-linux-gnu
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -83,6 +86,17 @@ jobs:
               aarch64-apple-darwin) cp "target/$target/release/fullops" prebuilt/fullops-darwin-arm64 ;;
               x86_64-apple-darwin) cp "target/$target/release/fullops" prebuilt/fullops-darwin-x64 ;;
               x86_64-unknown-linux-gnu) cp "target/$target/release/fullops" prebuilt/fullops-linux-x64 ;;
+              aarch64-unknown-linux-gnu) cp "target/$target/release/fullops" prebuilt/fullops-linux-arm64 ;;
+            esac
+          done
+          # 리눅스 실행본은 이름과 실제 아키텍처가 맞는지 본다
+          for f in prebuilt/fullops-linux-*; do
+            [ -e "$f" ] || continue
+            info=$(file -b "$f")
+            echo "$f: $info"
+            case "$f:$info" in
+              *-x64:*x86-64*| *-arm64:*aarch64*) ;;
+              *) echo "$f의 아키텍처가 이름과 다르다"; exit 1 ;;
             esac
           done
       - uses: actions/upload-artifact@v4
@@ -103,9 +117,9 @@ jobs:
           pattern: bin-*
           merge-multiple: true
           path: prebuilt
-      - name: 바이너리 넷 확인
+      - name: 바이너리 다섯 확인
         run: |
-          for name in fullops.exe fullops-darwin-arm64 fullops-darwin-x64 fullops-linux-x64; do
+          for name in fullops.exe fullops-darwin-arm64 fullops-darwin-x64 fullops-linux-x64 fullops-linux-arm64; do
             [ -f "prebuilt/$name" ] || { echo "prebuilt/$name이 없다"; exit 1; }
           done
       - name: 배포본과 카탈로그 둘
@@ -131,7 +145,7 @@ jobs:
             --body "$(cat <<EOF
           release 워크플로(실행 $GITHUB_RUN_ID)가 \`$GITHUB_SHA\`에서 만든 배포본이다. 머지하면 npx·Claude Code·Codex·Orca 사용자에게 공개되고, release 워크플로의 \`publish\` 잡이 머지 커밋에 태그 \`v$VERSION\`과 GitHub Release를 만든다.
 
-          - \`dist/native/fullops\`: 바이너리 넷과 런처, SHA256SUMS
+          - \`dist/native/fullops\`: 바이너리 다섯과 런처, SHA256SUMS
           - \`.claude-plugin/marketplace.json\`, \`.agents/plugins/marketplace.json\`
           - \`orca-catalog.json\`: 패널 releases 항목. commit은 \`$GITHUB_SHA\`
 

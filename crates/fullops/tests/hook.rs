@@ -1467,6 +1467,7 @@ fn self_install_follows_the_plugin_root() {
         ("windows", _) => "fullops.exe",
         ("macos", "aarch64") => "fullops-darwin-arm64",
         ("macos", _) => "fullops-darwin-x64",
+        ("linux", "aarch64") => "fullops-linux-arm64",
         _ => "fullops-linux-x64",
     };
     std::fs::create_dir_all(root.join("bin")).unwrap();

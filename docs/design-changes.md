@@ -931,7 +931,7 @@ hook 규칙 표(`RULES`)는 34개가 된다: 뼈대의 32개에 S-06과 T-13을 
 
 ## 10. 2.1.0: `.fullops` 자리와 문서 트리 (2026-11-17)
 
-레포 주인이 정했다(명세 `docs/proposals/2.1.0-repo-folder-and-artifacts.md`). 근거는 jevpet 점검이다: `.fullops-squad/` 아래 커밋 파일 9,309개, `docs/evaluations` 약 850MB, 1.24.0의 기계 파일과 사람 문서가 한 곳에 섞여 있고, 과제 하나의 기록이 `handovers/logs/`, `routes/`, `reviews/`, `docs/evaluations/qa-reports/`, `docs/evaluations/jev/` 다섯 곳에 흩어져 있었다. 17절 H2의 "레포 폴더 `.fullops-squad/` 유지"를 뒤집었다. 유지한 이유(Python판과 같은 폴더로 공존)는 Python판 플러그인을 Claude Code·grok에서 지우면서 사라졌다.
+레포 주인이 정했다(명세 `docs/proposals/2.1.0-repo-folder-and-artifacts.md`). 근거는 실사용 레포 점검이다: `.fullops-squad/` 아래 커밋 파일 9,309개, `docs/evaluations` 약 850MB, 1.24.0의 기계 파일과 사람 문서가 한 곳에 섞여 있고, 과제 하나의 기록이 `handovers/logs/`, `routes/`, `reviews/`, `docs/evaluations/qa-reports/`, `docs/evaluations/jev/` 다섯 곳에 흩어져 있었다. 17절 H2의 "레포 폴더 `.fullops-squad/` 유지"를 뒤집었다. 유지한 이유(Python판과 같은 폴더로 공존)는 Python판 플러그인을 Claude Code·grok에서 지우면서 사라졌다.
 
 ### 10.1 바뀐 것
 
@@ -998,7 +998,7 @@ hook 규칙 표(`RULES`)는 34개가 된다: 뼈대의 32개에 S-06과 T-13을 
 
 ### 11.3 남은 것
 
-- jevpet의 `orca-agents.md`에는 후보 절을 뺀 뒤 약 110줄의 레포 전용 운영 규칙이 남는다(옛 이름 `handovers/to_<역할>.md`, `packet-outcomes.json`, `PLANS.md`, `--override-role`이 섞여 있다). 정리와 자리는 레포 주인이 정한다.
+- 실사용 레포의 `orca-agents.md`에는 후보 절을 뺀 뒤 약 110줄의 레포 전용 운영 규칙이 남는다(옛 이름 `handovers/to_<역할>.md`, `packet-outcomes.json`, `PLANS.md`, `--override-role`이 섞여 있다). 정리와 자리는 레포 주인이 정한다.
 
 ## 12. 2.2.2: 질문 카드를 열린 결정으로 (2026-11-19)
 
@@ -1035,7 +1035,7 @@ hook 규칙 표(`RULES`)는 34개가 된다: 뼈대의 32개에 S-06과 T-13을 
 
 ## 13. 2.2.3: 병합·배정·동기화·리뷰 사본 고침 (2026-11-19)
 
-jevpet 실사용 보고 묶음. 근거와 시험 이름은 각 커밋에 있다.
+실사용 레포의 보고 묶음. 근거와 시험 이름은 각 커밋에 있다.
 
 - M-08: 리뷰 기록은 lead 체크아웃에 쓰이는데 병합 기록 커밋은 기본 워크트리에서 만든다. lead가 coordinator 워크트리면 리뷰 기록을 기본 워크트리로 옮겨 적어 같은 커밋에 넣고, 커밋 뒤 lead 쪽 사본을 치운다(M-11이 추적 파일로 다시 가져온다). 2.0.x의 `shortcut:` 주석이 남긴 한계였다.
 - M-12와 snapshot 정리: Orca 계약에 터미널을 끝내는 명령이 없다(`terminal list`·`send`뿐). 그래서 '표시하고 나중에 다시'를 골랐다. 이미 있던 `hold`가 표시이고, `review::sweep`이 `merge`(어느 과제든)·`settle`·`review prune`에서 다시 본다. `status`와 lead의 Stop에는 넣지 않았다(Orca 조회 시간 때문). `SnapshotHold.abandon`을 더했다.
@@ -1050,12 +1050,12 @@ jevpet 실사용 보고 묶음. 근거와 시험 이름은 각 커밋에 있다.
 
 ## 14. 2.2.4: 리뷰 기록·정리, 결정 번호, lint 로그 (2026-11-19)
 
-jevpet 실사용 보고 묶음 둘째. 근거와 시험 이름은 커밋 `75bed8e`에 있다.
+실사용 레포의 보고 묶음 둘째. 근거와 시험 이름은 커밋 `75bed8e`에 있다.
 
 - 리뷰어 끝맺음: 리뷰어가 `report.md`만 쓰고 `result.json` 뼈대를 둔 채 `worker_done`을 보내 lead의 `check`가 RV-03·RV-06으로 거절했다(2.2.3 이후의 일이라 `record_home`과는 다른 원인이다). 배정 spec의 끝 문장과 리뷰 스킬에서 `review check` 통과를 보고 전 필수로 바꿨다. hook으로 `worker_done`을 막는 것은 하지 않았다. lead의 `check`가 이미 막는 마지막 관문이고, 놓친 비용은 리뷰어 재요청 한 번이다.
 - cleanup: 무시 파일 가운데 생성 캐시(`!!` 줄만)는 막지 않는다. 미추적·수정 상태의 캐시와 그 밖의 무시 파일(`.env` 링크 등)은 그대로 막는다.
 - 결정 번호: 옛 체계의 프로젝트 결정 번호가 `PLANS.md`에 있으면 그 다음부터 매긴다. 결정을 여는 네 곳(`decision add`, M-04, T-16 카드, D-07 한도 결정)이 같은 `decision::open`을 쓴다. 이미 겹친 번호는 고치지 않는다.
-- lint 로그: stdout과 stderr를 따로 받으므로 시간 순서는 알 수 없다. 둘 다 있으면 `--- stderr ---` 줄로 경계를 둔다. jevpet에서 템플릿 준비 자식 프로세스의 `NO TESTS RAN`(stderr)이 끝줄에 와서 서버 시험이 0개 돈 것으로 읽혔다.
+- lint 로그: stdout과 stderr를 따로 받으므로 시간 순서는 알 수 없다. 둘 다 있으면 `--- stderr ---` 줄로 경계를 둔다. 실사용 레포에서 템플릿 준비 자식 프로세스의 `NO TESTS RAN`(stderr)이 끝줄에 와서 서버 시험이 0개 돈 것으로 읽혔다.
 - 고치지 않은 보고: merge의 lint에서 난 "액세스가 거부되었습니다"는 `uv run --with-requirements`의 오류(Windows에서 uv 환경 파일을 다른 프로세스가 쥔 경우로 보인다)이고, worker의 heredoc·`sed -i` 확인 창은 Claude Code 내장 안전 검사가 명령 글의 `$$VAR`·`${VAR:?}`를 비면 위험한 삭제로 읽은 것이다. 둘 다 fullops 바깥이다.
 
 ## 15. 2.3.0: 단일 에이전트 루프, 메모 위생 (2026-11-21)

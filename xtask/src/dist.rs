@@ -10,11 +10,16 @@ use std::process::Command;
 use std::time::Duration;
 
 /// `(타깃, 빌드 산출물 이름, 패키지 안의 이름)`.
-const TARGETS: [(&str, &str, &str); 4] = [
+const TARGETS: [(&str, &str, &str); 5] = [
     ("x86_64-pc-windows-msvc", "fullops.exe", "fullops.exe"),
     ("aarch64-apple-darwin", "fullops", "fullops-darwin-arm64"),
     ("x86_64-apple-darwin", "fullops", "fullops-darwin-x64"),
     ("x86_64-unknown-linux-gnu", "fullops", "fullops-linux-x64"),
+    (
+        "aarch64-unknown-linux-gnu",
+        "fullops",
+        "fullops-linux-arm64",
+    ),
 ];
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -25,7 +30,7 @@ type Res<T = ()> = Result<T, String>;
 struct Args {
     /// 배포본을 둘 루트. 기본이 `target/dist`인 것은 저장소 루트의 `dist/`를 릴리스 커밋(`--root .`)만 바꾸게 하려는 것이다.
     root: PathBuf,
-    /// 싣는 타깃. 비어 있으면 넷 모두다.
+    /// 싣는 타깃. 비어 있으면 모두다.
     targets: Vec<String>,
     /// 타깃별로 이미 빌드한 바이너리를 모아 둔 폴더(CI). 패키지 안의 이름으로 들어 있다.
     prebuilt: Option<PathBuf>,

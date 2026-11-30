@@ -8,7 +8,12 @@ case "$(uname -s)" in
       *) bin=fullops-darwin-x64 ;;
     esac
     ;;
-  Linux) bin=fullops-linux-x64 ;;
+  Linux)
+    case "$(uname -m)" in
+      arm64 | aarch64) bin=fullops-linux-arm64 ;;
+      *) bin=fullops-linux-x64 ;;
+    esac
+    ;;
   MINGW* | MSYS* | CYGWIN*) bin=fullops.exe ;;
   *)
     echo "fullops: 지원하지 않는 OS입니다: $(uname -s)" >&2

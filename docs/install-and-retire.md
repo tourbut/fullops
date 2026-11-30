@@ -16,8 +16,8 @@
 2. npx와 Claude Code·Codex 마켓플레이스는 둘 다 `tourbut/fullops`의 **기본 브랜치(main)** 를 읽는다. 그래서 main에 `package.json`, 실행기, 마켓플레이스 카탈로그 둘, 그리고 바이너리가 든 `dist/native/fullops`가 있어야 한다. **결정(D1·D2): 릴리스 커밋에서만 main에 `dist/native/fullops`와 카탈로그 둘을 싣는다. 릴리스 커밋은 릴리스 워크플로가 연 PR을 사람이 머지해서 들어간다(1.8절).** `package.json`과 실행기 `npx/fullops.cjs`는 이제 있다. 배포본과 카탈로그는 첫 릴리스 커밋 전이라 아직 없다. 그때까지 npx는 "배포본이 없다"고 알리고 멈추고, 마켓플레이스 설치는 동작하지 않는다.
 3. **Orca 패널(fullops-panel)도 따로 배포한다.** 패널은 `panel/` 하위 폴더에 있고 Orca의 git 직접 설치(`orca plugin install tourbut/fullops`)는 저장소 루트만 설치한다. **결정(D4·D5): 이 저장소 루트의 카탈로그 `orca-catalog.json`(`source.path: "panel"`)으로 배포하고, 패널 버전은 커밋 ref로 가리킨다. 설치 키는 `tourbut.fullops-panel`.** 패널은 코드를 실행하는 플러그인이라 설치할 때 사람이 Orca에서 승인(`--approve <지문>`)해야 한다. npx 실행기는 패널 설치 명령을 안내만 한다.
 4. 옛 판은 여러 레포에서 계속 돈다. 두 판은 플러그인 이름과 레포 표식이 달라 함께 있어도 된다. 레포를 하나씩 `fullops migrate --from-python`으로 옮긴다. 옛 표식 `.fullops-squad/fullops.json`이 있는 곳은 다음과 같다 [확인: 파일 목록]:
-   - `D:/workspace`의 레포 6개: `erden-godot`, `erden-unity`, `erden-s06-click-gui-sandbox-20261006`, `KnowsLink`, `jevpet`, `Fullops-Squad-plugin`(옛 판 원본 저장소).
-   - `C:/Users/shin/orca/workspaces`의 워크트리 15개: `erden-godot/{arch,art,coor,dev,dev_harness,ops,tester}`, `KnowsLink/{coor,designer,dev,ops,tester}`, `KnowsLink/.fullops-review-…`, `jevpet/notify-nori-relay`, `Fullops-Squad-plugin/dev`. 이것들은 `D:/workspace` 레포의 git 워크트리다. 표식은 브랜치마다 있으므로 주 체크아웃을 옮겨도 각 워크트리의 브랜치가 전환 커밋을 받기 전까지는 옛 표식이 남는다.
+   - `D:/workspace`의 레포 6개: `erden-godot`, `erden-unity`, `erden-s06-click-gui-sandbox-20261006`, `KnowsLink`, 실사용 레포 하나, `Fullops-Squad-plugin`(옛 판 원본 저장소).
+   - `C:/Users/shin/orca/workspaces`의 워크트리 15개: `erden-godot/{arch,art,coor,dev,dev_harness,ops,tester}`, `KnowsLink/{coor,designer,dev,ops,tester}`, `KnowsLink/.fullops-review-…`, 실사용 레포의 워크트리 하나, `Fullops-Squad-plugin/dev`. 이것들은 `D:/workspace` 레포의 git 워크트리다. 표식은 브랜치마다 있으므로 주 체크아웃을 옮겨도 각 워크트리의 브랜치가 전환 커밋을 받기 전까지는 옛 표식이 남는다.
    
    모든 레포와 워크트리를 옮기고 2주가 지난 뒤에 PC의 옛 판을 지운다. 옛 판 원본 저장소(`Fullops-Squad-plugin`)와 `fullops-meter`는 당분간 남긴다(5절 D8).
 5. 릴리스, 태그, main에 바이너리 커밋, 카탈로그 공개는 모두 **사람 승인이 필요**하다. 이 문서는 그 순서만 제안한다.
@@ -37,7 +37,7 @@ main 루트에 둘 것(결정됨):
 | `package.json` | `name: "fullops"`, `private: true`, `version`(워크스페이스 버전과 같다), `bin: { "fullops": "npx/fullops.cjs" }`, `files: ["npx/", "dist/native/fullops/"]`, `engines: { "node": ">=20.18.1" }`. 실행 의존 없음, `scripts`는 시험만. **`prepare` 스크립트를 두지 않는다**(있으면 npx가 받을 때 devDependencies를 설치하고 실행한다 [추정]) | 있음 |
 | `npx/fullops.cjs`, `npx/fullops.test.cjs` | 실행기(1.3절)와 그 시험(`node --test`) | 있음 |
 | `.claude-plugin/marketplace.json`, `.agents/plugins/marketplace.json` | `cargo xtask dist --root .`가 만드는 카탈로그 둘. 플러그인 출처 `./dist/native/fullops` | 릴리스 커밋이 싣는다 |
-| `dist/native/fullops/` | 통합 패키지. 바이너리 넷(`fullops.exe`, `fullops-darwin-arm64`, `fullops-darwin-x64`, `fullops-linux-x64`), `bin/fullops` 런처, `SHA256SUMS`, `VERSION`, skills, hosts 등 | 릴리스 커밋이 싣는다. `.gitignore`는 이제 `/dist/directory/`만 막는다 |
+| `dist/native/fullops/` | 통합 패키지. 바이너리 다섯(`fullops.exe`, `fullops-darwin-arm64`, `fullops-darwin-x64`, `fullops-linux-x64`, `fullops-linux-arm64`), `bin/fullops` 런처, `SHA256SUMS`, `VERSION`, skills, hosts 등 | 릴리스 커밋이 싣는다. `.gitignore`는 이제 `/dist/directory/`만 막는다 |
 | `orca-catalog.json` | 패널 카탈로그(1.5절, `docs/build.md` '릴리스 워크플로') | 첫 패널 릴리스 때 생긴다(releases 항목이 없는 카탈로그는 Orca가 버린다) |
 
 옛 판의 루트 `package.json`도 같은 꼴이었다: `bin`은 `bin/fullops-squad.cjs`, `files`는 `[bin/, dependencies.json]`, `engines`는 `node>=20.18.1`, `private: true` [확인: `old/package.json`].
@@ -57,7 +57,7 @@ main 루트에 둘 것(결정됨):
 범위: **바이너리를 고르고 검증한 뒤 `fullops install`에 넘기는 것까지만** 한다. 호스트 CLI, 마켓플레이스, 스킬, 출처 충돌 검사는 모두 Rust `fullops install`이 이미 한다(`dev/crates/fullops/src/cmd/install.rs`, `dev/crates/fullops-core/src/deps.rs`). 실행기에서 다시 만들지 않는다.
 
 1. 인자를 검사한다(1.4절 표). 모르는 하위 명령·호스트, 값 없는 `--hosts`·`--repo`는 거절하고 아무것도 실행하지 않는다.
-2. `process.platform`·`process.arch`로 `dist/native/fullops/bin/{fullops.exe | fullops-darwin-arm64 | fullops-darwin-x64 | fullops-linux-x64}`를 고른다. 이름 규칙은 `install.rs:48-57`과 같다. 지원하지 않는 조합이면 멈추고 알린다.
+2. `process.platform`·`process.arch`로 `dist/native/fullops/bin/{fullops.exe | fullops-darwin-arm64 | fullops-darwin-x64 | fullops-linux-x64 | fullops-linux-arm64}`를 고른다. 이름 규칙은 `install.rs`의 `binary_name`과 같다. 지원하지 않는 조합이면 멈추고 알린다.
 3. `dist/native/fullops/SHA256SUMS`(`<해시>  <상대 경로>`)로 그 파일을 검증한다. 다르면 멈춘다. 이 검사는 전송 손상만 잡고 출처 위조는 막지 못한다(서명은 H3).
 4. POSIX에서는 실행 비트를 준다(npm 꾸러미는 `bin` 밖 파일의 실행 비트를 보장하지 않을 수 있다 [추정]).
 5. 바이너리를 **셸 없이** 인자 배열로 `spawn`한다. 플러그인 루트는 넘기지 않는다. 바이너리가 `<X>/bin/`에 있고 `<X>/VERSION`이 있으면 `<X>`가 플러그인 루트가 된다 [확인: `dev/crates/fullops/src/cli.rs:127-132`].
@@ -234,7 +234,7 @@ claude plugin list --json; codex plugin list --json; grok plugin list --json; ag
 | **공용**: grok 폴더 신뢰 5개 | `~/.grok/trusted_folders.toml` | 옛 `grok_trust.py` 또는 grok 화면(가릴 수 없다) | **쓴다** | **지우지 않는다** |
 | agy | (없음) | - | - | 옛 판은 agy에 아무것도 남기지 않았다 [확인: `agy plugin list --json`, `~/.agy` 없음] |
 
-### 2.2 레포 쪽(레포마다. jevpet은 파일 이름만 확인)
+### 2.2 레포 쪽(레포마다. 실사용 레포는 파일 이름만 확인)
 
 아래 표의 자리는 전환 전의 옛 자리(`.fullops-squad/`)다. 2.1.0부터 `migrate --from-python`은 전환 끝에 레포 폴더를 `.fullops/`로 옮기고(design.md 13.6절의 표), 2.0.x에서 이미 전환한 레포는 `fullops migrate --layout`으로 옮긴다. 옮긴 뒤 `fullops.json.py-1.24.0`은 `.fullops/` 아래에 있다.
 
@@ -315,7 +315,7 @@ design.md 13.4의 순서를 따른다.
 
 **2-0. 전제 확인**
 - 이 PC의 모든 레포와 워크트리에 `.fullops-squad/fullops.json`이 없다(남은 것은 `fullops.json.py-1.24.0`뿐이다). 다음 두 가지를 모두 한다.
-  1. 레포마다 `git worktree list`로 모든 워크트리를 얻고, 각 워크트리에 `.fullops-squad/fullops.json`이 없는지 본다. 표식은 브랜치마다 있으므로 주 체크아웃만 보면 놓친다. 대상 레포: `D:/workspace`의 `erden-godot`, `erden-unity`, `erden-s06-click-gui-sandbox-20261006`, `KnowsLink`, `jevpet`, `Fullops-Squad-plugin`.
+  1. 레포마다 `git worktree list`로 모든 워크트리를 얻고, 각 워크트리에 `.fullops-squad/fullops.json`이 없는지 본다. 표식은 브랜치마다 있으므로 주 체크아웃만 보면 놓친다. 대상 레포: `D:/workspace`의 `erden-godot`, `erden-unity`, `erden-s06-click-gui-sandbox-20261006`, `KnowsLink`, 실사용 레포 하나, `Fullops-Squad-plugin`.
   2. `git worktree list`에 잡히지 않는 것까지 보려고 `C:/Users/shin/orca/workspaces` 아래를 따로 훑는다(`marketplace-cache`는 뺀다). 2026-11-15 현재 15곳에 옛 표식이 있다(0절 4번 목록). `KnowsLink/.fullops-review-…` 같은 임시 리뷰 워크트리는 전환 대신 지워도 되는지 사람이 정한다.
 - `Fullops-Squad-plugin`(옛 판 원본)은 D8대로 당분간 남긴다. 이 레포와 그 워크트리가 아직 옛 판으로 돌고 있으면(옛 표식이 있으면) 2단계 전체를 미룬다.
 - 옛 판 세션(Claude Code, Codex, grok)을 모두 닫는다.

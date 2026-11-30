@@ -46,14 +46,20 @@ pub(super) fn package_version(root: Option<&Path>) -> String {
 
 /// 플러그인 루트에서 이 OS·CPU에 맞는 바이너리(설계 10.4절의 배치).
 pub fn platform_binary(root: &Path) -> Option<PathBuf> {
-    let name = match (std::env::consts::OS, std::env::consts::ARCH) {
+    let name = binary_name(std::env::consts::OS, std::env::consts::ARCH)?;
+    Some(root.join("bin").join(name)).filter(|p| p.is_file())
+}
+
+/// `bin/` 안의 실행본 이름. 규칙은 `npx/fullops.cjs`의 `binaryName`, `plugin/bin/fullops` 런처와 같다.
+fn binary_name(os: &str, arch: &str) -> Option<&'static str> {
+    Some(match (os, arch) {
         ("windows", _) => "fullops.exe",
         ("macos", "aarch64") => "fullops-darwin-arm64",
         ("macos", "x86_64") => "fullops-darwin-x64",
         ("linux", "x86_64") => "fullops-linux-x64",
+        ("linux", "aarch64") => "fullops-linux-arm64",
         _ => return None,
-    };
-    Some(root.join("bin").join(name)).filter(|p| p.is_file())
+    })
 }
 
 /// 옛 실행본의 이름 `fullops.old-<시각>[.exe]`.
@@ -1261,5 +1267,22 @@ pub fn run(ctx: &Ctx, parser: lexopt::Parser) -> Result<u8, CliError> {
         run_check(ctx, &args)
     } else {
         install(ctx, &args)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::binary_name;
+
+    #[test]
+    fn binary_name_covers_linux_arm64() {
+        assert_eq!(binary_name("linux", "aarch64"), Some("fullops-linux-arm64"));
+        assert_eq!(binary_name("linux", "x86_64"), Some("fullops-linux-x64"));
+        assert_eq!(
+            binary_name("macos", "aarch64"),
+            Some("fullops-darwin-arm64")
+        );
+        assert_eq!(binary_name("windows", "aarch64"), Some("fullops.exe"));
+        assert_eq!(binary_name("linux", "riscv64"), None);
     }
 }

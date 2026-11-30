@@ -42,3 +42,24 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         working-directory: panel
         run: node --test
+
+  arm64:
+    # linux-arm64 실행본을 arm64 러너에서 빌드·실행하고, 설치기가 그 이름을 고르는지 본다
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: 빌드와 아키텍처 확인
+        run: |
+          cargo build -p fullops
+          info=$(file -b target/debug/fullops)
+          echo "$info"
+          case "$info" in *aarch64*) ;; *) echo "arm64 실행본이 아니다"; exit 1 ;; esac
+          target/debug/fullops --version
+      - name: 설치기 판정 시험
+        run: cargo test -p fullops --bin fullops binary_name
+      - name: npx 실행기 시험
+        run: node --test npx/fullops.test.cjs
