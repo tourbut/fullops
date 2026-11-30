@@ -442,6 +442,7 @@ fn platform_name() -> &'static str {
         ("windows", _) => "fullops.exe",
         ("macos", "aarch64") => "fullops-darwin-arm64",
         ("macos", _) => "fullops-darwin-x64",
+        ("linux", "aarch64") => "fullops-linux-arm64",
         _ => "fullops-linux-x64",
     }
 }
@@ -720,6 +721,7 @@ fn q9_dist_builds_native_and_directory_packages() {
         "fullops-darwin-arm64",
         "fullops-darwin-x64",
         "fullops-linux-x64",
+        "fullops-linux-arm64",
     ];
     for name in binaries {
         sb.write(&prebuilt.join(name), name);

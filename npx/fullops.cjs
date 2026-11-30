@@ -73,6 +73,7 @@ function binaryName(platform = process.platform, arch = process.arch) {
   if (platform === 'darwin' && arch === 'arm64') return 'fullops-darwin-arm64';
   if (platform === 'darwin' && arch === 'x64') return 'fullops-darwin-x64';
   if (platform === 'linux' && arch === 'x64') return 'fullops-linux-x64';
+  if (platform === 'linux' && arch === 'arm64') return 'fullops-linux-arm64';
   return null;
 }
 

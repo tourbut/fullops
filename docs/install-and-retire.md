@@ -37,7 +37,7 @@ main 루트에 둘 것(결정됨):
 | `package.json` | `name: "fullops"`, `private: true`, `version`(워크스페이스 버전과 같다), `bin: { "fullops": "npx/fullops.cjs" }`, `files: ["npx/", "dist/native/fullops/"]`, `engines: { "node": ">=20.18.1" }`. 실행 의존 없음, `scripts`는 시험만. **`prepare` 스크립트를 두지 않는다**(있으면 npx가 받을 때 devDependencies를 설치하고 실행한다 [추정]) | 있음 |
 | `npx/fullops.cjs`, `npx/fullops.test.cjs` | 실행기(1.3절)와 그 시험(`node --test`) | 있음 |
 | `.claude-plugin/marketplace.json`, `.agents/plugins/marketplace.json` | `cargo xtask dist --root .`가 만드는 카탈로그 둘. 플러그인 출처 `./dist/native/fullops` | 릴리스 커밋이 싣는다 |
-| `dist/native/fullops/` | 통합 패키지. 바이너리 넷(`fullops.exe`, `fullops-darwin-arm64`, `fullops-darwin-x64`, `fullops-linux-x64`), `bin/fullops` 런처, `SHA256SUMS`, `VERSION`, skills, hosts 등 | 릴리스 커밋이 싣는다. `.gitignore`는 이제 `/dist/directory/`만 막는다 |
+| `dist/native/fullops/` | 통합 패키지. 바이너리 다섯(`fullops.exe`, `fullops-darwin-arm64`, `fullops-darwin-x64`, `fullops-linux-x64`, `fullops-linux-arm64`), `bin/fullops` 런처, `SHA256SUMS`, `VERSION`, skills, hosts 등 | 릴리스 커밋이 싣는다. `.gitignore`는 이제 `/dist/directory/`만 막는다 |
 | `orca-catalog.json` | 패널 카탈로그(1.5절, `docs/build.md` '릴리스 워크플로') | 첫 패널 릴리스 때 생긴다(releases 항목이 없는 카탈로그는 Orca가 버린다) |
 
 옛 판의 루트 `package.json`도 같은 꼴이었다: `bin`은 `bin/fullops-squad.cjs`, `files`는 `[bin/, dependencies.json]`, `engines`는 `node>=20.18.1`, `private: true` [확인: `old/package.json`].
@@ -57,7 +57,7 @@ main 루트에 둘 것(결정됨):
 범위: **바이너리를 고르고 검증한 뒤 `fullops install`에 넘기는 것까지만** 한다. 호스트 CLI, 마켓플레이스, 스킬, 출처 충돌 검사는 모두 Rust `fullops install`이 이미 한다(`dev/crates/fullops/src/cmd/install.rs`, `dev/crates/fullops-core/src/deps.rs`). 실행기에서 다시 만들지 않는다.
 
 1. 인자를 검사한다(1.4절 표). 모르는 하위 명령·호스트, 값 없는 `--hosts`·`--repo`는 거절하고 아무것도 실행하지 않는다.
-2. `process.platform`·`process.arch`로 `dist/native/fullops/bin/{fullops.exe | fullops-darwin-arm64 | fullops-darwin-x64 | fullops-linux-x64}`를 고른다. 이름 규칙은 `install.rs:48-57`과 같다. 지원하지 않는 조합이면 멈추고 알린다.
+2. `process.platform`·`process.arch`로 `dist/native/fullops/bin/{fullops.exe | fullops-darwin-arm64 | fullops-darwin-x64 | fullops-linux-x64 | fullops-linux-arm64}`를 고른다. 이름 규칙은 `install.rs`의 `binary_name`과 같다. 지원하지 않는 조합이면 멈추고 알린다.
 3. `dist/native/fullops/SHA256SUMS`(`<해시>  <상대 경로>`)로 그 파일을 검증한다. 다르면 멈춘다. 이 검사는 전송 손상만 잡고 출처 위조는 막지 못한다(서명은 H3).
 4. POSIX에서는 실행 비트를 준다(npm 꾸러미는 `bin` 밖 파일의 실행 비트를 보장하지 않을 수 있다 [추정]).
 5. 바이너리를 **셸 없이** 인자 배열로 `spawn`한다. 플러그인 루트는 넘기지 않는다. 바이너리가 `<X>/bin/`에 있고 `<X>/VERSION`이 있으면 `<X>`가 플러그인 루트가 된다 [확인: `dev/crates/fullops/src/cli.rs:127-132`].

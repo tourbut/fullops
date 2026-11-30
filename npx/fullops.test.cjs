@@ -87,6 +87,16 @@ test('인자: claude-code를 claude로 바꾸고 겹친 호스트를 합치며 �
     assert.throws(() => launcher.parseArgs(old), e => e.code === 1 && /CODEX_HOME=/.test(e.message), old.join(' '));
 });
 
+test('OS·CPU마다 패키지 안의 바이너리 이름을 고르고 모르는 조합은 null이다', () => {
+  assert.equal(launcher.binaryName('linux', 'arm64'), 'fullops-linux-arm64');
+  assert.equal(launcher.binaryName('linux', 'x64'), 'fullops-linux-x64');
+  assert.equal(launcher.binaryName('darwin', 'arm64'), 'fullops-darwin-arm64');
+  assert.equal(launcher.binaryName('darwin', 'x64'), 'fullops-darwin-x64');
+  assert.equal(launcher.binaryName('win32', 'arm64'), 'fullops.exe');
+  assert.equal(launcher.binaryName('linux', 'riscv64'), null);
+  assert.equal(launcher.binaryName('freebsd', 'x64'), null);
+});
+
 test('package.json의 버전이 워크스페이스 버전과 같다(릴리스 1번)', () => {
   const cargo = fs.readFileSync(path.join(__dirname, '..', 'Cargo.toml'), 'utf8');
   const version = cargo.match(/\[workspace\.package\][^[]*?version = "([^"]+)"/)[1];

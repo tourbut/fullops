@@ -2692,7 +2692,7 @@ fullops install --retire-python --restore <시각> [--apply]
   deps.toml                        # 의존 목록(10.7절)
   bin/fullops                      # POSIX sh 런처: uname으로 아래 가운데 하나를 exec 한다
   bin/fullops.exe                  # windows-x64 (arm64는 에뮬레이션으로 실행)
-  bin/fullops-darwin-arm64  bin/fullops-darwin-x64  bin/fullops-linux-x64
+  bin/fullops-darwin-arm64  bin/fullops-darwin-x64  bin/fullops-linux-x64  bin/fullops-linux-arm64
   VERSION  releases/*.md  INSTALL.md  LICENSE
 
 <디렉터리판>/                      # dist/directory/fullops. 통합 패키지에서 다음만 바꾼다
@@ -2731,7 +2731,7 @@ Claude Code 등록을 exec form으로 고른 이유는 셋이다. (1) Git Bash�
 
 ### 10.5 빌드
 
-- `cargo xtask dist`: 네 타깃(`x86_64-pc-windows-msvc`, `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`)의 릴리스 바이너리, `dist/native/fullops`(통합 패키지), `dist/directory/fullops`(디렉터리판), 파일별 `SHA256SUMS`, `VERSION`을 만든다. 네 매니페스트(`.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, `hosts/grok/plugin.json`, `hosts/agy/plugin.json`)는 `plugin/`의 공통 값과 호스트별 덧붙임에서 만든다. `.claude-plugin/plugin.json`의 의존 플러그인 선언과 세 MCP 파일(`.mcp.json`, `hosts/grok/.mcp.json`, `hosts/agy/mcp_config.json`)은 `deps.toml`에서 만든다(목록의 정본이 하나가 되게 한다). hook 등록 파일 셋(`hooks/hooks.json`, `hooks/codex.json`, `hosts/agy/hooks.json`)의 타임아웃과 매처는 7.1절과 7.2절의 표대로 적는다(그 표의 코드 쪽 정본은 `fullops_core::deps`의 `HOOK_TIMEOUTS`와 `pre_tool_matcher`다). 스킬 폴더는 하위 폴더와 파일째 복사한다. 끝에 G4를 검사한다: 두 배포 폴더에서 `.py`·`.js`·`.cjs`·`.mjs`를 찾아 `skills/fullops-motion/render.mjs` 밖의 것이 있으면 실패한다. 루트의 마켓플레이스 카탈로그 둘의 경로를 갱신한다. CI(GitHub Actions의 OS별 러너)가 타깃별로 빌드해 모은다.
+- `cargo xtask dist`: 다섯 타깃(`x86_64-pc-windows-msvc`, `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`)의 릴리스 바이너리, `dist/native/fullops`(통합 패키지), `dist/directory/fullops`(디렉터리판), 파일별 `SHA256SUMS`, `VERSION`을 만든다. 네 매니페스트(`.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, `hosts/grok/plugin.json`, `hosts/agy/plugin.json`)는 `plugin/`의 공통 값과 호스트별 덧붙임에서 만든다. `.claude-plugin/plugin.json`의 의존 플러그인 선언과 세 MCP 파일(`.mcp.json`, `hosts/grok/.mcp.json`, `hosts/agy/mcp_config.json`)은 `deps.toml`에서 만든다(목록의 정본이 하나가 되게 한다). hook 등록 파일 셋(`hooks/hooks.json`, `hooks/codex.json`, `hosts/agy/hooks.json`)의 타임아웃과 매처는 7.1절과 7.2절의 표대로 적는다(그 표의 코드 쪽 정본은 `fullops_core::deps`의 `HOOK_TIMEOUTS`와 `pre_tool_matcher`다). 스킬 폴더는 하위 폴더와 파일째 복사한다. 끝에 G4를 검사한다: 두 배포 폴더에서 `.py`·`.js`·`.cjs`·`.mjs`를 찾아 `skills/fullops-motion/render.mjs` 밖의 것이 있으면 실패한다. 루트의 마켓플레이스 카탈로그 둘의 경로를 갱신한다. CI(GitHub Actions의 OS별 러너)가 타깃별로 빌드해 모은다.
 - `dist`의 검증: 만든 뒤 `claude plugin validate dist/native/fullops`, `claude plugin validate --strict dist/directory/fullops`를 돌리고, 조립 함수(10.3절 "조립하는 패키지" 2번과 같은 코드)로 임시 폴더에 grok 패키지와 agy 패키지를 만들어 `grok plugin validate <폴더>`, `agy plugin validate --strict <폴더>`를 돌린다. 각각 그 CLI가 PATH에 있을 때만 돌린다(없으면 건너뛰고 알린다). Codex의 검증 명령은 원본에 없다. 호스트 CLI에 `--help`를 붙여 부르지 않는다(9.5절).
 - 릴리스 프로필: `opt-level = 3`, `lto = "thin"`, `codegen-units = 1`, `panic = "unwind"`(hook의 `catch_unwind` 때문), `strip = true`.
 - 폐쇄망 빌드: `cargo vendor`한 의존을 저장소 밖 보관소에 두고 `--offline`으로 빌드하는 절차를 `docs/build.md`에 적는다(묶음 F).

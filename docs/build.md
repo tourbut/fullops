@@ -44,16 +44,16 @@ cargo xtask dist [--root <폴더>] [--target <타깃>]... [--prebuilt <폴더>] 
 | `hooks/hooks.json`, `hooks/codex.json`, `hosts/agy/hooks.json` | `fullops_core::deps`의 표(등록 타임아웃 `HOOK_TIMEOUTS`, PreToolUse 매처 `pre_tool_matcher`)와 `xtask/src/dist.rs`의 등록 문자열. grok의 등록 파일은 배포하지 않고 `fullops install`이 쓴다(`grok_hook_json`) |
 | `skills/` | `plugin/skills/`를 하위 폴더와 파일째 복사한다 |
 | `bin/fullops` | `plugin/bin/fullops`(POSIX sh 런처) |
-| `bin/fullops.exe`, `bin/fullops-darwin-arm64`, `bin/fullops-darwin-x64`, `bin/fullops-linux-x64` | 타깃별 릴리스 바이너리 |
+| `bin/fullops.exe`, `bin/fullops-darwin-arm64`, `bin/fullops-darwin-x64`, `bin/fullops-linux-x64`, `bin/fullops-linux-arm64` | 타깃별 릴리스 바이너리 |
 | `deps.toml`, `INSTALL.md`, `releases/*.md`, `VERSION`, `LICENSE` | `plugin/deps.toml`, `plugin/INSTALL.md`, `crates/fullops/assets/releases/`, 워크스페이스 버전, 저장소 루트의 `LICENSE`(있을 때) |
 
 끝에 G4를 검사한다. 두 배포 폴더에서 `.py`·`.js`·`.cjs`·`.mjs`를 찾아 `skills/fullops-motion/render.mjs` 밖의 것이 있으면 실패한다. 검사 대상은 두 배포 폴더뿐이다. Orca 패널(`panel/`)은 hook·CLI와 따로 배포하는 Orca 플러그인이라 배포 폴더에 복사하지 않으므로 그 안의 `.mjs`·`.js`는 이 검사에 걸리지 않는다. 시나리오 구동기(`scenarios/drivers/py_driver.py`)도 배포 폴더에 들어가지 않는다.
 
 ### 타깃별 바이너리
 
-타깃은 넷이다: `x86_64-pc-windows-msvc`, `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`. `--target`을 주지 않으면 넷 모두를 싣는다.
+타깃은 다섯이다: `x86_64-pc-windows-msvc`, `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`. `--target`을 주지 않으면 다섯 모두를 싣는다.
 
-- 한 PC에서 네 타깃을 모두 링크할 수는 없다. CI(OS별 러너)가 타깃마다 `cargo build --release -p fullops --target <타깃>`으로 빌드하고, 산출물을 패키지 안의 이름(`fullops.exe`, `fullops-darwin-arm64`, `fullops-darwin-x64`, `fullops-linux-x64`)으로 한 폴더에 모은 뒤 `cargo xtask dist --prebuilt <그 폴더>`를 실행한다.
+- 한 PC에서 다섯 타깃을 모두 링크할 수는 없다. CI(OS별 러너)가 타깃마다 `cargo build --release -p fullops --target <타깃>`으로 빌드하고, 산출물을 패키지 안의 이름(`fullops.exe`, `fullops-darwin-arm64`, `fullops-darwin-x64`, `fullops-linux-x64`, `fullops-linux-arm64`)으로 한 폴더에 모은 뒤 `cargo xtask dist --prebuilt <그 폴더>`를 실행한다.
 - `--prebuilt` 폴더에 없는 타깃은 그 자리에서 빌드한다. 빌드가 실패하면 멈추고 어느 타깃인지 알린다.
 - 한 타깃만 실어 시험해 보려면 `--target <타깃>`을 준다.
 - 릴리스 프로필은 `opt-level = 3`, `lto = "thin"`, `codegen-units = 1`, `panic = "unwind"`, `strip = true`다(`Cargo.toml`). `panic = "unwind"`는 hook의 `catch_unwind` 때문에 바꾸지 않는다.
@@ -103,15 +103,15 @@ cargo xtask dist [--root <폴더>] [--target <타깃>]... [--prebuilt <폴더>] 
 
 `.github/workflows/release.yml`이 릴리스 커밋을 만들어 PR로 올린다(`docs/install-and-retire.md` 1.8절, 5절 D1·D2·D4·D5·D10). 릴리스 커밋과 패널 카탈로그 항목은 손으로 만들지 않는다. 사람이 PR을 보고 머지하는 것이 공개 승인이다. 워크플로는 main에 바로 push하지 않는다. 릴리스 PR이 머지되면 같은 워크플로의 `publish` 잡이 머지 커밋에 태그 `v<버전>`과 GitHub Release를 만든다. 서명 없이 시작하고 출처는 `tourbut/fullops`(`plugin/deps.toml`의 `[self].source`)다.
 
-- 릴리스 커밋에는 `dist/native/fullops`(바이너리 넷 포함), 카탈로그 둘(`.claude-plugin/marketplace.json`, `.agents/plugins/marketplace.json`), Orca 패널 카탈로그 `orca-catalog.json`만 싣는다. `dist/directory/`는 싣지 않는다. 개발 커밋은 이것들을 건드리지 않는다.
+- 릴리스 커밋에는 `dist/native/fullops`(바이너리 다섯 포함), 카탈로그 둘(`.claude-plugin/marketplace.json`, `.agents/plugins/marketplace.json`), Orca 패널 카탈로그 `orca-catalog.json`만 싣는다. `dist/directory/`는 싣지 않는다. 개발 커밋은 이것들을 건드리지 않는다.
 - 돌리기 전에 `Cargo.toml`의 workspace 버전과 `package.json`의 `version`을 함께 올리고 `crates/fullops/assets/releases/<버전>.md`를 써서 main에 머지해 둔다. 패널을 바꿨으면 `panel/orca-plugin.json`의 `version`도 올린다. 그 뒤 GitHub Actions에서 `release`를 main에서 수동 실행(workflow_dispatch)하고 버전을 넣는다.
 
 | 잡 | 하는 일 |
 |---|---|
 | `check` | main에서 돌았는지, 입력 버전이 `Cargo.toml`·`package.json`의 버전과 같은지, 릴리스 노트가 있는지 본다. `cargo xtask orca-catalog --root .`로 패널 버전이 겹치지 않는지도 네 빌드 전에 미리 본다 |
-| `test` | `ci.yml`을 부른다(Windows·macOS·Linux의 빌드·시험, 교차 검사, 패널과 npx 실행기의 `node --test`) |
-| `build` | 타깃마다 `cargo build --release -p fullops --target <타깃>`. Windows 러너가 `x86_64-pc-windows-msvc`, macOS 러너가 `aarch64-apple-darwin`과 `x86_64-apple-darwin`, Linux 러너가 `x86_64-unknown-linux-gnu`를 빌드하고 패키지 안의 이름으로 아티팩트에 올린다 |
-| `dist` | Linux 러너에서 바이너리 넷을 모아 `cargo xtask dist --root . --prebuilt prebuilt --no-validate`, 이어 `cargo xtask orca-catalog --root . --commit <이 실행의 main 커밋>`. 새 브랜치 `release/v<버전>-<실행 번호>`에 커밋하고 main으로 PR을 연다 |
+| `test` | `ci.yml`을 부른다(Windows·macOS·Linux의 빌드·시험, 교차 검사, 패널과 npx 실행기의 `node --test`, `ubuntu-24.04-arm` 러너의 arm64 빌드·`file` 확인·설치기 판정 시험) |
+| `build` | 타깃마다 `cargo build --release -p fullops --target <타깃>`. Windows 러너가 `x86_64-pc-windows-msvc`, macOS 러너가 `aarch64-apple-darwin`과 `x86_64-apple-darwin`, Linux 러너가 `x86_64-unknown-linux-gnu`, arm64 Linux 러너(`ubuntu-24.04-arm`)가 `aarch64-unknown-linux-gnu`를 빌드하고 `file`로 리눅스 실행본의 아키텍처가 이름과 맞는지 본 뒤 패키지 안의 이름으로 아티팩트에 올린다 |
+| `dist` | Linux 러너에서 바이너리 다섯을 모아 `cargo xtask dist --root . --prebuilt prebuilt --no-validate`, 이어 `cargo xtask orca-catalog --root . --commit <이 실행의 main 커밋>`. 새 브랜치 `release/v<버전>-<실행 번호>`에 커밋하고 main으로 PR을 연다 |
 | `publish` | 수동 실행이 아니라 `release/v<버전>-<실행 번호>` PR이 main에 머지될 때(`pull_request` `closed`, `merged`) 돈다. 브랜치 이름에서 버전을 읽어 `gh release create v<버전> --target <머지 커밋> --title "fullops <버전>" --notes-file crates/fullops/assets/releases/<버전>.md`. 앞의 네 잡은 이 이벤트에서 건너뛴다 |
 
 - POSIX 러너에서 만들므로 런처와 macOS·Linux 바이너리의 실행 비트가 커밋에 잡힌다(위 '실행 비트').

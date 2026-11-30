@@ -14,7 +14,7 @@ Orca 안에서 개발이 사람 없이 이어지게 하는 하네스의 **Rust �
 - 처음 컨셉에서 나중에 바뀐 것은 바뀐 뒤가 기준입니다(예: Jev의 모델 선택은 1.10.0에서 없앴습니다).
 - 구현은 빠르게 하고 검증은 통합 시험에서 합니다. 단위 시험은 최소로 둡니다.
 
-그동안 **jevpet은 기존 플러그인 1.24.0을 계속 사용**합니다. 합격 기준을 통과한 뒤에만 전환하며, 전환은 사람 승인을 받습니다.
+실사용 레포는 합격 기준을 통과한 뒤에만 전환하며, 전환은 사람 승인을 받습니다. 옮기는 순서는 [docs/migrate-from-python.md](docs/migrate-from-python.md)에 있습니다.
 
 ## 기존 Python판의 실제 구조 (v1.24.0)
 
@@ -70,7 +70,7 @@ Orca 안에서 개발이 사람 없이 이어지게 하는 하네스의 **Rust �
 | 1.24.0 대비 비교(합격 기준의 앞쪽) | 돌렸습니다. 아래 결과입니다 |
 | 성능 측정 | 도구(`cargo xtask bench`)와 참고용 첫 측정만 있습니다([docs/bench.md](docs/bench.md)). 조용한 PC에서 다시 재야 합니다 |
 | 실환경 점검 | 아직 하지 않았습니다 |
-| 전환 | 하지 않았습니다. 실환경 점검 뒤 사람 승인을 받아서 합니다. 그때까지 jevpet은 1.24.0을 씁니다 |
+| 전환 | 하지 않았습니다. 실환경 점검 뒤 사람 승인을 받아서 합니다 |
 
 1.24.0 대비 비교(`cargo xtask compare`, 방법은 [docs/bench.md](docs/bench.md) 2절). 1.24.0 사본을 py 구동기로, 새 판을 rs 구동기로 같은 시나리오 150개(단계 1603개)에 놓고 hook 판정과 흐름(이어짐·멈춤)을 견줬습니다. 마지막 실행에서 [docs/design.md](docs/design.md) 12.4절의 합격 점검 다섯이 모두 합격입니다.
 
@@ -125,7 +125,7 @@ npx가 받는 것은 작은 실행기([npx/fullops.cjs](npx/fullops.cjs))와 mai
 
 Orca 패널은 따로 설치합니다: `orca plugin catalog add tourbut/fullops` 뒤 `orca plugin install tourbut.fullops-panel`(Orca가 보여 주는 `--approve` 명령으로 사람이 승인합니다). 패널은 이 저장소의 `panel/`이고 루트의 `orca-catalog.json`이 가리킵니다. 카탈로그는 첫 패널 릴리스 때 생기므로 이 명령은 그 뒤부터 통합니다.
 
-배포본(`dist/native/fullops`, 바이너리 넷 포함)과 카탈로그는 **릴리스 커밋에서만** main에 올립니다. 릴리스 커밋은 릴리스 워크플로(`.github/workflows/release.yml`)가 PR로 올리고 사람이 검토해 머지합니다. 개발 커밋은 `dist/`를 건드리지 않습니다. 지금 main에는 아직 릴리스 커밋이 없어 npx 설치가 "배포본이 없다"고 알리고 멈춥니다. 빌드와 릴리스 절차는 [docs/build.md](docs/build.md), 옛 판(fullops-squad 1.24.0)에서 넘어오는 순서와 정리는 [docs/install-and-retire.md](docs/install-and-retire.md)에 있습니다.
+배포본(`dist/native/fullops`, 바이너리 다섯 포함)과 카탈로그는 **릴리스 커밋에서만** main에 올립니다. 릴리스 커밋은 릴리스 워크플로(`.github/workflows/release.yml`)가 PR로 올리고 사람이 검토해 머지합니다. 개발 커밋은 `dist/`를 건드리지 않습니다. 지금 main에는 아직 릴리스 커밋이 없어 npx 설치가 "배포본이 없다"고 알리고 멈춥니다. 빌드와 릴리스 절차는 [docs/build.md](docs/build.md), 옛 판(fullops-squad 1.24.0)을 쓰던 레포를 옮기는 순서는 [docs/migrate-from-python.md](docs/migrate-from-python.md), PC 쪽 정리의 세부는 [docs/install-and-retire.md](docs/install-and-retire.md)에 있습니다.
 
 ## 관련 저장소
 
