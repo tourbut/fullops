@@ -1081,3 +1081,11 @@ PR #70.
 
 - 8.5절 3단계(기록 게시)가 원격에 push하지 않는다. 리뷰·재작업 배정 준비 중 리뷰 전 커밋이 든 기본 브랜치가 원격에 올라간 일(KnowsLink)이 근거다. worker는 로컬 ref로 base를 받는다.
 - R-07: 기본 브랜치 위 직접 작업은 push하지 않고 한 줄로 알린다. 원격 반영은 M-09나 사람이 한다.
+
+## 18. 2.3.3: linux-arm64, Python판 이전 문서 (2026-11-30)
+
+PR #73.
+
+- 10.4절의 배치에 `bin/fullops-linux-arm64`(`aarch64-unknown-linux-gnu`)를 더했다. 판정은 `install.rs`의 `binary_name`, npx `binaryName`, 런처가 같은 규칙이다. 릴리스는 arm64 러너에서 빌드하고 `file`로 아키텍처를 확인한다. `ci.yml`의 `arm64` 잡이 빌드·실행·판정 시험을 본다.
+- `docs/migrate-from-python.md`: 13절의 이행 명령을 사용자 순서로 정리했다.
+- 문서의 특정 레포 이름을 일반 표현으로 바꿨다.
