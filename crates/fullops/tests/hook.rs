@@ -1372,6 +1372,75 @@ fn question_cards_become_open_decisions() {
     );
 }
 
+/// 2.4.0: `[decision].relay` 발신자의 메시지는 `human-relay` 턴이다. SHA 없는 결정만 그 턴으로 닫히고(H22),
+/// 마지막 입력이 중계인 lead의 카드는 거부된다(T-14 relay). 열린 결정의 ID를 적은 카드는 그 결정을 다시 쓴다(T-16).
+#[test]
+fn relay_answers_close_plain_decisions_only() {
+    let h = Hooks::new(&Setup::default());
+    let lead = h.sb.path("lead");
+    let config = lead.join(".fullops/fullops.toml");
+    let text = std::fs::read_to_string(&config).unwrap()
+        + "
+[decision]
+relay = [\"orca_session_id:kooeo\"]
+";
+    h.sb.write(&config, &text);
+    let card = |question: &str| {
+        let options = json!([{"label": "예 (추천)", "description": "d"}, {"label": "아니오", "description": "d"}]);
+        let questions = json!([{"question": question, "header": "결정", "multiSelect": false, "options": options}]);
+        json!({"tool_name": "AskUserQuestion", "tool_input": {"questions": questions}})
+    };
+    let ask = |question: &str| h.claude("lead", "s", "PreToolUse", card(question), &[]);
+    h.claude(
+        "lead",
+        "s",
+        "SessionStart",
+        json!({"source": "startup"}),
+        &[],
+    );
+    // 사람이 lead 터미널에 입력한 뒤의 카드는 통과한다(D001)
+    h.prompt("lead", "s", "배포 순서를 정해 줘");
+    assert_eq!(ask("캐시를 둘까?"), json!({}));
+    let add = |args: &[&str]| {
+        let all: Vec<&str> = ["decision", "add"].iter().chain(args).copied().collect();
+        assert_eq!(h.sb.cli(&lead, &all).code, Some(0));
+    };
+    let head = h.head("lead");
+    add(&["--question", "배포할까?"]);
+    add(&["--question", "리뷰를 생략할까?", "--sha", &head]);
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    h.prompt(
+        "lead",
+        "s",
+        "──── From: ORCA_SESSION_ID:KOOEO (orca_session_id:kooeo) (question) ────
+Subject: 답
+예",
+    );
+    let out = ask("로그를 남길까?");
+    assert!(
+        reason(&out).starts_with("FullOps[T-14]") && reason(&out).contains("fullops decision add"),
+        "{out}"
+    );
+    let plain =
+        h.sb.cli(&lead, &["decision", "answer", "D002", "--answer", "예"]);
+    assert_eq!(plain.code, Some(0), "{}", plain.stderr);
+    assert_eq!(h.state().decisions[1].extra["human_turn"], json!(true));
+    let waive = [
+        "decision", "answer", "D003", "--answer", "생략", "--sha", &head,
+    ];
+    let pinned = h.sb.cli(&lead, &waive);
+    assert!(
+        pinned.code == Some(2) && pinned.stderr.contains("FullOps[DC-04]"),
+        "{}",
+        pinned.stderr
+    );
+    // 사람 입력 뒤 M-04 결정을 글을 바꿔 카드로 물어도 새 결정이 생기지 않는다
+    h.prompt("lead", "s", "리뷰 결정을 다시 물어 줘");
+    assert_eq!(ask("D003: 리뷰를 진행할까요, 생략할까요?"), json!({}));
+    let all = h.state().decisions;
+    assert_eq!((all.len(), &all[2].extra["card"]), (3, &json!(true)));
+}
+
 #[test]
 fn hook_survives_bad_input_and_contention() {
     let h = Hooks::new(&Setup::default());

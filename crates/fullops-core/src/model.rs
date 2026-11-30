@@ -297,6 +297,10 @@ pub struct Config {
     pub parallel: Parallel,
     pub base: String,
     pub remote: Option<String>,
+    /// `[git].push_role_branch`. 참이면 `done`이 역할 브랜치를 원격에 올린다(R-07).
+    pub push_role_branch: bool,
+    /// `[decision].relay`. 사람의 답을 중계하는 Orca 발신자 주소(P-02·T-11의 `human-relay`, T-14, DC-04).
+    pub relay: Vec<String>,
     pub roles: BTreeMap<RoleId, Role>,
     pub review: ReviewPolicy,
     pub code: CodeDef,
@@ -323,6 +327,17 @@ impl Config {
             Some(remote) => format!("refs/remotes/{remote}/{}", self.base),
             None => format!("refs/heads/{}", self.base),
         }
+    }
+
+    /// Orca 발신자 주소가 `[decision].relay`에 있는가. 앞의 `dispatch:`는 떼고 대소문자는 가리지 않는다(채팅 머리는 대문자로도 적는다).
+    pub fn relays(&self, from: &str) -> bool {
+        let from = from.trim();
+        let from = from.strip_prefix("dispatch:").unwrap_or(from);
+        !from.is_empty()
+            && self
+                .relay
+                .iter()
+                .any(|r| r.trim().eq_ignore_ascii_case(from))
     }
 
     /// kind가 `design`인 역할. 최대 하나다.

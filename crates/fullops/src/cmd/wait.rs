@@ -182,6 +182,10 @@ fn record(
             })
             .collect::<Vec<_>>()
     })?;
+    // 세션을 모르는 `wait`(hook 밖의 셸)는 턴을 남기지 않는다
+    if let Some(sid) = ctx.caller().ok().and_then(|c| c.sid) {
+        super::note_relay(ctx.repo()?, config, &sid, messages);
+    }
     for (msg, note) in messages.iter().zip(notes) {
         match (note.absorbed, msg.kind.as_str()) {
             (true, "heartbeat") => drop(received.heartbeats.insert(msg.id.clone())),

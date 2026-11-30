@@ -31,6 +31,11 @@ pub fn reason(id: &str, args: &[String]) -> Option<String> {
         "QA-002" => format!("QA 이미지가 {}KB다(상한 {}KB).", arg(1), arg(2)),
         "LINT-000" => "프로젝트 lint 명령이 등록되지 않았다.".into(),
         "LINT-001" => "이 브랜치의 lint 설정 변경은 적용하지 않았다.".into(),
+        // args: 명령 이름들
+        "LINT-ENV" => format!(
+            "등록 명령 {}이 이 PC에서 시작하지 못했다(실행 파일 없음 또는 종료 127). 코드 실패가 아니라 실행 환경 문제다.",
+            arg(0)
+        ),
         // args: 명령 이름, 걸린 초
         "LINT-002" => format!(
             "명령 {}이 {}초 걸렸다. 범위 없이 코드 변경마다 돈다.",
@@ -77,7 +82,8 @@ pub fn suggestion(id: &str, args: &[String]) -> String {
         "QA-002" => "필요한 영역만 잘라 내거나 해상도를 낮춘다".into(),
         "LINT-000" => "`.fullops/config/lint.json`의 `commands`에 기존 도구를 연결한다".into(),
         "LINT-001" => "병합 뒤 적용되니 변경 이유를 검토한다".into(),
-        "LINT-002" => "개발 중 필요 없으면 `level`이나 `paths`로 범위를 좁힌다".into(),
+        "LINT-002" => "개발 중 필요 없으면 `level`이나 `paths`로 범위를 좁힌다(예: `\"paths\": [\"backend/**\"]`. 그 경로가 바뀔 때만 돈다)".into(),
+        "LINT-ENV" => "실행 파일을 설치하거나 `run`을 이 PC에서 도는 명령으로 고친다. `fullops doctor`가 등록 명령의 실행 파일을 확인한다".into(),
         _ => String::new(),
     }
 }

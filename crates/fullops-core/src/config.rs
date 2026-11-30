@@ -84,6 +84,8 @@ pub struct RawConfig {
     pub wait: WaitConfig,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub models: BTreeMap<String, Vec<ModelCandidate>>,
+    #[serde(default)]
+    pub decision: RawDecision,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,6 +94,16 @@ pub struct RawGit {
     /// 없으면 로컬 전용.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote: Option<String>,
+    /// 참이면 `done`이 역할 브랜치를 원격에 올린다(R-07. 다른 PC의 worker를 쓰는 레포). 기본은 로컬에만 둔다.
+    #[serde(default)]
+    pub push_role_branch: bool,
+}
+
+/// `[decision]`. `relay`는 사람의 답을 중계하는 Orca 발신자 주소다(P-02의 `human-relay`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RawDecision {
+    #[serde(default)]
+    pub relay: Vec<String>,
 }
 
 /// 정책 오류의 종류. X-00의 지문과 `noticed` 키에 쓴다.
@@ -288,6 +300,8 @@ pub fn validate(raw: RawConfig) -> Result<Config, PolicyError> {
         parallel: raw.parallel,
         base: raw.git.base,
         remote: raw.git.remote,
+        push_role_branch: raw.git.push_role_branch,
+        relay: raw.decision.relay,
         roles: raw.roles,
         review: raw.review,
         code: raw.code,

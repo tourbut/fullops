@@ -1,7 +1,7 @@
 //! PreToolUse 규칙의 `check`(설계 7.5절). 위에서 아래로 평가하고 먼저 걸린 거부 하나를 낸다.
 
 use super::decide::{INBOX, TASKS};
-use super::{Effect, Finding, call, hit, hit_case};
+use super::{Effect, Finding, call, hit, hit_case, known};
 use crate::config::is_code;
 use crate::facts::{CommitScope, Facts};
 use crate::frontmatter::{inbox_of, parse_front_matter};
@@ -397,11 +397,21 @@ fn cards(input: &HookInput) -> &[Card] {
 }
 
 /// T-14: dispatch를 받은 세션에는 답할 사람이 없다. 카드를 띄우면 worker가 멈춘다.
-pub(super) fn t14(input: &HookInput, _facts: &mut dyn Facts) -> Finding {
-    if input.tool.as_ref().is_some_and(|t| t.kind == ToolKind::Ask) {
-        hit("", Vec::new())
-    } else {
-        Finding::None
+/// 중계(`[decision].relay`)를 둔 lead도 마지막 입력이 사람 입력이 아니면 터미널 앞에 사람이 없다: 카드가 lead를 멈추고 Orca 메시지 주입을 막는다.
+pub(super) fn t14(input: &HookInput, facts: &mut dyn Facts) -> Finding {
+    if !input.tool.as_ref().is_some_and(|t| t.kind == ToolKind::Ask) {
+        return Finding::None;
+    }
+    let actor = known!(call::actor(facts));
+    if actor.dispatch.is_some() {
+        return hit("", Vec::new());
+    }
+    if !facts.config().is_ok_and(|c| !c.relay.is_empty()) {
+        return Finding::None;
+    }
+    match known!(facts.last_input_turn()) {
+        Some(TurnKind::Human) | None => Finding::None,
+        Some(_) => hit_case("", vec!["relay".into()], "relay"),
     }
 }
 

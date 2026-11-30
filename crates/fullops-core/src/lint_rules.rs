@@ -894,6 +894,17 @@ pub fn qa_findings(changed: &[&str], images: &[(String, u64)]) -> Vec<LintFindin
     found
 }
 
+/// LINT-ENV: 등록 명령이 시작조차 못 했다(실행 파일 없음, 셸의 '명령 없음' 종료). 코드 실패가 아니다.
+pub fn env_finding(names: &str, config_path: &str) -> LintFinding {
+    finding(
+        "LINT-ENV",
+        Severity::Warning,
+        config_path,
+        None,
+        &[names.to_string()],
+    )
+}
+
 /// LINT-000(`commands`가 비었다)과 LINT-001(브랜치가 `lint.json`을 바꿨다).
 pub fn config_finding(code: &str, config_path: &str) -> LintFinding {
     finding(code, Severity::Warning, config_path, None, &[])

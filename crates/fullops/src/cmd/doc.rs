@@ -73,6 +73,20 @@ fn is_url(path: &str) -> bool {
     })
 }
 
+/// 운영 배포 지시서의 `배포 뒤 확인` 절. 제목 줄이 있는데 그 절(다음 제목 줄 앞까지)에 표 줄(`|`로 시작)이 없으면 참이다.
+/// 배포본과 설치본(로컬 빌드·클라이언트·봇)의 버전 대조 표가 있는지만 본다. 표의 내용은 보지 않는다.
+fn deploy_table_missing(text: &str) -> bool {
+    let mut lines = text
+        .lines()
+        .skip_while(|l| !(l.starts_with('#') && l.contains("배포 뒤 확인")));
+    if lines.next().is_none() {
+        return false;
+    }
+    !lines
+        .take_while(|l| !l.starts_with('#'))
+        .any(|l| l.trim_start().starts_with('|'))
+}
+
 /// 인덱스의 D01–D13 행마다 원천 문서의 존재, 조립 문서의 로컬 링크, front matter, 상태의 일치를 본다.
 fn check(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let (mut selected, mut strict) = (None, false);
@@ -162,6 +176,22 @@ fn check(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                     let name = document.file_name().unwrap_or_default().to_string_lossy();
                     errors.push(format!("{name} 링크 없음: {target}"));
                 }
+            }
+        }
+    }
+    // 운영 배포 지시서(인박스와 과제 기록)의 버전 대조 표
+    if selected.is_none() {
+        let mut records = Vec::new();
+        markdown_under(&repo.root.join(layout::inbox_dir()), &mut records);
+        markdown_under(&repo.root.join(layout::tasks_dir()), &mut records);
+        records.sort();
+        for path in records {
+            if deploy_table_missing(&read_lossy(&path)?) {
+                let message = format!(
+                    "{}: `배포 뒤 확인`에 배포본·설치본 버전 대조 표가 없음",
+                    relative(&path)
+                );
+                if strict { &mut errors } else { &mut warnings }.push(message);
             }
         }
     }
@@ -334,4 +364,34 @@ fn stamp(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     fullops_store::write_atomic(&target, format!("{}{body}", fm.render()).as_bytes())?;
     ctx.print(&repo_path, json!({ "path": repo_path }));
     Ok(EXIT_OK)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::deploy_table_missing;
+
+    #[test]
+    fn deploy_check_needs_a_version_table() {
+        assert!(!deploy_table_missing(
+            "# 과제
+
+본문
+"
+        ));
+        let with = "## 배포 뒤 확인
+
+| 대상 | 버전 | 빌드 SHA |
+|---|---|---|
+| 서버 | 1.2 | abc |
+";
+        assert!(!deploy_table_missing(with));
+        assert!(deploy_table_missing(
+            "## 배포 뒤 확인
+
+- 서버 응답 확인
+## 다음
+| 표 | 다른 절 |
+"
+        ));
+    }
 }

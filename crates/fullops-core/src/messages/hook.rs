@@ -59,6 +59,7 @@ pub fn reason(id: &str, args: &[String]) -> Option<String> {
             a(0),
             a(1)
         ),
+        "T-14" if a(0) == "relay" => "중계로 도는 lead 세션이다(마지막 입력이 사람 입력이 아니다). 질문 카드는 터미널 앞의 사람을 기다리며 lead와 Orca 메시지를 멈춘다.".into(),
         "T-14" => "dispatch를 받은 세션은 질문 카드로 사용자에게 직접 묻지 않는다.".into(),
         "T-15" => format!("질문 카드의 1번 선택지에 추천 표시가 없다: \"{}\".", a(0)),
         "X-00" => format!("정책 오류: {}", a(0)),

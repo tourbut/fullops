@@ -529,6 +529,75 @@ fn repo_rows(report: &mut Report, ctx: &Ctx) {
     report.item("레포", repo.root.display().to_string(), notes);
 }
 
+/// 등록한 lint 명령의 실행 파일이 이 PC에 있는가(LINT-ENV를 병합 전에 미리 본다). 경로로 준 이름은 그 명령의 cwd 기준이다.
+fn lint_row(report: &mut Report, root: &Path) {
+    let text = std::fs::read_to_string(root.join(layout::lint_json())).ok();
+    let config = match fullops_core::lint_rules::parse_lint_config(
+        text.as_deref(),
+        crate::assets::LINT_JSON,
+    ) {
+        Ok(config) => config,
+        Err(why) => return report.item("lint 명령", "lint.json을 읽지 못했다".into(), vec![why]),
+    };
+    let missing: Vec<String> = config
+        .commands
+        .iter()
+        .filter_map(|c| {
+            let program = c.run.first()?;
+            let found = if Path::new(program).components().count() > 1 {
+                root.join(&c.cwd).join(program).is_file()
+            } else {
+                fullops_ext::proc::find_program(program).is_some()
+            };
+            (!found).then(|| format!("{}: `{program}`", c.name))
+        })
+        .collect();
+    let notes = if missing.is_empty() {
+        Vec::new()
+    } else {
+        vec![format!(
+            "실행 파일이 없는 등록 명령: {}. 이대로면 lint가 LINT-ENV(실행 불가)로 끝난다. 설치하거나 `.fullops/config/lint.json`의 `run`을 이 PC에서 도는 명령으로 고친다.",
+            missing.join(", ")
+        )]
+    };
+    report.item(
+        "lint 명령",
+        format!("등록 {}개", config.commands.len()),
+        notes,
+    );
+}
+
+/// Claude Code의 auto mode 분류기 규칙(`autoMode`)은 사용자 설정에서만 읽힌다. 읽기만 하고 쓰지 않는다(호스트 설정 불간섭).
+fn automode_row(report: &mut Report, root: Option<&Path>) {
+    let has = |path: PathBuf| {
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .is_some_and(|v| v.get("autoMode").is_some())
+    };
+    let user =
+        config_dir("CLAUDE_CONFIG_DIR", ".claude").is_some_and(|d| has(d.join("settings.json")));
+    let project: Vec<&str> = ["settings.json", "settings.local.json"]
+        .into_iter()
+        .filter(|name| root.is_some_and(|r| has(r.join(".claude").join(name))))
+        .collect();
+    let mut notes = Vec::new();
+    if !project.is_empty() {
+        notes.push(format!(
+            "프로젝트 `.claude/{}`의 autoMode는 읽히지 않는다. 운영 ssh 같은 명령은 프로젝트 허용 규칙으로 분류기를 넘지 못한다. 운영 배포는 worker가 쓴 스크립트를 sha256 대조 뒤 사람이 실행한다(fullops-orca 스킬의 `운영 배포`).",
+            project.join("`·`.claude/")
+        ));
+    }
+    report.item(
+        "auto mode 규칙",
+        format!(
+            "Claude Code의 `autoMode`는 사용자 설정 `~/.claude/settings.json`에서만 읽힌다(지금 {}). fullops는 이 설정을 쓰지 않는다",
+            if user { "있음" } else { "없음" }
+        ),
+        notes,
+    );
+}
+
 /// 메모 위생(설계 6.1.6절): 역할 교훈 파일의 크기·이름, `guide/`·`templates/` 글의 깨진 경로. `merge`도 쓴다.
 /// 파일 순서는 경로 순으로 정한다(정리 과제의 담당이 파일 시스템의 나열 순서에 따라 바뀌지 않게).
 pub(super) fn memo_issues(root: &Path, config: &Config) -> Vec<Issue> {
@@ -701,6 +770,12 @@ pub fn run(ctx: &Ctx, mut parser: lexopt::Parser) -> Result<u8, CliError> {
     agy_row(&mut report, active);
     // Git Bash 항목은 Claude Code 등록이 shell form일 때만 본다. 지금 등록은 exec form이라 보지 않는다(설계 10.4절)
     repo_rows(&mut report, ctx);
+    if present.contains(&HostId::Claude) {
+        automode_row(&mut report, ctx.repo().ok().map(|r| r.root.as_path()));
+    }
+    if let Ok(repo) = ctx.repo() {
+        lint_row(&mut report, &repo.root);
+    }
     if active {
         memo_row(&mut report, ctx);
         hook_row(&mut report, &dirs, &sessions);

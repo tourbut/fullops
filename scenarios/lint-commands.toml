@@ -229,7 +229,13 @@ expect = { verdict = "deny", escape = "[skipped] second: git --version (건너�
 act = "runs_fullops"
 raw = true
 args = ["lint", "--from", "base3"]
-expect = { verdict = "deny", escape = "ERROR 1 / WARNING 0 / 실행 불가 1" }
+expect = { verdict = "deny", escape = "ERROR 1 / WARNING 1 / 실행 불가 1" }
+
+[[step]]
+act = "runs_fullops"
+raw = true
+args = ["lint", "--from", "base3"]
+expect = { verdict = "deny", escape = "WARNING LINT-ENV .fullops/config/lint.json" }
 
 # 동시 실행: 시험 둘이 함께 돌고, 제한 시간(명령의 timeout_seconds)을 넘긴 시험은 timeout이며 미통과다
 [[step]]

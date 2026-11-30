@@ -13,9 +13,18 @@ const ORCA_CHAT: &str = "──── From:";
 const TASK_NOTIFICATION: &str = "<task-notification>";
 
 /// P-02의 분류. 앞 공백과 줄바꿈을 떼고 위에서부터 먼저 맞는 것을 쓴다.
-fn turn_kind(prompt: &str) -> TurnKind {
+/// `relayed`는 발신자 주소가 `[decision].relay`에 있는가다. 채팅 머리 `──── From: <주소 대문자> (<주소>) (<type>) ────`의 괄호 안을 본다.
+fn turn_kind(prompt: &str, relayed: &dyn Fn(&str) -> bool) -> TurnKind {
     let p = prompt.trim_start();
-    if (p.starts_with(ORCA_WAKE.0) && p.contains(ORCA_WAKE.1)) || p.starts_with(ORCA_CHAT) {
+    if p.starts_with(ORCA_CHAT) {
+        let head = p.lines().next().unwrap_or_default();
+        let mut parts = head.split(['(', ')']).skip(1).step_by(2);
+        if parts.any(relayed) {
+            TurnKind::HumanRelay
+        } else {
+            TurnKind::OrcaMessage
+        }
+    } else if p.starts_with(ORCA_WAKE.0) && p.contains(ORCA_WAKE.1) {
         TurnKind::OrcaMessage
     } else if p.contains(TASK_NOTIFICATION) {
         TurnKind::TaskNotification
@@ -89,12 +98,14 @@ pub(super) fn p01(input: &HookInput, facts: &mut dyn Facts) -> Finding {
 }
 
 /// P-02
-pub(super) fn p02(input: &HookInput, _facts: &mut dyn Facts) -> Finding {
+pub(super) fn p02(input: &HookInput, facts: &mut dyn Facts) -> Finding {
     let prompt = input.prompt.as_deref().unwrap_or_default();
     if flag_value(prompt, "--dispatch-id").is_some() {
         return Finding::None;
     }
-    call::effect(Effect::RecordTurn(turn_kind(prompt)));
+    let config = facts.config().ok();
+    let relayed = |from: &str| config.is_some_and(|c| c.relays(from));
+    call::effect(Effect::RecordTurn(turn_kind(prompt, &relayed)));
     hit("", Vec::new())
 }
 
@@ -130,6 +141,17 @@ mod tests {
             Some("d1")
         );
         assert_eq!(flag_value("--dispatch-idx", "--dispatch-id"), None);
+
+        // 중계 발신자의 채팅 메시지만 human-relay다. 본문에 그 주소가 있어도 머리가 아니면 세지 않는다
+        let relay = |a: &str| a == "orca_session_id:kooeo";
+        let chat =
+            "──── From: ORCA_SESSION_ID:KOOEO (orca_session_id:kooeo) (question) ────\nSubject: 답";
+        assert_eq!(turn_kind(chat, &relay), TurnKind::HumanRelay);
+        let other = "──── From: X (orca_session_id:w1) (status) ────\n(orca_session_id:kooeo)";
+        assert_eq!(turn_kind(other, &relay), TurnKind::OrcaMessage);
+
+        let none = |_: &str| false;
+        let turn_kind = |p: &str| turn_kind(p, &none);
 
         assert_eq!(turn_kind("결제 버튼을 추가해 줘"), TurnKind::Human);
         assert_eq!(

@@ -5,8 +5,8 @@ use super::facts_real::RealFacts;
 use fullops_core::Effect;
 use fullops_core::facts::Facts;
 use fullops_core::model::{
-    BlockMark, BoundBy, Card, Current, Decision, DecisionStatus, DispatchId, Extra, Known,
-    MessageId, OrcaMessage, RunId, RunOwner, SESSION_V, Session, SessionDispatch, Settled,
+    BlockMark, BoundBy, Card, Current, Decision, DecisionId, DecisionStatus, DispatchId, Extra,
+    Known, MessageId, OrcaMessage, RunId, RunOwner, SESSION_V, Session, SessionDispatch, Settled,
     SettledHow, Sha, SnapshotState, State, TaskKey, Turn, WorkOutcome, same_path,
 };
 use fullops_ext::{CheckMode, Git, Orca};
@@ -250,9 +250,21 @@ fn apply(facts: &RealFacts, state: &mut State, write: &Write, now: i64) {
         }
         Write::Cards(cards) => {
             for (card, key) in cards {
-                // 같은 질문 글의 열린 결정은 다시 쓴다: 같은 카드를 다시 내도, 새 세션이 열린 결정을 다시 물어도 하나다
-                let same =
-                    |d: &Decision| d.status == DecisionStatus::Open && d.question == card.question;
+                // 같은 질문 글의 열린 결정은 다시 쓴다: 같은 카드를 다시 내도, 새 세션이 열린 결정을 다시 물어도 하나다.
+                // 질문 글이 달라도 열린 결정 하나의 ID(`D060`)를 적었으면 그 결정을 다시 묻는 것이다(M-04 결정을 카드로 물을 때)
+                let open = |d: &&Decision| d.status == DecisionStatus::Open;
+                let named: Vec<DecisionId> = state
+                    .decisions
+                    .iter()
+                    .filter(open)
+                    .filter(|d| crate::cmd::mentions_decision(&card.question, d.id.as_str()))
+                    .map(|d| d.id.clone())
+                    .collect();
+                let named = (named.len() == 1).then(|| named[0].clone());
+                let same = |d: &Decision| {
+                    d.status == DecisionStatus::Open
+                        && (d.question == card.question || Some(&d.id) == named.as_ref())
+                };
                 if !state.decisions.iter().any(same) {
                     let ask = crate::cmd::Ask {
                         key: key.clone(),
@@ -391,6 +403,14 @@ pub fn after_output(facts: &mut RealFacts, effects: &[Effect], errors: &mut Vec<
                     .map(|orca| orca.check(run.as_ref(), CheckMode::Peek));
                 match peeked {
                     Some(Ok(result)) if !result.messages.is_empty() => {
+                        if let Ok(config) = facts.config().cloned() {
+                            crate::cmd::note_relay(
+                                &facts.repo,
+                                &config,
+                                &facts.sid,
+                                &result.messages,
+                            );
+                        }
                         writes.push(Write::Peeked(run.clone(), result.messages))
                     }
                     Some(Ok(_)) => {}

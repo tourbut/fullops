@@ -94,6 +94,12 @@ fn execute(root: &Path, logs: &Path, command: &LintCommand, timeout: u64) -> Lin
     );
     let (status, exit_code, reason) = match done.status {
         ProcStatus::Exited(0) => (LintStatus::Passed, Some(0), String::new()),
+        // 셸이 명령을 찾지 못한 종료(POSIX 127, Windows cmd 9009)는 코드 실패가 아니라 실행 환경 오류다(LINT-ENV)
+        ProcStatus::Exited(code @ (127 | 9009)) => (
+            LintStatus::Unrunnable,
+            Some(code),
+            format!("종료 {code}: 명령을 찾지 못함(실행 환경)"),
+        ),
         ProcStatus::Exited(code) => (LintStatus::Failed, Some(code), String::new()),
         ProcStatus::TimedOut => (
             LintStatus::Timeout,
@@ -484,6 +490,15 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     }
     if config.commands.is_empty() {
         findings.push(rules::config_finding("LINT-000", LINT_JSON));
+    }
+    // 시작조차 못 한 등록 명령은 코드 실패와 가른다. `merge`는 이것만 있으면 병합을 되돌리지 않는다(M-07)
+    let unstarted: Vec<&str> = commands
+        .iter()
+        .filter(|c| c.status == LintStatus::Unrunnable)
+        .map(|c| c.name.as_str())
+        .collect();
+    if !unstarted.is_empty() {
+        findings.push(rules::env_finding(&unstarted.join(", "), LINT_JSON));
     }
     // 컴파일하지 못한 정규식 규칙은 실행 불가 한 건으로 센다
     commands.extend(broken.into_iter().map(|(code, error)| LintCommandResult {

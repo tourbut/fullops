@@ -3,7 +3,8 @@
 use super::hold::{commit, load_state, refused, task_key, value};
 use crate::cli::{CliError, Ctx, EXIT_OK};
 use fullops_core::model::{
-    Decision, DecisionId, DecisionStatus, Origin, Sha, State, TaskKey, TurnKind,
+    Config, Decision, DecisionId, DecisionStatus, OrcaMessage, Origin, SessionId, Sha, State,
+    TaskKey, Turn, TurnKind,
 };
 use fullops_ext::GitCli;
 use fullops_store::Repo;
@@ -47,6 +48,17 @@ fn highest_decision(text: &str) -> u32 {
     highest
 }
 
+/// 글이 결정 ID(`D060`)를 낱말로 적었는가. 앞뒤가 ASCII 영숫자면 다른 낱말이다.
+pub(crate) fn mentions(text: &str, id: &str) -> bool {
+    let bytes = text.as_bytes();
+    let glued = |i: Option<usize>| {
+        i.and_then(|i| bytes.get(i))
+            .is_some_and(u8::is_ascii_alphanumeric)
+    };
+    text.match_indices(id)
+        .any(|(at, _)| !glued(at.checked_sub(1)) && !glued(Some(at + id.len())))
+}
+
 /// 새 결정 번호의 하한: `PLANS.md`에 이미 적힌 결정 번호(옛 번호 체계의 프로젝트 결정 포함) 다음. 읽지 못하면 0.
 pub(crate) fn floor(repo: &Repo) -> u32 {
     std::fs::read_to_string(repo.plan_path()).map_or(0, |text| highest_decision(&text) + 1)
@@ -81,18 +93,37 @@ pub(crate) fn open(state: &mut State, ask: Ask, now: i64, floor: u32) -> Decisio
     id
 }
 
+/// `[decision].relay` 발신자의 메시지가 있으면 `human-relay` 턴을 한 줄 남긴다(hook의 T-11과 `wait`).
+/// 터미널 방식 lead는 알림 글에 발신자가 없어 P-02가 가리지 못하고, 메시지를 읽을 때에야 안다. 실패는 무시한다(지표 줄과 같다).
+pub(crate) fn note_relay(repo: &Repo, config: &Config, sid: &SessionId, messages: &[OrcaMessage]) {
+    let relayed = |m: &OrcaMessage| m.from.as_deref().is_some_and(|f| config.relays(f));
+    if messages.iter().any(relayed) {
+        let turn = Turn {
+            at: fullops_store::now(),
+            sid: sid.clone(),
+            kind: TurnKind::HumanRelay,
+        };
+        let _ = fullops_store::append_turn(repo, &turn);
+    }
+}
+
 pub(super) fn expired(decision: &Decision, now: i64) -> bool {
     decision.expires_at.is_some_and(|at| now > at)
 }
 
 /// 결정을 연 뒤에 사람 턴(`turns.jsonl`의 human. lead 세션의 사람 입력만 이 종류로 적힌다)이 있는가.
 /// 에이전트가 사람 결정을 스스로 답하지 못하게 한다. `None`은 턴 기록이 없는 환경(hook이 돌지 않는다)이라 가릴 수 없다는 뜻이다.
+/// 중계 턴(`human-relay`)은 SHA 없는 결정에만 센다: Orca 발신자 주소는 부르는 쪽이 정하는 값이라(`--from`,
+/// `ORCA_AGENT_SESSION_ID`) 다른 에이전트가 꾸밀 수 있다. 리뷰 면제(SHA 고정 결정)는 lead 터미널의 사람 입력만 받는다(H22).
 fn human_turn(ctx: &Ctx, decision: &Decision) -> Result<Option<bool>, CliError> {
     let turns = fullops_store::read_turns(ctx.repo()?)
         .yes()
         .unwrap_or_default();
-    let after =
-        |t: &fullops_core::model::Turn| t.kind == TurnKind::Human && t.at > decision.asked_at;
+    let relay_ok = decision.sha.is_none();
+    let after = |t: &Turn| {
+        (t.kind == TurnKind::Human || (relay_ok && t.kind == TurnKind::HumanRelay))
+            && t.at > decision.asked_at
+    };
     Ok((!turns.is_empty()).then(|| turns.iter().any(after)))
 }
 

@@ -837,8 +837,8 @@ fn review_of_old_sha_does_not_cover_fix_commit() {
     w.review("A-1", &old, "sid-reviewer", None);
     expect(&w.cli(&["review", "check", "A-1"]), 0, &[]);
 
-    // worker가 수정 커밋을 더했고 완료 보고의 SHA가 새 커밋이 됐다
-    let new = w.work("src/big.py", 401);
+    // worker가 수정 커밋을 더했고 완료 보고의 SHA가 새 커밋이 됐다. 수정분만으로도 기준(400줄)을 넘는다
+    let new = w.work("src/big.py", 800);
     w.lint_result(&new);
     expect(
         &w.cli(&["completion", "set-sha", &id, &new.as_str()[..10]]),
@@ -900,6 +900,35 @@ fn review_of_old_sha_does_not_cover_fix_commit() {
     )
     .unwrap();
     assert_eq!(record["by"], new.as_str());
+    expect(&w.cli(&["merge", "A-1"]), 0, &[]);
+    assert!(w.contains(new.as_str(), "origin/main"));
+}
+
+/// 2.4.0: 수락된 리뷰 뒤의 작은 수정은 그 수정분 크기로 다시 잰다(증분 판정). 새 리뷰 없이 병합한다.
+#[test]
+fn small_fix_after_accepted_review_merges_without_new_review() {
+    let mut w = World::new();
+    let old = w.work("src/big.py", 400);
+    w.lint_result(&old);
+    let id = w.report("A-1", &old);
+    expect(&w.cli(&["review", "snapshot", "A-1"]), 0, &[]);
+    w.review("A-1", &old, "sid-reviewer", None);
+    expect(&w.cli(&["review", "check", "A-1"]), 0, &[]);
+
+    let new = w.work("src/big.py", 403);
+    w.lint_result(&new);
+    expect(
+        &w.cli(&["completion", "set-sha", &id, &new.as_str()[..10]]),
+        0,
+        &[],
+    );
+    w.edit(|state| {
+        let reported = state.dispatches[0].reported.as_mut().unwrap();
+        (reported.sha, reported.lint_head) = (new.clone(), Some(new.clone()));
+    });
+    let after = format!("incremental after {}", old.short(7));
+    expect(&w.cli(&["review", "need", "A-1"]), 0, &["skip", &after]);
+    w.no_terminals();
     expect(&w.cli(&["merge", "A-1"]), 0, &[]);
     assert!(w.contains(new.as_str(), "origin/main"));
 }

@@ -34,7 +34,8 @@
 | QA-002 | WARNING | 바뀐 QA 폴더에 커밋하는 이미지가 12장을 넘거나 바뀐 이미지 한 장이 1MB를 넘음. 보고서의 판정 항목이 링크하는 이미지만 남긴다. QA 검사는 코드 lint의 exclude와 별도로 적용한다 |
 | LINT-000 | WARNING | 프로젝트 lint 명령이 등록되지 않음 |
 | LINT-001 | WARNING | 검사 대상 브랜치가 `lint.json`을 바꿈. 변경은 병합 후 적용된다 |
-| LINT-002 | WARNING | 매번 도는 명령이 120초를 넘게 걸림. `required: true` 시험 명령과 `paths`·`level`이 없는 명령이 대상이다. 개발 중 매번 돌 필요가 없으면 `level`이나 `paths`로 범위를 좁힌다 |
+| LINT-002 | WARNING | 매번 도는 명령이 120초를 넘게 걸림. `required: true` 시험 명령과 `paths`·`level`이 없는 명령이 대상이다. 개발 중 매번 돌 필요가 없으면 `level`이나 `paths`로 범위를 좁힌다(예: `"paths": ["backend/**"]`) |
+| LINT-ENV | WARNING | 등록 명령이 시작하지 못함(실행 파일 없음, 셸의 종료 127·9009). 코드 실패가 아니다. 결과는 실행 불가로 남고, `fullops merge`는 병합 뒤 lint가 이것뿐이면 병합을 되돌리지 않고 보류를 권한다. `fullops doctor`가 등록 명령의 실행 파일을 확인한다 |
 | CUSTOM-NNN | 규칙별 | `rules`에 등록한 레포별 정규식 규칙 |
 
 ## 설정

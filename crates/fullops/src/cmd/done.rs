@@ -281,8 +281,9 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             .map(|r| r.branch.clone())
             .unwrap_or_default(),
     };
-    // R-07. 기본 브랜치 위의 직접 작업은 리뷰·승인 전이라 원격에 올리지 않는다
-    if let (Some(remote), None) = (&config.remote, &failed) {
+    // R-07. 역할 브랜치는 로컬에 둔다: lead의 `merge`가 같은 저장소의 로컬 커밋을 병합하고, 원격 반영은 `merge`(M-09)나 사람이 한다.
+    // 다른 PC의 worker를 쓰는 레포만 `[git].push_role_branch = true`로 올린다. 기본 브랜치 위의 직접 작업은 승인 전이라 올리지 않는다
+    if let (Some(remote), None, true) = (&config.remote, &failed, config.push_role_branch) {
         if branch == config.base {
             ctx.note("기본 브랜치는 push하지 않았다. 승인 뒤 `fullops merge`나 사람이 올린다.");
         } else {

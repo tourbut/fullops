@@ -136,9 +136,10 @@ fn text(id: &str, case: &str, a: &[&str]) -> Option<(String, String)> {
                 v(3)
             ),
             format!(
-                "사용자에게 진행·생략을 묻고 `fullops decision answer {} --answer <진행|생략> --sha {}`",
+                "사용자에게 진행·생략을 묻고 `fullops decision answer {} --answer <진행|생략> --sha {}`. 카드나 중계로 물을 때는 새 결정을 열지 말고 질문 글에 {}를 적는다(같은 결정을 다시 쓴다). 이 결정은 lead 세션의 사람 입력 뒤에만 닫힌다(중계 답으로는 닫히지 않는다)",
                 v(3),
-                v(4)
+                v(4),
+                v(3)
             ),
         ),
         ("M-05", _) => (
@@ -152,6 +153,17 @@ fn text(id: &str, case: &str, a: &[&str]) -> Option<(String, String)> {
             format!("{} 병합이 충돌했습니다({}).", v(0), v(1)),
             format!(
                 "해결해 스테이징한 뒤 `fullops merge {0} --continue`, 포기하면 `fullops merge {0} --abort`",
+                v(0)
+            ),
+        ),
+        ("M-07", "env") => (
+            format!(
+                "병합 뒤 lint의 등록 명령이 이 PC에서 시작하지 못했습니다(LINT-ENV). 코드 실패가 아니라 병합을 되돌리지 않았습니다. {}",
+                v(1)
+            ),
+            format!(
+                "`fullops doctor`로 실행 파일을 확인해 환경을 고친 뒤 `fullops merge {}`를 다시 실행한다. 당장 고칠 수 없으면 `fullops hold {} --reason \"lint 실행 환경\" --owner … --resume …`",
+                v(0),
                 v(0)
             ),
         ),

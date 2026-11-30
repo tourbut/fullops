@@ -159,6 +159,18 @@ fn run_lint(base: &Path, from: &Sha) -> Result<(), String> {
     Err(tail.join(" / "))
 }
 
+/// 병합 뒤 lint의 실패가 실행 환경뿐인가(LINT-ENV): 오류는 없고 시작하지 못한 명령만 있다. 기본 워크트리의 `lint/result.json`을 읽는다.
+fn env_only(base: &Path) -> bool {
+    let result = fullops_store::discover(base)
+        .ok()
+        .flatten()
+        .and_then(|repo| {
+            let bytes = std::fs::read(repo.lint_dir().join("result.json")).ok()?;
+            serde_json::from_slice::<fullops_core::model::LintResult>(&bytes).ok()
+        });
+    result.is_some_and(|r| r.errors == 0 && r.unrunnable > 0)
+}
+
 /// 이스케이프되지 않은 `|`의 자리.
 fn pipes(line: &str) -> Vec<usize> {
     let mut previous = ' ';
@@ -543,6 +555,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         if fell_back {
             ctx.note("기준 시점 설정을 읽지 못해 기본값을 썼습니다.");
         }
+        let need = review::incremental(ctx.repo()?, &git, &key, need)?;
         if need.required {
             review_gate(ctx, &state, &key, &need, role, &design)?;
         }
@@ -594,6 +607,10 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         && (rejoined.is_some() || tree("HEAD") != tree(sha.as_str()))
     {
         if let Err(tail) = run_lint(&base_wt, &pre) {
+            // 등록 명령이 이 PC에서 시작하지 못했을 뿐이면 코드 실패가 아니다: 병합을 그대로 두고 보류를 권한다
+            if env_only(&base_wt) {
+                return Err(refused("M-07", "env", &[k, &tail]));
+            }
             let back = rejoined.as_ref().unwrap_or(&pre);
             base.reset_keep(&base_wt, back.as_str())?;
             return Err(refused(

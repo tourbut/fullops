@@ -4,7 +4,7 @@ use crate::config::PolicyError;
 use crate::model::{
     Actor, BoundBy, Caps, ChangeSet, Config, DispatchId, HeadRef, HostId, Inbox, Known, Landing,
     Mode, Need, Plan, ReviewEvidence, RoleId, Route, RunId, Seat, Session, Sha, SkillText,
-    SnapshotState, State, TaskKey, same_path,
+    SnapshotState, State, TaskKey, TurnKind, same_path,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -49,6 +49,10 @@ pub trait Facts {
     fn session_handle(&self) -> Option<String>;
     /// S-06: 설치된 사용자 스킬의 본문. 파일이 없으면 `Yes(None)`.
     fn user_skill(&mut self, name: &str) -> Known<Option<SkillText>>;
+    /// T-14: 이 세션의 마지막 입력 턴(`human`·Orca 메시지·작업 알림·중계. 하위 에이전트 턴은 뺀다). 기록이 없으면 `Yes(None)`.
+    fn last_input_turn(&mut self) -> Known<Option<TurnKind>> {
+        Known::Unknown("turns")
+    }
 }
 
 /// T-09의 커밋 대상(설계 7.5절): 이미 인덱스에 든 항목, `tracked`면 추적 중인 항목 전부(`commit -a`, `add -u`),
@@ -186,6 +190,8 @@ mod tests {
             parallel: Parallel::On,
             base: "main".into(),
             remote: None,
+            push_role_branch: false,
+            relay: Vec::new(),
             roles: [RoleKind::Worker, RoleKind::Design, RoleKind::Coordinator]
                 .map(|kind| (RoleId::new(kind.as_str()).unwrap(), role(kind)))
                 .into(),

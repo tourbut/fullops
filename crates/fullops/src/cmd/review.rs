@@ -79,6 +79,42 @@ pub(super) fn need_for(git: &GitCli, base: &Sha, head: &Sha) -> Result<(Need, bo
     Ok((need, baseline.fell_back))
 }
 
+/// 같은 과제의 수락된 리뷰 뒤의 수정분만으로 크기 기준을 다시 잰다(설계 8.9절 증분 판정).
+/// 수락 기록(`accepted.json`) 가운데 head의 조상인 가장 늦은 것이 있고, 그 head부터 지금 head까지의 변경이 기준 아래면 리뷰가 필요 없다.
+/// 위험 경로(`review.always`)는 전체 변경에 그대로 적용한다: 전체 판정에 걸린 경로가 있으면 다시 재지 않는다.
+pub(super) fn incremental(
+    repo: &Repo,
+    git: &GitCli,
+    key: &TaskKey,
+    need: Need,
+) -> Result<Need, CliError> {
+    if !need.required || !need.always.is_empty() {
+        return Ok(need);
+    }
+    let dirs = std::fs::read_dir(repo.root.join(layout::reviews_dir(key)));
+    let last = dirs
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| accepted(&entry.path()))
+        .filter(|a| a.head != need.head)
+        .filter(|a| git.is_ancestor(a.head.as_str(), need.head.as_str()).yes() == Some(true))
+        .max_by_key(|a| a.at);
+    let Some(last) = last else {
+        return Ok(need);
+    };
+    let (delta, _) = need_for(git, &last.head, &need.head)?;
+    if delta.required {
+        return Ok(need);
+    }
+    Ok(Need {
+        required: false,
+        action: NeedAction::Skip,
+        reason: format!("incremental after {}: {}", last.head.short(7), delta.reason),
+        ..need
+    })
+}
+
 /// lint를 돌린 head가 `sha`를 덮는가: 같거나, 조상이고 그 사이가 기록 경로뿐이다(설계 8.8절 M-05).
 pub(super) fn covers(git: &GitCli, lint_head: &Sha, sha: &Sha) -> bool {
     let (old, new) = (lint_head.as_str(), sha.as_str());
@@ -315,9 +351,12 @@ fn need(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
             ));
         }
     };
-    let (need, fell_back) = need_for(&git, &base, &head)?;
+    let (mut need, fell_back) = need_for(&git, &base, &head)?;
     if fell_back {
         ctx.note("기준 시점 설정을 읽지 못해 기본값을 썼습니다.");
+    }
+    if let Some(key) = &parsed.key {
+        need = incremental(ctx.repo()?, &git, &task_key(Some(key.clone()))?, need)?;
     }
     let next = match need.action {
         NeedAction::Skip => "리뷰 없이 병합합니다",
@@ -689,7 +728,13 @@ fn waive(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
     let repo = ctx.repo()?;
     let git = GitCli::cli(repo.root.clone());
     let state = load_state(ctx)?;
-    let subject = subject(ctx, &git, &state, &key, None)?;
+    // 결정이 고정한 SHA가 면제할 head다: 한 과제에 완료 보고가 둘(원본과 수정본)이어도 RV-00 없이 고른다
+    let pinned = state
+        .decisions
+        .iter()
+        .find(|d| d.id.as_str() == id)
+        .and_then(|d| d.sha.as_ref().map(|s| s.to_string()));
+    let subject = subject(ctx, &git, &state, &key, pinned.as_deref())?;
     let answered = |d: &&fullops_core::model::Decision| {
         d.id.as_str() == id
             && d.status == fullops_core::model::DecisionStatus::Answered

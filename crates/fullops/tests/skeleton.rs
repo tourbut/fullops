@@ -315,6 +315,7 @@ fn rules_table_matches_design() {
             "T-05" => &["a", "b", "c", "d"],
             "T-08" => &["e", "f", "g"],
             "X-05" => &["a", "b"],
+            "T-14" => &["", "relay"],
             _ if blocking => &[""],
             _ => &[],
         };

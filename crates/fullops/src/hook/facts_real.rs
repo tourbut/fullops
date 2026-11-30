@@ -420,6 +420,14 @@ impl Facts for RealFacts {
         self.criteria = Some(criteria);
         Known::Yes(need)
     }
+    fn last_input_turn(&mut self) -> Known<Option<fullops_core::model::TurnKind>> {
+        use fullops_core::model::TurnKind;
+        let input = |k: &TurnKind| !matches!(k, TurnKind::Subagent | TurnKind::Workflow);
+        fullops_store::read_turns(&self.repo).map(|turns| {
+            let mine = turns.into_iter().filter(|t| t.sid == self.sid);
+            mine.map(|t| t.kind).filter(input).next_back()
+        })
+    }
     fn review_evidence(&mut self, head: &Sha) -> Known<ReviewEvidence> {
         // tasks/<KEY>/reviews/<head 12자>/의 accepted.json과 waiver.json
         let mut found: Vec<(i64, Sha, ReviewEvidence)> = Vec::new();

@@ -94,6 +94,21 @@ fn flag(call: &Value, name: &str) -> Option<String> {
     argv.get(at + 1)?.as_str().map(str::to_string)
 }
 
+/// 그 역할 워크트리의 설정에 `[git].push_role_branch = true`를 넣고 커밋한다(다른 PC의 worker를 쓰는 레포. R-07).
+fn push_role_branch(sb: &Sandbox, who: &str) {
+    let dir = sb.path(who);
+    let path = dir.join(".fullops/fullops.toml");
+    let text = read(&path).replace(
+        "[git]
+",
+        "[git]
+push_role_branch = true
+",
+    );
+    sb.write(&path, &text);
+    sb.git_ok(&dir, &["commit", "-qam", "push_role_branch"]);
+}
+
 fn head(sb: &Sandbox, who: &str) -> String {
     sb.git_ok(&sb.path(who), &["rev-parse", "HEAD"])
 }
@@ -742,7 +757,8 @@ fn done_without_hooks_reaches_the_lead_with_a_sha() {
             .join(".fullops/tasks/A-1/dev.r0.md")
             .is_file()
     );
-    assert_eq!(
+    // 역할 브랜치는 원격에 올리지 않는다(R-07의 기본. lead의 merge는 로컬 커밋을 병합한다)
+    assert_ne!(
         d.sb.git_ok(&d.sb.path("dev"), &["rev-parse", "origin/fullops/dev"]),
         head(&d.sb, "dev")
     );
@@ -838,6 +854,7 @@ fn done_interrupted_at_push_finishes_on_rerun() {
             report("dev")
         ),
     );
+    push_role_branch(&d.sb, "dev");
     let dev = d.sb.path("dev");
     let origin = d.sb.git_ok(&dev, &["remote", "get-url", "origin"]);
     let missing = d.sb.root.join("missing.git").to_string_lossy().into_owned();
@@ -3526,6 +3543,7 @@ fn failed_report_after_a_push_stop_redispatches_the_record() {
             report("dev")
         ),
     );
+    push_role_branch(&d.sb, "dev");
     let dev = d.sb.path("dev");
     let origin = d.sb.git_ok(&dev, &["remote", "get-url", "origin"]);
     let missing = d.sb.root.join("missing.git").to_string_lossy().into_owned();
