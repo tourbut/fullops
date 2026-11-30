@@ -226,6 +226,10 @@ parallel = "read"             # off|read|on|ultra. 병렬 방침(8.15절)
 [git]
 base = "main"
 remote = "origin"             # 없으면 로컬 전용
+push_role_branch = false      # 참이면 `done`이 역할 브랜치를 원격에 올린다(R-07. 다른 PC의 worker를 쓰는 레포). 생략하면 거짓
+
+[decision]                    # 생략 가능(2.4.0)
+relay = ["orca_session_id:<조율자 세션 ID>"]   # 사람의 답을 중계하는 Orca 발신자 주소. P-02·T-11·`wait`의 `human-relay` 턴, T-14, DC-04
 
 [roles.dev]
 branch = "fullops/dev"        # 역할마다 고유
@@ -260,7 +264,7 @@ reviewer = [
 ]
 ```
 
-필수 키: `schema`, `applied_version`, `mode`, `routing`, `test_level`, `parallel`, `[git].base`, 역할마다 `branch`와 `kind`. 조건부 필수: dev 모드의 `primary_role`·`primary_branch`, `routing = "split"`의 `tech_plan_role`. 그 밖(`[git].remote`, `about`, `[review]`, `[code]`, `[wait]`, `[models]`)은 생략할 수 있고 생략하면 위에 적은 기본값이다. `[roles]`가 없으면 역할 0개다.
+필수 키: `schema`, `applied_version`, `mode`, `routing`, `test_level`, `parallel`, `[git].base`, 역할마다 `branch`와 `kind`. 조건부 필수: dev 모드의 `primary_role`·`primary_branch`, `routing = "split"`의 `tech_plan_role`. 그 밖(`[git].remote`, `[git].push_role_branch`, `[decision]`, `about`, `[review]`, `[code]`, `[wait]`, `[models]`)은 생략할 수 있고 생략하면 위에 적은 기본값이다. `[roles]`가 없으면 역할 0개다.
 
 검증 규칙: `schema == 2`, 역할 브랜치 중복 없음, `kind = "design"`·`"coordinator"`·`"tester"`는 각각 최대 1개, dev 모드의 `primary_role`이 등록 역할임, split의 `tech_plan_role`이 등록 역할이고 design 역할과 다름, `[git].remote`는 원격 이름의 꼴(영문·숫자로 시작하고 영문·숫자·`._-/`만, `..`·`//`·끝 `/` 금지. URL·경로·`ext::`는 받지 않는다), `[git].base`·`primary_branch`·역할 `branch`는 `git check-ref-format --branch`가 받는 꼴이고 `-`로 시작하지 않음(검증 보고 R2-1. 커밋된 값이 git 옵션이나 경로로 읽히지 않게 한다), `[models]`의 키는 등록 역할이거나 `reviewer`이고 후보마다 `agent`가 Orca 에이전트 ID(`claude`·`codex`·`grok`·`antigravity`)이며 `model`·`effort`가 비지 않음(2.2.0). 오류 종류는 둘이다. `config_unreadable`: TOML로 읽히지 않는다, 필수 키가 없다, enum 값이 모르는 값이다, 역할 ID가 `RoleId` 문법에 맞지 않는다. `config_invalid`: 위 검증 규칙을 어긴다. 둘 다 정책 오류다(7.8절). 모르는 키는 무시한다.
 
@@ -1095,6 +1099,7 @@ P-02의 분류. 프롬프트의 앞 공백과 줄바꿈을 뗀 글을 P라 한�
 | 조건 | `kind` | 근거 |
 |---|---|---|
 | P가 `You have`로 시작하고 `orchestration message`를 담는다 | `machine:orca-message` | Orca가 터미널 세션에 넣는 알림 `You have <N> orchestration message(s). Run …`. Orca가 넣는 글은 줄바꿈으로 시작한다 |
+| P가 `──── From:`으로 시작하고 첫 줄의 괄호 안 주소 하나가 `[decision].relay`에 있다(앞의 `dispatch:`를 떼고 대소문자 무시) | `human-relay` | 사람의 답을 옮기는 중계 발신자(2.4.0). 터미널 방식 lead는 알림 글에 발신자가 없어 T-11(`check` 미리 보기)과 `fullops wait`가 메시지를 읽을 때 같은 판정으로 `human-relay` 한 줄을 더한다 |
 | P가 `──── From:`으로 시작한다 | `machine:orca-message` | Orca가 채팅 방식 세션에 메시지를 통째로 넣을 때의 첫 줄(코드에서 읽은 형태. 실제 글은 미정-M5) |
 | P가 `<task-notification>`을 담는다 | `machine:task-notification` | Claude Code의 백그라운드 작업 알림(태그 이름만 확인했다. hook의 `prompt`에 실리는지는 미정-M5) |
 | 그 밖 | `human` | - |
@@ -1126,7 +1131,7 @@ P-02의 분류. 프롬프트의 앞 공백과 줄바꿈을 뗀 글을 P라 한�
 | T-11 | lead | `OrcaCheck { peek: false }` | 효과: Orca `orchestration check [--run R] --peek`(2.5초)를 불러 8.6절과 같은 방법으로 completion과 메시지를 기록한다. 판정은 통과 | 통과 | - |
 | T-12 | 전부 | Intent에 `Fullops`가 있다 | 효과: `current.json` 쓰기. 판정은 통과 | 통과 | - |
 | T-13 | 전부 | 도구가 `SubAgent` 또는 `Workflow`이고 T-00·T-08에 걸리지 않았다 | 효과: `turns.jsonl`에 `{"at","sid","kind":"subagent"}`(`Workflow`면 `"kind":"workflow"`) 한 줄(6.7절의 병렬 사용 지표). 실패는 무시한다. 판정은 통과 | 통과 | - |
-| T-14 | dispatch가 묶인 세션 | 도구가 질문 카드(`Ask`)다 | Deny | - | preamble의 `ask`로 lead에게 묻는다. 되돌릴 수 있는 선택은 묻지 않고 추천안으로 진행해 완료 보고에 적는다 |
+| T-14 | dispatch가 묶인 세션, lead | 도구가 질문 카드(`Ask`)다. lead는 `[decision].relay`가 있고 이 세션의 마지막 입력 턴(`turns.jsonl`. 하위 에이전트 턴 제외)이 `human`이 아닐 때만(경우 `relay`) | Deny | 통과 | preamble의 `ask`로 lead에게 묻는다. 되돌릴 수 있는 선택은 묻지 않고 추천안으로 진행해 완료 보고에 적는다. `relay`: `fullops decision add --question … --option "<1안 (추천)>" --option …`로 적고 결정 ID와 함께 중계에 보낸다 |
 | T-15 | lead | 질문 카드의 질문 가운데 1번 선택지의 label에 `(추천)`도 `(Recommended)`도 없는 것이 있다(아래) | Deny | 통과(카드의 모양을 읽지 못했다) | 추천하는 선택지를 1번에 두고 그 label에 `(추천)`을 붙여 다시 묻는다 |
 | T-16 | lead | 질문 카드이고 T-15에 걸리지 않았다 | 효과: 질문마다 `state.json`에 열린 결정을 적는다(아래). `status.json`이 함께 바뀐다. 판정은 통과 | 통과 | - |
 
@@ -1159,6 +1164,8 @@ T-10의 계산: 편집 대상이 `.fullops/tasks/<N>/qa/…`이고 폴더 `tasks
 - 비용: git 0, Orca 0, `state.json` 쓰기 한 번(`HOOK_WAIT` 안에 잠금을 못 얻으면 적지 않고 추적에 `lock_busy`를 남긴다. 판정은 통과다). 읽는 것은 `state.json`과 `PLANS.md`다.
 - 통과에는 글을 싣지 않는다(7.2절의 판정 출력 표에 PreToolUse의 `Context`가 없다). lead는 `fullops decision list --open`으로 ID를 본다.
 - 카드의 모양을 읽지 못하면(`cards`가 빈다) T-15·T-16은 걸리지 않는다: 적지도 막지도 않는다. T-14는 도구 종류만 본다.
+- T-14의 `relay`(2.4.0): 중계로 도는 lead의 카드는 터미널 앞에 없는 사람을 기다리며 lead를 멈추고, 열린 카드가 Orca 메시지 주입도 막는다. 방향키 중계는 잘못 고를 수 있다. 사람이 lead 터미널에 직접 입력한 턴 뒤의 카드는 통과다.
+- T-16의 재사용(2.4.0): 질문 글이 달라도 열린 결정 하나의 ID(`D060`. 앞뒤가 영숫자가 아닌 낱말)를 적었으면 그 결정을 다시 쓴다. `merge`(M-04)가 연 결정을 lead가 글을 바꿔 카드로 다시 물어 결정이 둘씩 생기던 것을 막는다. 열린 결정의 ID를 둘 이상 적으면 새로 연다.
 - T-14: dispatch를 받은 세션에는 답할 사람이 없어 카드가 worker를 멈춘다. Orca의 preamble도 질문 카드를 쓰지 말라고 한다. worker의 질문은 preamble의 `ask`로 lead에게 간다. dispatch 없이 역할 워크트리에서 사람이 연 세션과 좌석 `Other`·`Reviewer`의 카드에는 규칙이 없다(통과, 기록 없음).
 - T-00은 질문 카드를 막지 않는다. 정책 오류에서도 사용자에게 물을 수 있어야 한다.
 
@@ -1639,7 +1646,7 @@ worker·설계 역할·dev 주 담당이 자기 워크트리에서 실행한다.
 | R-10 | 2.1.0에서 뗐다(`docs/design-changes.md` 9절). 완료 때의 패킷 검사(`check_packet(Completion)`)였다. 번호는 다시 쓰지 않는다 | - |
 | R-11 | 대상 dispatch(R-08의 정의: 호출자에 묶인 dispatch, 없으면 R-08의 둘째 길로 찾은 dispatch)의 하위 작업 남음(6.6절. `State::sub_open`)이 거짓이다. `state.json`만 본다. 대상 dispatch가 없으면 검사하지 않는다. R-04 다음, R-06 전에 검사한다. 세션에 묶이지 않은 하위 worker 세션이 부모의 워크트리에서 `done`을 치면 대상 dispatch가 부모의 것이 되고, 자기 하위 dispatch가 정산 전이라 여기서 거절된다 | 거절. 탈출구: `fullops wait --run <R>`로 하위 worker의 보고를 받고, 결과를 확인해 커밋한 뒤 `fullops wait --run <R> --ack <ID> --no-wait`. 1.24.0에는 없던 거절이다(DF-23) |
 | R-06 | 자기 인박스가 있으면 `git mv inbox/to_<R>.md tasks/<KEY>/<R>.r<round>.md` 뒤 커밋 하나(`fullops: 완료 기록 <KEY> (<R>)`) | 종료 코드 1 |
-| R-07 | 원격이 있으면 `git push <remote> HEAD:refs/heads/<역할 브랜치>`. force는 쓰지 않는다. 그 브랜치가 기본 브랜치(직접 작업)면 승인 전이라 push하지 않고 한 줄로 알린다 | 종료 코드 4. 다시 실행하면 R-06을 건너뛴다 |
+| R-07 | 원격이 있고 `[git].push_role_branch`가 참이면 `git push <remote> HEAD:refs/heads/<역할 브랜치>`. force는 쓰지 않는다. 그 브랜치가 기본 브랜치(직접 작업)면 승인 전이라 push하지 않고 한 줄로 알린다. 기본(거짓)은 push하지 않는다(2.4.0): lead의 `merge`는 같은 저장소의 로컬 커밋(보고 SHA)을 병합하고, 원격 반영은 M-09나 사람이 한다. 원격 push 승인 때문에 `done`을 미루고 X-03에 막히던 길을 없앤다 | 종료 코드 4. 다시 실행하면 R-06을 건너뛴다 |
 | R-08 | `state.json`: 대상 dispatch가 있으면 그 dispatch에 `reported = { branch, sha: HEAD, lint_head, followups, at }`를 쓴다. 대상 dispatch는 호출자에 묶인 dispatch(8.1절)다. 묶인 것이 없으면(hook이 돌지 않은 세션, 세션 핸들이 없는 세션, 채팅 방식 worker) `worktree`가 이 워크트리이고 `key`가 이 과제의 키이며 `settled`가 없고 하위 배정이 아닌(`sub_of`가 `null`이다. 예약 기록도 뺀다) Build·Fix dispatch가 정확히 하나일 때 그것이다(둘째 길). 하위 배정을 빼는 이유: 하위 dispatch는 부모와 키·워크트리·목적이 같아서, 넣으면 둘이 되어 부모의 `reported`가 기록되지 않는다. 대상 dispatch는 R-01 전에 한 번 정하고 R-11과 R-08이 같은 값을 쓴다. 이때 세션에 묶지는 않는다(`reported`는 세션이 아니라 이 워크트리의 과제 결과를 적는 값이라, 사람이 연 세션이 쳐도 틀린 기록이 되지 않는다). 그런 dispatch도 없으면 `reported`를 쓰지 않고 "dispatch를 찾지 못해 완료 기록을 state에 남기지 않았다. SHA는 본문으로 전달되고 후속 요청은 본문의 `후속:`으로만 전달된다"를 알린다. dev 직접 작업이면 `completions`에 `direct: true`인 기록을 더한다 | 종료 코드 1 |
 | R-09 | 좌석이 `Role`이면 보낼 본문을 출력한다. dispatch를 찾지 못했어도 낸다(spec의 마지막 문장이 이 본문으로 `worker_done`을 보내라고 하고, hook이 돌지 않은 세션의 worker도 같은 길로 끝나야 한다). dev 직접 작업(좌석 `Lead`)은 보낼 곳이 없으므로 내지 않는다 | - |
 
@@ -1683,6 +1690,8 @@ fullops sync [--role <R>] [--self]
 | M-12 | 그 과제의 `active` snapshot이 있으면 8.9절의 `cleanup --finished`를 한다. 앞서 정리하지 못해 `hold`가 남은 다른 과제의 snapshot도 다시 정리해 본다(8.9절 cleanup의 '다시 보기') | 정리하지 못하면 snapshot에 hold 사유를 적고 계속 |
 | M-13 | 결과 요약, 그 Run에 남은 미처리 메시지 ID와 미정산 dispatch, 준비된 행 목록을 출력한다. 다음 할 일은 준비된 행이 있으면 "`fullops task new` → `fullops dispatch`", 미정산 dispatch가 남았으면 8.6절 반환값의 `next`와 같은 문장이다 | - |
 
+M-04의 증분 판정(2.4.0): `need.required`이고 전체 변경에 `review.always` 경로가 없을 때, 같은 과제의 유효한 `accepted.json` 가운데 head가 지금 SHA의 조상인 가장 늦은 것(시각 `at`)이 있으면 그 head부터 지금 SHA까지를 같은 `review_need`로 다시 잰다. 기준 아래면 `required: false`, 사유 `incremental after <sha7>: <증분 사유>`다(리뷰 수락 뒤 지적만 고친 커밋에 과제 전체 크기로 리뷰를 다시 요구하던 것). 증분에 `always` 경로가 있거나 기준을 넘으면 원래 판정 그대로다. `review need <KEY>`도 같다(`--from/--to`는 하지 않는다).
+
 M-04에서 `need.required`일 때:
 
 | 상태 | 결과 |
@@ -1721,7 +1730,7 @@ M-04에서 `need.required`일 때:
 fullops review need <KEY> | --from <ref> --to <ref>
 fullops review snapshot <KEY> [--sha <SHA>] [--implementer-session <ID>]
 fullops review check <KEY> [--sha <SHA>]
-fullops review waive <KEY> --decision <ID> --reason "<사용자 지시 요지>"
+fullops review waive <KEY> --decision <ID> --reason "<사용자 지시 요지>"   # head는 그 결정이 고정한 SHA다(2.4.0)
 fullops review cleanup <KEY> [--sha <SHA>] (--finished | --abandon --reason "<사유>")
 fullops review supersede <KEY> --old <head 12자> --new <head 12자>
 fullops review prune
@@ -1802,6 +1811,8 @@ fullops decision list [--open]
 - 그 밖의 호스트(Codex, grok, agy)는 카드 도구가 hook에 걸려 있지 않다. 묻기 전에 `fullops decision add --question … --option "<1안 (추천)>" --option …`으로 적고, 호스트에 질문 UI가 있으면 그것으로 묻는다.
 - 사람 턴 확인과 카드: 카드의 답은 UserPromptSubmit이 아니라 도구 결과로 돌아와 `human` 턴을 남기지 않는다. 그래서 `card: true`인 결정은 사람 턴이 없어도 `answer`를 받고 `human_turn: false`로 남긴다. `sha`가 있는 결정(리뷰 면제)은 예외 없이 사람 턴을 요구한다: `card`는 카드를 띄울 때 적히므로 카드가 거절되거나 화면이 없는 세션에서 도구가 실패해도 남는다(R1-5의 구멍을 다시 열지 않는다). 한계: SHA 고정 결정을 카드로 물으면 사용자가 채팅에 한 줄을 입력한 뒤에야 닫힌다.
 
+**중계 답**(2.4.0, H22). `[decision].relay` 발신자의 메시지가 남긴 `human-relay` 턴(7.5절 P-02)은 `sha`가 없는 결정에서 사람 턴으로 센다. `sha`를 고정한 결정(리뷰 면제)은 세지 않는다: Orca CLI는 발신자를 부르는 쪽의 `ORCA_AGENT_SESSION_ID`·`--from`·`ORCA_TERMINAL_HANDLE`로 정하고(`docs/contracts/orca.md` 4절. `--from`은 주입된 세션 ID가 없으면 검사 없이 그대로 쓰고, 환경 변수는 지울 수 있다), 채팅 머리는 터미널에 넣을 수 있는 글이라 다른 에이전트가 중계자를 꾸밀 수 있다. 그래서 리뷰 생략은 lead 터미널의 사람 입력이 있어야 닫힌다.
+
 **사람 턴 확인**(검증 뒤 수정 R1-5. M-04가 연 리뷰 결정을 lead 에이전트가 스스로 닫던 것). `turns.jsonl`에 줄이 있으면(hook이 도는 레포) 결정의 `asked_at`보다 뒤(같은 초는 아니다)의 `human` 턴이 있어야 `answer`를 받는다. 없으면 `DC-04`이고 탈출구는 '사용자에게 물어 답을 받은 뒤 다시 실행'이다. `human` 턴은 lead 세션의 사람 입력만 그 종류로 적히므로 세션을 따로 맞추지 않는다. `--via bot`은 결정의 `origin`이 `bot`일 때만 이 확인을 건너뛴다. 턴 기록이 없으면 답을 받되 stderr에 알리고 결정에 `human_turn: false`를 남긴다(6.2.1절). 한계: 사람이 터미널에서 직접 `decision answer`를 쳐도 lead 세션에 사람 입력이 없으면 거절된다. `turns.jsonl`은 지울 수 있는 로컬 파일이라 지우면 '턴 기록 없음' 길로 들어온다. 봇 진입 과제에서는 에이전트가 `--via bot`으로 스스로 답할 수 있다(기록에는 via bot으로 남는다). 17절 H22.
 
 ### 8.11 `lint`
@@ -1843,6 +1854,7 @@ fullops lint [--from <ref>] [--level <레벨>] [--out <경로>]
    | LINT-000 | WARNING | `commands`가 비었다 |
    | LINT-001 | WARNING | 브랜치가 `lint.json`을 바꿨다 |
    | LINT-002 | WARNING | 범위 없는 명령이 120초를 넘었다 |
+   | LINT-ENV | WARNING | 등록 명령이 시작하지 못했다(실행 파일 없음, 종료 127·9009. 2.4.0). 상태는 `unrunnable`이다. `merge`의 M-07은 병합 뒤 lint의 오류가 없고 실행 불가만 있으면 병합을 되돌리지 않고 거절(`M-07` `env`)하며 환경 정비 뒤 다시 실행이나 `hold`를 권한다. `doctor`가 등록 명령의 실행 파일을 본다 |
    | `rules[].code` | 규칙별 | 레포 정규식 규칙. `file_extensions`, `exclude_paths`(glob), `exclude_patterns`, `multiline`, `enabled`를 지킨다. 추가된 줄(여러 줄 규칙은 일치 구간에 추가 줄이 있을 때)에만 적용한다 |
 
    정규식 엔진은 lookaround와 인라인 플래그를 받는 `fancy-regex`다. 템플릿의 DESIGN 규칙이 lookbehind를 쓰기 때문이다. 컴파일에 실패한 규칙은 `unrunnable` 한 건으로 세고 사유에 규칙 코드를 적는다. 자리는 `result.json`의 `commands[]`이고 `{name: <규칙 코드>, kind: "rule", status: "unrunnable", reason}` 항목이다(`unrunnable` 수와 항목 수가 맞는다). 다른 규칙은 계속 돈다.
@@ -1882,6 +1894,7 @@ fullops doc stamp --path <경로> [--owner <담당>] [--summary "<요약>"] [--t
 - `stamp`는 그 순서로 front matter를 다시 쓰고 `updated`를 오늘(지역 시간대. 날짜 크레이트 없이 `git var GIT_COMMITTER_IDENT` 끝의 `+0900` 같은 오프셋을 쓰고, 읽지 못하면 UTC다. 인박스의 `updated`와 배정 기록의 시각도 같다. `state.json`의 `*_at`은 에폭 초 그대로다)로, `--task`를 `tasks`에 더한다. 본문은 건드리지 않는다.
 - `check`: 인덱스(`docs/deliverables/README.md`)의 D01–D13 행마다 원천 문서의 존재, 로컬 링크의 존재, front matter 필수 필드, 인덱스 상태와 문서 상태의 일치를 본다. 인덱스 표의 열 문법은 묶음 D가 확정했다(`docs/formats.md` 3.6절): 행은 `|`로 시작하고 칸이 정확히 다섯(`ID | 단계 | 산출물 | 원천 | 상태`)이며 첫 칸이 `D`+숫자 두 자리다. 원천 칸의 백틱 안 글마다 첫 공백 앞까지가 `.fullops/` 기준 경로이고 `/`로 끝나면 그 폴더 아래의 `.md` 파일 전부다. 같은 ID가 두 번이면 뒤 행이 이긴다.
 - 의미 추적성(요구사항 → 화면 → 모듈 → QA)은 자동으로 검사하지 않는다. 스킬 문서의 수동 점검이다.
+- 운영 배포 확인(2.4.0, `--id` 없이 돌 때): 인박스와 `tasks/` 아래 `.md`에 `배포 뒤 확인` 제목 줄이 있으면 그 절(다음 제목 줄 앞까지)에 표 줄(`|`로 시작)이 있어야 한다. 없으면 경고(`--strict`면 문제)다. 표의 내용(배포본·설치본 버전 대조)은 보지 않는다.
 
 **구현 묶음이 정한 것**(2026-11-14. 건별 근거는 `docs/design-changes.md` 7절).
 
@@ -3663,7 +3676,7 @@ Python 플러그인 제거는 2주 문제없이 쓴 뒤 따로 승인받는다.
 | H19 | 타입으로 읽히지 않는 `state.json`의 처리와 문구 | 손으로 고친 타입 오류라도 '새 형식(설치본이 낡음)'으로 거절하고 옮기지 않는다(6.5절). 데이터를 잃지 않는 쪽이다 | 열림(검증 뒤 수정의 기본안) | 문구를 '읽을 수 없는 값'으로 나누지 않으면 사람이 설치본을 의심하며 헤맨다. 옮기는 쪽으로 바꾸면 열린 결정·보류를 잃을 수 있다 |
 | H20 | `Facts`에 브랜치 읽기를 더할 것인가 | 더하지 않았다. X-07은 배정되지 않은 지시서의 완료 기록을 역할 브랜치가 아니라 그 키·역할의 가장 늦은 dispatch의 워크트리에서 찾는다(6.6절 `flow::leftover`). CLI(`status`·`wait`·`merge`)는 브랜치 ref를 본다 | 열림 | 그 워크트리가 다른 브랜치로 바뀌면 X-07과 CLI의 판정이 갈린다. 더하면 hook의 git 호출 상한(7.1절)을 다시 맞춰야 한다 |
 | H21 | 같은 키·역할의 build와 fix를 한 배정으로 보는 것(D-10 `same`) | 본다. 살아 있는 배정이 있으면 `--reason limit` 말고는 거절한다(8.5절) | 열림 | build가 도는 동안 같은 터미널에 fix를 보내던 흐름이 있었다면 멈춘다. 그런 실제 흐름이 있는지 사람이 확인해야 한다 |
-| H22 | 결정의 답에 사람 증거를 요구하는 범위(DC-04) | hook이 도는 레포에서는 결정을 연 뒤 lead 세션의 사람 턴이 있어야 받는다. 터미널에서 사람이 직접 친 `decision answer`도 그 턴이 없으면 거절한다. `--via bot`은 봇이 연 결정에만 예외다. 턴 기록이 없으면 받고 `human_turn: false`로 남긴다(8.10절) | 열림 | 사람과 에이전트를 가릴 서명이 없다. 터미널 직접 답의 길, 사용자가 연 결정에 봇이 답하는 길이 막힌다. `turns.jsonl`을 지우면 확인을 건너뛴다(막으려면 hook이 `decision answer`를 가로채는 장치가 필요하다) |
+| H22 | 결정의 답에 사람 증거를 요구하는 범위(DC-04) | hook이 도는 레포에서는 결정을 연 뒤 lead 세션의 사람 턴이 있어야 받는다. 터미널에서 사람이 직접 친 `decision answer`도 그 턴이 없으면 거절한다. `--via bot`은 봇이 연 결정에만 예외다. 턴 기록이 없으면 받고 `human_turn: false`로 남긴다(8.10절). 2.4.0: `[decision].relay` 발신자의 `human-relay` 턴을 SHA 없는 결정에만 사람 턴으로 받는다. Orca 발신자 주소는 위조할 수 있어 SHA 고정 결정(리뷰 면제)에는 받지 않는다 | 열림 | 사람과 에이전트를 가릴 서명이 없다. 터미널 직접 답의 길, 사용자가 연 결정에 봇이 답하는 길이 막힌다. `turns.jsonl`을 지우면 확인을 건너뛴다(막으려면 hook이 `decision answer`를 가로채는 장치가 필요하다) |
 | H23 | 보낼 수 있는 글 규칙의 넓이 | 유출보다 과잉 차단을 택했다(8.14절). `max_tokens: 100`·`password_hash:`·`secrets:` 같은 줄이 든 파일은 탐색 지도에서 빠지고 그런 글의 요청은 Jev 없이 로컬 폴백이다. 색인 `parser`를 `map-v2`로 올려 이전 `find` 결과는 J-04(`--force`)가 된다 | 열림 | 차단을 줄이면 비밀이 바깥으로 나갈 수 있고, 늘린 채 두면 분류·탐색 품질이 떨어진다 |
 | H24 | `[git].remote`에 URL·경로나 등록되지 않은 이름을 허용할 것인가 | 허용하지 않는다(등록된 원격 이름만. 6.1.1절, 9.1절). PATH의 상대 항목도 보지 않는다(9.3절) | 열림 | 1.24.0은 `git fetch -q <URL>`을 받았다. 그렇게 쓰던 레포는 전환 뒤 정책 오류나 fetch·push 실패가 된다 |
 | H25 | `migrate`가 1.24.0 기본 글을 바꾸는 범위와 되돌리기의 범위 | 기본 글 그대로인 12개 문서(`orca-agents.md`, `FULLOPS.md`, `docs/deliverables/README.md` 포함)를 새 템플릿으로 바꾼다. `--rollback`은 전환이 더한 템플릿과 `.gitignore`도 손대지 않았으면 지운다. 읽기 전용 파일은 전제 위반으로 거절한다. 관리 블록 표식이 깨진 엔트리 문서를 `init`은 고치지 않고 종료 코드 0으로 알린다(`migrate`는 거절한다). 기록이 없는 PC의 `--rollback`은 표식만 되돌리고 `git revert`를 안내한다 | 열림(묶음 F 수정 담당의 기본안) | 레포마다 손대는 문서를 '바꾸지 말고 보고만' 원할 수 있다. 되돌리기 범위는 사람이 전환 뒤 기대하는 상태를 정한다 |

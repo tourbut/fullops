@@ -94,6 +94,8 @@
 | `parallel` | `"off"` \| `"read"` \| `"on"` \| `"ultra"` | 필수 | 병렬 방침. 새 레포의 기본값은 `read`(`on`은 사람이 고른다). 1.24.0의 `subagent_level`은 받지 않는다(`migrate`가 옮긴다) |
 | `[git] base` | 글 | 필수 | 기본 브랜치 |
 | `[git] remote` | 글 | 선택 | 없으면 로컬 전용이다. 원격 이름의 꼴만 받는다(영문·숫자로 시작, 영문·숫자·`._-/`, `..`·`//`·끝 `/` 금지. URL·경로·빈 문자열은 오류). 쓸 때는 이 레포에 등록된 원격이어야 한다(설계 9.1절) |
+| `[git] push_role_branch` | bool | 선택 | 기본 `false`. 참이면 `done`이 역할 브랜치를 원격에 올린다(R-07. 2.4.0) |
+| `[decision] relay` | 글 목록 | 선택 | 사람의 답을 중계하는 Orca 발신자 주소. 그 메시지가 `human-relay` 턴이 된다(P-02. 2.4.0) |
 | `[roles.<RoleId>] branch` | 글 | 필수 | 역할마다 고유하다 |
 | `[roles.<RoleId>] kind` | `"worker"` \| `"design"` \| `"tester"` \| `"coordinator"` | 필수 | `design`·`coordinator`·`tester`는 각각 최대 1개 |
 | `[roles.<RoleId>] about` | 글 | 선택 | 분류 질문에 쓰는 설명 |
@@ -475,6 +477,7 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 |---|---|---|---|
 | `human` | `Human` | 사람 입력. 사람 턴으로 세는 것은 이것뿐이다 | P-02 |
 | `machine:orca-message` | `OrcaMessage` | Orca가 세션에 넣은 알림 | P-02 |
+| `human-relay` | `HumanRelay` | `[decision].relay` 발신자의 Orca 메시지(사람의 답을 옮긴 것). SHA 없는 결정의 DC-04가 사람 턴으로 센다 | P-02, T-11, `wait` |
 | `machine:task-notification` | `TaskNotification` | 호스트의 백그라운드 작업 알림 | P-02 |
 | `subagent` | `Subagent` | 호스트 서브에이전트 도구 호출 하나 | T-13(lead가 아닌 세션도 쓴다) |
 | `workflow` | `Workflow` | Workflow 도구 호출 하나 | T-13 |

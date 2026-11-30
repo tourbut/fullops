@@ -44,3 +44,26 @@ fullops decision list [--open]
 - 항상 사용자 승인을 받는 것은 넷이다: 운영 배포, 운영 부하 테스트, backfill, 운영 데이터 정리. `PLANS.md`에는 `대기(사람: <무엇>)` 행으로 둔다.
 - 되돌릴 수 있는 선택과 버그 수정 여부는 사용자에게 올리지 않는다.
 - SHA를 고정한 결정은 24시간 뒤 만료되고 다시 묻는다. 카드의 답만으로는 닫히지 않는다: 사용자가 채팅에 답을 입력한 뒤 `decision answer`에 그 SHA를 주어 닫는다.
+- `merge`가 연 결정(리뷰 진행·생략)을 카드로 물을 때는 새 결정을 열지 않는다: 질문 글에 그 결정 ID(`D060`)를 적으면 hook이 그 결정을 다시 쓴다.
+
+### 중계로 답을 받는 lead
+
+사용자가 lead 터미널 대신 다른 에이전트(조율자)를 거쳐 답하는 레포는 `fullops.toml`에 그 발신자의 Orca 주소를 적는다.
+
+```toml
+[decision]
+relay = ["orca_session_id:<조율자 세션 ID>"]
+```
+
+- 그 발신자의 Orca 메시지는 `human-relay` 턴으로 남는다(채팅 세션은 메시지 머리, 터미널 세션은 `orca orchestration check`·`fullops wait`가 메시지를 읽을 때). `decision answer`는 SHA 없는 결정에 이 턴을 사람 답으로 받는다.
+- SHA를 고정한 결정(리뷰 생략)은 중계 답으로 닫히지 않는다. Orca 발신자 주소는 부르는 쪽이 정하는 값이라 다른 에이전트가 꾸밀 수 있다. 사용자가 lead 터미널에 직접 입력해야 한다.
+- 마지막 입력이 사람 입력이 아닌 lead(중계로 도는 lead)의 질문 카드는 hook이 거부한다(카드가 lead와 Orca 메시지를 멈춘다). `fullops decision add --question "<질문>" --option "<1안 (추천)>" --option …`로 적고 결정 ID와 함께 `orca orchestration send`로 중계에 보낸다. 되돌릴 수 있는 선택은 묻지 않고 추천안으로 진행한다.
+
+### 운영 배포
+
+운영 서버에 닿는 일(배포, 운영 진단 포함)은 worker에게 실행시키지 않는다. Claude Code의 auto mode 분류기가 운영 ssh·scp를 막고, 그 규칙은 사용자 설정(`~/.claude/settings.json`의 `autoMode`)에서만 읽힌다(프로젝트 `.claude/settings.local.json`의 허용 규칙은 분류기를 넘지 못한다. `fullops doctor`가 알린다).
+
+1. ops worker는 배포 스크립트를 쓰고 운영 밖 검증(문법 검사·dry-run)까지 한 뒤 경로와 `sha256`을 완료 보고에 적는다(지시서 템플릿의 `운영 배포 작업`).
+2. lead는 병합 뒤 그 파일의 `sha256`을 다시 계산해 보고와 대조한다(`sha256sum <경로>`, Windows는 `Get-FileHash -Algorithm SHA256 <경로>`).
+3. `fullops decision add --question "<KEY> 배포: <경로> sha256 <값>을 실행할까요?" --option "직접 실행 (추천)" --option "보류"`로 사람에게 실행을 맡긴다. 사람이 실행하고 결과를 알린다.
+4. 배포 뒤에는 지시서의 `배포 뒤 확인` 표(배포본·설치본 버전 대조)를 채운다. `fullops doc check`가 표의 유무를 본다.
