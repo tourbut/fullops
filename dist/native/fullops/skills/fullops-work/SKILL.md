@@ -46,7 +46,7 @@ worker는 지시서의 완료 기준을 채울 때까지 진행 보고나 승인
 2. 새 코드 파일은 맨 위 주석이나 docstring 1~3줄에 무엇을 하는지 적는다(없으면 lint의 DOC-001 경고다).
 3. 변경을 커밋하고 `fullops lint --from <기준>`을 통과시킨다. 코드를 바꾸고 통과 기록 없이 턴을 끝내면 종료가 한 번 막힌다(dev 직접 작업은 계속 막힌다). lint 통과 뒤 기록 경로(`.fullops/` 아래 `PLANS.md`, `inbox/`, `tasks/`)만 바꾼 커밋은 다시 돌리지 않아도 된다.
 4. 인박스의 `## 완료 보고`에 변경 이유, 지시와 달라진 판단과 범위, 검증한 것과 못 한 것, 스스로 정한 선택과 되돌리는 방법, 산출물과 후속을 항목당 1~2줄로 쓴다.
-5. `fullops done`을 실행한다. 완료 기록을 `.fullops/tasks/<KEY>/`로 옮겨 커밋하고, 원격이 있으면 역할 브랜치를 push하고, 보낼 본문 한 줄을 출력한다. 다른 역할이나 다른 과제로 넘길 일은 `--followup "<역할>: <글>"`로 준다(반복할 수 있다). 실패로 끝내려면 `--failed "<사유>"`를 준다. 적용할 검사가 없는 변경은 `--no-checks "<사유>"`를 준다.
+5. `fullops done`을 실행한다. 완료 기록을 `.fullops/tasks/<KEY>/`로 옮겨 커밋하고, 보낼 본문 한 줄을 출력한다. 역할 브랜치는 원격에 올리지 않는다(lead의 `merge`가 로컬 커밋을 병합한다. 다른 PC의 worker를 쓰는 레포만 `[git].push_role_branch = true`로 올린다). 그래서 원격 push 승인을 이유로 `done`을 미루지 않는다. 다른 역할이나 다른 과제로 넘길 일은 `--followup "<역할>: <글>"`로 준다(반복할 수 있다). 실패로 끝내려면 `--failed "<사유>"`를 준다. 적용할 검사가 없는 변경은 `--no-checks "<사유>"`를 준다.
 6. 출력된 본문으로 Orca preamble의 `worker_done` 명령을 한 번 보낸다. `fullops done`은 보내지 않는다. `--failed`로 끝냈으면 preamble 명령에 `--outcome failed`를 쓴다.
 7. 역할 메모 `.fullops/guide/roles/<역할>.md`에 남길 것이 있거나 `fullops doctor`가 메모를 알리면 [memo.md](memo.md)를 읽는다.
 
