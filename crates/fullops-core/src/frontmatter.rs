@@ -191,6 +191,19 @@ pub fn parse_front_matter(text: &str) -> Result<(FrontMatter, usize), FrontMatte
     Err(FrontMatterError::Missing)
 }
 
+/// front matter(첫 `---` 줄 다음부터 닫는 `---` 줄 앞까지)에서 `이름: 값`으로 읽히지 않는 첫 줄의 번호(1부터, 빈 줄은 뺀다).
+/// 중첩 맵·주석 줄 같은 것이다. `parse_front_matter`는 이 줄을 건너뛰므로 다시 쓰면 사라진다.
+pub fn unread_line(text: &str) -> Option<u32> {
+    let mut lines = text.trim_start_matches('\u{feff}').lines().enumerate();
+    if lines.next()?.1.trim() != "---" {
+        return None;
+    }
+    lines
+        .take_while(|(_, line)| line.trim() != "---")
+        .find(|(_, line)| !line.trim().is_empty() && name_value(line).is_none())
+        .map(|(index, _)| index as u32 + 1)
+}
+
 /// 인박스 전용 필드 열 개를 읽는다. 하나라도 없거나 타입·어휘가 맞지 않으면 `None`이다(인박스 문법 오류).
 pub fn inbox_of(fm: &FrontMatter) -> Option<Inbox> {
     let route = RouteClass::parse(fm.get("route")?)?;
@@ -285,6 +298,16 @@ statuses: {\"D06\": \"review\", \"D07\": \"draft\"}\r\ntasks: [\"A-1\", \"57\"]\
             parse_front_matter("---\nstatuses: {D06: review}\n---\n"),
             Err(FrontMatterError::Syntax(2))
         );
+    }
+
+    #[test]
+    fn finds_lines_a_rewrite_would_drop() {
+        // #78: 중첩 맵과 주석 줄은 필드로 읽히지 않는다
+        let tokens = "---\nversion: alpha\ncolors:\n  # 주석\n  primary: \"#003D94\"\n---\n본문\n";
+        assert_eq!(unread_line(tokens), Some(4));
+        let plain = "---\ntitle: a\n\nowner: b # 담당\n---\n  들여쓴 본문\n";
+        assert_eq!(unread_line(plain), None);
+        assert_eq!(unread_line("# 제목\n  들여쓴 줄\n"), None);
     }
 
     #[test]

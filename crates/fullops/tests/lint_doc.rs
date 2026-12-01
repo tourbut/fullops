@@ -613,15 +613,9 @@ fn doc_stamp_rewrites_front_matter_in_fixed_order() {
     let from = sb.git_ok(&lead, &["rev-parse", "HEAD"]);
     commit(&sb, &lead, "문서");
     let run = sb.cli(&lead, &["lint", "--from", &from]);
-    assert_eq!(run.code, Some(2), "{run:?}");
-    // 인덱스 README는 front matter가 없어 DOC-003에 걸린다. 그 밖의 문서는 걸리지 않는다
-    let docs: Vec<&str> = run
-        .stdout
-        .lines()
-        .filter(|l| l.contains(" DOC-00"))
-        .collect();
-    assert_eq!(docs.len(), 1, "{run:?}");
-    assert!(docs[0].starts_with("ERROR DOC-003 .fullops/docs/deliverables/README.md"));
+    assert_eq!(run.code, Some(0), "{run:?}");
+    // 인덱스 README는 init이 깐 안내 문서라 front matter가 없어도 DOC-003이 아니다(#56)
+    assert!(!run.stdout.contains(" DOC-00"), "{run:?}");
     let check = stdout_json(&sb.cli(
         &lead,
         &["doc", "check", "--strict", "--id", "D03", "--json"],
