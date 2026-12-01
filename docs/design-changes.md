@@ -1101,3 +1101,11 @@ PR #73.
 - 운영 배포: 지시서 템플릿에 `운영 배포 작업`(스크립트 + `sha256` + 사람 실행)과 `배포 뒤 확인` 표를 넣었다. `fullops-orca` 스킬 `questions.md`에 같은 길을 적었다. `doctor`가 Claude Code의 `autoMode`는 사용자 설정에서만 읽힌다고 알린다(쓰지 않는다).
 - lint: 시작하지 못한 명령(실행 파일 없음, 종료 127·9009)을 LINT-ENV로 가른다. M-07은 그것뿐이면 병합을 되돌리지 않는다. `doctor`가 등록 명령의 실행 파일을 본다. LINT-002 안내에 `paths` 예시를 붙였다.
 - `doc check`가 `배포 뒤 확인` 절의 표 유무를 본다(8.12절).
+
+## 20. 2.4.1: doc 검사·stamp의 front matter 수정 (2026-12-01)
+
+PR #79.
+
+- #78 `doc stamp`: front matter에 `이름: 값`이 아닌 줄이 있으면 쓰지 않고 멈춘다(`frontmatter::unread_line`).
+- #77 lint: `lint.json` `exclude`에서 템플릿 기본값을 뺀 무늬는 DOC-002·DOC-003도 건너뛴다(`lint_rules::doc_excludes`).
+- #56 DOC-003: `init`이 깐 `guide/agents/`·`guide/lint.md`·산출물 인덱스 README는 front matter를 요구하지 않는다.
