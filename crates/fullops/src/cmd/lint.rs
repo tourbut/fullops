@@ -353,6 +353,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         ctx.note("기준 시점 설정을 읽지 못해 기본값을 썼다.");
     }
     let exclude = rules::lint_excludes(lint_json.as_deref(), assets::LINT_JSON);
+    let doc_exclude = rules::doc_excludes(lint_json.as_deref(), assets::LINT_JSON);
     let config_sha256 = rules::config_sha256(bytes(0), assets::LINT_JSON);
     let level = raise.map_or(baseline.test_level, |l| l.max(baseline.test_level));
     let index = rules::parse_deliverable_index(&text(3).unwrap_or_default());
@@ -404,7 +405,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             .get(&at(&head, &item.path))
             .filter(|_| !deleted)
             .map(String::as_str);
-        if let Some(new) = new {
+        if let Some(new) = new.filter(|_| !doc_exclude.is_match(&item.path)) {
             findings.extend(rules::doc_findings(&item.path, new, &index));
         }
         if exclude.is_match(&item.path) {

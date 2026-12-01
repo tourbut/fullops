@@ -56,20 +56,33 @@ pub fn globs(patterns: &[String]) -> GlobSet {
 
 /// `lint.json`의 `exclude`. 글이 `None`이거나 `exclude`가 없으면 내장 템플릿 `lint.json`(`assets::LINT_JSON`)의 `exclude`다.
 pub fn lint_excludes(lint_json: Option<&str>, template_lint_json: &str) -> GlobSet {
-    let read = |text: &str| -> Option<Vec<String>> {
-        let value: serde_json::Value = serde_json::from_str(text).ok()?;
-        let list = value.get("exclude")?.as_array()?;
-        Some(
-            list.iter()
-                .filter_map(|v| v.as_str().map(str::to_string))
-                .collect(),
-        )
-    };
     globs(
         &lint_json
-            .and_then(read)
-            .or_else(|| read(template_lint_json))
+            .and_then(exclude_list)
+            .or_else(|| exclude_list(template_lint_json))
             .unwrap_or_default(),
+    )
+}
+
+fn exclude_list(text: &str) -> Option<Vec<String>> {
+    let value: serde_json::Value = serde_json::from_str(text).ok()?;
+    let list = value.get("exclude")?.as_array()?;
+    Some(
+        list.iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect(),
+    )
+}
+
+/// DOC-002·DOC-003을 끄는 `exclude`: `lint.json`의 `exclude`에서 템플릿 기본값을 뺀 것.
+/// 기본값(`.fullops/tasks/**` 같은)은 코드 검사를 끄려는 것이라 문서 검사에는 쓰지 않는다.
+pub fn doc_excludes(lint_json: Option<&str>, template_lint_json: &str) -> GlobSet {
+    let stock = exclude_list(template_lint_json).unwrap_or_default();
+    let own = lint_json.and_then(exclude_list).unwrap_or_default();
+    globs(
+        &own.into_iter()
+            .filter(|p| !stock.contains(p))
+            .collect::<Vec<_>>(),
     )
 }
 
@@ -1100,7 +1113,7 @@ pub fn owns(row: &DeliverableRow, path: &str) -> bool {
     })
 }
 
-/// DOC-002(산출물 원천 문서)와 DOC-003(그 밖의 `.fullops/**/*.md`). 코드 lint의 `exclude`와 별도로 적용한다.
+/// DOC-002(산출물 원천 문서)와 DOC-003(그 밖의 `.fullops/**/*.md`). `exclude`는 템플릿 기본값을 뺀 것만 따른다(`doc_excludes`).
 /// 보관(`archive/`)과 리뷰 기록(`tasks/*/reviews/`)은 둘 다 대상이 아니다.
 pub fn doc_findings(path: &str, text: &str, index: &[DeliverableRow]) -> Vec<LintFinding> {
     let Some(relative) = layout::inside(path) else {
@@ -1131,13 +1144,20 @@ pub fn doc_findings(path: &str, text: &str, index: &[DeliverableRow]) -> Vec<Lin
             .collect();
     }
     let name = relative.rsplit('/').next().unwrap_or(relative);
-    // 인박스·끝난 지시서·템플릿·guide/rules/·FULLOPS.md·PLANS.md는 공통 front matter를 요구하지 않는다
-    let exempt = ["inbox/", "templates/", "guide/rules/"]
+    // 인박스·끝난 지시서·템플릿과 init이 깐 안내 문서(guide/rules/·guide/agents/·FULLOPS.md·lint.md·PLANS.md·
+    // 산출물 인덱스)는 공통 front matter를 요구하지 않는다
+    let exempt = ["inbox/", "templates/", "guide/rules/", "guide/agents/"]
         .iter()
         .any(|dir| relative.starts_with(dir))
         || in_task.is_some_and(|inner| !inner.contains('/'))
         || name.starts_with('_')
-        || ["guide/FULLOPS.md", "PLANS.md"].contains(&relative);
+        || [
+            "guide/FULLOPS.md",
+            "guide/lint.md",
+            "PLANS.md",
+            "docs/deliverables/README.md",
+        ]
+        .contains(&relative);
     if exempt || !path.ends_with(".md") || text.trim().is_empty() {
         return Vec::new();
     }
@@ -1153,6 +1173,47 @@ mod tests {
 
     const TEMPLATE: &str = include_str!("../../fullops/assets/repo/config/lint.json");
     const INDEX: &str = include_str!("../../fullops/assets/repo/docs/deliverables/README.md");
+
+    #[test]
+    fn doc_checks_follow_own_excludes_only() {
+        // #77: 사용자가 exclude에 넣은 문서는 DOC 검사도 건너뛴다. 템플릿 기본값(tasks/** 등)은 문서 검사를 끄지 않는다
+        let own = r#"{"exclude":[".fullops/tasks/**",".fullops/docs/design-docs/design.md"]}"#;
+        let docs = doc_excludes(Some(own), TEMPLATE);
+        assert!(docs.is_match(".fullops/docs/design-docs/design.md"));
+        assert!(!docs.is_match(".fullops/tasks/K/plan.md"));
+        assert!(doc_excludes(None, TEMPLATE).is_empty());
+    }
+
+    #[test]
+    fn init_guide_docs_need_no_front_matter() {
+        // #56: init이 깐 안내 문서는 front matter 없이도 DOC-003이 아니다
+        let index = parse_deliverable_index(INDEX);
+        for path in [
+            ".fullops/docs/deliverables/README.md",
+            ".fullops/guide/agents/domain.md",
+            ".fullops/guide/lint.md",
+        ] {
+            assert!(
+                doc_findings(
+                    path,
+                    "# 안내
+",
+                    &index
+                )
+                .is_empty(),
+                "{path}"
+            );
+        }
+        assert!(
+            !doc_findings(
+                ".fullops/docs/notes/a.md",
+                "# 메모
+",
+                &index
+            )
+            .is_empty()
+        );
+    }
 
     #[test]
     fn template_lint_json_and_index_are_read() {

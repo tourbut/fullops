@@ -1,7 +1,9 @@
 //! `fullops doc`: 산출물 문서 검사와 front matter 갱신(설계 8.12절).
 
 use crate::cli::{CliError, Ctx, EXIT_OK, EXIT_REFUSED};
-use fullops_core::frontmatter::{FmValue, FrontMatter, FrontMatterError, parse_front_matter};
+use fullops_core::frontmatter::{
+    FmValue, FrontMatter, FrontMatterError, parse_front_matter, unread_line,
+};
 use fullops_core::layout;
 use fullops_core::lint_rules::{self as rules, DOC_STATUSES};
 use fullops_core::model::{DeliverableRow, path_text};
@@ -277,6 +279,12 @@ fn stamp(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             )));
         }
     };
+    // 다시 쓰면 사라질 줄(중첩 맵·주석 줄)이 있으면 파일을 쓰지 않는다
+    if let Some(line) = unread_line(&text).filter(|_| had) {
+        return Err(CliError::Internal(format!(
+            "{repo_path}의 front matter에 FullOps 필드가 아닌 줄이 있어 다시 쓰지 않습니다({line}번째 줄). 그 파일은 lint.json의 exclude에 넣습니다."
+        )));
+    }
 
     let rows = index_rows(repo).unwrap_or_default();
     let owners: Vec<&DeliverableRow> = rows.iter().filter(|r| rules::owns(r, &repo_path)).collect();
