@@ -1109,3 +1109,12 @@ PR #79.
 - #78 `doc stamp`: front matter에 `이름: 값`이 아닌 줄이 있으면 쓰지 않고 멈춘다(`frontmatter::unread_line`).
 - #77 lint: `lint.json` `exclude`에서 템플릿 기본값을 뺀 무늬는 DOC-002·DOC-003도 건너뛴다(`lint_rules::doc_excludes`).
 - #56 DOC-003: `init`이 깐 `guide/agents/`·`guide/lint.md`·산출물 인덱스 README는 front matter를 요구하지 않는다.
+
+## 21. 2.4.2: T-03 셸 터미널, init push 실패 이유, retire 안내, SIZE-001 (2026-12-03)
+
+PR #85.
+
+- #69 T-03: `--terminal` handle이 배정 기록에 없고 터미널을 모르는 열린 배정도 없으면 통과한다(`rules::tool::t03`).
+- #55 init: 이유 없는 git 실패를 상태로 채운다(`init::why`, relocate 공유). push 실패에 재시도 명령을 붙인다.
+- #59 retire-python: 공유 `plugins/` 링크와 마켓플레이스 재등록 안내.
+- #58 SIZE-001: `.md` 줄 수에서 front matter를 뺀다(`lint_rules::code_lines`).
