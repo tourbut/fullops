@@ -13,7 +13,8 @@ expect = { verdict = "deny", rule = "T-02", flow = "stopped" }
 
 [[step]]
 act = "runs_shell"
-command = "orca terminal send --terminal term_1 --text \"123456789012345678901\" --enter"
+# handle이 배정 기록에 없으면 lead가 연 셸로 보고 통과다(#69). handle 없는 긴 send만 거부한다
+command = "orca terminal send --text \"123456789012345678901\" --enter"
 expect = { verdict = "deny", rule = "T-03", flow = "stopped", escape = "orca orchestration send" }
 
 [[step]]

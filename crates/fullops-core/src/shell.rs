@@ -442,6 +442,7 @@ fn orca(args: &[Token], vars: &BTreeMap<String, Option<String>>) -> Vec<Intent> 
             let text = option(args, "--text").map(|t| t.text).unwrap_or_default();
             let mut out = vec![Intent::OrcaTerminalSend {
                 chars: text.chars().count(),
+                terminal: option(args, "--terminal").and_then(|t| resolve(&t, vars)),
             }];
             // 인박스 경로를 터미널에 보내는 것은 지시서 붙여 넣기와 같다
             if text.contains("inbox/to_") || text.contains("inbox\\to_") {
@@ -714,7 +715,14 @@ mod tests {
 
     #[test]
     fn classifies_the_case_table() {
-        let send = |chars| Intent::OrcaTerminalSend { chars };
+        let send = |chars| Intent::OrcaTerminalSend {
+            chars,
+            terminal: None,
+        };
+        let send_t = |chars| Intent::OrcaTerminalSend {
+            chars,
+            terminal: Some("t".to_string()),
+        };
         let spec = |s: &str| Intent::OrcaTaskCreate {
             spec: Known::Yes(s.to_string()),
         };
@@ -821,7 +829,7 @@ mod tests {
             (
                 "orca terminal send --terminal t --text '12345678901234567890'",
                 Bash,
-                vec![send(20)],
+                vec![send_t(20)],
             ),
             (
                 "orca terminal send --text=가나다 --enter",
@@ -901,7 +909,7 @@ mod tests {
             (
                 "orca --json terminal send --terminal t --text 'inbox/to_dev.md'",
                 Bash,
-                vec![send(15), Intent::OrcaInject],
+                vec![send_t(15), Intent::OrcaInject],
             ),
             (
                 "orca worktree create --name orchestration",

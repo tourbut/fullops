@@ -94,15 +94,24 @@ pub(super) fn t02(_input: &HookInput, _facts: &mut dyn Facts) -> Finding {
 }
 
 /// T-03
-pub(super) fn t03(_input: &HookInput, _facts: &mut dyn Facts) -> Finding {
+pub(super) fn t03(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
     let long = call::intents().into_iter().find_map(|i| match i {
-        Intent::OrcaTerminalSend { chars } if chars > 20 => Some(chars),
+        Intent::OrcaTerminalSend { chars, terminal } if chars > 20 => Some((chars, terminal)),
         _ => None,
     });
-    match long {
-        Some(chars) => hit("", vec![chars.to_string()]),
-        None => Finding::None,
+    let Some((chars, terminal)) = long else {
+        return Finding::None;
+    };
+    // 배정 기록에 없는 handle을 밝힌 send는 lead가 직접 연 셸이다(#69). 터미널을 아직 모르는 배정이 있으면 가릴 수 없다
+    if let (Some(handle), Known::Yes(state)) = (terminal, facts.state())
+        && state.dispatches.iter().all(|d| match &d.terminal {
+            Some(t) => *t != handle,
+            None => d.settled.is_some(),
+        })
+    {
+        return Finding::None;
     }
+    hit("", vec![chars.to_string()])
 }
 
 /// T-04

@@ -403,11 +403,14 @@ pub fn header_summary(text: &str, ext: &str) -> String {
     String::new()
 }
 
-/// 주석과 빈 줄을 뺀 줄 수. `.md`는 전체 줄 수다.
+/// 주석과 빈 줄을 뺀 줄 수. `.md`는 front matter를 뺀 전체 줄 수다(`doc stamp`가 붙이는 줄이 상한을 넘기지 않게. #58).
 pub fn code_lines(text: &str, ext: &str) -> u32 {
     let count = |keep: &dyn Fn(&str) -> bool| text.lines().filter(|l| keep(l.trim())).count();
     (match style(ext) {
-        _ if ext == ".md" => text.lines().count(),
+        _ if ext == ".md" => crate::frontmatter::parse_front_matter(text)
+            .map_or(text, |(_, at)| &text[at..])
+            .lines()
+            .count(),
         Some(Style::Py) => python_lines(text),
         Some(Style::Hash) => count(&|l| !l.is_empty() && !l.starts_with('#')),
         _ => {
@@ -1344,6 +1347,7 @@ mod tests {
         assert_eq!(code_lines(ts, ".ts"), 2);
         assert_eq!(code_lines("#!/bin/sh\n\necho 1\n", ".sh"), 1);
         assert_eq!(code_lines("# 제목\n\n글\n", ".md"), 3);
+        assert_eq!(code_lines("---\nid: D1\n---\n# 제목\n\n글\n", ".md"), 3);
     }
 
     #[test]

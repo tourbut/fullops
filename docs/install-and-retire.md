@@ -273,7 +273,7 @@ claude plugin list --json; codex plugin list --json; grok plugin list --json; ag
 순서:
 1. **스킬 백업을 먼저 보존한다.** `~/.fullops/skill-backups/`를 홈 밖의 폴더(예: `D:/backup/fullops-skill-backups-<날짜>`)로 옮긴다. `~/.fullops`를 지우면 이 백업도 함께 사라진다. 스킬을 되살리려면 `<보존 폴더>/<호스트>/<이름>/<해시>/`의 내용을 원래 자리(예: `~/.agents/skills/<이름>`, `~/.claude/skills/<이름>`, `~/.grok/skills/<이름>`)에 손으로 복사한다. 백업 경로에는 호스트 이름만 남고 어느 폴더(`~/.agents/skills`인지 호스트 설정 폴더인지)에서 왔는지는 남지 않는다(`hosts.rs:170-190`). 같은 이름에 해시가 여럿이면 옛 것이 어느 것인지 폴더 시각을 보고 사람이 고른다.
 2. **새 `fullops` 플러그인을 모든 호스트·범위·프로필에서 지운다.** 2단계 2-2와 같은 주의가 붙는다. **Claude Code·Codex의 제거 명령 꼴은 `docs/contracts/`에 없다.** 실행하기 전에 각 호스트 문서로 확인한다(실환경 미확인).
-   - Claude Code: `fullops@fullops`를 `~/.claude`와 Orca 프로필 4개 모두에서 지운다. 플러그인 폴더는 함께 쓰지만 `enabledPlugins`는 프로필마다 따로다. 프로필마다 `CLAUDE_CONFIG_DIR`를 그 프로필로 두고 CLI로 지운다. 그 뒤 마켓플레이스 `fullops`를 지운다.
+   - Claude Code: `fullops@fullops`를 `~/.claude`와 Orca 프로필 4개 모두에서 지운다. 플러그인 폴더는 함께 쓰지만 `enabledPlugins`는 프로필마다 따로다. 프로필마다 `CLAUDE_CONFIG_DIR`를 그 프로필로 두고 CLI로 지운다. 프로필의 `plugins/`가 `~/.claude/plugins`를 가리키는 링크면 설치는 한 번만 지우고 나머지 프로필은 `enabledPlugins` 항목만 지운다. 플러그인을 지우면 마켓플레이스 등록도 사라질 수 있다: `fullops-meter`를 남겼으면 `claude plugin marketplace add tourbut/Fullops-Squad-plugin`으로 다시 등록한다(#59). 그 뒤 마켓플레이스 `fullops`를 지운다.
    - Codex: `fullops@fullops`와 마켓플레이스 `fullops`를 `~/.codex`와 Orca Codex 홈 **두 곳**에서 지운다(`CODEX_HOME`을 바꿔 두 번. 1.7절처럼 끝에 `Remove-Item Env:CODEX_HOME`).
    - grok: `grok plugin uninstall fullops`(꼴은 `dev/docs/contracts/grok.md:35`).
    - agy: `agy plugin uninstall <폴더 이름>`(꼴은 `dev/docs/contracts/hosts-delta.md:194`). `--help`를 붙이지 않는다.

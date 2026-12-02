@@ -167,7 +167,7 @@ pub static RULES: &[Rule] = &[
     rule!("T-01", PreToolUse, all, Deny, tool::t01, [("", DISPATCH)], "PreToolUse `--run` 없는 `worker-start`"),
     rule!("T-02", PreToolUse, all, Deny, tool::t02, [("", DISPATCH)], "PreToolUse 터미널 주입, 긴 `terminal send`"),
     rule!("T-03", PreToolUse, lead, Deny, tool::t03,
-        [("", "실행 중인 worker에게 보내는 후속 지시는 `orca orchestration send --to dispatch:<ID> --subject … --body …`(Orca가 권하는 길이고 fullops가 감싸지 않는다). 새 과제나 재작업은 `fullops task reopen` → `fullops dispatch <KEY>`")],
+        [("", "실행 중인 worker에게 보내는 후속 지시는 `orca orchestration send --to dispatch:<ID> --subject … --body …`(Orca가 권하는 길이고 fullops가 감싸지 않는다). 새 과제나 재작업은 `fullops task reopen` → `fullops dispatch <KEY>`. 에이전트 없는 셸 터미널이면 `--terminal <handle>`을 밝힌다")],
         "PreToolUse 터미널 주입, 긴 `terminal send`"),
     rule!("T-04", PreToolUse, lead, Deny, tool::t04,
         [("", "`fullops route <KEY>` 뒤 spec에 `Task key: <KEY>`를 넣거나 `fullops dispatch`(Task는 `dispatch`가 만든다)")],

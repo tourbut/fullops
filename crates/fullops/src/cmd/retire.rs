@@ -236,11 +236,14 @@ fn guidance(remove_meter: bool) -> Vec<String> {
             " `{METER}`도 같은 꼴로 지운 뒤 마지막에 마켓플레이스 `{OLD}`를 지운다(후보 `claude plugin marketplace remove {OLD}`)."
         )
     } else {
-        format!(" `{METER}`를 남기므로 마켓플레이스 `{OLD}`도 남긴다.")
+        // #59: Claude는 플러그인을 지울 때 마켓플레이스 등록도 지울 수 있다
+        format!(
+            " `{METER}`를 남기므로 마켓플레이스 `{OLD}`도 남긴다. 지운 뒤 `claude plugin list`가 `Marketplace {OLD} not found`를 내면 `claude plugin marketplace add tourbut/Fullops-Squad-plugin`으로 다시 등록한다."
+        )
     };
     vec![
         format!(
-            "[안내] Claude Code: 제거 명령이 계약 문서에 없어 부르지 않는다. 문서로 확인한 뒤 `~/.claude`와 Orca 프로필마다 CLAUDE_CONFIG_DIR를 바꿔 `{OLD}@{OLD}`를 user·project 범위에서 지운다(후보 `claude plugin uninstall {OLD}@{OLD} --scope user`).{meter}"
+            "[안내] Claude Code: 제거 명령이 계약 문서에 없어 부르지 않는다. 문서로 확인한 뒤 `~/.claude`와 Orca 프로필마다 CLAUDE_CONFIG_DIR를 바꿔 `{OLD}@{OLD}`를 user·project 범위에서 지운다(후보 `claude plugin uninstall {OLD}@{OLD} --scope user`). 프로필의 `plugins/`가 `~/.claude/plugins`를 가리키는 링크면 설치는 한 번만 지우고, 그 프로필은 `settings.json`의 `enabledPlugins`에서 `{OLD}@{OLD}` 항목만 지운다.{meter}"
         ),
         format!(
             "[안내] Codex: 제거 명령이 계약 문서에 없어 부르지 않는다. 문서로 확인한 뒤 `~/.codex`와 Orca Codex 홈에서 CODEX_HOME을 바꿔 `{OLD}@{OLD}`와 마켓플레이스 `{OLD}`를 지운다."

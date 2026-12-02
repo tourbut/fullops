@@ -1120,7 +1120,7 @@ P-02의 분류. 프롬프트의 앞 공백과 줄바꿈을 뗀 글을 P라 한�
 | T-00 | 전부 | 정책 오류다. 단 명령 이름이 `fullops`이고 하위 명령이 `doctor`·`mode`·`init`·`migrate`·`upgrade`·`status`·`why`·`install`·`rules`인 단일 명령, 그리고 `.fullops/fullops.toml` 편집은 통과 | Deny | - | 설정을 고치거나 새 세션을 연다. `fullops doctor` |
 | T-01 | 전부 | Intent에 `OrcaWorkerStart`가 있다(날것 `worker-start`와 `--inject`·`--dry-run`이 없는 날것 `orchestration dispatch`. 7.4절 8번) | Deny | 통과 | `fullops dispatch <KEY>` |
 | T-02 | 전부 | Intent에 `OrcaInject`가 있다 | Deny | 통과 | `fullops dispatch <KEY>` |
-| T-03 | lead | `OrcaTerminalSend { chars > 20 }` | Deny | 통과 | 실행 중인 worker에게 보내는 후속 지시는 `orca orchestration send --to dispatch:<ID> --subject … --body …`(Orca가 권하는 길이고 fullops가 감싸지 않는다). 새 과제나 재작업은 `fullops task reopen` → `fullops dispatch <KEY>` |
+| T-03 | lead | `OrcaTerminalSend { chars > 20 }`. `--terminal`의 handle이 배정 기록에 없고 터미널을 모르는 열린 배정도 없으면 통과(lead가 연 셸) | Deny | 통과 | 실행 중인 worker에게 보내는 후속 지시는 `orca orchestration send --to dispatch:<ID> --subject … --body …`(Orca가 권하는 길이고 fullops가 감싸지 않는다). 새 과제나 재작업은 `fullops task reopen` → `fullops dispatch <KEY>`. 에이전트 없는 셸 터미널이면 `--terminal <handle>`을 밝힌다 |
 | T-04 | lead | `OrcaTaskCreate { spec }`이고, spec에 `Task key:` 뒤의 키 K가 없거나, `tasks/K/route.json`이 없거나 `class`가 `unresolved`다. 단 spec에 `Purpose: review`가 있고 `tasks/K/route.json`의 `tuples.reviewer`가 있으면 통과 | Deny | 통과(`--spec-file`로 준 spec 포함) | `fullops route <KEY>` 뒤 spec에 `Task key: <KEY>`를 넣거나 `fullops dispatch`(Task는 `dispatch`가 만든다) |
 | T-05 | 전부 | 편집 대상이 `.fullops/inbox/` 바로 아래 `.md`이며 아래 (a)~(d) 중 하나다 | Deny | 통과 | (a)(b) `fullops task new`, 다른 과제는 `fullops plan add` (c) `fullops done` (d) 같은 과제 수정은 본문만, 다른 과제는 `fullops plan add` |
 | T-06 | lead, coor 모드 | 편집 대상이 있는 인박스이고 그 front matter의 `route`가 `design`·`product`이며 `from`이 `lead`가 아니다 | Deny | 통과 | 설계 역할에 넘긴다: `fullops dispatch <KEY> --role <설계 역할>` |
@@ -1838,7 +1838,7 @@ fullops lint [--from <ref>] [--level <레벨>] [--out <경로>]
 
    | 코드 | 심각도 | 대상과 조건 |
    |---|---|---|
-   | SIZE-001 | `size.severity` | 바뀐 코드 파일의 주석·빈 줄 제외 줄 수가 `max_code_lines`를 넘고 `mb`보다 늘었다. `.md`는 전체 줄 수를 `max_doc_lines`와 비교 |
+   | SIZE-001 | `size.severity` | 바뀐 코드 파일의 주석·빈 줄 제외 줄 수가 `max_code_lines`를 넘고 `mb`보다 늘었다. `.md`는 front matter를 뺀 줄 수를 `max_doc_lines`와 비교(#58) |
    | SIZE-002 | WARNING | 추가 줄 합이 `max_diff_added`를 넘는다(0이면 끈다) |
    | DEP-001 | WARNING | `package.json`, `pyproject.toml`, `requirements*.txt`, `go.mod`, `build.gradle*`의 변경·삭제·이름 변경 |
    | ANTI-002 | ERROR | 추가된 줄의 `eval(`·`exec(`(Python·JS 계열, 앞 글자가 단어·`.`·`$`가 아닐 때) |

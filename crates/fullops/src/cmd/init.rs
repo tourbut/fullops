@@ -66,8 +66,19 @@ pub(super) fn git(root: &Path, args: &[&str]) -> Result<String, CliError> {
         Err(CliError::External(format!(
             "git {} 실패: {}",
             args.join(" "),
-            out.stderr_text().trim()
+            why(&out)
         )))
+    }
+}
+
+/// 실패한 git의 이유. stderr가 비면(시간 초과 등) 상태로 적는다(#55).
+pub(super) fn why(out: &fullops_ext::ProcResult) -> String {
+    let err = out.stderr_text().trim().to_string();
+    match out.status {
+        _ if !err.is_empty() => err,
+        fullops_ext::ProcStatus::TimedOut => "제한 시간 안에 끝나지 않았다. 원격이면 자격 증명 도우미(키체인 허용 창 등)가 인증을 기다렸을 수 있다".into(),
+        fullops_ext::ProcStatus::NotFound => "git을 찾지 못했다".into(),
+        fullops_ext::ProcStatus::Exited(code) => format!("종료 코드 {code}, 출력 없음"),
     }
 }
 
@@ -567,10 +578,14 @@ fn push_role_branches(
             continue;
         }
         if !dry_run {
-            git(
-                root,
-                &["push", remote, &format!("{tip}:refs/heads/{branch}")],
-            )?;
+            let refspec = format!("{tip}:refs/heads/{branch}");
+            git(root, &["push", remote, &refspec]).map_err(|e| match e {
+                CliError::External(m) => CliError::External(format!(
+                    "{m}
+원격 인증을 확인하고 `git push {remote} {refspec}`로 만들거나 `fullops init`을 다시 실행한다."
+                )),
+                other => other,
+            })?;
         }
         made.push(format!("{remote}/{branch}"));
     }
@@ -664,4 +679,30 @@ pub fn run(ctx: &Ctx, parser: lexopt::Parser) -> Result<u8, CliError> {
         }),
     );
     Ok(EXIT_OK)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fullops_ext::{ProcResult, ProcStatus};
+
+    #[test]
+    fn why_names_a_silent_failure() {
+        // #55: 인증 대기로 끝난 push는 stderr가 비어도 이유가 남는다
+        let out = |status| ProcResult {
+            status,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+        };
+        assert!(why(&out(ProcStatus::TimedOut)).contains("인증"));
+        assert_eq!(
+            why(&out(ProcStatus::Exited(128))),
+            "종료 코드 128, 출력 없음"
+        );
+        let mut err = out(ProcStatus::Exited(1));
+        err.stderr = b"fatal: x
+"
+        .to_vec();
+        assert_eq!(why(&err), "fatal: x");
+    }
 }
