@@ -263,6 +263,9 @@ fn p4_retire_python_moves_and_restores() {
         "[옮김] ",
         "[옮김·마지막] ",
         "fullops-meter@fullops-squad`를 남기므로",
+        // #59: 공유 plugins 링크와 사라진 마켓플레이스 안내
+        "`enabledPlugins`에서 `fullops-squad@fullops-squad` 항목만 지운다",
+        "claude plugin marketplace add tourbut/Fullops-Squad-plugin",
         "npm 전역 패키지",
     ] {
         assert!(

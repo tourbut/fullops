@@ -34,7 +34,7 @@ fn git(root: &Path, args: &[&str], stdin: Option<&[u8]>) -> Result<Vec<u8>, CliE
         Err(CliError::External(format!(
             "git {} 실패: {}",
             args.first().copied().unwrap_or(""),
-            out.stderr_text().trim()
+            super::init::why(&out)
         )))
     }
 }

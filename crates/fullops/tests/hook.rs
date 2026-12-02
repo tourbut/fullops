@@ -278,6 +278,25 @@ fn run_of(id: &str, owner: &str, coordinator: Option<&str>) -> Value {
 const PREAMBLE: &str = "You are a dispatched worker.\n  orca orchestration send --type worker_done --task-id task_9 --dispatch-id ctx_9 --outcome succeeded\n=== TASK ===\nTask key: A-1";
 
 #[test]
+fn t03_spares_a_shell_terminal_the_lead_opened() {
+    // #69: 배정 기록에 없는 handle의 셸 명령은 통과, worker 터미널과 handle 없는 send는 거부
+    let h = Hooks::new(&Setup::default());
+    let dev = h.sb.path("dev");
+    h.set_state(json!({"v": 1,
+        "runs": [run_of("run_1", "lead", None)],
+        "dispatches": [dispatch("ctx_1", "run_1", "term_w", &dev, json!({}))]}));
+    let long = "--text 'uname -a && df -h && free -m && uptime'";
+    let send = |to: &str| h.bash("lead", "lead", &format!("orca terminal send {to} {long}"));
+    assert_eq!(send("--terminal term_sh"), json!({}));
+    assert!(reason(&send("--terminal term_w")).starts_with("FullOps[T-03]: "));
+    let out = send("");
+    assert!(
+        reason(&out).starts_with("FullOps[T-03]: ") && reason(&out).contains("--terminal <handle>"),
+        "{out}"
+    );
+}
+
+#[test]
 fn sample_inputs_follow_the_output_table() {
     let h = Hooks::new(&Setup::default());
     let out_dir = scenarios_dir().join("fixtures/host");

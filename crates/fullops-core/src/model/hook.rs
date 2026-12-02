@@ -188,6 +188,8 @@ pub enum Intent {
     OrcaInject,
     OrcaTerminalSend {
         chars: usize,
+        /// `--terminal`로 밝힌 handle. 없거나 변수면 `None`.
+        terminal: Option<String>,
     },
     OrcaCheck {
         peek: bool,
