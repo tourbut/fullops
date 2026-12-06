@@ -176,14 +176,6 @@ pub struct Waiver {
     pub at: i64,
 }
 
-/// 그 head의 리뷰 증거(설계 10.2절 `Facts::review_evidence`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReviewEvidence {
-    Accepted,
-    Waived,
-    None,
-}
-
 /// `git diff --numstat`의 한 줄. 바이너리 파일은 줄 수가 0이고 `binary`가 참이다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileStat {

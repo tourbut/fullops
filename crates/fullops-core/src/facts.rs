@@ -3,8 +3,8 @@
 use crate::config::PolicyError;
 use crate::model::{
     Actor, BoundBy, Caps, ChangeSet, Config, DispatchId, HeadRef, HostId, Inbox, Known, Landing,
-    Mode, Need, Plan, ReviewEvidence, RoleId, Route, RunId, Seat, Session, Sha, SkillText,
-    SnapshotState, State, TaskKey, TurnKind, same_path,
+    Mode, Plan, RoleId, Route, RunId, Seat, Session, Sha, SkillText, SnapshotState, State, TaskKey,
+    TurnKind, same_path,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -38,8 +38,6 @@ pub trait Facts {
     fn changed(&mut self) -> Known<ChangeSet>;
     fn pass_covers(&mut self, head: &Sha, start: &Sha) -> Known<bool>;
     fn head(&mut self) -> Known<Sha>;
-    fn review_need(&mut self, base: &Sha, head: &Sha) -> Known<Need>;
-    fn review_evidence(&mut self, head: &Sha) -> Known<ReviewEvidence>;
     fn landing(&mut self, sha: &Sha) -> Known<Landing>;
     /// T-09: `scope`가 담는 `tasks/` 아래 항목의 레포 상대 경로.
     fn qa_commit_candidates(&mut self, scope: &CommitScope) -> Known<Vec<String>>;

@@ -81,7 +81,6 @@ cargo xtask baseline --against target/baseline/before.tsv --out target/baseline/
 | B02 dev 모드 세션 시작 안내 | `b3` | `fullops-work` |
 | B03 병렬 방침 read | `d7-read` | `fullops-work` |
 | B04 worker가 lint 없이 끝내면 막힘 | `g1` | `fullops-work` |
-| B05 dev 큰 변경은 리뷰나 면제 기록 필요 | `g5` | `fullops-review` |
 | B06 `fullops done`의 lint 증거와 완료 보고 | `h4` | `fullops-work` |
 | B07 review need 경계 | `l1` | `fullops-review` |
 | B08 대규모 변경 merge와 사용자 결정 | `l2` | `fullops-orca` |

@@ -50,7 +50,6 @@ pub(super) struct Call {
     pub created: bool,
     pub brief: Option<Brief>,
     pub skill: Option<SkillText>,
-    pub x01_hit: bool,
 }
 
 thread_local! {
