@@ -1,4 +1,4 @@
-//! 세션이 만든 변경과 lint 통과 인정(설계 6.6절). Stop의 X-01·X-02(`facts_real`)와 `done`·`lint`가 같은 함수를 쓴다.
+//! 세션이 만든 변경과 lint 통과 인정(설계 6.6절). Stop의 X-01(`facts_real`)와 `done`·`lint`가 같은 함수를 쓴다.
 
 use crate::assets;
 use fullops_core::derive::is_change_target;
@@ -140,7 +140,7 @@ pub fn merged_in(state: &State, landing: &mut dyn FnMut(&Sha) -> Known<Landing>)
         .collect()
 }
 
-/// 기준 시점(시작점 커밋)의 검사 기준(설계 6.1.1절). X-02의 `review_need`가 `changed()`가 읽은 값을 그대로 쓴다.
+/// 기준 시점(시작점 커밋)의 검사 기준(설계 6.1.1절).
 pub struct Criteria {
     pub review: ReviewPolicy,
     pub code: CodeDef,
@@ -149,8 +149,6 @@ pub struct Criteria {
 
 pub struct Changes {
     pub set: ChangeSet,
-    /// 대상 후보가 하나도 없으면 읽지 않는다.
-    pub criteria: Option<Criteria>,
 }
 
 /// 세션이 만든 변경(6.6절 `changed()`). `merged`는 `merged_in`의 결과이고 lead가 아니면 비운다:
@@ -186,10 +184,7 @@ pub fn changed(
         dirty: Vec::new(),
     };
     if names.is_empty() && status.is_empty() {
-        return Known::Yes(Changes {
-            set: empty(start),
-            criteria: None,
-        });
+        return Known::Yes(Changes { set: empty(start) });
     }
     // 검사 기준은 시작점 커밋의 설정이다: 브랜치가 스스로 규칙을 느슨하게 하지 못한다.
     // 읽지 못하면(hook의 호출 상한) 작업 트리의 설정으로 판정한다
@@ -238,7 +233,6 @@ pub fn changed(
             code: files.into_iter().collect(),
             dirty,
         },
-        criteria: Some(criteria),
     })
 }
 

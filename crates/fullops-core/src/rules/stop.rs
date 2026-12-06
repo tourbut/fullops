@@ -5,8 +5,8 @@ use crate::derive::ready;
 use crate::facts::Facts;
 use crate::layout;
 use crate::model::{
-    AckBy, Actor, DispatchId, HookInput, Known, Landing, MessageId, Plan, ReviewEvidence, RoleId,
-    RunId, RunOwner, Sha, TaskKey, WorkOutcome, ack_by, orca_wakes,
+    AckBy, Actor, DispatchId, HookInput, Known, Landing, MessageId, Plan, RoleId, RunId, RunOwner,
+    Sha, TaskKey, WorkOutcome, ack_by, orca_wakes,
 };
 use std::collections::BTreeSet;
 
@@ -63,7 +63,6 @@ pub(super) fn x01(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
     if changed.dirty.is_empty() && known!(facts.pass_covers(&head, &changed.start)) {
         return Finding::None;
     }
-    call::with(|call| call.x01_hit = true);
     let dirty: Vec<String> = changed
         .dirty
         .iter()
@@ -89,23 +88,6 @@ pub(super) fn x01(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
         // dev 직접 작업은 계속 막는다
         always: actor.direct_dev,
     }
-}
-
-/// X-02
-pub(super) fn x02(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
-    if call::with(|call| call.x01_hit) {
-        return Finding::None;
-    }
-    let changed = known!(facts.changed());
-    if changed.code.is_empty() {
-        return Finding::None;
-    }
-    let head = known!(facts.head());
-    let need = known!(facts.review_need(&changed.start, &head));
-    if !need.required || known!(facts.review_evidence(&head)) != ReviewEvidence::None {
-        return Finding::None;
-    }
-    hit(head.as_str(), vec![head.short(7).to_string(), need.reason])
 }
 
 /// X-03. 하위 작업 남음이면 Orca 조회 없이 걸리지 않는다: 탈출구인 `fullops done`을 R-11이 거절한다.

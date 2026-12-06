@@ -10,9 +10,9 @@ use fullops_core::messages;
 use fullops_core::model::{
     Actor, Caps, ChangeSet, Config, Decision, DecisionId, DecisionStatus, Dispatch, DispatchId,
     DispatchReason, DispatchRequest, Extra, HeadRef, HostId, Inbox, Known, Landing, ModelTuple,
-    Need, Origin, Plan, Purpose, Refusal, ReviewEvidence, RoleId, RoleKind, Route, RouteTuple, Run,
-    RunId, RunOwner, Session, SessionMode, Sha, SkillText, SnapshotState, State, TaskKey,
-    TestLevel, WorkOutcome, caps_of, orca_wakes, path_text, same_path, sha256_hex,
+    Origin, Plan, Purpose, Refusal, RoleId, RoleKind, Route, RouteTuple, Run, RunId, RunOwner,
+    Session, SessionMode, Sha, SkillText, SnapshotState, State, TaskKey, TestLevel, WorkOutcome,
+    caps_of, orca_wakes, path_text, same_path, sha256_hex,
 };
 use fullops_ext::{
     ExtError, Git, GitCli, MergeMode, MergeOutcome, Orca, OrcaCli, StartOutcome, StartRequest,
@@ -145,12 +145,6 @@ impl Facts for CliFacts<'_> {
     }
     fn head(&mut self) -> Known<Sha> {
         GitCli::cli(self.repo.root.clone()).rev_parse("HEAD")
-    }
-    fn review_need(&mut self, _base: &Sha, _head: &Sha) -> Known<Need> {
-        Known::Unknown(CLI_ONLY)
-    }
-    fn review_evidence(&mut self, _head: &Sha) -> Known<ReviewEvidence> {
-        Known::Unknown(CLI_ONLY)
     }
     fn landing(&mut self, _sha: &Sha) -> Known<Landing> {
         Known::Unknown(CLI_ONLY)

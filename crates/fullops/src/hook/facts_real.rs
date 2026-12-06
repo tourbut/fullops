@@ -1,7 +1,7 @@
 //! 실제 파일과 프로세스에서 사실을 읽는 `Facts`(설계 10.2절). 모든 사실은 지연 계산이고 한 번 읽은 것은 다시 읽지 않는다.
 //! git·Orca 호출은 이벤트별 상한(설계 7.1절)을 넘으면 `Unknown`을 돌려준다.
 
-use super::changes::{self, Criteria, GitGate};
+use super::changes::{self, GitGate};
 use crate::assets;
 use fullops_core::config::{PolicyError, mode_changed};
 use fullops_core::derive::landing_of;
@@ -9,8 +9,8 @@ use fullops_core::facts::{ActorInput, CommitScope, Facts, resolve_actor};
 use fullops_core::layout;
 use fullops_core::model::{
     Actor, Caps, ChangeSet, Config, Derived, DispatchId, EventKind, HeadRef, HookInput, HostId,
-    Inbox, Known, Landing, Need, Plan, ReviewEvidence, RoleId, Route, RunId, Session, SessionId,
-    Sha, SkillText, State, TaskKey, Waiter, Waiver, WorkOutcome, caps_of, path_text,
+    Inbox, Known, Landing, Plan, RoleId, Route, RunId, Session, SessionId, Sha, SkillText, State,
+    TaskKey, Waiter, WorkOutcome, caps_of, path_text,
 };
 use fullops_core::rules::NO_SESSION;
 use fullops_ext::{Git, GitCli, Orca, OrcaCli};
@@ -51,8 +51,6 @@ pub struct RealFacts {
     head: Option<Known<Sha>>,
     actor: Option<Known<Actor>>,
     changed: Option<Known<ChangeSet>>,
-    /// `changed()`가 읽은 기준 시점의 검사 기준. X-02의 `review_need`가 다시 읽지 않는다.
-    criteria: Option<Criteria>,
     /// 터미널 핸들로 묶인 dispatch(7.3절 2번). 효과 실행이 세션 파일에 쓴다.
     pub bind: Option<(DispatchId, Option<String>)>,
     /// 이 호출이 계산한 통합 위치(SHA → 위치). `status.json`의 유도값으로 넘긴다.
@@ -80,7 +78,6 @@ impl RealFacts {
             head: None,
             actor: None,
             changed: None,
-            criteria: None,
             bind: None,
             landings: BTreeMap::new(),
             settled_failed: false,
@@ -211,7 +208,6 @@ impl RealFacts {
             Some(candidate),
             &merged,
         ));
-        self.criteria = found.criteria;
         Known::Yes(found.set)
     }
 
@@ -394,32 +390,6 @@ impl Facts for RealFacts {
         }
         self.head.clone().unwrap_or(Known::Unknown("head"))
     }
-    fn review_need(&mut self, base: &Sha, head: &Sha) -> Known<Need> {
-        let numstat = know!(self.git(|g| g.numstat(base.as_str(), head.as_str())));
-        // 기준 시점 정책은 `changed()`가 시작점 커밋에서 읽어 둔 것이다. 없으면 작업 트리의 설정을 쓴다
-        let criteria = match self.criteria.take() {
-            Some(criteria) => criteria,
-            None => match self.config() {
-                Ok(config) => Criteria {
-                    review: config.review.clone(),
-                    code: config.code.clone(),
-                    exclude: self.lint_excludes(),
-                },
-                Err(_) => return Known::Unknown("policy"),
-            },
-        };
-        let need = fullops_core::review_need(
-            &criteria.review,
-            &numstat,
-            &criteria.code,
-            &criteria.exclude,
-            base.clone(),
-            head.clone(),
-            base.clone(),
-        );
-        self.criteria = Some(criteria);
-        Known::Yes(need)
-    }
     fn last_input_turn(&mut self) -> Known<Option<fullops_core::model::TurnKind>> {
         use fullops_core::model::TurnKind;
         let input = |k: &TurnKind| !matches!(k, TurnKind::Subagent | TurnKind::Workflow);
@@ -427,32 +397,6 @@ impl Facts for RealFacts {
             let mine = turns.into_iter().filter(|t| t.sid == self.sid);
             mine.map(|t| t.kind).filter(input).next_back()
         })
-    }
-    fn review_evidence(&mut self, head: &Sha) -> Known<ReviewEvidence> {
-        // tasks/<KEY>/reviews/<head 12자>/의 accepted.json과 waiver.json
-        let mut found: Vec<(i64, Sha, ReviewEvidence)> = Vec::new();
-        let dirs = |dir: PathBuf| std::fs::read_dir(dir).into_iter().flatten().flatten();
-        let tasks = dirs(self.repo.root.join(layout::tasks_dir()));
-        for dir in tasks.flat_map(|key| dirs(key.path().join("reviews"))) {
-            // 유효한 수락 기록만 센다: 두 해시가 지금의 result.json·lint.json과 같다
-            if let Some(a) = crate::cmd::accepted(&dir.path()) {
-                found.push((a.at, a.head, ReviewEvidence::Accepted));
-            }
-            let waiver = fullops_store::read_json::<Waiver>(&dir.path().join("waiver.json"));
-            if let Known::Yes(Some(w)) = waiver {
-                found.push((w.at, w.head, ReviewEvidence::Waived));
-            }
-        }
-        found.sort_by_key(|(at, _, _)| std::cmp::Reverse(*at));
-        // HEAD이거나 HEAD와 기록 경로만 다른 조상의 리뷰를 인정한다. 최근 것부터 셋만 본다
-        for (_, reviewed, kind) in found.into_iter().take(3) {
-            if reviewed == *head
-                || self.gate().only_records_since(&reviewed, head) == Known::Yes(true)
-            {
-                return Known::Yes(kind);
-            }
-        }
-        Known::Yes(ReviewEvidence::None)
     }
     fn landing(&mut self, sha: &Sha) -> Known<Landing> {
         if let Some(landing) = self.landings.get(sha.as_str()) {

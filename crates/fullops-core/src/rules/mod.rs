@@ -116,9 +116,6 @@ fn design_seat(a: &Actor) -> bool {
 fn seated(a: &Actor) -> bool {
     matches!(a.seat, Seat::Lead | Seat::Role { .. }) && !a.sub
 }
-fn direct_dev(a: &Actor) -> bool {
-    a.direct_dev
-}
 fn bound(a: &Actor) -> bool {
     a.dispatch.is_some()
 }
@@ -205,10 +202,7 @@ pub static RULES: &[Rule] = &[
     // dev 직접 작업이면 check가 Finding::Hit.always로 BlockAlways로 올린다(설계 7.5절 표)
     rule!("X-01", Stop, seated, BlockOnce, stop::x01,
         [("", "커밋한 뒤 `fullops lint --from <시작점>`. dev 직접 작업이면 다시 끝내도 통과하지 않는다: 하위 에이전트가 아직 쓰고 있으면 끝날 때까지 기다린 뒤 커밋한다. 그 밖에는 적용할 검사가 없으면 이유를 말하고 다시 끝낸다")],
-        "Stop lint 통과 게이트, dev 직접 작업의 리뷰 요구"),
-    rule!("X-02", Stop, direct_dev, BlockAlways, stop::x02,
-        [("", "`fullops review snapshot <KEY>`로 독립 리뷰를 받거나, 사용자 결정 뒤 `fullops review waive`")],
-        "Stop lint 통과 게이트, dev 직접 작업의 리뷰 요구"),
+        "Stop lint 통과 게이트"),
     rule!("X-03", Stop, bound, BlockOnce, stop::x03,
         [("", "`fullops done`을 실행하고 출력된 본문으로 preamble의 `worker_done`을 보낸다. 판단이 필요하면 preamble의 `ask`, 막혔으면 `escalation`. 하위 worker는 `fullops done` 없이 preamble의 `worker_done`을 바로 보낸다")],
         "Stop 미정산 dispatch"),

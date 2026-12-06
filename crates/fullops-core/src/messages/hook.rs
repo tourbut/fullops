@@ -68,11 +68,6 @@ pub fn reason(id: &str, args: &[String]) -> Option<String> {
             a(0),
             a(1)
         ),
-        "X-02" => format!(
-            "변경이 리뷰 기준을 넘는데({}) HEAD {}의 독립 리뷰나 면제 기록이 없다.",
-            a(1),
-            a(0)
-        ),
         "X-03" => format!("dispatch {}의 완료 보고가 없다.", a(0)),
         "X-04" => format!("분류만 하고 배정하지 않은 과제가 있다: {}.", a(0)),
         "X-05" => args.join(" "),
@@ -87,7 +82,6 @@ pub fn also_line(id: &str) -> &'static str {
     match id {
         "X-00" => "X-00 정책 오류",
         "X-01" => "X-01 lint 통과 없는 변경",
-        "X-02" => "X-02 리뷰 없는 직접 작업",
         "X-03" => "X-03 완료 보고 없음",
         "X-04" => "X-04 분류 뒤 미배정",
         "X-05" => "X-05 Run 대기",

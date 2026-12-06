@@ -215,7 +215,7 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 
 ### 3.5 `tasks/<KEY>/reviews/<head 12자>/`
 
-쓰는 주체는 `review`와 리뷰어다. `accepted.json`과 `waiver.json`은 묶음 E가 쓰고 묶음 B(X-02)가 읽으므로 타입(`Accepted`, `Waiver`)이 `model`에 있다. 나머지 파일의 타입은 묶음 E가 정의한다.
+쓰는 주체는 `review`와 리뷰어다. `accepted.json`과 `waiver.json`의 타입(`Accepted`, `Waiver`)은 `model`에 있다. 나머지 파일의 타입은 묶음 E가 정의한다.
 
 | 파일 | 필드 |
 |---|---|
@@ -228,7 +228,7 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 | `superseded.json` | `by`, `old_result_sha256`, `new_result_sha256`, `at` |
 | `abandoned.json` | `v`(1), `key`, `head`, `reason`, `at`. `review cleanup --abandon`이 쓴다 |
 
-리뷰의 `base`는 `merge-base(refs/heads/<base>, head)`이고 `targets.json`의 `base`와 `merge_base`가 같은 값이다(dev 직접 작업처럼 merge-base가 `head` 자신이면 통합 기준 ref, 세션 anchor 순으로 넘어간다). `policy_sha256`은 lead 체크아웃 작업 트리의 `config/review.json`을 CRLF → LF로 맞춘 글의 sha256이고 파일이 없으면 빈 글의 해시다. `accepted.json`의 두 해시는 파일 바이트 그대로의 sha256이다. `result.json` 뼈대에서 미리 건너뛴 대상(`preset = "skipped"`)은 `review_status: "skipped"`와 고정 사유가 채워져 있다. 묶음 B(X-02)는 `accepted.json`의 형식과 `head`만 본다(해시 검증은 `review check`).
+리뷰의 `base`는 `merge-base(refs/heads/<base>, head)`이고 `targets.json`의 `base`와 `merge_base`가 같은 값이다(dev 직접 작업처럼 merge-base가 `head` 자신이면 통합 기준 ref, 세션 anchor 순으로 넘어간다). `policy_sha256`은 lead 체크아웃 작업 트리의 `config/review.json`을 CRLF → LF로 맞춘 글의 sha256이고 파일이 없으면 빈 글의 해시다. `accepted.json`의 두 해시는 파일 바이트 그대로의 sha256이다. `result.json` 뼈대에서 미리 건너뛴 대상(`preset = "skipped"`)은 `review_status: "skipped"`와 고정 사유가 채워져 있다.
 
 `Need` 객체: `required`(불), `action`(`skip` \| `ask` \| `review`), `reason`, `code_files`, `code_lines`, `always`(걸린 경로 목록), `base`, `head`, `merge_base`.
 

@@ -14,9 +14,9 @@ fn scenarios_dir() -> PathBuf {
 /// 묶음 B가 맡은 시나리오 파일(설계 18.2절 표의 "시나리오" 칸). 이름은 `<ID 소문자>[-<경우>].toml`이다.
 const OWNED: &[&str] = &[
     "a1", "a2", "a3", "a4", "b1", "b2", "b3", "b4", "b5", "b6", "c1", "c2", "c3", "c4", "c5", "d7",
-    "e1", "e2", "e3", "e4", "e5", "f1", "f2", "g1", "g2", "g4", "g5", "h1", "h2", "h3", "i1", "i2",
-    "i3", "i4", "j1", "j2", "j3", "k1", "k2", "k3", "m1", "m2", "n1", "o1", "o2", "o3", "o4", "o5",
-    "q7", "q8", "r1", "r5", "r7",
+    "e1", "e2", "e3", "e4", "e5", "f1", "f2", "g1", "g2", "g4", "h1", "h2", "h3", "i1", "i2", "i3",
+    "i4", "j1", "j2", "j3", "k1", "k2", "k3", "m1", "m2", "n1", "o1", "o2", "o3", "o4", "o5", "q7",
+    "q8", "r1", "r5", "r7",
 ];
 
 fn owned_files() -> Vec<PathBuf> {
@@ -1037,7 +1037,7 @@ fn worker_stop_rules_follow_state() {
 }
 
 #[test]
-fn direct_dev_needs_review_evidence() {
+fn direct_dev_blocks_until_lint_pass() {
     let setup = Setup {
         mode: "dev".into(),
         primary_role: Some("dev".into()),
@@ -1071,72 +1071,7 @@ fn direct_dev_needs_review_evidence() {
         at: 1,
     };
     fullops_store::write_json(&h.repo("lead").lint_dir().join("pass.json"), &pass).unwrap();
-    // G5: lint를 통과해도 리뷰가 필요한 변경은 증거가 있어야 끝난다(끝낼 때마다 막는다)
-    for _ in 0..2 {
-        let out = h.stop("lead", "s", &[]);
-        assert!(
-            reason(&out).starts_with("FullOps[X-02]: ")
-                && reason(&out).contains("fullops review waive"),
-            "{out}"
-        );
-    }
-    // 면제 기록(기록 전용 커밋)이 있으면 통과한다
-    let key = TaskKey::new("DIRECT").unwrap();
-    let need = fullops_core::review_need(
-        &ReviewPolicy::default(),
-        &[],
-        &CodeDef::default(),
-        &globset::GlobSet::empty(),
-        base.clone(),
-        head.clone(),
-        base.clone(),
-    );
-    let waiver = Waiver {
-        v: 1,
-        key: key.clone(),
-        base: base.clone(),
-        head: head.clone(),
-        reason: "긴급".into(),
-        decision: DecisionId::from_number(1),
-        decided_by: "user".into(),
-        via: None,
-        human_turn: true,
-        need,
-        at: 2,
-    };
-    let dir = h.repo("lead").review_dir(&key, &head);
-    fullops_store::write_json(&dir.join("waiver.json"), &waiver).unwrap();
-    h.sb.git_ok(&h.sb.path("lead"), &["add", "-A"]);
-    h.sb.git_ok(&h.sb.path("lead"), &["commit", "-q", "-m", "면제 기록"]);
-    assert_eq!(h.stop("lead", "s", &[]), json!({}));
-
-    // 코드를 더 바꾸면 앞의 면제는 그 HEAD의 증거가 아니다. 수락 리뷰는 두 해시가 지금 파일과 같아야 유효하다
-    let head = Sha::new(h.commit("lead", "src/big.py", &"print(2)\n".repeat(400))).unwrap();
-    let pass = LintPass {
-        head: head.clone(),
-        tree: head.clone(),
-        ..pass
-    };
-    fullops_store::write_json(&h.repo("lead").lint_dir().join("pass.json"), &pass).unwrap();
-    assert!(reason(&h.stop("lead", "s", &[])).starts_with("FullOps[X-02]: "));
-    let dir = h.repo("lead").review_dir(&key, &head);
-    h.sb.write(&dir.join("result.json"), "{}");
-    h.sb.write(&dir.join("lint.json"), "{}");
-    let accepted = |result_sha256: String| Accepted {
-        v: 1,
-        key: key.clone(),
-        base: base.clone(),
-        head: head.clone(),
-        result_sha256,
-        lint_sha256: sha256_hex(b"{}"),
-        reviewer_session: "rv".into(),
-        implementer_session: Some("s".into()),
-        at: 3,
-    };
-    let path = dir.join("accepted.json");
-    fullops_store::write_json(&path, &accepted("0".repeat(64))).unwrap();
-    assert!(reason(&h.stop("lead", "s", &[])).starts_with("FullOps[X-02]: "));
-    fullops_store::write_json(&path, &accepted(sha256_hex(b"{}"))).unwrap();
+    // lint 통과 뒤에는 리뷰 증거 없이 끝난다(X-02 삭제)
     assert_eq!(h.stop("lead", "s", &[]), json!({}));
 }
 
