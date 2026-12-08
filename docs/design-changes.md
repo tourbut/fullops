@@ -1146,3 +1146,4 @@ PR #93.
 - 범위 검사: `fullops merge`가 레저의 과제를 같은 검사로 막는다(종료 3). `rsi check --decision`으로 사람 승인 면제. 옛 경로·인라인 시험 표지·`usage.rs`·`merge.rs`를 본다. 누출 패턴을 넓혔다.
 - `[rsi]`는 커밋된 값과 작업 트리 값 가운데 더 조이는 쪽. `dream_every_cycles`(기본 12) 추가.
 - 드리밍: `rsi dream`(결정적 재료, 회차 하나), `rsi lesson`(교훈 줄), `tick`의 `next = dream`. 레저 사건 `check`·`waive`·`dream`·`lesson`.
+- 관찰과 넘기기가 `archive.jsonl`의 병합된 과제도 읽는다(그 전에는 병합한 RSI 과제가 계속 진행 중으로 남고 판정이 돌지 않았다).

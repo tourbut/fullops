@@ -2173,7 +2173,7 @@ fullops가 관리하는 세션(lead와 worker)은 나눌 수 있는 일을 서�
 
 **레저.** `<git-common-dir>/fullops/rsi/ledger.jsonl`. 사건 줄(`cycle`·`add`·`set`·`pause`·`resume`·`check`·`waive`·`dream`·`lesson`)을 덧붙이기만 하고 읽을 때 접는다. 과제 줄의 필드: `id`, `kind`, `component`(신호 영역 또는 `--component`), `signal`, `title`, `hypothesis`, `done_when`, `status`(`proposed` → `started` → 닫힘), `note`, `metrics`. 커밋하지 않고 모든 워크트리가 함께 본다. 다른 PC와는 나누지 않는다.
 
-**관찰 신호(실패 군집).** 창은 14일, 신호마다 최소 사건 수(노이즈 바닥)를 넘어야 후보다.
+**관찰 신호(실패 군집).** 창은 14일, 신호마다 최소 사건 수(노이즈 바닥)를 넘어야 후보다. 병합된 과제는 `state.json`에서 `archive.jsonl`로 옮겨지므로 둘을 함께 읽는다(병합 여부, 배정 수, 재배정 원인, 수정 배정).
 
 | 신호 | 출처 | 바닥 |
 |---|---|---|

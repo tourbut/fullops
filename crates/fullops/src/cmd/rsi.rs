@@ -7,7 +7,10 @@ use super::hold::value;
 use crate::assets::PLANS_MD;
 use crate::cli::{CliError, Ctx, EXIT_OK, EXIT_REFUSED};
 use fullops_core::config::RsiConfig;
-use fullops_core::model::{Config, Purpose, RunOwner, State, TaskKey, WorkOutcome};
+use fullops_core::model::{
+    ArchiveLine, ArchivedTask, Completion, Config, MessageId, Purpose, RunOwner, State, TaskKey,
+    WorkOutcome,
+};
 use fullops_core::review::{ReviewResult, globs};
 use fullops_core::rules::{RULES, Strength};
 use fullops_ext::{Git, GitCli};
@@ -565,6 +568,64 @@ fn from_state(state: &State, now: i64, s: &mut Signals) {
             s.push("merge-wait".into(), c.received_at + DAY, 2, || {
                 "완료 보고 뒤 병합까지 하루 넘게 기다린 보고".into()
             });
+        }
+    }
+}
+
+/// `state.json`과, 병합돼 `archive.jsonl`로 옮겨진 과제. `merge`는 병합한 과제의 완료 보고와 배정을 archive로 옮기므로
+/// 그 완료 보고를 되살려 붙인다(읽기만 하는 사본이다. 다시 쓰지 않는다). 판정과 진행 중 상한은 이것으로 병합을 안다.
+fn read_records(repo: &Repo) -> (State, Vec<ArchivedTask>) {
+    let mut state = fullops_store::read_state(repo).yes().unwrap_or_default();
+    let lines = fullops_store::read_archive(repo).yes().unwrap_or_default();
+    let tasks: Vec<ArchivedTask> = lines
+        .into_iter()
+        .filter_map(|l| match l {
+            ArchiveLine::Task(t) => Some(t),
+            ArchiveLine::Decision { .. } => None,
+        })
+        .collect();
+    for t in &tasks {
+        let Ok(id) = MessageId::new(format!("archive:{}", t.key)) else {
+            continue;
+        };
+        state.completions.push(Completion {
+            id,
+            dispatch: None,
+            key: Some(t.key.clone()),
+            role: t.role.clone(),
+            branch: None,
+            sha: t.sha.clone(),
+            sha_source: None,
+            direct: t.direct,
+            outcome: WorkOutcome::Succeeded,
+            received_at: t.received_at,
+            hold: None,
+            released_hold: None,
+            landed_at: t.landed_at,
+            drift: None,
+            extra: Default::default(),
+        });
+    }
+    (state, tasks)
+}
+
+/// 병합된 과제의 배정: 활동량, 과제당 배정 수, 재배정 원인, 수정 배정.
+fn from_archive(tasks: &[ArchivedTask], s: &mut Signals) {
+    for t in tasks {
+        let role = t.role.as_ref().map_or("-".to_string(), |r| r.to_string());
+        for d in t.dispatches.iter().filter(|d| !d.sub) {
+            s.dispatches.push((t.key.to_string(), d.started_at));
+            s.activity.push(d.started_at);
+            if let Some(reason) = d.reason.filter(|r| !EXTERNAL_REASONS.contains(&r.as_str())) {
+                s.push(format!("reassign:{reason}"), d.started_at, 2, || {
+                    format!("재배정 원인 `{reason}`")
+                });
+            }
+            if d.purpose == Purpose::Fix {
+                s.push(format!("rework:{role}"), d.started_at, 2, || {
+                    format!("{role} 역할의 수정 배정(리뷰·lint 재작업)")
+                });
+            }
         }
     }
 }
@@ -1230,12 +1291,13 @@ struct Seen {
 
 fn see(ctx: &Ctx, now: i64) -> Result<Seen, CliError> {
     let (repo, config) = (ctx.repo()?.clone(), ctx.config()?.clone());
-    let state = fullops_store::read_state(&repo).yes().unwrap_or_default();
+    let (state, archived) = read_records(&repo);
     let plan = fullops_store::read_plan(&repo, PLANS_MD)
         .yes()
         .unwrap_or_default();
     let mut signals = Signals::default();
     from_state(&state, now, &mut signals);
+    from_archive(&archived, &mut signals);
     from_usage(&repo, now, &mut signals);
     from_reviews(&repo, &mut signals);
     // 수락 여부는 보지 않는다(리뷰와 병합 대기를 가르지 않아도 된다)
@@ -1881,7 +1943,7 @@ fn handoff_cmd(
             ),
         );
     }
-    let state = fullops_store::read_state(repo).yes().unwrap_or_default();
+    let state = read_records(repo).0;
     let landed = |i: &Item| {
         state
             .completions
@@ -2635,6 +2697,28 @@ mod tests {
         assert_eq!(tighter(Some(committed.clone()), &loose), committed);
         assert!(!tighter(Some(committed.clone()), &RsiConfig::default()).enabled);
         assert_eq!(tighter(None, &loose), loose);
+    }
+
+    #[test]
+    fn archived_tasks_still_count_as_dispatches_and_rework() {
+        let task: ArchivedTask = serde_json::from_value(json!({
+            "key": "KL-1", "role": "dev", "sha": null, "received_at": 50, "landed_at": 60,
+            "dispatches": [
+                {"purpose": "build", "started_at": 10, "reason": null},
+                {"purpose": "fix", "started_at": 20, "reason": "conflict"},
+                {"purpose": "fix", "started_at": 30, "reason": "limit"},
+                {"purpose": "build", "started_at": 40, "reason": null, "sub": true},
+            ],
+        }))
+        .unwrap();
+        let mut s = Signals::default();
+        from_archive(&[task], &mut s);
+        // 하위 배정은 세지 않고, 외부 요인(limit)은 신호로 내지 않는다
+        assert_eq!(s.exposure(0, 100), 3);
+        assert_eq!(s.cost(0, 100), Some(3.0));
+        assert_eq!(s.count("rework:dev", 0, 100), 2);
+        assert_eq!(s.count("reassign:conflict", 0, 100), 1);
+        assert_eq!(s.count("reassign:limit", 0, 100), 0);
     }
 
     #[test]
