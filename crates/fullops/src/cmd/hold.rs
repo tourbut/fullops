@@ -142,6 +142,19 @@ pub(super) fn mark_landed(state: &mut State, id: &MessageId, drift: Option<u32>,
     ack(state, now, |m| &m.id == id);
 }
 
+/// 그 과제가 받은 실패 보고(직접 보고 제외)의 시각. 과제와 함께 state에서 빠지므로 archive 줄에 남긴다.
+fn failed_at(state: &State, key: &TaskKey) -> Vec<i64> {
+    let ours = |c: &&Completion| {
+        c.key.as_ref() == Some(key) && c.outcome == WorkOutcome::Failed && !c.direct
+    };
+    state
+        .completions
+        .iter()
+        .filter(ours)
+        .map(|c| c.received_at)
+        .collect()
+}
+
 /// 통합되고 열린 dispatch가 없는 과제를 `archive.jsonl`로 옮긴다(설계 6.2.1절). `update_state`의 잠금 안에서 부른다.
 /// 줄을 먼저 쓰고 state에서 뺀다: 중간에 죽으면 줄이 겹칠 수는 있어도 과제가 사라지지는 않는다.
 pub(super) fn archive_done(repo: &Repo, state: &mut State) -> Vec<TaskKey> {
@@ -189,6 +202,7 @@ pub(super) fn archive_done(repo: &Repo, state: &mut State) -> Vec<TaskKey> {
                 })
                 .collect(),
             direct: last.direct,
+            failed: failed_at(state, &key),
         });
         if fullops_store::append_archive(repo, &line).is_err() {
             continue;
@@ -541,4 +555,41 @@ fn completion(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         json!({ "completion": id, "sha": sha, "key": key }),
     );
     Ok(EXIT_OK)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_reports_of_a_task_are_kept_for_the_archive_line() {
+        let report = |id: &str, key: &str, outcome, direct, at| Completion {
+            id: MessageId::new(id).unwrap(),
+            dispatch: None,
+            key: Some(TaskKey::new(key).unwrap()),
+            role: None,
+            branch: None,
+            sha: None,
+            sha_source: None,
+            direct,
+            outcome,
+            received_at: at,
+            hold: None,
+            released_hold: None,
+            landed_at: None,
+            drift: None,
+            extra: Default::default(),
+        };
+        let state = State {
+            completions: vec![
+                report("m1", "KL-1", WorkOutcome::Failed, false, 10),
+                report("m2", "KL-1", WorkOutcome::Succeeded, false, 20),
+                report("m3", "KL-1", WorkOutcome::Failed, true, 30),
+                report("m4", "KL-2", WorkOutcome::Failed, false, 40),
+            ],
+            ..State::default()
+        };
+        // 그 과제의 실패 보고만, 직접 보고는 빼고
+        assert_eq!(failed_at(&state, &TaskKey::new("KL-1").unwrap()), [10]);
+    }
 }

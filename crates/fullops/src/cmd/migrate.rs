@@ -864,6 +864,7 @@ fn import_state(
                     rounds: 0,
                     dispatches: Vec::new(),
                     direct: false,
+                    failed: Vec::new(),
                 }),
             )?;
             report.push(format!("선행 과제 {key}는 끝난 것으로 넣었다."));

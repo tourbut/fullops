@@ -103,6 +103,9 @@ fn candidate(input: &HookInput, facts: &mut dyn Facts) -> bool {
     {
         return true;
     }
+    if super::tool::rsi_target(input, facts).is_some() {
+        return true;
+    }
     if facts.policy_error().is_some() {
         return true;
     }

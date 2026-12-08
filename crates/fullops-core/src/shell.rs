@@ -576,6 +576,73 @@ struct Scope<'a> {
     depth: u8,
 }
 
+/// 읽기만 하는 명령. 출력 방향 바꾸기(`>`)가 없을 때만 그렇게 본다.
+const READS: [&str; 16] = [
+    "cat",
+    "head",
+    "tail",
+    "less",
+    "more",
+    "wc",
+    "ls",
+    "dir",
+    "stat",
+    "grep",
+    "rg",
+    "findstr",
+    "type",
+    "get-content",
+    "gc",
+    "select-string",
+];
+/// 스크립트를 인자로 받는 해석기. 공백이 든 인자도 경로를 품을 수 있다.
+const INTERPRETERS: [&str; 7] = ["python", "python3", "py", "node", "perl", "ruby", "php"];
+
+/// RSI 기록 폴더(`…/fullops/rsi`)나 그 아래를 가리키는 글인가. 경로 구분자와 대소문자는 가리지 않는다.
+pub fn rsi_record(text: &str) -> bool {
+    let text = text.replace('\\', "/").to_lowercase();
+    text.match_indices("fullops/rsi").any(|(at, word)| {
+        let next = text
+            .get(at + word.len()..)
+            .and_then(|rest| rest.chars().next());
+        next.is_none_or(|c| !(c.is_alphanumeric() || c == '-' || c == '_' || c == '.'))
+    })
+}
+
+/// 명령 치환(`$(…)`)의 본문을 뺀 글. 본문은 따로 명령으로 나뉘고, 그 안의 here-doc(커밋 메시지)은 글이다.
+fn outside_subs(text: &str) -> String {
+    let (mut out, mut depth) = (String::new(), 0u32);
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '$' && chars.peek() == Some(&'(') {
+            chars.next();
+            depth += 1;
+        } else if depth == 0 {
+            out.push(c);
+        } else if c == '(' {
+            depth += 1;
+        } else if c == ')' {
+            depth -= 1;
+        }
+    }
+    out
+}
+
+/// 이 명령이 RSI 기록 폴더를 건드릴 수 있는가. 공백이 든 인자(커밋 메시지 같은 글)는 해석기의 스크립트일 때만 본다.
+fn touches_rsi(name: &str, tokens: &[Token]) -> bool {
+    let script = INTERPRETERS.contains(&name);
+    // 오류 출력만 버리거나 합치는 꼴은 쓰기가 아니다
+    let quiet = ["2>/dev/null", "2>&1", "2>$null"];
+    let redirects = tokens
+        .iter()
+        .any(|t| t.text.contains('>') && !quiet.contains(&t.text.as_str()));
+    let named = tokens.iter().any(|t| {
+        let text = outside_subs(&t.text);
+        (script || !text.contains(char::is_whitespace)) && rsi_record(&text)
+    });
+    named && (redirects || !READS.contains(&name))
+}
+
 /// 명령 하나를 Intent로 옮긴다. 완벽한 셸 해석이 아니다: 놓치는 꼴은 통과한다.
 fn command(tokens: &[Token], scope: Scope, out: &mut Vec<Intent>) {
     let mut rest = tokens;
@@ -608,6 +675,9 @@ fn command(tokens: &[Token], scope: Scope, out: &mut Vec<Intent>) {
             break (name, args);
         }
     };
+    if touches_rsi(&name, tokens) {
+        out.push(Intent::RsiRecord);
+    }
     let any = |flags: &'static [&'static str]| {
         move |text: &str| flags.iter().any(|f| text.eq_ignore_ascii_case(f))
     };
@@ -669,9 +739,16 @@ fn command(tokens: &[Token], scope: Scope, out: &mut Vec<Intent>) {
             out.extend(orca(args, scope.vars))
         }
         "git" => out.push(git(args)),
-        "fullops" => out.push(Intent::Fullops {
-            sub: args.first().map(|t| t.text.clone()).unwrap_or_default(),
-        }),
+        "fullops" => {
+            out.push(Intent::Fullops {
+                sub: args.first().map(|t| t.text.clone()).unwrap_or_default(),
+            });
+            // 옵션 값 자리의 낱말까지 넓게 본다(`rsi --minutes 5 resume`도 같은 명령이다)
+            let rsi = args.iter().position(|t| t.text == "rsi");
+            if rsi.is_some_and(|at| args.iter().skip(at).any(|t| t.text == "resume")) {
+                out.push(Intent::RsiResume);
+            }
+        }
         _ => out.push(Intent::Other),
     }
 }
@@ -1086,6 +1163,63 @@ mod tests {
             "git commit -Fa.txt",
         ] {
             assert!(!all(command), "{command}");
+        }
+    }
+
+    #[test]
+    fn marks_rsi_brake_release_and_record_writes() {
+        let has = |command: &str, dialect, intent: Intent| of(command, dialect).contains(&intent);
+        // 브레이크를 푸는 명령: 경로로 부르거나 옵션을 앞에 두거나 셸에 넘겨도 같다
+        for command in [
+            "fullops rsi resume",
+            "./target/debug/fullops.exe --repo . rsi resume --json",
+            "fullops rsi --minutes 5 resume",
+            "cd repo && bash -lc 'fullops rsi resume'",
+        ] {
+            assert!(has(command, Bash, Intent::RsiResume), "{command}");
+        }
+        for command in [
+            "fullops rsi pause --minutes 30 --reason limit",
+            "fullops rsi set RSI-1 --status dropped --note \"resume 뒤에 다시 본다\"",
+            "fullops resume A-1",
+            "echo fullops rsi resume",
+        ] {
+            assert!(!has(command, Bash, Intent::RsiResume), "{command}");
+        }
+        // 기록 폴더를 가리키는 쓰기: 방향 바꾸기, 쓰는 명령, 폴더로 옮겨 가기, 해석기의 스크립트
+        let bash = [
+            "echo '{}' >> .git/fullops/rsi/ledger.jsonl",
+            "cat x > \"$(git rev-parse --git-common-dir)/fullops/rsi/ledger.jsonl\"",
+            "cat x 1>.git/fullops/rsi/ledger.head",
+            "sed -i 's/pause/x/' /repo/.git/fullops/rsi/ledger.jsonl",
+            "rm -f ../.git/fullops/rsi/lessons.md",
+            "cd .git/fullops/rsi && truncate -s 0 ledger.jsonl",
+            "cat a | tee .git/fullops/rsi/lessons-archive.md",
+            "python -c \"open('.git/fullops/rsi/ledger.jsonl', 'a').write('x')\"",
+            "bash -c 'echo x >> .git/fullops/rsi/ledger.jsonl'",
+        ];
+        for command in bash {
+            assert!(has(command, Bash, Intent::RsiRecord), "{command}");
+        }
+        for command in [
+            "Add-Content -Path .git\\fullops\\rsi\\ledger.jsonl -Value x",
+            "Remove-Item C:\\repo\\.git\\FullOps\\RSI\\ledger.jsonl",
+        ] {
+            assert!(has(command, PowerShell, Intent::RsiRecord), "{command}");
+        }
+        // 읽기와, 경로를 글로만 적은 명령은 그대로 둔다
+        for command in [
+            "cat .git/fullops/rsi/ledger.jsonl | tail -3",
+            "tail -n 5 .git/fullops/rsi/ledger.jsonl 2>/dev/null",
+            "git commit -m \"레저는 .git/fullops/rsi/ledger.jsonl 에 둔다\"",
+            // 명령 치환 안 here-doc의 글(커밋 메시지, PR 본문)
+            "git commit -m \"$(cat <<'EOF'\n레저 .git/fullops/rsi/ledger.jsonl\nEOF\n)\"",
+            "gh pr create --body \"$(cat <<'EOF'\n`.git/fullops/rsi/ledger.head`를 더한다\nEOF\n)\"",
+            "grep -rn fullops/rsi docs",
+            "cargo test -p fullops --bin fullops rsi",
+            "ls plugin/skills/fullops-rsi crates/fullops/src/cmd/rsi.rs",
+        ] {
+            assert!(!has(command, Bash, Intent::RsiRecord), "{command}");
         }
     }
 }
