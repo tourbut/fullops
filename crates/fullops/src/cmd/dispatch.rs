@@ -435,12 +435,15 @@ fn new_request() -> String {
 struct Options {
     req: DispatchRequest,
     dry_run: bool,
+    /// 배정하지 않고 그 시각까지 대기를 적는다(이슈 #89). 한도·크레딧 리셋 시각.
+    wait_until: Option<String>,
 }
 
 fn parse(mut args: lexopt::Parser) -> Result<Options, CliError> {
     let (mut key, mut role, mut purpose) = (None, None, Purpose::Build);
     let (mut run, mut terminal, mut sha, mut reason, mut brief) = (None, None, None, None, None);
     let (mut agent, mut model, mut effort, mut why, mut dry_run) = (None, None, None, None, false);
+    let mut wait_until = None;
     while let Some(arg) = args.next()? {
         match arg {
             Value(v) if key.is_none() => key = Some(v.string()?),
@@ -462,13 +465,15 @@ fn parse(mut args: lexopt::Parser) -> Result<Options, CliError> {
             Long("sha") => sha = Some(value(&mut args)?),
             Long("reason") => {
                 let word = value(&mut args)?;
-                reason = Some(
-                    DispatchReason::parse(&word)
-                        .ok_or_else(|| usage(format!("모르는 이유다: {word}. limit")))?,
-                );
+                reason = Some(DispatchReason::parse(&word).ok_or_else(|| {
+                    usage(format!(
+                        "모르는 이유다: {word}. limit|credit|conflict|lost|other"
+                    ))
+                })?);
             }
             Long("brief") => brief = Some(value(&mut args)?),
             Long("dry-run") => dry_run = true,
+            Long("wait-until") => wait_until = Some(value(&mut args)?),
             other => return Err(other.unexpected().into()),
         }
     }
@@ -502,6 +507,7 @@ fn parse(mut args: lexopt::Parser) -> Result<Options, CliError> {
             sub: false,
         },
         dry_run,
+        wait_until,
     })
 }
 
@@ -517,7 +523,11 @@ fn open_limit_decision(ctx: &Ctx, key: &TaskKey, origin: Origin) -> Result<Decis
         let ask = super::decision::Ask {
             key: Some(key.clone()),
             question: question.clone(),
-            options: vec!["같은 모델로 다시 배정".into(), "중단".into()],
+            options: vec![
+                "같은 모델로 다시 배정".into(),
+                "다른 모델·역할로 배정".into(),
+                "중단".into(),
+            ],
             blocks: vec![key.to_string()],
             origin: Some(origin),
             ..Default::default()
@@ -526,8 +536,88 @@ fn open_limit_decision(ctx: &Ctx, key: &TaskKey, origin: Origin) -> Result<Decis
     })
 }
 
+/// `--wait-until`: 배정하지 않고 과제에 리셋 대기를 적는다. 그 과제를 다시 배정하면 지운다.
+fn wait_reset(ctx: &Ctx, req: &DispatchRequest, until: &str) -> Result<u8, CliError> {
+    let Some(reason) = req.reason else {
+        return Err(usage(
+            "`--wait-until`에는 `--reason`(limit·credit 등)이 필요하다.",
+        ));
+    };
+    if until.trim().is_empty() {
+        return Err(usage("`--wait-until`에 시각이 없다."));
+    }
+    let key = req.key.clone();
+    ctx.update_state(None, |s| {
+        let wait = json!({"reason": reason, "until": until, "at": fullops_store::now()});
+        let counters = s.tasks.entry(key.clone()).or_default();
+        counters.extra.insert("reset_wait".into(), wait);
+    })?;
+    ctx.print(
+        &format!(
+            "{key}: {reason}로 {until}까지 대기를 적었다. 배정하지 않았다. 그 뒤 `fullops dispatch {key} --reason {reason}`"
+        ),
+        json!({"key": key, "reason": reason, "wait_until": until}),
+    );
+    Ok(EXIT_OK)
+}
+
+/// 같은 원인의 재배정이 반복되면(이번이 둘째 이상) 대체 모델·역할 제안 한 줄(이슈 #89).
+fn repeat_note(
+    state: &State,
+    config: &Config,
+    req: &DispatchRequest,
+    role: &RoleId,
+    tuple: &ModelTuple,
+) -> Option<String> {
+    let reason = req.reason?;
+    let before = state
+        .dispatches
+        .iter()
+        .filter(|d| d.key == req.key && d.counts() && d.reason == Some(reason))
+        .count();
+    if before == 0 {
+        return None;
+    }
+    let mut out = format!("{}의 {reason} 재배정이 {}번째다.", req.key, before + 1);
+    let other_model = config
+        .models
+        .get(role.as_str())
+        .into_iter()
+        .flatten()
+        .find(|c| c.agent != tuple.agent || c.model != tuple.model);
+    if let Some(c) = other_model {
+        out.push_str(&format!(
+            " 대체 모델: `--agent {} --model {} --effort {}`.",
+            c.agent, c.model, c.effort
+        ));
+    }
+    let kind = config.roles.get(role).map(|r| r.kind);
+    let roles: Vec<String> = super::board::idle(state, config)
+        .into_iter()
+        .filter(|i| &i.role != role && config.roles.get(&i.role).map(|r| r.kind) == kind)
+        .map(|i| i.role.to_string())
+        .collect();
+    if !roles.is_empty() {
+        out.push_str(&format!(" 놀고 있는 같은 종류 역할: {}.", roles.join(", ")));
+    }
+    if matches!(reason, DispatchReason::Limit | DispatchReason::Credit) {
+        out.push_str(&format!(
+            " 리셋 시각을 알면 `fullops dispatch {} --reason {reason} --wait-until <시각>`으로 대기를 적는다.",
+            req.key
+        ));
+    }
+    Some(out)
+}
+
 pub fn run(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
-    let Options { mut req, dry_run } = parse(args)?;
+    let Options {
+        mut req,
+        dry_run,
+        wait_until,
+    } = parse(args)?;
+    if let Some(until) = &wait_until {
+        return wait_reset(ctx, &req, until);
+    }
     let why = req.why.clone();
     let (repo, config) = (ctx.repo()?, ctx.config()?);
     let caller = ctx.caller()?;
@@ -837,6 +927,9 @@ pub fn run(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
     }
 
     // 7. 알림. 배정을 막지 않는다
+    if let Some(note) = repeat_note(&state, config, &req, &role, &tuple) {
+        ctx.note(&note);
+    }
     let inbox_text = handover
         .as_ref()
         .and_then(|p| std::fs::read_to_string(p).ok());
@@ -989,6 +1082,7 @@ pub fn run(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
         if !req.sub {
             let counters = s.tasks.entry(key.clone()).or_default();
             counters.last_tuple = Some(tuple.clone());
+            counters.extra.remove("reset_wait");
             if req.reason == Some(DispatchReason::Limit) {
                 counters.limit_redispatch += 1;
             }

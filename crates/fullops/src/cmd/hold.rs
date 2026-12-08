@@ -279,7 +279,7 @@ pub fn run(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
 }
 
 fn hold(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
-    let (mut key, mut id) = (None, None);
+    let (mut key, mut id, mut all) = (None, None, false);
     let (mut reason, mut owner, mut resume) = (String::new(), String::new(), String::new());
     while let Some(arg) = args.next()? {
         match arg {
@@ -287,9 +287,18 @@ fn hold(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             Long("owner") => owner = value(&mut args)?,
             Long("resume") => resume = value(&mut args)?,
             Long("completion") => id = Some(value(&mut args)?),
+            Long("all") => all = true,
             Value(v) if key.is_none() => key = Some(v.string()?),
             other => return Err(other.unexpected().into()),
         }
+    }
+    if all {
+        if key.is_some() || id.is_some() {
+            return Err(CliError::Usage(
+                "--all에는 과제 키나 --completion을 함께 주지 않습니다.".into(),
+            ));
+        }
+        return hold_all(ctx, reason, owner, resume);
     }
     // 키 없는 보고는 `--completion <메시지 ID>`만으로 보류한다(X-06의 탈출구)
     let key = match (key, &id) {
@@ -336,14 +345,108 @@ fn hold(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     Ok(EXIT_OK)
 }
 
+fn new_hold(reason: &str, owner: &str, resume: &str, at: i64) -> Result<Hold, CliError> {
+    if [reason, owner, resume].iter().any(|v| v.trim().is_empty()) {
+        return Err(CliError::Usage(
+            "보류에는 --reason, --owner, --resume 셋이 모두 필요합니다.".into(),
+        ));
+    }
+    Ok(Hold {
+        reason: reason.into(),
+        owner: owner.into(),
+        resume: resume.into(),
+        at,
+        extra: Default::default(),
+    })
+}
+
+/// `hold --all`: 지금 통합 대기인 보고를 모두 보류하고 레포 전체 병합 보류를 건다(이슈 #89).
+/// 보류가 걸려 있는 동안 `[integration] auto_merge_on_accept`는 수락된 보고를 병합하지 않고 같은 사유로 보류한다.
+fn hold_all(ctx: &Ctx, reason: String, owner: String, resume: String) -> Result<u8, CliError> {
+    let now = fullops_store::now();
+    let gate = new_hold(&reason, &owner, &resume, now)?;
+    let held = ctx.update_state(None, |state| {
+        let mut held = Vec::new();
+        for c in state.completions.iter_mut().filter(|c| c.is_pending()) {
+            c.hold = Some(gate.clone());
+            held.push(c.id.clone());
+        }
+        ack(state, now, |m| held.contains(&m.id));
+        state.merge_gate = Some(gate.clone());
+        held
+    })?;
+    ctx.print(
+        &format!(
+            "병합 보류: {reason} (담당 {owner}, 재개 조건 {resume}). 지금 보류한 보고 {}건. 이후 자동 병합도 이 사유로 보류한다. 해제와 한꺼번에 병합은 `fullops resume --all --merge`",
+            held.len()
+        ),
+        json!({ "held": held, "gate": true }),
+    );
+    Ok(EXIT_OK)
+}
+
+/// `resume --all [--merge]`: 레포 전체 보류를 풀고 보류된 보고를 모두 통합 대기로 돌린다. `--merge`면 그 과제들을 백그라운드로 병합한다.
+fn resume_all(ctx: &Ctx, merge: bool) -> Result<u8, CliError> {
+    let released = ctx.update_state(None, |state| {
+        state.merge_gate = None;
+        let mut keys: Vec<TaskKey> = Vec::new();
+        for c in state
+            .completions
+            .iter_mut()
+            .filter(|c| c.hold.is_some() && c.landed_at.is_none())
+        {
+            c.released_hold = c.hold.take();
+            if let Some(key) = c.key.clone().filter(|k| !keys.contains(k)) {
+                keys.push(key);
+            }
+        }
+        keys
+    })?;
+    let list: Vec<&str> = released.iter().map(TaskKey::as_str).collect();
+    if merge && !released.is_empty() {
+        ctx.note(&format!("보류를 풀었습니다: {}", list.join(", ")));
+        let opts = super::merge_jobs::Options {
+            no_push: false,
+            accept_lint: None,
+        };
+        return super::merge_jobs::start(ctx, released, &opts);
+    }
+    let next = match list.as_slice() {
+        [] => "보류된 보고가 없습니다.".to_string(),
+        keys => format!(
+            "통합 대기로 돌아갔습니다: {}. 다음: `fullops merge {} --background`",
+            keys.join(", "),
+            keys.join(" ")
+        ),
+    };
+    ctx.print(
+        &format!("병합 보류를 풀었습니다. {next}"),
+        json!({ "released": released, "gate": false }),
+    );
+    Ok(EXIT_OK)
+}
+
 fn resume(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
-    let (mut key, mut id) = (None, None);
+    let (mut key, mut id, mut all, mut merge) = (None, None, false, false);
     while let Some(arg) = args.next()? {
         match arg {
             Long("completion") => id = Some(value(&mut args)?),
+            Long("all") => all = true,
+            Long("merge") => merge = true,
             Value(v) if key.is_none() => key = Some(v.string()?),
             other => return Err(other.unexpected().into()),
         }
+    }
+    if all {
+        if key.is_some() || id.is_some() {
+            return Err(CliError::Usage(
+                "--all에는 과제 키나 --completion을 함께 주지 않습니다.".into(),
+            ));
+        }
+        return resume_all(ctx, merge);
+    }
+    if merge {
+        return Err(CliError::Usage("--merge는 --all과 함께 씁니다.".into()));
     }
     let key = task_key(key)?;
     let picked = pick(&load_state(ctx)?, Some(&key), id.as_deref(), true)?;

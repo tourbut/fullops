@@ -86,6 +86,16 @@ pub struct RawConfig {
     pub models: BTreeMap<String, Vec<ModelCandidate>>,
     #[serde(default)]
     pub decision: RawDecision,
+    #[serde(default)]
+    pub integration: RawIntegration,
+}
+
+/// `[integration]`(이슈 #89). 생략하면 모두 꺼짐이다.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RawIntegration {
+    /// 참이면 lead의 `review check`가 수락 기록을 쓴 뒤 그 과제를 백그라운드로 병합한다.
+    #[serde(default)]
+    pub auto_merge_on_accept: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -302,6 +312,7 @@ pub fn validate(raw: RawConfig) -> Result<Config, PolicyError> {
         remote: raw.git.remote,
         push_role_branch: raw.git.push_role_branch,
         relay: raw.decision.relay,
+        auto_merge_on_accept: raw.integration.auto_merge_on_accept,
         roles: raw.roles,
         review: raw.review,
         code: raw.code,

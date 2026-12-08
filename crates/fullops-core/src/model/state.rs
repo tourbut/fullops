@@ -11,7 +11,10 @@ use std::collections::BTreeMap;
 pub const STATE_V: u32 = 1;
 
 words!(SessionMode { Fresh = "fresh", Retain = "retain" });
-words!(DispatchReason { Limit = "limit" });
+words!(
+    /// 재배정 원인(이슈 #89). `limit`만 D-07(같은 모델, 2회까지)을 따른다.
+    DispatchReason { Limit = "limit", Credit = "credit", Conflict = "conflict", Lost = "lost", Other = "other" }
+);
 words!(SettledHow { Done = "done", Escalated = "escalated", Lost = "lost" });
 words!(
     /// 완료 보고의 결과. Orca 메시지에 값이 없으면 `succeeded`다.
@@ -77,6 +80,9 @@ pub struct State {
     /// 다음 결정 ID의 번호.
     #[serde(default = "one")]
     pub next_decision: u32,
+    /// 레포 전체 병합 보류(`hold --all`). 있으면 자동 병합이 수락된 보고를 이 사유로 보류한다(이슈 #89).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_gate: Option<Hold>,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -99,6 +105,7 @@ impl Default for State {
             snapshots: Vec::new(),
             decisions: Vec::new(),
             next_decision: 1,
+            merge_gate: None,
             extra: Extra::new(),
         }
     }

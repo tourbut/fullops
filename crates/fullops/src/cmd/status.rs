@@ -1,6 +1,8 @@
 //! `fullops status [--fetch]`: `status.json`과 같은 내용을 낸다(설계 8.13절). 통합 대기의 `landing`과 지표를 다시 계산한다.
+//! `--summary`는 과제별 자리와 놀고 있는 역할만 읽어서 한 화면에 낸다. 상태를 쓰지 않고 git도 부르지 않는다(이슈 #89).
 //! SessionStart 안내가 모델에게 닿지 않는 호스트와 hook이 돌지 않는 세션에서는 이 출력의 첫머리가 S-01을 대신한다.
 
+use super::board::Lane;
 use crate::assets::PLANS_MD;
 use crate::cli::{CliError, Ctx, EXIT_OK};
 use fullops_core::layout;
@@ -11,15 +13,20 @@ use fullops_core::model::{
 };
 use fullops_ext::{Git, GitCli};
 use lexopt::prelude::*;
+use serde_json::json;
 use std::collections::BTreeMap;
 
 pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
-    let mut fetch = false;
+    let (mut fetch, mut summary) = (false, false);
     while let Some(arg) = args.next()? {
         match arg {
             Long("fetch") => fetch = true,
+            Long("summary") => summary = true,
             other => return Err(other.unexpected().into()),
         }
+    }
+    if summary {
+        return print_summary(ctx);
     }
     let repo = ctx.repo()?;
     // 정책 오류에서도 돈다: 설정이 필요한 부분만 건너뛴다
@@ -183,6 +190,13 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             .filter(|r| r.closed_at.is_none() && r.owner == RunOwner::Lead)
             .map(|r| r.id.as_str())
             .collect();
+        let handover = super::lead::path(repo);
+        if handover.is_file() {
+            out.push(format!(
+                "인수인계 파일: {}. 이전 lead 세션을 이어받는 세션이면 먼저 읽는다",
+                handover.display()
+            ));
+        }
         out.push(format!(
             "통합 대기 {}건, 보류 {held}건, 예약된 동기화 {}건, 열린 Run: {}",
             status.pending.len() - held,
@@ -270,6 +284,84 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         m.workflow_runs,
         m.sub_dispatches
     ));
+    println!("{}", out.join("\n"));
+    Ok(EXIT_OK)
+}
+
+/// `fullops status --summary`: 과제별 자리(진행·리뷰·병합 대기·배포 대기·결정 대기)와 놀고 있는 역할. 읽기 전용이다.
+fn print_summary(ctx: &Ctx) -> Result<u8, CliError> {
+    let repo = ctx.repo()?;
+    let state = fullops_store::read_state(repo).yes().unwrap_or_default();
+    let plan = fullops_store::read_plan(repo, PLANS_MD)
+        .yes()
+        .unwrap_or_default();
+    let accepted = |c: &fullops_core::model::Completion| match (&c.key, &c.sha) {
+        (Some(key), Some(sha)) => {
+            super::review::accepted(&repo.review_dir(key, sha)).is_some_and(|a| &a.head == sha)
+        }
+        _ => false,
+    };
+    let rows = super::board::rows(&state, &plan, &accepted);
+    let idle = ctx
+        .config()
+        .map(|c| super::board::idle(&state, c))
+        .unwrap_or_default();
+    let jobs = super::merge_jobs::jobs(repo);
+    if ctx.json {
+        let jobs = &jobs[..jobs.len().min(3)];
+        ctx.print(
+            "",
+            json!({ "tasks": rows, "idle": idle, "merge_jobs": jobs, "merge_gate": state.merge_gate }),
+        );
+        return Ok(EXIT_OK);
+    }
+    let mut out = Vec::new();
+    for lane in [
+        Lane::Working,
+        Lane::Review,
+        Lane::Merge,
+        Lane::Deploy,
+        Lane::Decision,
+    ] {
+        let here: Vec<String> = rows
+            .iter()
+            .filter(|r| r.lane == lane)
+            .map(|r| {
+                format!(
+                    "  {} | {} | {}",
+                    r.key,
+                    r.role.as_ref().map_or("-", RoleId::as_str),
+                    r.detail
+                )
+            })
+            .collect();
+        out.push(format!("{} {}건", lane.label(), here.len()));
+        out.extend(here);
+    }
+    let idle_text: Vec<String> = idle
+        .iter()
+        .map(|i| match &i.waiting_on {
+            Some(key) => format!("{}({key} 통합 대기)", i.role),
+            None => i.role.to_string(),
+        })
+        .collect();
+    out.push(format!(
+        "놀고 있는 역할: {}",
+        if idle_text.is_empty() {
+            "없음".into()
+        } else {
+            idle_text.join(", ")
+        }
+    ));
+    if let Some(g) = &state.merge_gate {
+        out.push(format!(
+            "병합 보류 중: {} (담당 {}, 재개 조건 {}). 해제와 한꺼번에 병합은 `fullops resume --all --merge`",
+            g.reason, g.owner, g.resume
+        ));
+    }
+    for job in jobs.iter().take(3) {
+        out.push(super::merge_jobs::job_line(job));
+    }
     println!("{}", out.join("\n"));
     Ok(EXIT_OK)
 }

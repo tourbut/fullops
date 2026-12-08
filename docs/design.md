@@ -231,6 +231,9 @@ push_role_branch = false      # 참이면 `done`이 역할 브랜치를 원격�
 [decision]                    # 생략 가능(2.4.0)
 relay = ["orca_session_id:<조율자 세션 ID>"]   # 사람의 답을 중계하는 Orca 발신자 주소. P-02·T-11·`wait`의 `human-relay` 턴, T-14, DC-04
 
+[integration]                 # 생략 가능(이슈 #89)
+auto_merge_on_accept = false  # 참이면 lead의 `review check`가 수락 기록을 쓴 뒤 그 과제를 백그라운드로 병합한다. `hold --all`이 걸려 있으면 병합하지 않고 같은 사유로 보류한다
+
 [roles.dev]
 branch = "fullops/dev"        # 역할마다 고유
 kind = "worker"               # worker|design|tester|coordinator
@@ -1340,6 +1343,7 @@ F-01의 `<오류 글>`은 `HookInput.error`(종류 이름)와 `HookInput.error_d
 | `fullops wait` | lead, 하위 Run을 가진 worker | 메시지 받기(미리 보기를 기록한 뒤 읽음 표시), heartbeat 흡수, 완료 보고 기록, 처리 표시(`--ack`), Orca가 깨울 수 없는 세션의 기다림 | `orca_wait.py` |
 | `fullops done` | worker, 설계 역할, dev 주 담당 | 완료 기록 보존, 검사, push, 보낼 본문 출력 | `work.py finish` |
 | `fullops merge` | lead | 리뷰 판정, 병합, lint, push, 기록, 동기화 | 스킬의 병합 절차, `review.py need`, `integration.py set-sha` 일부 |
+| `fullops lead handover` | lead | 인수인계 파일 `<git-common-dir>/fullops/handover.md`(진행·리뷰·병합 대기·배포 대기·결정 대기·외부 약속·준비된 행·열린 Run·놀고 있는 역할. 이슈 #89). 컨텍스트 교체 권고는 하지 않는다: fullops는 세션의 컨텍스트 사용량을 알 신호가 없다 | 없음 |
 | `fullops hold\|resume\|settle`, `fullops completion set-sha` | lead | 보류, 재개, 통합 일괄 확인, SHA 지정 | `integration.py` |
 | `fullops sync` | lead | 예약된 워크트리 동기화 | 스킬의 동기화 절차 |
 | `fullops review need\|snapshot\|check\|waive\|cleanup\|supersede\|prune` | lead, 리뷰어 | 8.9절 | `review.py` |
@@ -1436,8 +1440,11 @@ H-03의 탈출구는 경우마다 다르다: 열린 인박스가 같은 키의 �
 ```
 fullops dispatch <KEY> [--role <R>] [--purpose build|fix|review|research] [--run <ID>]
         [--terminal <핸들>] [--agent <CLI> --model <모델> --effort <effort>] [--why "<이유>"]
-        [--sha <40자>] [--reason limit] [--brief "<글>"] [--dry-run]
+        [--sha <40자>] [--reason limit|credit|conflict|lost|other] [--brief "<글>"] [--dry-run]
+fullops dispatch <KEY> --reason <원인> --wait-until "<리셋 시각>"
 ```
+
+재배정 원인(이슈 #89): `--reason`은 dispatch 기록의 `reason`에 남는다. 원인을 적은 Build·Fix 재배정은 D-10의 같은 배정 검사를 건너뛴다(앞 worker가 끝내지 못한다는 뜻이다). D-07(같은 모델, 2회까지)은 `limit`에만 걸린다. 같은 과제에 같은 원인이 이미 있으면 배정 전에 알림 한 줄을 낸다: 몇 번째인지, 그 역할의 `[models]` 후보 가운데 지금과 다른 모델, 놀고 있는 같은 kind 역할, `limit`·`credit`이면 `--wait-until` 안내. `--wait-until`은 배정하지 않고 `tasks[<KEY>].reset_wait`(`reason`, `until`, `at`)를 적는다. `status --summary`와 `lead handover`가 그 과제를 "재배정 대기"로 보이고, 그 과제를 다시 배정하면 지운다. 한도·크레딧 화면을 알아채는 일은 이 명령이 하지 않는다(이슈 #83).
 
 기본값: `--purpose build`. `--role`은 route의 `role`(class가 `design`·`product`이고 인박스가 없으면 설계 역할). tuple은 플래그 → `tasks/<KEY>/route.json`의 `tuples[<역할 또는 reviewer>]` → 그 자리의 `[models]` 후보가 하나뿐이면 그 후보 순이다(2.2.0). 하위 배정이면 KEY는 호출자에 묶인 dispatch의 키여야 하고, `--role`의 기본은 호출자의 역할, tuple은 플래그 → 호출자 dispatch의 tuple 순이다(8.15절).
 
@@ -1662,9 +1669,13 @@ worker·설계 역할·dev 주 담당이 자기 워크트리에서 실행한다.
 
 ```
 fullops merge <KEY> [--completion <메시지 ID>] [--accept-missing-lint "<사유>"] [--no-push] [--continue | --abort]
+fullops merge <KEY> <KEY>… [--background] [--accept-missing-lint "<사유>"] [--no-push]
+fullops merge --status
 fullops hold <KEY> --reason "<사유>" --owner "<담당>" --resume "<재개 조건>" [--completion <ID>]
 fullops hold --completion <ID> --reason "<사유>" --owner "<담당>" --resume "<재개 조건>"   (키 없는 보고)
 fullops resume <KEY> [--completion <ID>]
+fullops hold --all --reason "<사유>" --owner "<담당>" --resume "<재개 조건>"   (레포 전체 병합 보류)
+fullops resume --all [--merge]
 fullops settle
 fullops completion set-sha <메시지 ID> <SHA> [--key <KEY>]
 fullops sync [--role <R>] [--self]
@@ -1713,6 +1724,8 @@ M-04에서 `need.required`일 때:
 - M-03의 '깨끗하다'는 기록 경로(6.6절의 다섯 경로) 밖에 변경이 없다는 뜻이다. 리뷰 뒤의 lead 체크아웃에는 항상 미커밋 리뷰 파일이 있고 M-08이 그것을 병합 기록 커밋에 넣기 때문이다.
 - M-04 표에 없던 두 경우. (1) 리뷰 기록은 있는데 결론이 없거나 수락되지 않았으면 거절하고 탈출구는 `fullops review check`다. (2) 그 SHA의 열린 결정이 만료됐으면 `dropped`(`drop_reason`은 '만료')로 닫고 새 결정을 연다. '그 SHA에 묶인 결정'은 `sha`가 같은 것으로만 가린다. 수정 커밋으로 SHA가 바뀌면 이전 SHA의 '진행' 답을 새 SHA로 잇지 않는다: 표대로 결정을 새로 열고 종료 코드 3이며 글에 `FullOps[M-04]`를 넣는다(`review.auto`가 참이면 종료 코드 2).
 - M-04의 base는 `merge-base(기본 워크트리 HEAD, sha)`이고 8.9절의 리뷰 base와 같은 값이다.
+- 레포 전체 병합 보류(이슈 #89): `hold --all`은 지금 통합 대기인 보고를 모두 같은 사유로 보류하고 `state.json`의 `merge_gate`에 그 보류를 남긴다. `merge_gate`가 있는 동안 `auto_merge_on_accept`는 수락된 보고를 병합하지 않고 같은 사유로 보류한다. 손으로 부른 `fullops merge`는 막지 않는다. `resume --all`은 `merge_gate`를 지우고 보류된 보고를 모두 통합 대기로 돌린다. `--merge`면 그 과제들을 백그라운드 병합 작업 하나로 넣는다.
+- 배치·백그라운드 병합(이슈 #89): 키를 여럿 주면 키마다 `fullops merge <KEY> --json`을 하위 프로세스로 차례로 돌린다. 종료 코드 3(충돌·결정)·4·1에서 멈추고 남은 키를 알린다. 종료 코드 2는 그 키만 건너뛴다(M-07이면 `test_failed`). `--background`는 같은 배치를 분리된 프로세스로 돌리고 바로 끝난다. 진행 기록은 `<git-common-dir>/fullops/merges/<작업 ID>.json`(키, 시작·끝 시각, 키별 결과, 알림 결과)과 `.log`다. 끝나면 lead 세션(`ORCA_AGENT_SESSION_ID`는 `orca_session_id:` 주소, 없으면 `ORCA_TERMINAL_HANDLE`)에 `orchestration send --type merge_ready`로 결과를 보낸다. 보내지 못해도 결과는 기록과 `merge --status`·`status --summary`에 남는다. 같은 키가 끝나지 않은 작업에 있으면 새 작업을 받지 않는다.
 - 다시 실행의 판정(검증 뒤 수정 R1-4에서 바꿨다. 날것 `git merge`와 `fullops merge`를 구별한다): `git log --ancestry-path <sha>..HEAD`에 `fullops: 병합 기록 <KEY>` 커밋이 있으면 M-04~M-08을 건너뛴다. 기록 커밋이 없고 SHA가 통합 기준 ref에 없으면(로컬에서 날것 `git merge`만 했다) M-04·M-05를 다시 판정한다(base는 merge-base(통합 기준 ref, sha)). 통과하지 못하면 push 전에 멈춘다. 기록 커밋 없이 이미 통합 기준 ref에 있는 SHA는 판정하지 않고 통합된 것으로 닫되, 출력(사람용 문장, `--json`의 `ungated: true`)과 병합 기록 커밋 본문('병합 기록 커밋 없이 통합된 SHA라 리뷰·lint를 판정하지 못했다')에 남긴다. 원격이 없는 레포에서는 날것 병합이 곧 통합이라 이 마지막 경우가 된다. 표시는 `fullops merge`를 실행했을 때만 남고 `settle`·X-06이 닫는 길에는 `drift` 알림뿐이다. 병합 기록 커밋의 제목은 누구나 만들 수 있다(날것 `git push`를 막지 않는 것과 같은 수준의 한계). 이미 통합된 SHA에는 M-07의 lint를 돌리지 않는다. 날것 병합 위에 커밋이 더 쌓인 모양(HEAD가 그 SHA의 병합 커밋이 아님)에서도 M-07은 돌리지 않는다. 다시 실행에서 M-07의 '병합 전 tip'은 `HEAD`가 그 SHA의 병합 커밋일 때 첫 부모다.
 - `--continue`: 진행 중인 병합이 그 과제의 SHA면 M-04·M-05를 본 뒤 M-06에서 병합 커밋을 만든다(날것 `git merge`가 충돌한 뒤 `--continue`로 게이트를 건너뛰던 길을 막았다. R1-4). 첫 실행에서 `--accept-missing-lint`를 줬으면 `--continue`에도 다시 준다. M-03의 합치기 충돌 뒤의 `--continue`도 같은 명령이다.
 - `--json` 출력에 `ungated`(bool)가 있다. `hold`의 키 없는 꼴(`hold --completion <ID> …`)의 재개는 `completion set-sha <ID> <SHA> --key <KEY>` 뒤 `resume <KEY>`다. `resume`과 `merge`는 여전히 KEY가 필요하다. `hold <KEY> --completion <ID>`에서 KEY와 그 보고의 키가 다르면 M-02다.
