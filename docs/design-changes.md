@@ -1148,3 +1148,5 @@ PR #93.
 - 드리밍: `rsi dream`(결정적 재료, 회차 하나), `rsi lesson`(교훈 줄), `tick`의 `next = dream`. 레저 사건 `check`·`waive`·`dream`·`lesson`.
 - 관찰과 넘기기가 `archive.jsonl`의 병합된 과제도 읽는다(그 전에는 병합한 RSI 과제가 계속 진행 중으로 남고 판정이 돌지 않았다).
 - `archive.jsonl`의 과제 줄에 `failed`(병합 전 실패 보고의 시각, 없으면 생략)를 더했다. RSI 관찰이 병합 뒤에도 `failed:*`로 센다. 같은 SHA·기준의 `check` 줄과 같은 SHA의 `waive` 줄은 한 번만 적고, `waive` 줄의 `decided_by`는 결정의 `--by`나 `via`다(둘 다 없으면 거절).
+- hook 규칙 T-17(세션의 `rsi resume` 거부)·T-18(RSI 기록 폴더 직접 편집 거부)을 더했다(규칙 38개). `rsi resume`은 표준 입력이 터미널일 때만 받는다. `pause`는 대기를 늘리기만 하고, `reverted`도 연속 실패로 센다.
+- 레저 줄에 `prev`(앞 줄 글의 sha256 앞 16자)를 넣어 해시 사슬로 잇고 끝 줄의 값을 `ledger.head`에 적는다. 끊기면 `tampered`로 멈추고 `merge`가 종료 3으로 막는다. 2.6.0이 쓴 줄(`prev` 없음)은 사슬이 시작되기 전까지만 받는다.

@@ -207,6 +207,10 @@ pub enum Intent {
     Fullops {
         sub: String,
     },
+    /// `fullops rsi resume`: RSI 브레이크를 푸는 명령(T-17). `Fullops`와 함께 낸다.
+    RsiResume,
+    /// RSI 기록 폴더(`<git-common-dir>/fullops/rsi`)의 경로를 읽기 전용이 아닌 명령이 가리킨다(T-18). 그 명령의 Intent와 함께 낸다.
+    RsiRecord,
     Other,
     Unparsed,
 }

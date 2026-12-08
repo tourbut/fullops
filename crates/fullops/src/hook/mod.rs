@@ -381,6 +381,8 @@ fn intent_names(input: &HookInput, scene: &Scene) -> Vec<String> {
                 Intent::GitCommit { .. } => "GitCommit",
                 Intent::GitAdd { .. } => "GitAdd",
                 Intent::Fullops { .. } => "Fullops",
+                Intent::RsiResume => "RsiResume",
+                Intent::RsiRecord => "RsiRecord",
                 Intent::Other => "Other",
                 Intent::Unparsed => "Unparsed",
             }

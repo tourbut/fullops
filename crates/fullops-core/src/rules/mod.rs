@@ -197,6 +197,12 @@ pub static RULES: &[Rule] = &[
     rule!("T-15", PreToolUse, lead, Deny, tool::t15,
         [("", "추천하는 선택지를 1번에 두고 그 label에 `(추천)`을 붙여 다시 묻는다")], "없음"),
     rule!("T-16", PreToolUse, lead, Effect, tool::t16, "없음"),
+    rule!("T-17", PreToolUse, all, Deny, tool::t17,
+        [("", "멈춘 이유를 사용자에게 알리고 회차를 끝낸다. 브레이크는 사람이 터미널에서 직접 `fullops rsi resume`으로 푼다")],
+        "없음"),
+    rule!("T-18", PreToolUse, all, Deny, tool::t18,
+        [("", "`fullops rsi add|set|lesson|dream|pause`로 적는다. 읽기는 `fullops rsi observe`")],
+        "없음"),
     rule!("X-00", Stop, all, BlockOnce, stop::x00, [("", "설정을 고치거나 새 세션")],
         "미설정 레포 빈 판정, fail-open, 정책 오류 차단"),
     // dev 직접 작업이면 check가 Finding::Hit.always로 BlockAlways로 올린다(설계 7.5절 표)

@@ -95,11 +95,14 @@ fn every_rule_has_a_hit_scenario() {
     ];
     // 질문 카드는 Claude Code에만 있는 도구라 시나리오의 동사가 없다. `question_cards_become_open_decisions`가 직접 본다
     let by_card = ["T-14", "T-15", "T-16"];
+    // RSI 기록 폴더는 Git 공용 디렉터리라 시나리오의 파일 동사가 닿지 않는다. `rsi_brakes_and_records_are_out_of_reach`가 직접 본다
+    let by_rsi = ["T-17", "T-18"];
     for rule in fullops_core::rules::RULES {
         assert!(
             expected.iter().any(|id| id == rule.id)
                 || by_effect.contains(&rule.id)
-                || by_card.contains(&rule.id),
+                || by_card.contains(&rule.id)
+                || by_rsi.contains(&rule.id),
             "{}의 걸림 시나리오가 없다",
             rule.id
         );
@@ -2030,4 +2033,65 @@ fn missing_tool_notice_ignores_relative_path_entries() {
     let run = h.sb.run(cmd, input.to_string().as_bytes());
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     assert!(run.stdout.contains("PATH에 `git"), "{}", run.stdout);
+}
+
+/// 2.7.0: 세션은 RSI 브레이크를 풀지 못하고(T-17) 레저와 교훈 파일을 직접 고치지 못한다(T-18). 사람의 터미널이 아니면 CLI도 `resume`을 받지 않는다.
+#[test]
+fn rsi_brakes_and_records_are_out_of_reach() {
+    let h = Hooks::new(&Setup::default());
+    let shell = |who: &str, command: &str| {
+        let more = json!({"tool_name": "Bash", "tool_input": {"command": command}});
+        h.claude(who, "s", "PreToolUse", more, &[])
+    };
+    let write = |who: &str, tool: &str, path: &Path| {
+        let input =
+            json!({"file_path": path, "content": "x", "old_string": "a", "new_string": "b"});
+        let more = json!({"tool_name": tool, "tool_input": input});
+        h.claude(who, "s", "PreToolUse", more, &[])
+    };
+    for who in ["lead", "dev"] {
+        let out = shell(who, "fullops rsi resume");
+        assert_eq!(
+            reason(&out),
+            "FullOps[T-17]: RSI 브레이크를 푸는 명령(`fullops rsi resume`)은 세션이 부르지 않는다. 다음: 멈춘 이유를 사용자에게 알리고 회차를 끝낸다. 브레이크는 사람이 터미널에서 직접 `fullops rsi resume`으로 푼다",
+            "{who}"
+        );
+        // 레저는 공용 디렉터리에 있다: 역할 워크트리에서는 레포 루트 밖의 경로다
+        let ledger = h.repo(who).shared().join("rsi/ledger.jsonl");
+        for tool in ["Write", "Edit"] {
+            let out = write(who, tool, &ledger);
+            assert!(
+                reason(&out).starts_with("FullOps[T-18]")
+                    && reason(&out).contains("fullops rsi add"),
+                "{who} {tool}: {out}"
+            );
+        }
+        let out = shell(
+            who,
+            "echo '{\"t\":1,\"ev\":\"resume\"}' >> .git/fullops/rsi/ledger.jsonl",
+        );
+        assert!(
+            reason(&out).starts_with("FullOps[T-18]: 셸 명령"),
+            "{who}: {out}"
+        );
+        // 명령으로 적는 것과 읽는 것은 그대로다
+        for command in [
+            "fullops rsi pause --minutes 30 --reason limit",
+            "fullops rsi tick --json",
+            "cat .git/fullops/rsi/ledger.jsonl",
+        ] {
+            assert_eq!(shell(who, command), json!({}), "{who}: {command}");
+        }
+    }
+    // hook을 거치지 않아도 터미널에 붙지 않은 입력에서는 `resume`을 받지 않고 레저에 적지 않는다
+    let lead = h.sb.path("lead");
+    let run = h.sb.cli(&lead, &["rsi", "resume", "--json"]);
+    let out: Value = serde_json::from_str(&run.stdout).unwrap();
+    assert_eq!(
+        (run.code, &out["stop"]),
+        (Some(2), &json!("human_only")),
+        "{}",
+        run.stderr
+    );
+    assert!(!h.repo("lead").shared().join("rsi/ledger.jsonl").exists());
 }

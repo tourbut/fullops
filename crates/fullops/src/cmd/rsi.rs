@@ -19,6 +19,7 @@ use lexopt::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -84,6 +85,8 @@ const PROTECTED: &[&str] = &[
     ".circleci/**",
     "**/Jenkinsfile",
     "crates/fullops-core/src/rules/**",
+    // T-17·T-18이 명령을 가리는 셸 분류기
+    "crates/fullops-core/src/shell.rs",
     "crates/fullops/src/cmd/rsi.rs",
     // 판정이 세는 사용량 기록기와 범위 검사를 강제하는 병합 게이트
     "crates/fullops/src/usage.rs",
@@ -143,6 +146,9 @@ struct Line {
     /// 닫을 때의 판정 값(ΔS·ΔC·δ·사건 수·커밋·위반).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     metrics: Option<Value>,
+    /// 해시 사슬: 바로 앞 줄(파일에 적힌 글 그대로)의 `link`. 첫 줄은 `GENESIS`. 2.6.0이 쓴 줄에는 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    prev: Option<String>,
 }
 
 /// 레저를 접은 과제 하나. `id`는 그대로 과제 키다.
@@ -185,6 +191,8 @@ struct Ledger {
     resumed_at: i64,
     lessons: Vec<Lesson>,
     last_dream: i64,
+    /// 해시 사슬이 끊긴 자리(`chain_break`). `fullops rsi` 밖에서 레저를 고친 흔적이다.
+    broken: Option<String>,
 }
 
 impl Ledger {
@@ -193,7 +201,8 @@ impl Ledger {
         for line in lines {
             match line.ev.as_str() {
                 "cycle" => l.cycles.push(line.t),
-                "pause" => l.paused_until = line.until,
+                // 대기는 늘리기만 한다(짧은 `pause`로 덮어써 풀 수 없다). 푸는 것은 `resume`뿐이다
+                "pause" => l.paused_until = l.paused_until.max(line.until),
                 "resume" => (l.paused_until, l.resumed_at) = (None, line.t),
                 "dream" => l.last_dream = line.t,
                 "lesson" => {
@@ -291,13 +300,13 @@ impl Ledger {
         closed
     }
 
-    /// `resume` 뒤에 닫힌 과제를 끝에서부터 본 연속 실패 수.
+    /// `resume` 뒤에 닫힌 과제를 끝에서부터 본 연속 실패 수. 되돌린 과제도 실패다(`reverted`로 고쳐 적어 수를 지울 수 없다).
     fn streak(&self) -> u32 {
         self.closed()
             .iter()
             .rev()
             .take_while(|i| i.closed_at > Some(self.resumed_at))
-            .take_while(|i| FAILED.contains(&i.status.as_str()))
+            .take_while(|i| FAILED.contains(&i.status.as_str()) || i.status == "reverted")
             .count() as u32
     }
 
@@ -368,14 +377,67 @@ fn read_ledger(repo: &Repo) -> Ledger {
         .lines()
         .filter_map(|l| serde_json::from_str(l).ok())
         .collect();
-    Ledger::fold(&lines)
+    let head = std::fs::read_to_string(dir(repo).join(HEAD)).ok();
+    Ledger {
+        broken: chain_break(&text, head.as_deref()),
+        ..Ledger::fold(&lines)
+    }
 }
 
+/// 사슬의 첫 줄이 가리키는 값.
+const GENESIS: &str = "0000000000000000";
+/// 끝 줄의 `link`를 적어 두는 파일. 끝 줄이 잘려 나간 것을 안다.
+const HEAD: &str = "ledger.head";
+
+/// 줄 하나의 지문: 파일에 적힌 글 그대로의 sha256 앞 16자.
+fn link(raw: &str) -> String {
+    let mut hex = fullops_core::model::sha256_hex(raw.as_bytes());
+    hex.truncate(16);
+    hex
+}
+
+/// 끝 줄의 지문. 빈 레저면 `GENESIS`.
+fn tip(text: &str) -> String {
+    let last = text.lines().rev().find(|l| !l.trim().is_empty());
+    last.map_or(GENESIS.to_string(), link)
+}
+
+/// 해시 사슬이 끊긴 자리. `fullops rsi` 밖에서 줄을 고치거나 지우거나 끼우면 끊긴다.
+/// `prev`가 없는 줄(2.6.0)은 사슬이 시작되기 전까지만 받는다. 사람이 `resume`한 줄 앞의 끊김은 확인한 것으로 본다.
+/// 한계: 비밀 값이 없는 사슬이라 줄과 `ledger.head`를 함께 고치면(다시 계산해 쓰거나, 사슬 줄을 모두 자르고 head도 지우면) 알 수 없다(직접 쓰기는 T-18이 막는다).
+fn chain_break(text: &str, head: Option<&str>) -> Option<String> {
+    let (mut before, mut chained, mut broken) = (None::<&str>, false, None);
+    for (n, raw) in text.lines().filter(|l| !l.trim().is_empty()).enumerate() {
+        if let Ok(line) = serde_json::from_str::<Line>(raw) {
+            let ok = match &line.prev {
+                Some(prev) => *prev == before.map_or(GENESIS.to_string(), link),
+                None => !chained,
+            };
+            chained |= line.prev.is_some();
+            if !ok {
+                broken.get_or_insert(format!("{}번째 줄", n + 1));
+            } else if line.ev == "resume" && chained {
+                broken = None;
+            }
+        }
+        before = Some(raw);
+    }
+    // `ledger.head`가 있으면 사슬은 시작된 것이다: 사슬 줄을 모두 잘라 내 2.6.0 레저처럼 보이게 해도 어긋난다
+    let cut = (chained || head.is_some()) && head.map(str::trim) != Some(tip(text).as_str());
+    broken.or(cut.then(|| "끝 줄(`ledger.head`와 다름)".into()))
+}
+
+/// 레저에 한 줄을 잇는다. 레저 잠금 안에서 부른다(끝 줄을 읽고 잇는 사이에 다른 줄이 끼지 않게).
 fn append(repo: &Repo, line: &Line) -> Result<(), CliError> {
-    Ok(fullops_store::append_line(
-        &dir(repo).join("ledger.jsonl"),
-        line,
-    )?)
+    let path = dir(repo).join("ledger.jsonl");
+    let prev = tip(&std::fs::read_to_string(&path).unwrap_or_default());
+    let line = Line {
+        prev: Some(prev),
+        ..line.clone()
+    };
+    fullops_store::append_line(&path, &line)?;
+    let now = std::fs::read_to_string(&path).unwrap_or_default();
+    Ok(std::fs::write(dir(repo).join(HEAD), tip(&now))?)
 }
 
 fn lock(repo: &Repo) -> Result<fullops_store::LockGuard, CliError> {
@@ -445,6 +507,15 @@ fn gate(cfg: &RsiConfig, ledger: &Ledger, now: i64) -> Result<(), Stop> {
             None,
         ));
     }
+    if let Some(at) = &ledger.broken {
+        return Err((
+            "tampered",
+            format!(
+                "RSI 레저의 해시 사슬이 {at}에서 끊겼습니다(`fullops rsi` 밖에서 고친 흔적). 사람이 레저를 확인한 뒤 터미널에서 직접 `fullops rsi resume`으로 풉니다."
+            ),
+            None,
+        ));
+    }
     if let Some(until) = ledger.paused_until.filter(|u| *u > now) {
         let left = (until - now + 59) / 60;
         return Err((
@@ -458,7 +529,7 @@ fn gate(cfg: &RsiConfig, ledger: &Ledger, now: i64) -> Result<(), Stop> {
         return Err((
             "failures",
             format!(
-                "RSI 과제가 {streak}번 연속 실패했습니다(상한 {}). 사람이 레저를 보고 `fullops rsi resume`으로 풉니다.",
+                "RSI 과제가 {streak}번 연속 실패했습니다(상한 {}). 사람이 레저를 보고 터미널에서 직접 `fullops rsi resume`으로 풉니다.",
                 cfg.max_consecutive_failures
             ),
             None,
@@ -1197,17 +1268,24 @@ pub(super) fn merge_gate(
     sha: &str,
 ) -> Result<(), CliError> {
     let repo = ctx.repo()?;
-    let Some(item) = read_ledger(repo).item(key).cloned() else {
+    let human = |message: String| CliError::Human {
+        decision: None,
+        message,
+    };
+    let ledger = read_ledger(repo);
+    // 고친 레저로는 어느 과제가 RSI 과제인지 믿을 수 없다(과제 줄을 지우면 이 검사를 건너뛴다)
+    if let Some(at) = &ledger.broken {
+        return Err(human(format!(
+            "RSI 레저의 해시 사슬이 {at}에서 끊겼습니다(`fullops rsi` 밖에서 고친 흔적). 병합하지 않습니다. 사람이 레저를 확인한 뒤 터미널에서 직접 `fullops rsi resume`으로 풉니다."
+        )));
+    }
+    let Some(item) = ledger.item(key).cloned() else {
         return Ok(());
     };
     let plan = fullops_store::read_plan(repo, PLANS_MD)
         .yes()
         .unwrap_or_default();
     let plan_keys = plan.rows.iter().map(|r| r.key.to_string()).collect();
-    let human = |message: String| CliError::Human {
-        decision: None,
-        message,
-    };
     let Some(c) = check_range(repo, state, &plan_keys, &item, base, sha) else {
         return Err(human(format!(
             "RSI 과제 {key}의 범위 검사를 하지 못했습니다(git diff 실패). 병합하지 않습니다."
@@ -1576,6 +1654,17 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         Some("lesson") => lesson_cmd(ctx, now, lesson, &opts),
         Some("pause") => pause_cmd(ctx, now, &opts),
         Some("resume") => {
+            // 브레이크는 사람이 푼다: 에이전트의 도구 호출은 터미널에 붙어 있지 않다(hook이 없는 호스트와 T-17이 놓친 꼴을 여기서 막는다)
+            if !std::io::stdin().is_terminal() {
+                return halt(
+                    ctx,
+                    (
+                        "human_only",
+                        "`fullops rsi resume`은 사람이 터미널에서 직접 실행합니다(터미널에 붙지 않은 입력에서는 받지 않습니다).".into(),
+                        None,
+                    ),
+                );
+            }
             let repo = ctx.repo()?;
             let _lock = lock(repo)?;
             append(
@@ -1587,7 +1676,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                 },
             )?;
             ctx.print(
-                "RSI 브레이크를 풀었습니다(한도 대기와 연속 실패 수를 지웠습니다).",
+                "RSI 브레이크를 풀었습니다(한도 대기와 연속 실패 수를 지우고, 레저의 끊긴 사슬을 확인한 것으로 적었습니다).",
                 json!({ "resumed_at": now }),
             );
             Ok(EXIT_OK)
@@ -2050,6 +2139,18 @@ fn check_cmd(
     opts: &BTreeMap<&str, String>,
 ) -> Result<u8, CliError> {
     let v = see(ctx, now)?;
+    if let Some(at) = &v.ledger.broken {
+        return halt(
+            ctx,
+            (
+                "tampered",
+                format!(
+                    "RSI 레저의 해시 사슬이 {at}에서 끊겼습니다(`fullops rsi` 밖에서 고친 흔적). 사람이 레저를 확인한 뒤 터미널에서 직접 `fullops rsi resume`으로 풉니다."
+                ),
+                None,
+            ),
+        );
+    }
     let item = v
         .ledger
         .item(&id)
@@ -2964,5 +3065,133 @@ mod tests {
         );
         // 교훈이 근거로 든 과제는 다시 후보로 내지 않는다
         assert!(work["promote"].as_array().unwrap().is_empty());
+    }
+
+    /// `append`가 쓰는 대로 사슬을 이은 레저 글.
+    fn chained(lines: &[Line]) -> String {
+        let mut text = String::new();
+        for line in lines {
+            let line = Line {
+                prev: Some(tip(&text)),
+                ..line.clone()
+            };
+            text.push_str(&serde_json::to_string(&line).unwrap());
+            text.push('\n');
+        }
+        text
+    }
+
+    #[test]
+    fn chain_break_finds_edited_removed_inserted_and_cut_lines() {
+        let lines = [
+            line(1, "add", "RSI-1", ""),
+            line(2, "cycle", "", ""),
+            Line {
+                until: Some(999),
+                ..line(3, "pause", "", "")
+            },
+        ];
+        let text = chained(&lines);
+        let head = tip(&text);
+        assert_eq!(chain_break(&text, Some(&head)), None);
+        assert_eq!(chain_break(&text, Some(&format!("{head}\n"))), None);
+        assert_eq!(chain_break("", None), None);
+        let rows: Vec<&str> = text.lines().collect();
+        let join = |rows: &[&str]| rows.iter().map(|r| format!("{r}\n")).collect::<String>();
+        // 가운데 줄을 고치거나 지우면 그 다음 줄에서, 손으로 쓴 줄을 끼우면 그 줄에서 끊긴다
+        let edited = text.replace("\"ev\":\"cycle\"", "\"ev\":\"resume\"");
+        assert_eq!(
+            chain_break(&edited, Some(&head)).as_deref(),
+            Some("3번째 줄")
+        );
+        let removed = join(&[rows[0], rows[2]]);
+        assert_eq!(
+            chain_break(&removed, Some(&head)).as_deref(),
+            Some("2번째 줄")
+        );
+        let forged = join(&[rows[0], rows[1], "{\"t\":9,\"ev\":\"resume\"}", rows[2]]);
+        assert_eq!(
+            chain_break(&forged, Some(&head)).as_deref(),
+            Some("3번째 줄")
+        );
+        // 끝 줄(대기)을 잘라 내면 사슬은 맞아도 `ledger.head`와 어긋난다. head를 지워도 같다
+        let cut = join(&rows[..2]);
+        assert!(chain_break(&cut, Some(&head)).is_some_and(|at| at.contains("ledger.head")));
+        assert!(chain_break(&text, None).is_some());
+        // 사람이 `resume`하면 그 앞의 끊김은 확인한 것으로 본다. 그 뒤에 또 끊기면 다시 잡는다
+        let mut fixed = removed.clone();
+        let resume = Line {
+            prev: Some(tip(&fixed)),
+            ..line(4, "resume", "", "")
+        };
+        fixed.push_str(&format!("{}\n", serde_json::to_string(&resume).unwrap()));
+        assert_eq!(chain_break(&fixed, Some(&tip(&fixed))), None);
+        let again = format!("{fixed}{{\"t\":5,\"ev\":\"cycle\"}}\n");
+        assert_eq!(
+            chain_break(&again, Some(&tip(&again))).as_deref(),
+            Some("4번째 줄")
+        );
+
+        // 2.6.0의 사슬 없는 레저는 그대로 받고, 2.7.0이 처음 이은 줄부터 본다
+        let old = "{\"t\":1,\"ev\":\"add\",\"id\":\"RSI-1\"}\n{\"t\":2,\"ev\":\"cycle\"}\n";
+        assert_eq!(chain_break(old, None), None);
+        let first = Line {
+            prev: Some(tip(old)),
+            ..line(3, "cycle", "", "")
+        };
+        let mixed = format!("{old}{}\n", serde_json::to_string(&first).unwrap());
+        assert_eq!(chain_break(&mixed, Some(&tip(&mixed))), None);
+        let legacy_after = format!("{mixed}{{\"t\":4,\"ev\":\"cycle\"}}\n");
+        assert!(chain_break(&legacy_after, Some(&tip(&legacy_after))).is_some());
+        // 사슬 줄을 모두 잘라 내 2.6.0 레저처럼 보이게 하거나 레저를 통째로 지워도 남은 head와 어긋난다
+        assert!(chain_break(old, Some(&tip(&mixed))).is_some());
+        assert!(chain_break("", Some(&tip(&mixed))).is_some());
+
+        // 끊긴 레저는 브레이크다
+        let cfg = RsiConfig {
+            enabled: true,
+            ..RsiConfig::default()
+        };
+        let broken = Ledger {
+            broken: Some("2번째 줄".into()),
+            ..Ledger::default()
+        };
+        assert_eq!(gate(&cfg, &broken, 10).unwrap_err().0, "tampered");
+    }
+
+    #[test]
+    fn session_commands_cannot_release_brakes() {
+        let cfg = RsiConfig {
+            enabled: true,
+            ..RsiConfig::default()
+        };
+        let pause = |t, until| Line {
+            until: Some(until),
+            ..line(t, "pause", "", "")
+        };
+        // 짧은 대기로 덮어써도 긴 대기가 남는다. 푸는 것은 `resume`뿐이다
+        let mut lines = vec![pause(1, 5000), pause(2, 100)];
+        assert_eq!(Ledger::fold(&lines).paused_until, Some(5000));
+        assert_eq!(
+            gate(&cfg, &Ledger::fold(&lines), 200).unwrap_err().0,
+            "paused"
+        );
+        lines.push(line(3, "resume", "", ""));
+        assert!(gate(&cfg, &Ledger::fold(&lines), 200).is_ok());
+
+        // 실패로 닫은 과제를 `reverted`로 고쳐 적어도 연속 실패 수는 줄지 않는다
+        let mut lines = vec![
+            line(1, "add", "RSI-1", ""),
+            line(2, "add", "RSI-2", ""),
+            line(3, "set", "RSI-1", "no_effect"),
+            line(4, "set", "RSI-2", "regressed"),
+        ];
+        assert_eq!(Ledger::fold(&lines).streak(), 2);
+        lines.push(line(5, "set", "RSI-2", "reverted"));
+        assert_eq!(Ledger::fold(&lines).streak(), 2);
+        assert_eq!(
+            gate(&cfg, &Ledger::fold(&lines), 10).unwrap_err().0,
+            "failures"
+        );
     }
 }

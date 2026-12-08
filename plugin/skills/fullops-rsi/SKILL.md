@@ -51,7 +51,7 @@ description: FullOps 활성 레포에서 RSI 모드(개선점·새 기능을 스
    - `promote`: 묶음의 가설과 사유가 같은 것을 가리킬 때만 한 줄 교훈으로 올린다: `fullops rsi lesson --text "…" --evidence <ID,ID>`. 같은 뜻의 교훈이 있으면 그 교훈의 글과 근거를 고쳐 합친다. 한 번의 결과는 올리지 않는다(`lesson`이 근거 2건 미만을 거절한다).
 7. 다음 회차: `/loop`가 자기 간격으로 다시 부르면 1번부터 한다. 할 일이 없으면(`next = stop`) 루프를 끝낸다.
 
-사용 한도·크레딧 화면이 보이면 리셋까지 분을 세어 `fullops rsi pause --minutes <N> --reason limit|credit`을 실행하고 루프를 끝낸다. 연속 실패 브레이크는 사람이 레저(`fullops rsi observe --all`)를 본 뒤 `fullops rsi resume`으로 푼다.
+사용 한도·크레딧 화면이 보이면 리셋까지 분을 세어 `fullops rsi pause --minutes <N> --reason limit|credit`을 실행하고 루프를 끝낸다. 연속 실패나 끊긴 레저(`tampered`)로 멈추면 이유를 알리고 루프를 끝낸다. 푸는 것은 사람이 레저(`fullops rsi observe --all`)를 본 뒤 터미널에서 하는 `fullops rsi resume`뿐이다: 세션은 `resume`을 부르지 않고 레저·교훈 파일(`<git-common-dir>/fullops/rsi/`)을 직접 고치지 않는다(hook이 막는다).
 
 ## 돌리는 자리: 레포별 rsi 워크트리 + Orca 자동화
 

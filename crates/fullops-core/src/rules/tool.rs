@@ -472,3 +472,37 @@ pub(super) fn t16(input: &HookInput, facts: &mut dyn Facts) -> Finding {
     ));
     hit("", Vec::new())
 }
+
+/// T-17: RSI 브레이크(한도 대기, 연속 실패, 레저 확인)는 세션이 스스로 풀지 않는다.
+pub(super) fn t17(_input: &HookInput, _facts: &mut dyn Facts) -> Finding {
+    if call::intents().contains(&Intent::RsiResume) {
+        hit("", Vec::new())
+    } else {
+        Finding::None
+    }
+}
+
+/// 편집 도구의 대상 가운데 RSI 기록 폴더(`…/fullops/rsi`) 아래의 경로.
+/// 기록 폴더는 Git 공용 디렉터리에 있어 워크트리에서는 레포 루트 밖이다: 실제 경로로 풀어 이름으로 가린다.
+pub(super) fn rsi_target(input: &HookInput, facts: &mut dyn Facts) -> Option<String> {
+    let tool = input.tool.as_ref()?;
+    let targets = crate::patch::edit_targets(tool, &mut |_| Known::Unknown("skip"));
+    targets.into_iter().find_map(|target| {
+        let shown = target.path.to_string_lossy().into_owned();
+        let real = facts.real_path(&input.cwd.join(&target.path));
+        let inside =
+            crate::shell::rsi_record(&shown) || crate::shell::rsi_record(&real.to_string_lossy());
+        inside.then_some(shown)
+    })
+}
+
+/// T-18: RSI 레저와 교훈 파일은 `fullops rsi`만 쓴다. 편집 도구의 대상과 셸 명령이 가리킨 경로를 본다.
+pub(super) fn t18(input: &HookInput, facts: &mut dyn Facts) -> Finding {
+    if call::intents().contains(&Intent::RsiRecord) {
+        return hit("", vec!["셸 명령".into()]);
+    }
+    match rsi_target(input, facts) {
+        Some(path) => hit(path.clone(), vec![format!("`{path}`")]),
+        None => Finding::None,
+    }
+}
