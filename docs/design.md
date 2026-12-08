@@ -1345,6 +1345,7 @@ F-01의 `<오류 글>`은 `HookInput.error`(종류 이름)와 `HookInput.error_d
 | `fullops wait` | lead, 하위 Run을 가진 worker | 메시지 받기(미리 보기를 기록한 뒤 읽음 표시), heartbeat 흡수, 완료 보고 기록, 처리 표시(`--ack`), Orca가 깨울 수 없는 세션의 기다림 | `orca_wait.py` |
 | `fullops done` | worker, 설계 역할, dev 주 담당 | 완료 기록 보존, 검사, push, 보낼 본문 출력 | `work.py finish` |
 | `fullops merge` | lead | 리뷰 판정, 병합, lint, push, 기록, 동기화 | 스킬의 병합 절차, `review.py need`, `integration.py set-sha` 일부 |
+| `fullops lead handover` | lead | 인수인계 파일 `<git-common-dir>/fullops/handover.md`(진행·리뷰·병합 대기·배포 대기·결정 대기·외부 약속·준비된 행·열린 Run·놀고 있는 역할. 이슈 #89). 컨텍스트 교체 권고는 하지 않는다: fullops는 세션의 컨텍스트 사용량을 알 신호가 없다 | 없음 |
 | `fullops hold\|resume\|settle`, `fullops completion set-sha` | lead | 보류, 재개, 통합 일괄 확인, SHA 지정 | `integration.py` |
 | `fullops sync` | lead | 예약된 워크트리 동기화 | 스킬의 동기화 절차 |
 | `fullops review need\|snapshot\|check\|waive\|cleanup\|supersede\|prune` | lead, 리뷰어 | 8.9절 | `review.py` |

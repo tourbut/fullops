@@ -15,6 +15,7 @@ mod gc;
 mod hold;
 mod init;
 mod install;
+mod lead;
 mod lint;
 mod merge;
 mod merge_jobs;
@@ -105,6 +106,7 @@ pub static COMMANDS: &[Command] = &[
         merge::run,
     ),
     command("hold", "통합 보류", hold::run),
+    command("lead", "lead 세션 인수인계 파일 쓰기(handover)", lead::run),
     command("resume", "보류 재개", hold::run),
     command("settle", "통합 일괄 확인", hold::run),
     command("completion", "완료 보고의 SHA 지정(set-sha)", hold::run),

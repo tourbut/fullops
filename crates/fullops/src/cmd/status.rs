@@ -190,6 +190,13 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             .filter(|r| r.closed_at.is_none() && r.owner == RunOwner::Lead)
             .map(|r| r.id.as_str())
             .collect();
+        let handover = super::lead::path(repo);
+        if handover.is_file() {
+            out.push(format!(
+                "인수인계 파일: {}. 이전 lead 세션을 이어받는 세션이면 먼저 읽는다",
+                handover.display()
+            ));
+        }
         out.push(format!(
             "통합 대기 {}건, 보류 {held}건, 예약된 동기화 {}건, 열린 Run: {}",
             status.pending.len() - held,

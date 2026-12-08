@@ -51,6 +51,7 @@ fullops wait [--run <ID>] [--ack <메시지 ID>]... [--max-minutes <N>] [--no-wa
 - worker가 실행 중이면 턴을 끝낸다. Orca가 메일이 올 때 lead를 깨운다. 깨어나면 `fullops wait --run <R>`로 받는다. Orca가 깨우는 세션에서는 이 명령이 기다리지 않고 받은 것만 돌려준다.
 - Orca가 깨울 수 없는 세션(세션 핸들이 없는 세션)에서는 `fullops wait --run <R>`가 메시지가 올 때까지 기다린다. 대기 없이 턴을 끝내면 종료가 막힌다.
 - 새 lead 세션은 `fullops wait --run <R>`로 이전 세션이 연 Run을 이어받는다. 열린 Run은 `fullops status`에 나온다.
+- lead 세션을 바꾸기 전에 `fullops lead handover [--promise "<외부에 약속한 것>"]…`로 인수인계 파일을 쓴다. 진행 중 과제와 담당, 리뷰, 병합 대기, 배포 대기, 사용자 결정 대기, 약속, 준비된 행, 열린 Run, 놀고 있는 역할이 들어간다. `--promise`를 주지 않으면 앞 파일의 약속을 잇는다. 새 세션의 `fullops status`가 그 파일 경로를 알려 준다.
 - 반환값의 `actionable`이 처리할 메시지이고 `next`가 다음 할 일이다.
 - `ack_by`가 `merge`인 완료 보고는 `fullops merge <KEY>`가 처리 표시까지 한다. 그 밖(리뷰 보고, 실패 보고, 질문, escalation)은 처리한 뒤 `fullops wait --run <R> --ack <메시지 ID> --no-wait`로 표시한다. 표시하지 않은 메시지가 남으면 종료가 막힌다.
 

@@ -15,6 +15,7 @@ const KEEP_DAYS: usize = 60;
 
 /// 하위 명령으로 남기는 낱말. 이 밖의 첫 인자(과제 키, 경로 등)는 남기지 않는다.
 const SUBS: &[&str] = &[
+    "handover",
     "new",
     "reopen",
     "recover",
