@@ -88,6 +88,35 @@ pub struct RawConfig {
     pub decision: RawDecision,
     #[serde(default)]
     pub integration: RawIntegration,
+    #[serde(default)]
+    pub rsi: RsiConfig,
+}
+
+/// `[rsi]`: RSI 모드(설계 8.16절)의 브레이크. 생략하면 꺼짐이다. 값을 하나만 적어도 나머지는 기본값이다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RsiConfig {
+    pub enabled: bool,
+    /// UTC 하루에 여는 회차(`fullops rsi tick`) 수의 상한.
+    pub max_cycles_per_day: u32,
+    /// UTC 하루에 lead에게 넘기는(시작하는) 과제 수의 상한.
+    pub max_tasks_per_day: u32,
+    /// 시작했고 아직 판정하지 않은 RSI 과제 수의 상한.
+    pub max_in_flight: u32,
+    /// 끝에서부터 연속으로 실패(rejected·no_effect·refuted)한 과제가 이 수에 닿으면 `fullops rsi resume`까지 멈춘다.
+    pub max_consecutive_failures: u32,
+}
+
+impl Default for RsiConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            max_cycles_per_day: 6,
+            max_tasks_per_day: 2,
+            max_in_flight: 1,
+            max_consecutive_failures: 2,
+        }
+    }
 }
 
 /// `[integration]`(이슈 #89). 생략하면 모두 꺼짐이다.
@@ -313,6 +342,7 @@ pub fn validate(raw: RawConfig) -> Result<Config, PolicyError> {
         push_role_branch: raw.git.push_role_branch,
         relay: raw.decision.relay,
         auto_merge_on_accept: raw.integration.auto_merge_on_accept,
+        rsi: raw.rsi,
         roles: raw.roles,
         review: raw.review,
         code: raw.code,
