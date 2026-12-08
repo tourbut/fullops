@@ -1117,3 +1117,14 @@ PR #85.
 - #55 init: 이유 없는 git 실패를 상태로 채운다(`init::why`, relocate 공유). push 실패에 재시도 명령을 붙인다.
 - #59 retire-python: 공유 `plugins/` 링크와 마켓플레이스 재등록 안내.
 - #58 SIZE-001: `.md` 줄 수에서 front matter를 뺀다(`lint_rules::code_lines`).
+
+## 22. 2.5.0: lead 병목 완화(status --summary, 백그라운드·자동 병합, lead handover, 재배정 원인), X-02 삭제 (2026-12-08)
+
+PR #88, #90(이슈 #89).
+
+- `status --summary`: 과제별 자리와 놀고 있는 역할을 읽기 전용으로 낸다(`cmd::board`).
+- `merge K1 K2 …`·`--background`·`--status`: 키마다 하위 `merge --json`을 차례로 돌린다. 백그라운드는 끝나면 lead 세션에 `merge_ready`를 보낸다(`cmd::merge_jobs`).
+- `[integration] auto_merge_on_accept`(기본 꺼짐), `hold --all`·`resume --all [--merge]`, `state.json`의 `merge_gate`.
+- `lead handover`: `<git-common-dir>/fullops/handover.md`. 컨텍스트 교체 권고는 신호가 없어 넣지 않았다.
+- `dispatch --reason limit|credit|conflict|lost|other`, 반복 시 대체 제안, `--wait-until`(`tasks[<KEY>].reset_wait`). 원인을 적은 재배정은 D-10 같은 배정 검사를 건너뛴다.
+- X-02(dev 직접 작업의 리뷰 증거) 삭제: 2주 사용량 감사에서 평가 0회.
