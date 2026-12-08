@@ -301,6 +301,8 @@ pub struct Config {
     pub push_role_branch: bool,
     /// `[decision].relay`. 사람의 답을 중계하는 Orca 발신자 주소(P-02·T-11의 `human-relay`, T-14, DC-04).
     pub relay: Vec<String>,
+    /// `[integration].auto_merge_on_accept`. 참이면 lead의 `review check` 수락 뒤 백그라운드 병합을 띄운다(이슈 #89).
+    pub auto_merge_on_accept: bool,
     pub roles: BTreeMap<RoleId, Role>,
     pub review: ReviewPolicy,
     pub code: CodeDef,

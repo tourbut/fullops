@@ -231,6 +231,9 @@ push_role_branch = false      # 참이면 `done`이 역할 브랜치를 원격�
 [decision]                    # 생략 가능(2.4.0)
 relay = ["orca_session_id:<조율자 세션 ID>"]   # 사람의 답을 중계하는 Orca 발신자 주소. P-02·T-11·`wait`의 `human-relay` 턴, T-14, DC-04
 
+[integration]                 # 생략 가능(이슈 #89)
+auto_merge_on_accept = false  # 참이면 lead의 `review check`가 수락 기록을 쓴 뒤 그 과제를 백그라운드로 병합한다. `hold --all`이 걸려 있으면 병합하지 않고 같은 사유로 보류한다
+
 [roles.dev]
 branch = "fullops/dev"        # 역할마다 고유
 kind = "worker"               # worker|design|tester|coordinator
@@ -1669,6 +1672,8 @@ fullops merge --status
 fullops hold <KEY> --reason "<사유>" --owner "<담당>" --resume "<재개 조건>" [--completion <ID>]
 fullops hold --completion <ID> --reason "<사유>" --owner "<담당>" --resume "<재개 조건>"   (키 없는 보고)
 fullops resume <KEY> [--completion <ID>]
+fullops hold --all --reason "<사유>" --owner "<담당>" --resume "<재개 조건>"   (레포 전체 병합 보류)
+fullops resume --all [--merge]
 fullops settle
 fullops completion set-sha <메시지 ID> <SHA> [--key <KEY>]
 fullops sync [--role <R>] [--self]
@@ -1717,6 +1722,7 @@ M-04에서 `need.required`일 때:
 - M-03의 '깨끗하다'는 기록 경로(6.6절의 다섯 경로) 밖에 변경이 없다는 뜻이다. 리뷰 뒤의 lead 체크아웃에는 항상 미커밋 리뷰 파일이 있고 M-08이 그것을 병합 기록 커밋에 넣기 때문이다.
 - M-04 표에 없던 두 경우. (1) 리뷰 기록은 있는데 결론이 없거나 수락되지 않았으면 거절하고 탈출구는 `fullops review check`다. (2) 그 SHA의 열린 결정이 만료됐으면 `dropped`(`drop_reason`은 '만료')로 닫고 새 결정을 연다. '그 SHA에 묶인 결정'은 `sha`가 같은 것으로만 가린다. 수정 커밋으로 SHA가 바뀌면 이전 SHA의 '진행' 답을 새 SHA로 잇지 않는다: 표대로 결정을 새로 열고 종료 코드 3이며 글에 `FullOps[M-04]`를 넣는다(`review.auto`가 참이면 종료 코드 2).
 - M-04의 base는 `merge-base(기본 워크트리 HEAD, sha)`이고 8.9절의 리뷰 base와 같은 값이다.
+- 레포 전체 병합 보류(이슈 #89): `hold --all`은 지금 통합 대기인 보고를 모두 같은 사유로 보류하고 `state.json`의 `merge_gate`에 그 보류를 남긴다. `merge_gate`가 있는 동안 `auto_merge_on_accept`는 수락된 보고를 병합하지 않고 같은 사유로 보류한다. 손으로 부른 `fullops merge`는 막지 않는다. `resume --all`은 `merge_gate`를 지우고 보류된 보고를 모두 통합 대기로 돌린다. `--merge`면 그 과제들을 백그라운드 병합 작업 하나로 넣는다.
 - 배치·백그라운드 병합(이슈 #89): 키를 여럿 주면 키마다 `fullops merge <KEY> --json`을 하위 프로세스로 차례로 돌린다. 종료 코드 3(충돌·결정)·4·1에서 멈추고 남은 키를 알린다. 종료 코드 2는 그 키만 건너뛴다(M-07이면 `test_failed`). `--background`는 같은 배치를 분리된 프로세스로 돌리고 바로 끝난다. 진행 기록은 `<git-common-dir>/fullops/merges/<작업 ID>.json`(키, 시작·끝 시각, 키별 결과, 알림 결과)과 `.log`다. 끝나면 lead 세션(`ORCA_AGENT_SESSION_ID`는 `orca_session_id:` 주소, 없으면 `ORCA_TERMINAL_HANDLE`)에 `orchestration send --type merge_ready`로 결과를 보낸다. 보내지 못해도 결과는 기록과 `merge --status`·`status --summary`에 남는다. 같은 키가 끝나지 않은 작업에 있으면 새 작업을 받지 않는다.
 - 다시 실행의 판정(검증 뒤 수정 R1-4에서 바꿨다. 날것 `git merge`와 `fullops merge`를 구별한다): `git log --ancestry-path <sha>..HEAD`에 `fullops: 병합 기록 <KEY>` 커밋이 있으면 M-04~M-08을 건너뛴다. 기록 커밋이 없고 SHA가 통합 기준 ref에 없으면(로컬에서 날것 `git merge`만 했다) M-04·M-05를 다시 판정한다(base는 merge-base(통합 기준 ref, sha)). 통과하지 못하면 push 전에 멈춘다. 기록 커밋 없이 이미 통합 기준 ref에 있는 SHA는 판정하지 않고 통합된 것으로 닫되, 출력(사람용 문장, `--json`의 `ungated: true`)과 병합 기록 커밋 본문('병합 기록 커밋 없이 통합된 SHA라 리뷰·lint를 판정하지 못했다')에 남긴다. 원격이 없는 레포에서는 날것 병합이 곧 통합이라 이 마지막 경우가 된다. 표시는 `fullops merge`를 실행했을 때만 남고 `settle`·X-06이 닫는 길에는 `drift` 알림뿐이다. 병합 기록 커밋의 제목은 누구나 만들 수 있다(날것 `git push`를 막지 않는 것과 같은 수준의 한계). 이미 통합된 SHA에는 M-07의 lint를 돌리지 않는다. 날것 병합 위에 커밋이 더 쌓인 모양(HEAD가 그 SHA의 병합 커밋이 아님)에서도 M-07은 돌리지 않는다. 다시 실행에서 M-07의 '병합 전 tip'은 `HEAD`가 그 SHA의 병합 커밋일 때 첫 부모다.
 - `--continue`: 진행 중인 병합이 그 과제의 SHA면 M-04·M-05를 본 뒤 M-06에서 병합 커밋을 만든다(날것 `git merge`가 충돌한 뒤 `--continue`로 게이트를 건너뛰던 길을 막았다. R1-4). 첫 실행에서 `--accept-missing-lint`를 줬으면 `--continue`에도 다시 준다. M-03의 합치기 충돌 뒤의 `--continue`도 같은 명령이다.

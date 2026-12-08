@@ -72,7 +72,7 @@ fullops merge <KEY> [--completion <메시지 ID>] [--accept-missing-lint "<사�
 2. 종료 코드 3은 사람 손이 필요하다는 뜻이다. 대규모 변경이면 리뷰 결정이 열린다(`fullops-review`). 충돌이면 기본 워크트리에서 해결한 뒤 `fullops merge <KEY> --continue`, 포기는 `--abort`다.
 3. 종료 코드 4(fetch·push 실패)는 다시 실행하면 남은 단계만 한다.
 4. 병합 뒤 lint가 실패하면 병합이 되돌려진다. 수정 배정(`fullops task reopen` 뒤 `fullops dispatch <KEY> --purpose fix`)이나 보류로 간다. 등록 명령이 이 PC에서 시작조차 못 한 것(`LINT-ENV`: 실행 파일 없음, 종료 127)은 코드 실패가 아니라 병합을 되돌리지 않는다. 환경을 고칠 때까지 `fullops hold`로 미루고 `fullops doctor`로 실행 파일을 확인한다.
-5. 지금 병합하지 않을 보고는 `fullops hold <KEY> --reason "<사유>" --owner "<담당>" --resume "<재개 조건>"`으로 보류한다. 재개는 `fullops resume <KEY>`다. 보류는 병합 완료가 아니다.
+5. 지금 병합하지 않을 보고는 `fullops hold <KEY> --reason "<사유>" --owner "<담당>" --resume "<재개 조건>"`으로 보류한다. 재개는 `fullops resume <KEY>`다. 보류는 병합 완료가 아니다. 레포 정책으로 병합을 한동안 미뤄야 하면 `fullops hold --all --reason … --owner … --resume …`로 레포 전체를 보류하고, 풀 때 `fullops resume --all --merge`로 한꺼번에 백그라운드 병합한다. `fullops.toml`의 `[integration] auto_merge_on_accept = true`면 lead의 `fullops review check`가 수락 뒤 바로 백그라운드 병합을 띄운다(기본 꺼짐).
 6. 예약된 워크트리 동기화는 `fullops sync [--role <역할>]`이고 lead 자신의 브랜치는 `fullops sync --self`다. 강제 reset과 삭제는 쓰지 않는다.
 7. 미통합 완료 보고를 두고 턴을 끝내면 종료가 막힌다. 병합하거나 보류한다.
 

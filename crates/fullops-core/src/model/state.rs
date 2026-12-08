@@ -77,6 +77,9 @@ pub struct State {
     /// 다음 결정 ID의 번호.
     #[serde(default = "one")]
     pub next_decision: u32,
+    /// 레포 전체 병합 보류(`hold --all`). 있으면 자동 병합이 수락된 보고를 이 사유로 보류한다(이슈 #89).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_gate: Option<Hold>,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -99,6 +102,7 @@ impl Default for State {
             snapshots: Vec::new(),
             decisions: Vec::new(),
             next_decision: 1,
+            merge_gate: None,
             extra: Extra::new(),
         }
     }

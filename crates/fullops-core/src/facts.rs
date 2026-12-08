@@ -192,6 +192,7 @@ mod tests {
             remote: None,
             push_role_branch: false,
             relay: Vec::new(),
+            auto_merge_on_accept: false,
             roles: [RoleKind::Worker, RoleKind::Design, RoleKind::Coordinator]
                 .map(|kind| (RoleId::new(kind.as_str()).unwrap(), role(kind)))
                 .into(),

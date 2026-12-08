@@ -689,7 +689,9 @@ fn check(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
         .filter(|f| f.review_status.as_deref() == Some("reviewed"))
         .count();
     let conclusion = result.conclusion.unwrap_or_default();
-    let next = if accept {
+    let next = if accept && ctx.config()?.auto_merge_on_accept {
+        format!("accepted.json을 썼습니다. {}", auto_merge(ctx, &key))
+    } else if accept {
         format!("accepted.json을 썼습니다. 다음: `fullops merge {key}`")
     } else {
         let role = subject.completion.as_ref().and_then(|c| c.role.as_ref());
@@ -711,6 +713,53 @@ fn check(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
         json!({ "conclusion": conclusion, "accepted": accept, "reviewed": reviewed, "files": result.files.len() }),
     );
     Ok(EXIT_OK)
+}
+
+/// `[integration] auto_merge_on_accept`(이슈 #89): 수락된 과제를 백그라운드로 병합한다. 레포 전체 병합 보류가 있으면 그 사유로 보류한다.
+/// 하지 못하면 그 까닭과 손으로 할 명령을 돌려준다. 수락 기록은 이미 썼으므로 실패해도 거절하지 않는다.
+fn auto_merge(ctx: &Ctx, key: &TaskKey) -> String {
+    let manual = format!("다음: `fullops merge {key}`");
+    if !ctx.caller().is_ok_and(|c| c.actor.is_lead()) {
+        return format!("자동 병합은 lead 체크아웃에서만 합니다. {manual}");
+    }
+    let Ok(state) = load_state(ctx) else {
+        return format!("state.json을 읽지 못해 자동 병합하지 않았습니다. {manual}");
+    };
+    let picked = match super::hold::pick(&state, Some(key), None, false) {
+        Ok(picked) => picked,
+        Err(_) => {
+            return format!(
+                "통합 대기 보고를 하나로 고르지 못해 자동 병합하지 않았습니다. {manual}"
+            );
+        }
+    };
+    if let Some(gate) = state.merge_gate.clone() {
+        let held = ctx.update_state(None, |s| {
+            let found = s.completions.iter_mut().find(|c| c.id == picked.id);
+            found.map(|c| c.hold = Some(gate.clone())).is_some()
+        });
+        return match held {
+            Ok(true) => format!(
+                "병합 보류 중({})이라 자동 병합하지 않고 보류했습니다. 해제와 한꺼번에 병합은 `fullops resume --all --merge`",
+                gate.reason
+            ),
+            _ => format!("보류를 적지 못했습니다. {manual}"),
+        };
+    }
+    let opts = super::merge_jobs::Options {
+        no_push: false,
+        accept_lint: None,
+    };
+    match ctx
+        .repo()
+        .map(|repo| super::merge_jobs::launch(repo, vec![key.clone()], &opts))
+    {
+        Ok(Ok(job)) => format!(
+            "자동 병합 {}을 백그라운드로 시작했습니다. 진행: `fullops merge --status`",
+            job.id
+        ),
+        Ok(Err(e)) | Err(e) => format!("자동 병합을 띄우지 못했습니다({e:?}). {manual}"),
+    }
 }
 
 fn waive(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {

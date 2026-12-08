@@ -304,7 +304,7 @@ fn print_summary(ctx: &Ctx) -> Result<u8, CliError> {
         let jobs = &jobs[..jobs.len().min(3)];
         ctx.print(
             "",
-            json!({ "tasks": rows, "idle": idle, "merge_jobs": jobs }),
+            json!({ "tasks": rows, "idle": idle, "merge_jobs": jobs, "merge_gate": state.merge_gate }),
         );
         return Ok(EXIT_OK);
     }
@@ -346,6 +346,12 @@ fn print_summary(ctx: &Ctx) -> Result<u8, CliError> {
             idle_text.join(", ")
         }
     ));
+    if let Some(g) = &state.merge_gate {
+        out.push(format!(
+            "병합 보류 중: {} (담당 {}, 재개 조건 {}). 해제와 한꺼번에 병합은 `fullops resume --all --merge`",
+            g.reason, g.owner, g.resume
+        ));
+    }
     for job in jobs.iter().take(3) {
         out.push(super::merge_jobs::job_line(job));
     }

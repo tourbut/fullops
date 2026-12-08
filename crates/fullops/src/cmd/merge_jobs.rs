@@ -61,7 +61,7 @@ pub fn jobs(repo: &Repo) -> Vec<Job> {
         .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
         .filter_map(|e| fullops_store::read_json(&e.path()).yes().flatten())
         .collect();
-    out.sort_by(|a, b| b.started_at.cmp(&a.started_at));
+    out.sort_by_key(|j| std::cmp::Reverse(j.started_at));
     out
 }
 
@@ -212,7 +212,26 @@ fn lead_address() -> Option<String> {
 
 /// 백그라운드 병합을 띄우고 바로 돌아온다.
 pub fn start(ctx: &Ctx, keys: Vec<TaskKey>, opts: &Options) -> Result<u8, CliError> {
-    let repo = ctx.repo()?;
+    let job = launch(ctx.repo()?, keys, opts)?;
+    let list: Vec<&str> = job.keys.iter().map(TaskKey::as_str).collect();
+    let note = if job.notify.is_some() {
+        "끝나면 결과를 Orca 메시지(merge_ready)로 이 세션에 알립니다"
+    } else {
+        "세션 핸들이 없어 알림은 보내지 않습니다"
+    };
+    ctx.print(
+        &format!(
+            "백그라운드 병합 {} 시작: {}. {note}. 진행: `fullops merge --status`",
+            job.id,
+            list.join(", ")
+        ),
+        json!({ "job": job.id, "keys": job.keys, "notify": job.notify }),
+    );
+    Ok(EXIT_OK)
+}
+
+/// 작업 기록을 쓰고 분리된 프로세스를 띄운다.
+pub fn launch(repo: &Repo, keys: Vec<TaskKey>, opts: &Options) -> Result<Job, CliError> {
     let busy = running_keys(repo);
     if let Some(key) = keys.iter().find(|k| busy.contains(k)) {
         return Err(CliError::Usage(format!(
@@ -244,20 +263,7 @@ pub fn start(ctx: &Ctx, keys: Vec<TaskKey>, opts: &Options) -> Result<u8, CliErr
         .stdout(log.try_clone()?)
         .stderr(log);
     spawn_detached(command)?;
-    let list: Vec<&str> = keys.iter().map(TaskKey::as_str).collect();
-    let note = if job.notify.is_some() {
-        "끝나면 결과를 Orca 메시지(merge_ready)로 이 세션에 알립니다"
-    } else {
-        "세션 핸들이 없어 알림은 보내지 않습니다"
-    };
-    ctx.print(
-        &format!(
-            "백그라운드 병합 {id} 시작: {}. {note}. 진행: `fullops merge --status`",
-            list.join(", ")
-        ),
-        json!({ "job": id, "keys": keys, "notify": job.notify }),
-    );
-    Ok(EXIT_OK)
+    Ok(job)
 }
 
 #[cfg(windows)]
