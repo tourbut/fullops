@@ -61,6 +61,8 @@ worker 질문(`actionable`의 `question`)은 터미널에 붙여 넣지 않고 `
 
 ## 메시지
 
+RSI 세션(`fullops-rsi`)이 보낸 `handoff`는 본문대로 등록·배정하고 병합 전에 `fullops rsi check <KEY>`를 돌린다(종료 코드 2면 병합하지 않는다).
+
 worker의 완료 보고는 `fullops done`이 출력한 본문으로 Orca preamble의 `worker_done`을 한 번 보내는 것이다(`fullops-work`). 보고에 SHA가 없어 기록이 비면 `fullops completion set-sha <메시지 ID> <SHA> [--key <KEY>]`로 채운다.
 
 ## merge: 병합 책임자
