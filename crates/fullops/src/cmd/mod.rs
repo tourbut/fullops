@@ -2,6 +2,7 @@
 
 use crate::cli::{CliError, Ctx};
 
+mod board;
 mod context;
 mod decision;
 mod dispatch;
@@ -125,7 +126,11 @@ pub static COMMANDS: &[Command] = &[
     ),
     command("env", "환경 파일 연결(link)", env::run),
     command("gc", "닫힌 기록 정리", gc::run),
-    recovery(command("status", "요약", status::run)),
+    recovery(command(
+        "status",
+        "요약. --summary는 과제별 자리와 놀고 있는 역할만 읽기 전용으로",
+        status::run,
+    )),
     recovery(command("why", "hook 추적과 이벤트별 실행 표식", why::run)),
     recovery(command("mode", "dev 모드 전환", mode::run)),
     recovery(command(

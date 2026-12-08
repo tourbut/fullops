@@ -11,7 +11,7 @@ lead(coor 모드의 coordinator, dev 모드의 주 담당)가 요청을 받아 �
 
 명령 표기: 이 문서의 `fullops`는 Claude Code 세션에서 그대로 실행된다. Codex·grok·agy 세션에서는 고정 위치 실행본을 전체 경로로 부른다: `~/.fullops/bin/fullops`(Windows는 `%USERPROFILE%\.fullops\bin\fullops.exe`).
 
-세션을 시작하면 `fullops status`를 먼저 실행한다. 역할, 현재 인박스, 병렬 방침, 준비된 행, 열린 결정, 통합 대기와 보류, 열린 Run이 나온다. 막힌 이유는 `fullops why`로, 규칙 전체는 `fullops rules`로 본다.
+세션을 시작하면 `fullops status`를 먼저 실행한다. 역할, 현재 인박스, 병렬 방침, 준비된 행, 열린 결정, 통합 대기와 보류, 열린 Run이 나온다. 막힌 이유는 `fullops why`로, 규칙 전체는 `fullops rules`로 본다. 과제별 자리(진행·리뷰·병합 대기·배포 대기·결정 대기)와 놀고 있는 역할만 보려면 `fullops status --summary`다. 상태를 쓰지 않으므로 상위 조율자도 lead에게 묻지 않고 직접 본다.
 
 ## route: 요청을 받을 때
 
