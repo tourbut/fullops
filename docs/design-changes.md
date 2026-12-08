@@ -1128,3 +1128,12 @@ PR #88, #90(이슈 #89).
 - `lead handover`: `<git-common-dir>/fullops/handover.md`. 컨텍스트 교체 권고는 신호가 없어 넣지 않았다.
 - `dispatch --reason limit|credit|conflict|lost|other`, 반복 시 대체 제안, `--wait-until`(`tasks[<KEY>].reset_wait`). 원인을 적은 재배정은 D-10 같은 배정 검사를 건너뛴다.
 - X-02(dev 직접 작업의 리뷰 증거) 삭제: 2주 사용량 감사에서 평가 0회.
+
+## 23. 2.6.0: RSI 모드 (2026-12-08)
+
+PR #93.
+
+- `fullops rsi gate|tick|observe|add|handoff|check|set|pause|resume`(`cmd::rsi`). 설계 8.16절. 기본 꺼짐(`[rsi] enabled = false`).
+- 레저 `<git-common-dir>/fullops/rsi/ledger.jsonl`(덧붙이기만). 관찰은 `state.json`·사용량 기록·리뷰 기록·`gh issue list`만 읽는다.
+- 판정: 경험 분산 노이즈 바닥, 최소 표본, 비용 규칙. `check`: 보호 경로·기존 시험·누출·지침 줄 순증.
+- 스킬 `fullops-rsi`(rsi 워크트리 + Orca 자동화 `--precheck "fullops rsi gate"` + `/loop`).
