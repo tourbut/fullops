@@ -1137,3 +1137,12 @@ PR #93.
 - 레저 `<git-common-dir>/fullops/rsi/ledger.jsonl`(덧붙이기만). 관찰은 `state.json`·사용량 기록·리뷰 기록·`gh issue list`만 읽는다.
 - 판정: 경험 분산 노이즈 바닥, 최소 표본, 비용 규칙. `check`: 보호 경로·기존 시험·누출·지침 줄 순증.
 - 스킬 `fullops-rsi`(rsi 워크트리 + Orca 자동화 `--precheck "fullops rsi gate"` + `/loop`).
+
+## 24. RSI 재검토 반영과 드리밍 (2026-12-08)
+
+재검토 기록은 `docs/rsi-review.md`.
+
+- 판정: 활동량당 비율 비교, 기준 창을 넘기기 전 28일로, δ = 2·√(max(E·D, 1)·(1 + r)), E ≤ δ면 `pending`. `pending`은 닫지 못한다.
+- 범위 검사: `fullops merge`가 레저의 과제를 같은 검사로 막는다(종료 3). `rsi check --decision`으로 사람 승인 면제. 옛 경로·인라인 시험 표지·`usage.rs`·`merge.rs`를 본다. 누출 패턴을 넓혔다.
+- `[rsi]`는 커밋된 값과 작업 트리 값 가운데 더 조이는 쪽. `dream_every_cycles`(기본 12) 추가.
+- 드리밍: `rsi dream`(결정적 재료, 회차 하나), `rsi lesson`(교훈 줄), `tick`의 `next = dream`. 레저 사건 `check`·`waive`·`dream`·`lesson`.

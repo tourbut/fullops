@@ -101,10 +101,12 @@ pub struct RsiConfig {
     pub max_cycles_per_day: u32,
     /// UTC 하루에 lead에게 넘기는(시작하는) 과제 수의 상한.
     pub max_tasks_per_day: u32,
-    /// 시작했고 아직 판정하지 않은 RSI 과제 수의 상한.
+    /// 넘겼고 아직 병합되지 않은 RSI 과제 수의 상한.
     pub max_in_flight: u32,
-    /// 끝에서부터 연속으로 실패(rejected·no_effect·refuted)한 과제가 이 수에 닿으면 `fullops rsi resume`까지 멈춘다.
+    /// 끝에서부터 연속으로 실패(rejected·no_effect·regressed·refuted)한 과제가 이 수에 닿으면 `fullops rsi resume`까지 멈춘다.
     pub max_consecutive_failures: u32,
+    /// 지난 드리밍 뒤 회차가 이만큼 쌓이고 정리할 것이 있으면 `rsi tick`이 `next = dream`을 낸다. 0이면 끈다.
+    pub dream_every_cycles: u32,
 }
 
 impl Default for RsiConfig {
@@ -115,6 +117,7 @@ impl Default for RsiConfig {
             max_tasks_per_day: 2,
             max_in_flight: 1,
             max_consecutive_failures: 2,
+            dream_every_cycles: 12,
         }
     }
 }

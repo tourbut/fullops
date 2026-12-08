@@ -132,7 +132,7 @@ pub static COMMANDS: &[Command] = &[
     command("gc", "닫힌 기록 정리", gc::run),
     command(
         "rsi",
-        "RSI 모드: 브레이크(gate), 회차 관찰(tick·observe), 레저(add·set·pause·resume), lead에게 넘기기(handoff), 범위 검사(check)",
+        "RSI 모드: 브레이크(gate), 회차 관찰(tick·observe), 레저(add·set·pause·resume), lead에게 넘기기(handoff), 범위 검사(check), 드리밍(dream·lesson)",
         rsi::run,
     ),
     recovery(command(

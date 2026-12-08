@@ -581,6 +581,8 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         }
         let from = if merged { &upstream } else { before.as_str() };
         let mb = known(git.merge_base(from, sha.as_str()), "merge-base")?;
+        // RSI 과제는 범위 검사를 통과해야 한다(설계 8.16절). 레저에 없는 과제는 그대로 지나간다
+        super::rsi::merge_gate(ctx, &state, k, mb.as_str(), sha.as_str())?;
         let (need, fell_back) = review::need_for(&git, &mb, &sha)?;
         if fell_back {
             ctx.note("기준 시점 설정을 읽지 못해 기본값을 썼습니다.");

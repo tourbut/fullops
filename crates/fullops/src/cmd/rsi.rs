@@ -22,17 +22,24 @@ use std::time::Duration;
 const DAY: i64 = 86_400;
 /// 신호를 세는 창.
 const WINDOW: i64 = 14 * DAY;
+/// 판정의 기준 창: 넘기기 전 28일. 구현 기간의 사건을 빼고, 후보를 고른 14일 창보다 길게 잡아 평균 회귀를 줄인다.
+const BASELINE: i64 = 2 * WINDOW;
 /// 병합 뒤 판정까지 기다리는 최소 시간.
 const JUDGE_AFTER: i64 = 7 * DAY;
-/// 병합 뒤 기대 사건 수가 이보다 적으면 판정하지 않고 기다린다(2σ로 0건과 가를 수 있는 최소 표본).
-const MIN_EXPECTED: f64 = 5.0;
-/// 비용 규칙 ΔC ≤ β0 + β1·ΔS의 계수(RRSI 기본값).
+/// 비용 규칙 ΔC ≤ β0 + β1·ΔS의 계수. β0는 RRSI 값이다. β1은 보정하지 않은 값이다(ΔS가 한 신호의 상대 감소율이라 RRSI의 β1과 단위가 다르다).
 const BETA0: f64 = 0.10;
 const BETA1: f64 = 1.0;
 /// 사용량 파일은 60일만 남는다. 그만큼 읽는다.
 const READ_BACK: i64 = 60 * DAY;
-/// 규칙 프루닝 후보를 내려면 사용량 기록이 이만큼(일 파일 수) 있어야 한다.
-const PRUNE_MIN_DAYS: usize = 14;
+/// 규칙 프루닝 후보를 내려면 사용량 기록이 4창 넘게 쌓여야 한다.
+const PRUNE_AFTER: i64 = 4 * WINDOW;
+/// 이보다 오래 닫지 못한 과제는 드리밍이 닫을 후보로 표시한다(사용량 기록 60일이 지나기 전).
+const STALE: i64 = 45 * DAY;
+/// 교훈 색인의 줄 수. 넘치면 근거가 적고 오래된 것부터 보관으로 내린다.
+const LESSON_MAX: usize = 12;
+const LESSON_CHARS: usize = 200;
+/// 같은 가설·교훈으로 보는 글자 2-gram 자카드 유사도.
+const SIMILAR: f64 = 0.6;
 const SHOW: usize = 8;
 const PRUNE_SHOW: usize = 3;
 /// 최근 닫힌 과제가 이만큼 모두 채택되지 않았으면 정체로 보고 아직 건드리지 않은 구성요소를 먼저 낸다.
@@ -75,6 +82,9 @@ const PROTECTED: &[&str] = &[
     "**/Jenkinsfile",
     "crates/fullops-core/src/rules/**",
     "crates/fullops/src/cmd/rsi.rs",
+    // 판정이 세는 사용량 기록기와 범위 검사를 강제하는 병합 게이트
+    "crates/fullops/src/usage.rs",
+    "crates/fullops/src/cmd/merge.rs",
     "plugin/skills/fullops-rsi/**",
 ];
 /// 시험. 새로 더하는 것은 되고, 있는 것을 고치거나 지우면 안 된다.
@@ -98,9 +108,13 @@ const GUIDES: &[&str] = &[
     ".claude/**/*.md",
 ];
 
-/// 레저의 사건 한 줄. `ev`: `cycle`·`add`·`set`·`pause`·`resume`.
+/// 레저의 사건 한 줄. `ev`: `cycle`·`add`·`set`·`pause`·`resume`·`check`·`waive`·`dream`·`lesson`.
+/// `lesson` 줄은 `id`(L-n), `title`(교훈 글), `evidence`, `status`(`active`·`archived`·`retired`)를 쓴다.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 struct Line {
+    /// 교훈의 근거 과제 ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    evidence: Option<Vec<String>>,
     t: i64,
     ev: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -144,6 +158,20 @@ struct Item {
     closed_at: Option<i64>,
     note: Option<String>,
     metrics: Option<Value>,
+    /// `merge`가 병합 전에 본 범위 검사의 (SHA, 기준). 병합 뒤 같은 기준으로 다시 본다.
+    checked: Option<(String, String)>,
+    /// 사람 승인(결정 카드)으로 위반을 면제한 SHA.
+    waived: Option<String>,
+}
+
+/// 드리밍이 다듬는 교훈 한 줄. 레저의 `lesson` 줄을 접은 것이다.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+struct Lesson {
+    id: String,
+    text: String,
+    evidence: Vec<String>,
+    status: String,
+    at: i64,
 }
 
 #[derive(Debug, Default)]
@@ -152,6 +180,8 @@ struct Ledger {
     cycles: Vec<i64>,
     paused_until: Option<i64>,
     resumed_at: i64,
+    lessons: Vec<Lesson>,
+    last_dream: i64,
 }
 
 impl Ledger {
@@ -162,6 +192,48 @@ impl Ledger {
                 "cycle" => l.cycles.push(line.t),
                 "pause" => l.paused_until = line.until,
                 "resume" => (l.paused_until, l.resumed_at) = (None, line.t),
+                "dream" => l.last_dream = line.t,
+                "lesson" => {
+                    let id = line.id.clone().unwrap_or_default();
+                    if !l.lessons.iter().any(|x| x.id == id) {
+                        l.lessons.push(Lesson {
+                            id: id.clone(),
+                            text: String::new(),
+                            evidence: Vec::new(),
+                            status: "active".into(),
+                            at: line.t,
+                        });
+                    }
+                    let Some(lesson) = l.lessons.iter_mut().find(|x| x.id == id) else {
+                        continue;
+                    };
+                    lesson.at = line.t;
+                    if let Some(text) = &line.title {
+                        lesson.text = text.clone();
+                    }
+                    if let Some(evidence) = &line.evidence {
+                        lesson.evidence = evidence.clone();
+                    }
+                    if let Some(status) = &line.status {
+                        lesson.status = status.clone();
+                    }
+                }
+                "check" | "waive" => {
+                    let Some(item) = l.items.iter_mut().find(|i| Some(&i.id) == line.id.as_ref())
+                    else {
+                        continue;
+                    };
+                    let field = |k: &str| {
+                        line.metrics
+                            .as_ref()
+                            .and_then(|m| m[k].as_str().map(str::to_string))
+                    };
+                    match (line.ev.as_str(), field("sha"), field("base")) {
+                        ("check", Some(sha), Some(base)) => item.checked = Some((sha, base)),
+                        ("waive", sha, _) => item.waived = sha,
+                        _ => {}
+                    }
+                }
                 "add" => l.items.push(Item {
                     id: line.id.clone().unwrap_or_default(),
                     kind: line.kind.clone().unwrap_or_default(),
@@ -176,6 +248,8 @@ impl Ledger {
                     closed_at: None,
                     note: None,
                     metrics: None,
+                    checked: None,
+                    waived: None,
                 }),
                 "set" => {
                     let Some(item) = l.items.iter_mut().find(|i| Some(&i.id) == line.id.as_ref())
@@ -239,6 +313,24 @@ impl Ledger {
         self.cycles.iter().filter(|c| **c >= t).count() as u32
     }
 
+    /// 색인에 남는 교훈: 근거가 많고 새로 고친 것부터.
+    fn active_lessons(&self) -> Vec<&Lesson> {
+        let mut active: Vec<&Lesson> = self
+            .lessons
+            .iter()
+            .filter(|l| l.status == "active")
+            .collect();
+        active.sort_by_key(|l| std::cmp::Reverse((l.evidence.len(), l.at)));
+        active
+    }
+
+    /// 어느 교훈이든 근거로 든 과제.
+    fn cited(&self, id: &str) -> bool {
+        self.lessons
+            .iter()
+            .any(|l| l.evidence.iter().any(|e| e == id))
+    }
+
     fn started_since(&self, t: i64) -> u32 {
         self.items
             .iter()
@@ -290,6 +382,53 @@ fn lock(repo: &Repo) -> Result<fullops_store::LockGuard, CliError> {
 
 fn today(now: i64) -> i64 {
     now.div_euclid(DAY) * DAY
+}
+
+/// `[rsi]`는 기본 브랜치에 커밋된 값과 작업 트리 값 가운데 더 조이는 쪽이다.
+/// 작업 트리에서 고친 값으로 브레이크를 풀 수 없고, 끄는 것은 커밋 없이도 바로 듣는다. 커밋된 값을 못 읽으면 작업 트리 값이다.
+fn rsi_config(ctx: &Ctx) -> Result<RsiConfig, CliError> {
+    let (repo, config) = (ctx.repo()?, ctx.config()?);
+    let blob = (
+        format!("refs/heads/{}", config.base),
+        fullops_core::layout::config_toml().to_string(),
+    );
+    let committed = GitCli::cli(repo.root.clone())
+        .show_blobs(&[blob])
+        .yes()
+        .and_then(|mut b| b.pop().flatten())
+        .and_then(|b| fullops_store::parse_config(&String::from_utf8_lossy(&b)).ok());
+    Ok(tighter(committed.map(|c| c.rsi), &config.rsi))
+}
+
+fn tighter(committed: Option<RsiConfig>, tree: &RsiConfig) -> RsiConfig {
+    let Some(c) = committed else {
+        return tree.clone();
+    };
+    RsiConfig {
+        enabled: c.enabled && tree.enabled,
+        max_cycles_per_day: c.max_cycles_per_day.min(tree.max_cycles_per_day),
+        max_tasks_per_day: c.max_tasks_per_day.min(tree.max_tasks_per_day),
+        max_in_flight: c.max_in_flight.min(tree.max_in_flight),
+        max_consecutive_failures: c
+            .max_consecutive_failures
+            .min(tree.max_consecutive_failures),
+        dream_every_cycles: c.dream_every_cycles,
+    }
+}
+
+/// 글자 2-gram 자카드로 본 같은 뜻의 글. 띄어쓰기·조사가 조금 달라도 잡는다.
+fn similar(a: &str, b: &str) -> bool {
+    let grams = |text: &str| -> BTreeSet<(char, char)> {
+        let chars: Vec<char> = text
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect();
+        chars.windows(2).map(|w| (w[0], w[1])).collect()
+    };
+    let (a, b) = (grams(a), grams(b));
+    let both = a.intersection(&b).count();
+    both > 0 && both as f64 / (a.len() + b.len() - both) as f64 >= SIMILAR
 }
 
 type Stop = (&'static str, String, Option<i64>);
@@ -350,9 +489,13 @@ struct Signals {
     meta: BTreeMap<String, Meta>,
     /// 배정 시각(비용 규칙의 과제당 배정 수).
     dispatches: Vec<(String, i64)>,
+    /// 활동량(노출): 사용량 기록 줄과 배정의 시각. 판정은 사건 수를 이것으로 나눈 비율을 비교한다.
+    activity: Vec<i64>,
     /// 사용량 기록에서 pass·unknown 밖의 판정이 한 번이라도 난 규칙.
     fired: BTreeSet<String>,
     usage_days: usize,
+    /// 가장 오래된 사용량 파일이 `PRUNE_AFTER`보다 오래됐다.
+    usage_old: bool,
     notes: Vec<String>,
 }
 
@@ -372,6 +515,13 @@ impl Signals {
             .count() as u32
     }
 
+    fn exposure(&self, from: i64, to: i64) -> u32 {
+        self.activity
+            .iter()
+            .filter(|t| (from..to).contains(*t))
+            .count() as u32
+    }
+
     /// 창 안 과제당 배정 수. 배정이 없으면 `None`.
     fn cost(&self, from: i64, to: i64) -> Option<f64> {
         let inside: Vec<&String> = self
@@ -388,6 +538,7 @@ impl Signals {
 fn from_state(state: &State, now: i64, s: &mut Signals) {
     for d in state.dispatches.iter().filter(|d| d.counts()) {
         s.dispatches.push((d.key.to_string(), d.started_at));
+        s.activity.push(d.started_at);
         // 외부 요인은 하네스 결함이 아니다(신호로 내지 않는다)
         if let Some(reason) = d.reason.filter(|r| !EXTERNAL_REASONS.contains(&r.as_str())) {
             s.push(format!("reassign:{reason}"), d.started_at, 2, || {
@@ -410,7 +561,8 @@ fn from_state(state: &State, now: i64, s: &mut Signals) {
         }
         let waited = c.landed_at.unwrap_or(now) - c.received_at;
         if c.outcome == WorkOutcome::Succeeded && c.hold.is_none() && waited > DAY {
-            s.push("merge-wait".into(), c.landed_at.unwrap_or(now), 2, || {
+            // 사건 시각은 기다림이 하루를 넘은 때다(방치된 보고가 매번 지금의 사건이 되지 않게)
+            s.push("merge-wait".into(), c.received_at + DAY, 2, || {
                 "완료 보고 뒤 병합까지 하루 넘게 기다린 보고".into()
             });
         }
@@ -429,6 +581,11 @@ fn from_usage(repo: &Repo, now: i64, s: &mut Signals) {
         .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
         .collect();
     s.usage_days = files.len();
+    let old = super::date_of(now - PRUNE_AFTER);
+    s.usage_old = files.iter().any(|p| {
+        p.file_stem()
+            .is_some_and(|n| n.to_string_lossy().as_ref() <= old.as_str())
+    });
     files.retain(|p| {
         p.file_stem()
             .is_some_and(|n| n.to_string_lossy().as_ref() >= from.as_str())
@@ -440,6 +597,7 @@ fn from_usage(repo: &Repo, now: i64, s: &mut Signals) {
                 continue;
             };
             let t = v["t"].as_i64().unwrap_or(0);
+            s.activity.push(t);
             for rule in v["rules"].as_array().into_iter().flatten() {
                 let Some((id, verdict)) = rule.as_str().and_then(|r| r.split_once(':')) else {
                     continue;
@@ -591,7 +749,7 @@ fn prunes(s: &Signals, ledger: &Ledger) -> Vec<Candidate> {
             count: None,
         })
         .collect();
-    if s.usage_days >= PRUNE_MIN_DAYS {
+    if s.usage_old {
         out.extend(
             RULES
                 .iter()
@@ -637,7 +795,9 @@ fn candidates(s: &Signals, extra: Vec<Candidate>, ledger: &Ledger, now: i64) -> 
             })
         })
         .collect();
-    let in_area = |c: &Candidate, i: &Item| i.component == area(&c.signal);
+    let in_area = |c: &Candidate, i: &Item| {
+        i.component == area(&c.signal) || i.signal.as_deref().map(area) == Some(area(&c.signal))
+    };
     let penalty = |c: &Candidate| {
         ledger
             .items
@@ -690,7 +850,7 @@ struct Judge {
     before: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     after: Option<u32>,
-    /// 병합 전 비율로 본 병합 뒤 기대 사건 수.
+    /// 기준 창의 활동량당 비율로 본 병합 뒤 기대 사건 수.
     #[serde(skip_serializing_if = "Option::is_none")]
     expected: Option<f64>,
     /// 노이즈 바닥 δ(2σ).
@@ -716,8 +876,9 @@ fn manual() -> Judge {
     }
 }
 
-/// 병합 전 14일 비율로 기대한 수보다 병합 뒤 사건이 노이즈 바닥 δ 넘게 줄었고 비용 규칙을 지킬 때만 `improved`다.
-/// δ는 포아송 분산과 병합 전 일별 사건 수의 경험 분산 가운데 큰 쪽의 2σ다(반복 실행 없이 기록으로 잰다).
+/// 넘기기 전 28일의 활동량당 사건 비율로 병합 뒤 기대 사건 수 E를 잡고, 실제 수 A가 노이즈 바닥 δ 넘게 줄었고 비용 규칙을 지킬 때만 `improved`다.
+/// δ = 2·√(max(E·D, 1)·(1 + r)). r은 병합 뒤 활동량 ÷ 기준 활동량, D는 기준 창 일별 사건 수의 과분산(피어슨, 1 이상)이다.
+/// (1 + r)은 E도 기준 창에서 추정한 값이라 붙는 분산이다(RRSI calibrate의 두 평가 차이 √2와 같은 항). 반복 실행 없이 기록으로 잰다.
 fn verdict(s: &Signals, item: &Item, landed: i64, now: i64) -> Judge {
     let Some(signal) = item
         .signal
@@ -726,29 +887,43 @@ fn verdict(s: &Signals, item: &Item, landed: i64, now: i64) -> Judge {
     else {
         return manual();
     };
-    let span = now - landed;
-    let before = s.count(signal, landed - WINDOW, landed);
+    let start = item.started_at.map_or(landed, |t| t.min(landed));
+    let from = start - BASELINE;
+    let before = s.count(signal, from, start);
     let after = s.count(signal, landed, now + 1);
-    let expected = f64::from(before) * span as f64 / WINDOW as f64;
-    let days: Vec<f64> = (0..WINDOW / DAY)
-        .map(|d| {
-            f64::from(s.count(
-                signal,
-                landed - WINDOW + d * DAY,
-                landed - WINDOW + (d + 1) * DAY,
-            ))
+    let (base, post) = (s.exposure(from, start), s.exposure(landed, now + 1));
+    let ratio = match base {
+        0 => 0.0,
+        _ => f64::from(post) / f64::from(base),
+    };
+    let expected = f64::from(before) * ratio;
+    let rate = f64::from(before) / f64::from(base.max(1));
+    // 활동이 있던 날만 본다(쉰 날은 사건도 없으므로 분산에 넣지 않는다)
+    let days: Vec<f64> = (0..BASELINE / DAY)
+        .map(|d| (from + d * DAY, from + (d + 1) * DAY))
+        .filter(|(a, b)| s.exposure(*a, *b) > 0)
+        .map(|(a, b)| {
+            let mean = rate * f64::from(s.exposure(a, b));
+            (f64::from(s.count(signal, a, b)) - mean).powi(2) / mean
         })
         .collect();
-    let mean = days.iter().sum::<f64>() / days.len() as f64;
-    let var = days.iter().map(|c| (c - mean).powi(2)).sum::<f64>() / (days.len() - 1) as f64;
-    let delta = 2.0 * expected.max(var * span as f64 / DAY as f64).max(1.0).sqrt();
+    let dispersion = match days.len() > 1 && rate > 0.0 {
+        true => (days.iter().sum::<f64>() / (days.len() - 1) as f64).max(1.0),
+        false => 1.0,
+    };
+    let delta = 2.0 * ((expected * dispersion).max(1.0) * (1.0 + ratio)).sqrt();
     let gap = expected - f64::from(after);
     let ds = (expected > 0.0).then(|| gap / expected);
-    let dc = match (s.cost(landed - WINDOW, landed), s.cost(landed, now + 1)) {
+    let dc = match (s.cost(from, start), s.cost(landed, now + 1)) {
         (Some(b), Some(a)) => Some((a - b) / b),
         _ => None,
     };
-    let verdict = if span < JUDGE_AFTER || expected < MIN_EXPECTED {
+    let verdict = if now - landed < JUDGE_AFTER || base == 0 {
+        "pending"
+    } else if -gap > delta {
+        "worse"
+    } else if expected <= delta {
+        // 0건이 되어도 바닥을 못 넘는 표본이다. 효과 없음으로 적지 않고 기다린다
         "pending"
     } else if gap > delta {
         if dc.unwrap_or(0.0) <= BETA0 + BETA1 * ds.unwrap_or(0.0) {
@@ -756,8 +931,6 @@ fn verdict(s: &Signals, item: &Item, landed: i64, now: i64) -> Judge {
         } else {
             "costly"
         }
-    } else if -gap > delta {
-        "worse"
     } else {
         "within_noise"
     };
@@ -781,6 +954,18 @@ struct Check {
     violations: Vec<String>,
     /// 규칙·지침 문서의 줄 순증(더한 줄 - 지운 줄).
     guide_net: i64,
+    /// 이 SHA의 위반을 사람이 결정 카드로 승인했다.
+    waived: bool,
+}
+
+impl Check {
+    /// 병합·채택을 막는 위반 수.
+    fn blocking(&self) -> usize {
+        match self.waived {
+            true => 0,
+            false => self.violations.len(),
+        }
+    }
 }
 
 /// 바뀐 경로와 지침에 더한 줄을 본다. `keys`는 레포가 아는 과제 키(한 사례에 맞춘 글을 가린다).
@@ -801,8 +986,16 @@ fn violations(
             ));
         }
     }
-    let issue = fancy_regex::Regex::new(r"(?i)(이슈|issue|pr)\s*#\d+").expect("정규식");
+    // 이슈·PR 번호(`이슈 #N`, `issues/N`, 맨 `#N`), 12자 넘는 커밋 SHA, Orca 실행 ID
+    let issue = fancy_regex::Regex::new(
+        r"(?i)(이슈|\b(issues?|pr|pull))\s*[#/]\s*\d+|(?<![\w&#(/])#\d+\b(?![0-9a-f])|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{12,40}\b|\b(task|ctx|req)_[0-9a-f]{8,}\b",
+    )
+    .expect("정규식");
+    let test_mark =
+        fancy_regex::Regex::new(r"#\[(cfg\(|\w+::)?test|\bdef test_|@Test\b").expect("정규식");
     let (mut net, mut file) = (0i64, None::<String>);
+    // 파일별로 지운 시험 표지 - 더한 시험 표지(소스 안 인라인 시험)
+    let mut tests_cut: BTreeMap<String, i64> = BTreeMap::new();
     // shortcut: 본문 줄이 `+++ `로 시작하면 머리로 읽는다. 지침 문서에는 거의 없어서 그대로 둔다
     for line in diff.lines() {
         if let Some(path) = line.strip_prefix("+++ ") {
@@ -812,15 +1005,26 @@ fn violations(
         if line.starts_with("--- ") {
             continue;
         }
-        let Some(path) = file.as_deref().filter(|p| guides.is_match(p)) else {
+        let Some(path) = file.as_deref() else {
             continue;
         };
-        if line.starts_with('-') {
-            net -= 1;
-        } else if let Some(added) = line.strip_prefix('+') {
-            net += 1;
+        let sign = match line.chars().next() {
+            Some('-') => 1,
+            Some('+') => -1,
+            _ => continue,
+        };
+        if test_mark.is_match(line).unwrap_or(false) {
+            *tests_cut.entry(path.to_string()).or_default() += sign;
+        }
+        if !guides.is_match(path) {
+            continue;
+        }
+        net -= sign;
+        if let Some(added) = line.strip_prefix('+') {
+            // 문장 끝의 마침표는 낱말에서 뗀다(`KL-12.`)
             let words: BTreeSet<&str> = added
                 .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')))
+                .map(|w| w.trim_matches('.'))
                 .collect();
             if let Some(key) = keys.iter().find(|k| words.contains(k.as_str())) {
                 out.push(format!(
@@ -829,10 +1033,15 @@ fn violations(
             }
             if issue.is_match(added).unwrap_or(false) {
                 out.push(format!(
-                    "누출: {path}에 이슈 번호(규칙은 한 사례에 맞추지 않는다)"
+                    "누출: {path}에 이슈·PR 번호나 커밋·실행 ID(규칙은 한 사례에 맞추지 않는다)"
                 ));
             }
         }
+    }
+    for (path, _) in tests_cut.iter().filter(|(_, cut)| **cut > 0) {
+        out.push(format!(
+            "기존 시험 삭제: {path}의 시험 표지가 줄었다(시험은 더하기만 한다)"
+        ));
     }
     if net > 0 {
         out.push(format!(
@@ -842,45 +1051,110 @@ fn violations(
     (out, net)
 }
 
-/// 그 과제의 가장 최근 완료 보고 SHA를 기준과 비교한다. 병합 뒤에는 리뷰 기록의 base로 본다. 못 보면 `None`.
+/// 그 과제의 가장 최근 완료 보고 SHA를 기준과 비교한다. 병합 뒤에는 리뷰 기록의 base, 없으면 `merge`가 레저에 적은 기준으로 본다. 못 보면 `None`.
 fn check(
     repo: &Repo,
     config: &Config,
     state: &State,
     plan_keys: &BTreeSet<String>,
-    id: &str,
+    item: &Item,
 ) -> Option<Check> {
+    let id = item.id.as_str();
     let c = state
         .completions
         .iter()
         .filter(|c| c.key.as_ref().is_some_and(|k| k.as_str() == id) && c.sha.is_some())
         .max_by_key(|c| c.received_at)?;
     let sha = c.sha.as_ref()?.as_str().to_string();
-    let git = GitCli::cli(repo.root.clone());
     let base = match c.landed_at {
-        Some(_) => review_result(repo, id, &sha)?.base,
-        None => git
+        Some(_) => review_result(repo, id, &sha).map(|r| r.base).or_else(|| {
+            let (seen, base) = item.checked.as_ref()?;
+            (*seen == sha).then(|| base.clone())
+        })?,
+        None => GitCli::cli(repo.root.clone())
             .merge_base(&sha, &format!("refs/heads/{}", config.base))
             .yes()?
             .to_string(),
     };
-    let changes: Vec<(char, String)> = git
-        .name_status(&base, &sha)
-        .yes()?
-        .into_iter()
-        .map(|n| (n.status, n.path))
-        .collect();
-    let diff = git.diff_u0(&base, &sha).yes()?;
+    check_range(repo, state, plan_keys, item, &base, &sha)
+}
+
+fn check_range(
+    repo: &Repo,
+    state: &State,
+    plan_keys: &BTreeSet<String>,
+    item: &Item,
+    base: &str,
+    sha: &str,
+) -> Option<Check> {
+    let git = GitCli::cli(repo.root.clone());
+    let mut changes = Vec::new();
+    for n in git.name_status(base, sha).yes()? {
+        // 이름을 바꿔 보호 경로를 빠져나가지 못하게 옛 경로도 삭제로 본다
+        changes.extend(n.old_path.map(|old| ('D', old)));
+        changes.push((n.status, n.path));
+    }
+    let diff = git.diff_u0(base, sha).yes()?;
     let mut keys: BTreeSet<String> = state.tasks.keys().map(TaskKey::to_string).collect();
     keys.extend(plan_keys.iter().cloned());
-    keys.insert(id.to_string());
+    keys.insert(item.id.clone());
     let (violations, guide_net) = violations(&changes, &diff, &keys);
     Some(Check {
-        sha,
-        base,
+        sha: sha.to_string(),
+        base: base.to_string(),
         violations,
         guide_net,
+        waived: item.waived.as_deref() == Some(sha),
     })
+}
+
+/// `merge`가 부른다. 레저의 RSI 과제는 범위 검사를 통과하거나 사람 승인(`rsi check --decision`)이 있어야 병합한다.
+/// 레저에 없는 키는 그대로 지나간다. 검사하지 못하면 막는다.
+pub(super) fn merge_gate(
+    ctx: &Ctx,
+    state: &State,
+    key: &str,
+    base: &str,
+    sha: &str,
+) -> Result<(), CliError> {
+    let repo = ctx.repo()?;
+    let Some(item) = read_ledger(repo).item(key).cloned() else {
+        return Ok(());
+    };
+    let plan = fullops_store::read_plan(repo, PLANS_MD)
+        .yes()
+        .unwrap_or_default();
+    let plan_keys = plan.rows.iter().map(|r| r.key.to_string()).collect();
+    let human = |message: String| CliError::Human {
+        decision: None,
+        message,
+    };
+    let Some(c) = check_range(repo, state, &plan_keys, &item, base, sha) else {
+        return Err(human(format!(
+            "RSI 과제 {key}의 범위 검사를 하지 못했습니다(git diff 실패). 병합하지 않습니다."
+        )));
+    };
+    let _lock = lock(repo)?;
+    append(
+        repo,
+        &Line {
+            t: fullops_store::now(),
+            ev: "check".into(),
+            id: Some(key.into()),
+            metrics: Some(
+                json!({ "sha": c.sha, "base": c.base, "violations": c.violations, "waived": c.waived }),
+            ),
+            ..Line::default()
+        },
+    )?;
+    if c.blocking() > 0 {
+        return Err(human(format!(
+            "RSI 과제 {key}의 범위 검사 위반 {}건:\n- {}\n수정 배정하거나, 결정 카드(`fullops decision add --key {key} --sha {sha} --question \"…\"`)로 사람 승인을 받은 뒤 `fullops rsi check {key} --decision <결정 ID>`로 면제를 적습니다.",
+            c.violations.len(),
+            c.violations.join("\n- ")
+        )));
+    }
+    Ok(())
 }
 
 /// 시작한 RSI 과제의 자리(state.json에서 읽는다).
@@ -924,7 +1198,7 @@ fn track(item: &Item, v: &Seen, now: i64) -> Track {
         phase,
         landed_at: landed,
         judge: landed.map(|t| verdict(&v.signals, item, t, now)),
-        check: check(&v.repo, &v.config, &v.state, &v.plan_keys, &item.id),
+        check: check(&v.repo, &v.config, &v.state, &v.plan_keys, item),
     }
 }
 
@@ -986,9 +1260,183 @@ fn tracks(v: &Seen, now: i64) -> Vec<Track> {
         .collect()
 }
 
+// ---- 드리밍: 레저와 교훈을 LLM 없이 정리할 재료 ----
+
+/// 교훈의 근거로 쓸 수 없는 이유. 레저의 과제를 원본 기록(state.json, PLANS.md, 리뷰 기록, 커밋, 사건 신호)과 대조한다.
+fn ungrounded(i: &Item, v: &Seen) -> Vec<String> {
+    if i.closed_at.is_none() || i.status == "dropped" {
+        return vec![format!("{}: 판정이 끝나지 않았다({})", i.id, i.status)];
+    }
+    let mut out = Vec::new();
+    let metric = |k: &str| i.metrics.as_ref().map(|m| &m[k]);
+    let verdict = metric("verdict").and_then(Value::as_str).unwrap_or("");
+    let fits = match i.status.as_str() {
+        "adopted" => matches!(verdict, "improved" | "manual"),
+        "regressed" => verdict == "worse",
+        "no_effect" => matches!(verdict, "within_noise" | "costly"),
+        _ => i.note.is_some(),
+    };
+    if !fits {
+        out.push(format!(
+            "{}: 상태 {}를 받치는 판정 값이나 사유가 레저에 없다",
+            i.id, i.status
+        ));
+    }
+    if i.started_at.is_some() {
+        let mine = |k: &TaskKey| k.as_str() == i.id;
+        let commit = metric("commit").and_then(Value::as_str);
+        let known = v.state.tasks.keys().any(mine)
+            || v.state
+                .completions
+                .iter()
+                .any(|c| c.key.as_ref().is_some_and(mine))
+            || v.plan_keys.contains(&i.id)
+            || v.repo.root.join(".fullops/tasks").join(&i.id).exists()
+            || commit.is_some_and(|c| {
+                GitCli::cli(v.repo.root.clone())
+                    .rev_parse(c)
+                    .yes()
+                    .is_some()
+            });
+        if !known {
+            out.push(format!(
+                "{}: state.json·PLANS.md·리뷰 기록·커밋 어디에도 이 과제가 없다",
+                i.id
+            ));
+        }
+    }
+    if let Some(signal) = i.signal.as_deref().filter(|s| COUNTED.contains(&area(s))) {
+        let counted = metric("before").and_then(Value::as_u64).unwrap_or(0) > 0;
+        if !counted && !v.signals.meta.contains_key(signal) {
+            out.push(format!(
+                "{}: 신호 {signal}의 사건이 state.json·사용량 기록·리뷰 기록에 없다",
+                i.id
+            ));
+        }
+    }
+    out
+}
+
+/// 드리밍 재료와 보관으로 내릴 교훈 ID. 재료가 모두 비면 드리밍할 것이 없다.
+fn dream_work(v: &Seen, tracks: &[Track], now: i64) -> (Value, Vec<String>) {
+    let items = &v.ledger.items;
+    // 중복: 앞선 과제와 신호나 가설이 같은 열린 제안
+    let duplicates: Vec<Value> = items
+        .iter()
+        .enumerate()
+        .filter(|(_, i)| i.status == "proposed")
+        .filter_map(|(n, i)| {
+            let (of, why) = items[..n].iter().find_map(|o| {
+                if o.status == "dropped" {
+                    None
+                } else if i.signal.is_some() && i.signal == o.signal {
+                    Some((o, "signal"))
+                } else {
+                    similar(&i.hypothesis, &o.hypothesis).then_some((o, "hypothesis"))
+                }
+            })?;
+            Some(json!({"id": i.id, "of": of.id, "of_status": of.status, "why": why}))
+        })
+        .collect();
+    // 오래 못 닫은 과제: 사용량 기록이 사라지기 전에 닫을지 본다
+    let stale: Vec<Value> = items
+        .iter()
+        .filter_map(|i| {
+            let since = match i.status.as_str() {
+                "proposed" => i.added_at,
+                "started" => i.started_at?,
+                _ => return None,
+            };
+            let judged = tracks
+                .iter()
+                .any(|t| t.id == i.id && t.judge.as_ref().is_some_and(|j| j.verdict != "pending"));
+            (now - since > STALE && !judged)
+                .then(|| json!({"id": i.id, "status": i.status, "days": (now - since) / DAY}))
+        })
+        .collect();
+    // 교훈 후보: 아직 어느 교훈도 근거로 들지 않았고 근거가 확인된 닫힌 과제가 같은 구성요소·같은 결과로 2건 이상
+    let mut groups: BTreeMap<(String, String), Vec<&Item>> = BTreeMap::new();
+    for i in items.iter().filter(|i| {
+        i.closed_at.is_some()
+            && i.status != "dropped"
+            && !v.ledger.cited(&i.id)
+            && ungrounded(i, v).is_empty()
+    }) {
+        groups
+            .entry((i.component.clone(), i.status.clone()))
+            .or_default()
+            .push(i);
+    }
+    let promote: Vec<Value> = groups
+        .iter()
+        .filter(|(_, g)| g.len() >= 2)
+        .map(|((component, status), g)| {
+            json!({
+                "component": component, "status": status,
+                "evidence": g.iter().map(|i| &i.id).collect::<Vec<_>>(),
+                "hypotheses": g.iter().map(|i| &i.hypothesis).collect::<Vec<_>>(),
+                "notes": g.iter().filter_map(|i| i.note.as_ref()).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    // 근거 없는 교훈
+    let active = v.ledger.active_lessons();
+    let unfounded: Vec<Value> = active
+        .iter()
+        .filter_map(|l| {
+            let mut problems: Vec<String> = l
+                .evidence
+                .iter()
+                .flat_map(|id| match v.ledger.item(id) {
+                    Some(i) => ungrounded(i, v),
+                    None => vec![format!("{id}: 레저에 없다")],
+                })
+                .collect();
+            if l.evidence.len() < 2 {
+                problems.push("근거 과제가 2건 미만이다".into());
+            }
+            (!problems.is_empty())
+                .then(|| json!({"id": l.id, "text": l.text, "problems": problems}))
+        })
+        .collect();
+    let overflow = active
+        .iter()
+        .skip(LESSON_MAX)
+        .map(|l| l.id.clone())
+        .collect();
+    (
+        json!({"duplicates": duplicates, "stale": stale, "promote": promote, "unfounded": unfounded}),
+        overflow,
+    )
+}
+
+fn work_count(work: &Value, overflow: &[String]) -> usize {
+    let n = |k: &str| work[k].as_array().map_or(0, Vec::len);
+    n("duplicates") + n("stale") + n("promote") + n("unfounded") + overflow.len()
+}
+
+/// 교훈 색인과 보관 파일을 레저에서 다시 쓴다(사람이 보는 파생 파일이다. 명령은 레저만 읽는다).
+fn write_lessons(repo: &Repo) {
+    let ledger = read_ledger(repo);
+    let render = |status: &str| -> String {
+        let mut picked: Vec<&Lesson> = ledger
+            .lessons
+            .iter()
+            .filter(|l| l.status == status)
+            .collect();
+        picked.sort_by_key(|l| std::cmp::Reverse((l.evidence.len(), l.at)));
+        picked
+            .iter()
+            .map(|l| format!("- {} [{}] {}\n", l.id, l.evidence.join(", "), l.text))
+            .collect()
+    };
+    let _ = std::fs::write(dir(repo).join("lessons.md"), render("active"));
+    let _ = std::fs::write(dir(repo).join("lessons-archive.md"), render("archived"));
+}
+
 // ---- 명령 ----
 
-const USAGE: &str = "사용법: fullops rsi gate | tick | observe [--all] | add --kind improve|feature|prune --title \"…\" --hypothesis \"…\" --done-when \"…\" [--signal <신호>] [--component <구성요소>] | handoff <ID> [--to <주소>|--self] | check <ID> | set <ID> --status <상태> [--note \"…\"] [--evidence \"…\"] | pause --minutes <N> [--reason limit|credit] | resume";
+const USAGE: &str = "사용법: fullops rsi gate | tick | observe [--all] | add --kind improve|feature|prune --title \"…\" --hypothesis \"…\" --done-when \"…\" [--signal <신호>] [--component <구성요소>] | handoff <ID> [--to <주소>|--self] | check <ID> [--decision <결정 ID>] | set <ID> --status <상태> [--note \"…\"] [--evidence \"…\"] | dream | lesson [<L-ID>] [--text \"…\"] [--evidence <ID,ID>] [--status active|retired] [--note \"…\"] | pause --minutes <N> [--reason limit|credit] | resume";
 
 pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let (mut verb, mut id) = (None, None);
@@ -1005,6 +1453,8 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             Long("status") => "status",
             Long("note") => "note",
             Long("evidence") => "evidence",
+            Long("text") => "text",
+            Long("decision") => "decision",
             Long("to") => "to",
             Long("minutes") => "minutes",
             Long("reason") => "reason",
@@ -1029,6 +1479,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         opts.insert(name, value(&mut args)?);
     }
     let now = fullops_store::now();
+    let lesson = id.clone();
     let id = || id.clone().ok_or_else(|| CliError::Usage(USAGE.into()));
     match verb.as_deref() {
         Some("gate") => gate_cmd(ctx, now),
@@ -1036,8 +1487,10 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         Some("observe") => observe_cmd(ctx, now, false, all),
         Some("add") => add_cmd(ctx, now, &opts),
         Some("handoff") => handoff_cmd(ctx, now, id()?, &opts, myself),
-        Some("check") => check_cmd(ctx, now, id()?),
+        Some("check") => check_cmd(ctx, now, id()?, &opts),
         Some("set") => set_cmd(ctx, now, id()?, &opts),
+        Some("dream") => dream_cmd(ctx, now),
+        Some("lesson") => lesson_cmd(ctx, now, lesson, &opts),
         Some("pause") => pause_cmd(ctx, now, &opts),
         Some("resume") => {
             let repo = ctx.repo()?;
@@ -1070,7 +1523,7 @@ fn halt(ctx: &Ctx, (stop, why, resume_at): Stop) -> Result<u8, CliError> {
 }
 
 fn gate_cmd(ctx: &Ctx, now: i64) -> Result<u8, CliError> {
-    match gate(&ctx.config()?.rsi, &read_ledger(ctx.repo()?), now) {
+    match gate(&rsi_config(ctx)?, &read_ledger(ctx.repo()?), now) {
         Err(stop) => halt(ctx, stop),
         Ok(()) => {
             ctx.print("RSI 진행 가능.", json!({ "go": true }));
@@ -1080,22 +1533,26 @@ fn gate_cmd(ctx: &Ctx, now: i64) -> Result<u8, CliError> {
 }
 
 fn observe_cmd(ctx: &Ctx, now: i64, tick: bool, all: bool) -> Result<u8, CliError> {
-    let (repo, cfg) = (ctx.repo()?, &ctx.config()?.rsi);
-    let _lock = if tick { Some(lock(repo)?) } else { None };
-    let gated = gate(cfg, &read_ledger(repo), now);
-    if tick {
-        if let Err(stop) = gated {
-            return halt(ctx, stop);
+    let (repo, cfg) = (ctx.repo()?, &rsi_config(ctx)?);
+    // 잠금은 회차를 적을 때까지만 잡는다(이슈 조회 동안 다른 명령을 막지 않는다)
+    let gated = {
+        let _lock = if tick { Some(lock(repo)?) } else { None };
+        let gated = gate(cfg, &read_ledger(repo), now);
+        if tick {
+            if let Err(stop) = gated {
+                return halt(ctx, stop);
+            }
+            append(
+                repo,
+                &Line {
+                    t: now,
+                    ev: "cycle".into(),
+                    ..Line::default()
+                },
+            )?;
         }
-        append(
-            repo,
-            &Line {
-                t: now,
-                ev: "cycle".into(),
-                ..Line::default()
-            },
-        )?;
-    }
+        gated
+    };
     let mut v = see(ctx, now)?;
     let mut extra = issues(repo, v.config.remote.is_some(), &mut v.signals.notes);
     extra.extend(prunes(&v.signals, &v.ledger));
@@ -1107,6 +1564,13 @@ fn observe_cmd(ctx: &Ctx, now: i64, tick: bool, all: bool) -> Result<u8, CliErro
         .iter()
         .filter(|t| t.phase == "failed" || t.judge.as_ref().is_some_and(|j| j.verdict != "pending"))
         .collect();
+    // 드리밍 차례: 지난 드리밍 뒤 회차가 주기만큼 쌓였고 정리할 것이 있다
+    let (work, overflow) = dream_work(&v, &tracks, now);
+    let since_dream = v.ledger.cycles_since(v.ledger.last_dream + 1);
+    let dream_due = gated.is_ok()
+        && cfg.dream_every_cycles > 0
+        && since_dream >= cfg.dream_every_cycles
+        && work_count(&work, &overflow) > 0;
     let proposed: Vec<&Item> = v
         .ledger
         .items
@@ -1117,20 +1581,30 @@ fn observe_cmd(ctx: &Ctx, now: i64, tick: bool, all: bool) -> Result<u8, CliErro
         && started_today < cfg.max_tasks_per_day
         && in_flight < cfg.max_in_flight
         && (!candidates.is_empty() || !proposed.is_empty());
-    let next = match (judge.is_empty(), can_propose) {
-        (false, _) => "judge",
-        (true, true) => "propose",
-        (true, false) => "stop",
+    let next = match (judge.is_empty(), dream_due, can_propose) {
+        (false, _, _) => "judge",
+        (true, true, _) => "dream",
+        (true, false, true) => "propose",
+        (true, false, false) => "stop",
     };
-    // 교훈: 반증되거나 나빠진 가설. 다음 회차는 이것만 읽고 같은 가설을 다시 내지 않는다
+    // 교훈: 드리밍이 다듬은 색인(위 LESSON_MAX줄)과, 아직 교훈에 들지 않은 반증·악화·무효 가설.
+    // 다음 회차는 이것만 읽고 같은 가설을 다시 내지 않는다
     let lessons: Vec<Value> = v
         .ledger
-        .items
+        .active_lessons()
         .iter()
-        .filter(|i| matches!(i.status.as_str(), "refuted" | "regressed" | "no_effect"))
-        .rev()
-        .take(20)
-        .map(|i| json!({"id": i.id, "status": i.status, "component": i.component, "hypothesis": i.hypothesis, "note": i.note}))
+        .take(LESSON_MAX)
+        .map(|l| json!({"id": l.id, "lesson": l.text, "evidence": l.evidence}))
+        .chain(
+            v.ledger
+                .items
+                .iter()
+                .filter(|i| matches!(i.status.as_str(), "refuted" | "regressed" | "no_effect"))
+                .filter(|i| !v.ledger.cited(&i.id))
+                .rev()
+                .take(8)
+                .map(|i| json!({"id": i.id, "status": i.status, "component": i.component, "hypothesis": i.hypothesis, "note": i.note})),
+        )
         .collect();
     let lead = lead_address(&v.state);
     let budget = json!({
@@ -1162,7 +1636,7 @@ fn observe_cmd(ctx: &Ctx, now: i64, tick: bool, all: bool) -> Result<u8, CliErro
     ));
     for t in &tracks {
         let verdict = t.judge.as_ref().map(|j| format!(", 판정 {}", j.verdict));
-        let bad = t.check.as_ref().map_or(0, |c| c.violations.len());
+        let bad = t.check.as_ref().map_or(0, Check::blocking);
         out.push(format!(
             "- 진행 {} [{}{}{}] {}",
             t.id,
@@ -1183,15 +1657,21 @@ fn observe_cmd(ctx: &Ctx, now: i64, tick: bool, all: bool) -> Result<u8, CliErro
         out.push(format!("- 후보 {} ({}) {}", c.signal, c.kind, c.title));
     }
     for l in &lessons {
-        let text = |k: &str| l[k].as_str().unwrap_or("").to_string();
-        out.push(format!(
-            "- 교훈 {} [{}] {}",
-            text("id"),
-            text("status"),
-            text("hypothesis")
-        ));
+        let text = |k: &str| l[k].as_str().unwrap_or("");
+        out.push(match l["lesson"].as_str() {
+            Some(lesson) => format!("- 교훈 {} {lesson}", text("id")),
+            None => format!(
+                "- 교훈 {} [{}] {}",
+                text("id"),
+                text("status"),
+                text("hypothesis")
+            ),
+        });
     }
     if all {
+        for l in v.ledger.lessons.iter().filter(|l| l.status != "active") {
+            out.push(format!("- 교훈({}) {} {}", l.status, l.id, l.text));
+        }
         for i in v
             .ledger
             .items
@@ -1212,17 +1692,11 @@ fn observe_cmd(ctx: &Ctx, now: i64, tick: bool, all: bool) -> Result<u8, CliErro
             "go": gated.is_ok(), "next": next, "lead": lead, "budget": budget,
             "in_flight": tracks, "judge": judge, "proposed": proposed,
             "candidates": candidates, "lessons": lessons, "gains": v.ledger.gains(),
+            "dream": { "due": dream_due, "cycles_since": since_dream, "work": work_count(&work, &overflow) },
             "notes": v.signals.notes, "items": items,
         }),
     );
     Ok(EXIT_OK)
-}
-
-fn norm(text: &str) -> String {
-    text.split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
 }
 
 fn opt<'a>(opts: &'a BTreeMap<&str, String>, name: &str) -> Option<&'a str> {
@@ -1252,8 +1726,8 @@ fn add_cmd(ctx: &Ctx, now: i64, opts: &BTreeMap<&str, String>) -> Result<u8, Cli
     let _lock = lock(repo)?;
     let ledger = read_ledger(repo);
     if let Some(old) = ledger.items.iter().find(|i| {
-        matches!(i.status.as_str(), "refuted" | "regressed")
-            && norm(&i.hypothesis) == norm(hypothesis)
+        matches!(i.status.as_str(), "refuted" | "regressed" | "no_effect")
+            && similar(&i.hypothesis, hypothesis)
     }) {
         return halt(
             ctx,
@@ -1332,9 +1806,9 @@ fn handoff_body(item: &Item) -> String {
     body.extend([
         String::new(),
         format!("과제 키는 {id}를 그대로 씁니다. fullops-orca 흐름대로 `fullops route {id} --request \"<위 내용>\"` → `fullops task new` → `fullops dispatch {id}` → 리뷰 → `fullops merge {id}`로 진행합니다. 지금 배정하지 못하면 `fullops plan add {id}`로 대기 행에 둡니다."),
-        format!("병합 전에 `fullops rsi check {id}`를 실행합니다. 종료 코드 2(보호 경로·기존 시험 변경, 누출, 지침 줄 순증)면 병합하지 않고 수정 배정하거나 결정 카드로 올립니다."),
+        format!("병합 전에 `fullops rsi check {id}`를 실행합니다. 종료 코드 2(보호 경로·기존 시험 변경, 누출, 지침 줄 순증)면 수정 배정하거나 결정 카드로 올립니다. `fullops merge {id}`도 같은 검사를 하고 위반이면 병합하지 않습니다. 사람이 승인했으면 `fullops rsi check {id} --decision <결정 ID>`로 면제를 적습니다."),
         "규칙: 이 과제 하나만 바꿉니다. 기존 시험·lint 통과와 위 완료 조건이 채택 조건입니다. 시험은 바꾼 부분만 표적으로 돌리고, 새 시험은 더하기만 합니다. 특정 시험·정답·과제 키·이슈 번호에 맞춘 규칙이나 분기는 기각합니다. 새 LLM 리뷰·통합 시험·상시 eval을 더하지 않습니다. 지침·규칙 문서는 늘린 만큼 정리합니다.".into(),
-        format!("사람 승인: 운영 배포, 파일 삭제, 기본 동작 변경, 외부 공개, 시험·CI·권한·승인 게이트·`[rsi]` 설정 변경은 `fullops decision add --key {id} --question \"…\"`로 결정 카드를 열고 멈춥니다."),
+        format!("사람 승인: 운영 배포, 파일 삭제, 기본 동작 변경, 외부 공개, 시험·CI·권한·승인 게이트·`[rsi]` 설정 변경은 `fullops decision add --key {id} --sha <완료 보고 SHA> --question \"…\"`로 결정 카드를 열고 멈춥니다."),
     ]);
     if item.kind == "prune" {
         body.push(
@@ -1356,7 +1830,7 @@ fn handoff_cmd(
     opts: &BTreeMap<&str, String>,
     myself: bool,
 ) -> Result<u8, CliError> {
-    let (repo, cfg) = (ctx.repo()?, &ctx.config()?.rsi);
+    let (repo, cfg) = (ctx.repo()?, &rsi_config(ctx)?);
     let _lock = lock(repo)?;
     let ledger = read_ledger(repo);
     let item = ledger
@@ -1486,24 +1960,75 @@ fn handoff_cmd(
     Ok(EXIT_OK)
 }
 
-fn check_cmd(ctx: &Ctx, now: i64, id: String) -> Result<u8, CliError> {
+fn check_cmd(
+    ctx: &Ctx,
+    now: i64,
+    id: String,
+    opts: &BTreeMap<&str, String>,
+) -> Result<u8, CliError> {
     let v = see(ctx, now)?;
-    let Some(c) = check(&v.repo, &v.config, &v.state, &v.plan_keys, &id) else {
+    let item = v
+        .ledger
+        .item(&id)
+        .ok_or_else(|| CliError::Usage(format!("레저에 {id}가 없습니다.")))?;
+    let Some(mut c) = check(&v.repo, &v.config, &v.state, &v.plan_keys, item) else {
         return Err(CliError::Usage(format!(
             "{id}의 완료 보고 SHA나 비교 기준을 찾지 못해 검사하지 못했습니다."
         )));
     };
+    // 사람 승인: 이 과제와 이 SHA에 묶여 답이 난 결정이 있으면 면제를 레저에 적는다
+    if let Some(decision) = opt(opts, "decision") {
+        let approved = v.state.decisions.iter().find(|d| {
+            d.id.as_str() == decision
+                && d.status == fullops_core::model::DecisionStatus::Answered
+                && d.key.as_ref().is_some_and(|k| k.as_str() == id)
+                && d.sha.as_ref().is_some_and(|s| s.as_str() == c.sha)
+        });
+        let Some(d) = approved else {
+            return halt(
+                ctx,
+                (
+                    "decision",
+                    format!(
+                        "결정 {decision}은 {id}의 SHA {}에 묶여 답이 난 결정이 아닙니다(`fullops decision add --key {id} --sha <SHA>`).",
+                        &c.sha[..12]
+                    ),
+                    None,
+                ),
+            );
+        };
+        let _lock = lock(&v.repo)?;
+        append(
+            &v.repo,
+            &Line {
+                t: now,
+                ev: "waive".into(),
+                id: Some(id.clone()),
+                note: Some(decision.into()),
+                metrics: Some(
+                    json!({ "sha": c.sha, "decided_by": d.decided_by, "violations": c.violations }),
+                ),
+                ..Line::default()
+            },
+        )?;
+        c.waived = true;
+    }
     let mut human = vec![format!(
-        "{id} 검사({}..{}): 위반 {}건",
+        "{id} 검사({}..{}): 위반 {}건{}",
         &c.base[..c.base.len().min(12)],
         &c.sha[..12],
-        c.violations.len()
+        c.violations.len(),
+        if c.waived {
+            "(사람 승인으로 면제)"
+        } else {
+            ""
+        }
     )];
     human.extend(c.violations.iter().map(|x| format!("- {x}")));
     ctx.print(&human.join("\n"), json!({ "check": c }));
-    Ok(match c.violations.is_empty() {
-        true => EXIT_OK,
-        false => EXIT_REFUSED,
+    Ok(match c.blocking() {
+        0 => EXIT_OK,
+        _ => EXIT_REFUSED,
     })
 }
 
@@ -1563,9 +2088,26 @@ fn set_cmd(ctx: &Ctx, now: i64, id: String, opts: &BTreeMap<&str, String>) -> Re
             );
         };
         let verdict = t.judge.as_ref().map_or("manual", |j| j.verdict);
-        let bad = t.check.as_ref().map_or(0, |c| c.violations.len());
         let refuse = |code: &'static str, why: String| halt(ctx, (code, why, None));
+        // 표본이 모자란 과제는 어느 쪽으로도 닫지 않는다(근거 없는 교훈과 되돌림 후보를 만들지 않는다)
+        if verdict == "pending" {
+            return refuse(
+                "pending",
+                format!(
+                    "{id}는 표본이 모자라 아직 판정할 수 없습니다. 기다리거나, 더 잴 수 없으면 `dropped`로 닫습니다."
+                ),
+            );
+        }
         if status == "adopted" {
+            // 검사하지 못한 변경은 채택하지 않는다
+            let Some(bad) = t.check.as_ref().map(Check::blocking) else {
+                return refuse(
+                    "unchecked",
+                    format!(
+                        "{id}의 범위 검사를 하지 못했습니다(리뷰 기록도 병합 때의 검사 기록도 없습니다). 채택하지 않습니다."
+                    ),
+                );
+            };
             if bad > 0 {
                 return refuse(
                     "violation",
@@ -1575,12 +2117,6 @@ fn set_cmd(ctx: &Ctx, now: i64, id: String, opts: &BTreeMap<&str, String>) -> Re
                 );
             }
             match verdict {
-                "pending" => {
-                    return refuse(
-                        "pending",
-                        format!("{id}는 표본이 모자라 아직 판정할 수 없습니다. 기다립니다."),
-                    );
-                }
                 "within_noise" | "worse" | "costly" => {
                     return refuse(
                         "noise",
@@ -1627,6 +2163,189 @@ fn set_cmd(ctx: &Ctx, now: i64, id: String, opts: &BTreeMap<&str, String>) -> Re
     ctx.print(
         &format!("{id}를 {status}로 적었습니다."),
         json!({ "id": id, "status": status }),
+    );
+    Ok(EXIT_OK)
+}
+
+/// 드리밍의 결정적 부분. 회차 하나를 쓴다(`tick`이 방금 연 회차가 있으면 그 회차에 든다).
+/// 넘친 교훈을 보관으로 내리고, LLM 단계가 쓸 재료(중복·오래된 과제·교훈 후보·근거 없는 교훈)를 낸다. 지침·규칙·코드는 건드리지 않는다.
+fn dream_cmd(ctx: &Ctx, now: i64) -> Result<u8, CliError> {
+    let (repo, cfg) = (ctx.repo()?, &rsi_config(ctx)?);
+    let _lock = lock(repo)?;
+    let ledger = read_ledger(repo);
+    let opened = ledger.cycles.last().is_some_and(|c| *c > ledger.last_dream);
+    match gate(cfg, &ledger, now) {
+        Err(stop) if !(opened && stop.0 == "daily_cycles") => return halt(ctx, stop),
+        _ => {}
+    }
+    for ev in ["cycle", "dream"].into_iter().skip(usize::from(opened)) {
+        append(
+            repo,
+            &Line {
+                t: now,
+                ev: ev.into(),
+                ..Line::default()
+            },
+        )?;
+    }
+    let v = see(ctx, now)?;
+    let (work, overflow) = dream_work(&v, &tracks(&v, now), now);
+    for id in &overflow {
+        append(
+            repo,
+            &Line {
+                t: now,
+                ev: "lesson".into(),
+                id: Some(id.clone()),
+                status: Some("archived".into()),
+                ..Line::default()
+            },
+        )?;
+    }
+    write_lessons(repo);
+    let lessons = read_ledger(repo);
+    let lessons = lessons.active_lessons();
+    let count = |k: &str| work[k].as_array().map_or(0, Vec::len);
+    let mut out = vec![format!(
+        "RSI 드리밍: 중복 제안 {} · 오래된 과제 {} · 교훈 후보 {} · 근거 없는 교훈 {} · 보관으로 내림 {} · 색인 {}줄",
+        count("duplicates"),
+        count("stale"),
+        count("promote"),
+        count("unfounded"),
+        overflow.len(),
+        lessons.len()
+    )];
+    for (k, label) in [
+        ("duplicates", "중복"),
+        ("stale", "오래됨"),
+        ("promote", "후보"),
+        ("unfounded", "근거 없음"),
+    ] {
+        out.extend(
+            work[k]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|w| format!("- {label} {w}")),
+        );
+    }
+    ctx.print(
+        &out.join("\n"),
+        json!({
+            "duplicates": work["duplicates"], "stale": work["stale"], "promote": work["promote"],
+            "unfounded": work["unfounded"], "archived": overflow, "lessons": lessons,
+        }),
+    );
+    Ok(EXIT_OK)
+}
+
+/// 교훈을 적거나(`<L-ID>` 없음) 고치거나 합치거나 내린다. LLM이 쓰는 것은 글뿐이고 근거는 여기서 확인한다.
+fn lesson_cmd(
+    ctx: &Ctx,
+    now: i64,
+    id: Option<String>,
+    opts: &BTreeMap<&str, String>,
+) -> Result<u8, CliError> {
+    let repo = ctx.repo()?;
+    let _lock = lock(repo)?;
+    let ledger = read_ledger(repo);
+    let old = match &id {
+        Some(id) => Some(
+            ledger
+                .lessons
+                .iter()
+                .find(|l| l.id == *id)
+                .ok_or_else(|| CliError::Usage(format!("교훈 {id}가 없습니다.")))?,
+        ),
+        None => None,
+    };
+    let (text, status, note) = (opt(opts, "text"), opt(opts, "status"), opt(opts, "note"));
+    let evidence: Option<Vec<String>> = opt(opts, "evidence").map(|e| {
+        let ids: BTreeSet<String> = e
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        ids.into_iter().collect()
+    });
+    let usage = |why: &str| Err(CliError::Usage(format!("{why} {USAGE}")));
+    if old.is_none() && (text.is_none() || evidence.is_none()) {
+        return usage("새 교훈에는 --text와 --evidence가 필요합니다.");
+    }
+    if !status.is_none_or(|s| matches!(s, "active" | "retired")) {
+        return usage("--status는 active·retired 가운데 하나입니다.");
+    }
+    if status == Some("retired") && note.is_none() {
+        return usage("교훈을 내릴 때는 왜 내리는지 --note가 필요합니다.");
+    }
+    if text.is_some_and(|t| t.contains('\n') || t.chars().count() > LESSON_CHARS) {
+        return usage(&format!("교훈은 한 줄, {LESSON_CHARS}자까지입니다."));
+    }
+    // 근거: 판정이 끝난 과제 2건 이상(한 번의 결과는 교훈으로 올리지 않는다)
+    if let Some(evidence) = &evidence {
+        let judged = |id: &String| {
+            ledger
+                .item(id)
+                .is_some_and(|i| i.closed_at.is_some() && i.status != "dropped")
+        };
+        if let Some(bad) = evidence.iter().find(|id| !judged(id)) {
+            return halt(
+                ctx,
+                (
+                    "evidence",
+                    format!("{bad}는 레저에서 판정이 끝난 과제가 아닙니다."),
+                    None,
+                ),
+            );
+        }
+        if evidence.len() < 2 {
+            return halt(
+                ctx,
+                (
+                    "single",
+                    "교훈은 닫힌 과제 2건 이상이 같은 것을 보였을 때만 적습니다.".into(),
+                    None,
+                ),
+            );
+        }
+    }
+    if let (None, Some(text)) = (old, text)
+        && let Some(same) = ledger
+            .active_lessons()
+            .into_iter()
+            .find(|l| similar(&l.text, text))
+    {
+        return halt(
+            ctx,
+            (
+                "duplicate",
+                format!(
+                    "{}와 같은 뜻입니다. 그 교훈을 고칩니다: `fullops rsi lesson {} --text \"…\" --evidence <ID,ID>`",
+                    same.id, same.id
+                ),
+                None,
+            ),
+        );
+    }
+    let id = id.unwrap_or_else(|| format!("L-{}", ledger.lessons.len() + 1));
+    append(
+        repo,
+        &Line {
+            t: now,
+            ev: "lesson".into(),
+            id: Some(id.clone()),
+            title: text.map(str::to_string),
+            evidence,
+            // 고쳐 쓴 교훈은 색인으로 돌아온다
+            status: Some(status.unwrap_or("active").to_string()),
+            note: note.map(str::to_string),
+            ..Line::default()
+        },
+    )?;
+    write_lessons(repo);
+    ctx.print(
+        &format!("교훈 {id}를 적었습니다."),
+        json!({ "id": id, "status": status.unwrap_or("active") }),
     );
     Ok(EXIT_OK)
 }
@@ -1750,44 +2469,88 @@ mod tests {
             closed_at: None,
             note: None,
             metrics: None,
+            checked: None,
+            waived: None,
         }
     }
 
+    /// 하루에 활동 한 번, `from`일 전부터 `to`일 뒤까지(넘긴 날 = 병합한 날 = `landed`).
+    fn active(mut s: Signals, landed: i64, from: i64, to: i64) -> Signals {
+        s.activity = (-from..to).map(|d| landed + d * DAY + 1).collect();
+        s
+    }
+
     #[test]
-    fn verdict_needs_drop_beyond_noise_floor_and_cost_rule() {
+    fn verdict_compares_rates_per_activity_with_two_sided_noise_floor() {
         let landed = 100 * DAY;
         let now = landed + 14 * DAY;
-        // 병합 전 14일 10건, 뒤 14일 0건: 기대 10, 관측 0
-        let before: Vec<i64> = (0..10).map(|i| landed - DAY * (i + 1)).collect();
-        assert_eq!(
-            verdict(&signals(&before), &item(), landed, now).verdict,
-            "improved"
-        );
+        let mut it = item();
+        it.started_at = Some(landed);
+        // 기준 28일 20건, 뒤 14일 0건: 기대 10, δ = 2·√(10·1.5) ≈ 7.7
+        let before: Vec<i64> = (0..20).map(|i| landed - DAY * (i + 1)).collect();
+        let quiet = active(signals(&before), landed, 28, 15);
+        let j = verdict(&quiet, &it, landed, now);
+        assert_eq!(j.verdict, "improved", "{j:?}");
+        assert!((j.expected.unwrap() - 10.0).abs() < 0.5 && j.delta.unwrap() > 7.0);
         // 뒤에도 8건: 노이즈 안
         let mut same = before.clone();
         same.extend((0..8).map(|i| landed + DAY * (i + 1)));
         assert_eq!(
-            verdict(&signals(&same), &item(), landed, now).verdict,
+            verdict(&active(signals(&same), landed, 28, 15), &it, landed, now).verdict,
             "within_noise"
         );
-        // 병합 전 2건: 기대가 작아 기다린다(한두 건 차이로 판단하지 않는다)
+        // 한쪽 분산만 세던 옛 바닥(2·√10 ≈ 6.3)으로는 개선이던 차이(기대 10, 실제 3)가 이제 노이즈다
+        let mut seven = before.clone();
+        seven.extend((0..3).map(|i| landed + DAY * (i + 1)));
         assert_eq!(
-            verdict(&signals(&before[..2]), &item(), landed, now).verdict,
+            verdict(&active(signals(&seven), landed, 28, 15), &it, landed, now).verdict,
+            "within_noise"
+        );
+        // 기준 8건: 0건이 되어도 바닥을 못 넘는다. 효과 없음이 아니라 기다린다
+        assert_eq!(
+            verdict(
+                &active(signals(&before[..8]), landed, 28, 15),
+                &it,
+                landed,
+                now
+            )
+            .verdict,
             "pending"
         );
+        // 7일이 안 됐다
         assert_eq!(
-            verdict(&signals(&before), &item(), landed, landed + DAY).verdict,
+            verdict(&quiet, &it, landed, landed + DAY).verdict,
             "pending"
         );
+        // 병합 뒤 일을 쉬었다(활동 1회): 0건이어도 개선이 아니다
+        let idle = active(signals(&before), landed, 28, 1);
+        assert_eq!(verdict(&idle, &it, landed, now).verdict, "pending");
+        // 활동 기록이 없으면 비율을 못 잡는다
+        assert_eq!(
+            verdict(&signals(&before), &it, landed, now).verdict,
+            "pending"
+        );
+        // 기준 2건이던 신호가 뒤에 12건: 표본이 작아도 악화는 잡는다
+        let mut worse = before[..2].to_vec();
+        worse.extend((0..12).map(|i| landed + DAY * (i + 1)));
+        assert_eq!(
+            verdict(&active(signals(&worse), landed, 28, 15), &it, landed, now).verdict,
+            "worse"
+        );
+        // 구현 기간(넘긴 뒤 병합 전)의 사건은 기준에 넣지 않는다
+        let mut late = item();
+        late.started_at = Some(landed - 5 * DAY);
+        let j = verdict(&quiet, &late, landed, now);
+        assert_eq!(j.before, Some(15), "{j:?}");
         // 과제당 배정이 1에서 3으로 늘면 비용 규칙에 걸린다
-        let mut costly = signals(&before);
+        let mut costly = quiet;
         costly.dispatches = vec![
             ("A".into(), landed - DAY),
             ("B".into(), landed + DAY),
             ("B".into(), landed + DAY),
             ("B".into(), landed + DAY),
         ];
-        assert_eq!(verdict(&costly, &item(), landed, now).verdict, "costly");
+        assert_eq!(verdict(&costly, &it, landed, now).verdict, "costly");
         let mut issue = item();
         issue.signal = Some("issue:7".into());
         assert_eq!(
@@ -1846,5 +2609,187 @@ mod tests {
             violations(&[('M', "src/lib.rs".into())], clean, &keys),
             (Vec::new(), 0)
         );
+        // 문장 끝 과제 키, 이슈 URL, 커밋 SHA, 지운 인라인 시험. 줄 수는 그대로라 복잡도 위반은 없다
+        let sly = "+++ b/AGENTS.md\n@@ -1,3 +1,3 @@\n-a\n-b\n-c\n+전례는 KL-12.\n+github.com/o/r/issues/42 참고\n+커밋 3e714423abcd 처럼\n+++ b/src/lib.rs\n@@ -9 +8,0 @@\n-    #[test]\n";
+        let (found, net) = violations(&[('M', "src/lib.rs".into())], sly, &keys);
+        assert_eq!(net, 0);
+        assert_eq!(found.len(), 4, "{found:?}");
+        assert!(found[3].contains("src/lib.rs"));
+        // 시험을 옮기기만 했거나 색 코드·목차 링크는 걸리지 않는다
+        let fine = "+++ b/AGENTS.md\n@@ -1,2 +1,2 @@\n-a\n-b\n+색은 #003D94, [목차](#3-규칙)\n+expr/2\n+++ b/src/lib.rs\n@@ -9 +9 @@\n-    #[test]\n+    #[tokio::test]\n";
+        assert_eq!(violations(&[], fine, &keys), (Vec::new(), 0));
+    }
+
+    #[test]
+    fn working_tree_config_can_tighten_brakes_but_not_loosen_them() {
+        let committed = RsiConfig {
+            enabled: true,
+            ..RsiConfig::default()
+        };
+        let loose = RsiConfig {
+            enabled: true,
+            max_cycles_per_day: 99,
+            max_consecutive_failures: 99,
+            ..RsiConfig::default()
+        };
+        assert_eq!(tighter(Some(committed.clone()), &loose), committed);
+        assert!(!tighter(Some(committed.clone()), &RsiConfig::default()).enabled);
+        assert_eq!(tighter(None, &loose), loose);
+    }
+
+    #[test]
+    fn similar_catches_reworded_hypotheses_only() {
+        let a = "lint E1 실패는 스킬 문서가 형식을 안 알려 줘서 생긴다";
+        assert!(similar(
+            a,
+            "lint E1 실패는 스킬문서가 형식을 안 알려줘서 생긴다."
+        ));
+        assert!(!similar(
+            a,
+            "리뷰 지적은 handover에 완료 조건이 없어서 생긴다"
+        ));
+        assert!(!similar("", ""));
+    }
+
+    #[test]
+    fn ledger_folds_lessons_checks_and_dreams() {
+        let lesson =
+            |t: i64, id: &str, text: Option<&str>, ev: &[&str], status: Option<&str>| Line {
+                t,
+                ev: "lesson".into(),
+                id: Some(id.into()),
+                title: text.map(str::to_string),
+                evidence: (!ev.is_empty()).then(|| ev.iter().map(|e| e.to_string()).collect()),
+                status: status.map(str::to_string),
+                ..Line::default()
+            };
+        let mut lines = vec![
+            line(1, "add", "RSI-1", ""),
+            line(2, "cycle", "", ""),
+            lesson(3, "L-1", Some("하나"), &["RSI-1", "RSI-2"], None),
+            lesson(4, "L-2", Some("둘"), &["RSI-1", "RSI-2", "RSI-3"], None),
+            line(5, "dream", "", ""),
+            line(6, "cycle", "", ""),
+            lesson(7, "L-1", None, &[], Some("archived")),
+        ];
+        lines.push(Line {
+            t: 8,
+            ev: "check".into(),
+            id: Some("RSI-1".into()),
+            metrics: Some(json!({"sha": "abc", "base": "def"})),
+            ..Line::default()
+        });
+        lines.push(Line {
+            t: 9,
+            ev: "waive".into(),
+            id: Some("RSI-1".into()),
+            metrics: Some(json!({"sha": "abc"})),
+            ..Line::default()
+        });
+        let l = Ledger::fold(&lines);
+        assert_eq!(l.last_dream, 5);
+        assert_eq!(l.cycles_since(l.last_dream + 1), 1);
+        // 보관으로 내린 교훈은 글과 근거를 지킨 채 색인에서 빠진다
+        let active: Vec<&str> = l.active_lessons().iter().map(|x| x.id.as_str()).collect();
+        assert_eq!(active, ["L-2"]);
+        assert_eq!(l.lessons[0].text, "하나");
+        assert!(l.cited("RSI-2") && !l.cited("RSI-9"));
+        let item = l.item("RSI-1").unwrap();
+        assert_eq!(item.checked, Some(("abc".into(), "def".into())));
+        assert_eq!(item.waived.as_deref(), Some("abc"));
+        // 근거가 많은 교훈이 색인 앞이다. 넘친 뒤쪽이 보관 후보다
+        let many: Vec<Line> = (0..LESSON_MAX + 2)
+            .map(|n| {
+                let ev: Vec<&str> = ["RSI-1", "RSI-2", "RSI-3"][..2 + usize::from(n == 5)].to_vec();
+                lesson(n as i64, &format!("L-{n}"), Some("글"), &ev, None)
+            })
+            .collect();
+        let l = Ledger::fold(&many);
+        let order = l.active_lessons();
+        assert_eq!(order[0].id, "L-5");
+        let overflow: Vec<&str> = order
+            .iter()
+            .skip(LESSON_MAX)
+            .map(|x| x.id.as_str())
+            .collect();
+        assert_eq!(overflow, ["L-1", "L-0"]);
+    }
+
+    fn seen(lines: &[Line]) -> Seen {
+        let text = "schema = 2\napplied_version = \"2.6.0\"\nmode = \"coor\"\nrouting = \"legacy\"\ntest_level = \"lite\"\nparallel = \"on\"\n\n[git]\nbase = \"main\"\n\n[roles.dev]\nbranch = \"fullops/dev\"\nkind = \"worker\"\n";
+        let nowhere = PathBuf::from("fullops-rsi-test-nowhere");
+        Seen {
+            repo: Repo {
+                root: nowhere.clone(),
+                git_dir: nowhere.clone(),
+                common_dir: nowhere,
+            },
+            config: fullops_store::parse_config(text).expect("valid"),
+            state: State::default(),
+            rows: Vec::new(),
+            plan_keys: ["RSI-1".to_string(), "RSI-2".to_string()].into(),
+            ledger: Ledger::fold(lines),
+            signals: Signals::default(),
+        }
+    }
+
+    #[test]
+    fn dream_marks_duplicates_stale_candidates_and_unfounded_lessons() {
+        let now = 100 * DAY;
+        let closed = |t: i64, id: &str, status: &str| Line {
+            note: Some("왜".into()),
+            metrics: Some(json!({"verdict": "within_noise", "before": 9})),
+            ..line(t, "set", id, status)
+        };
+        let mut lines = vec![
+            // RSI-1·RSI-2: 넘겼고 판정이 끝났고 PLANS.md에 있다. 같은 구성요소·같은 결과
+            line(1, "add", "RSI-1", ""),
+            line(2, "set", "RSI-1", "started"),
+            closed(3, "RSI-1", "no_effect"),
+            line(4, "add", "RSI-2", ""),
+            line(5, "set", "RSI-2", "started"),
+            closed(6, "RSI-2", "no_effect"),
+            // RSI-3: 넘겼다고 적혔지만 원본 기록 어디에도 없다
+            line(7, "add", "RSI-3", ""),
+            line(8, "set", "RSI-3", "started"),
+            closed(9, "RSI-3", "no_effect"),
+            // RSI-4: 46일째 열린 제안. RSI-5: RSI-1과 가설이 같은 열린 제안
+            line(now - 46 * DAY, "add", "RSI-4", ""),
+            line(now - DAY, "add", "RSI-5", ""),
+        ];
+        lines.last_mut().unwrap().hypothesis = Some("가설 RSI-1".into());
+        lines[9].hypothesis = Some("전혀 다른 이야기".into());
+        let v = seen(&lines);
+        let (work, overflow) = dream_work(&v, &[], now);
+        assert!(overflow.is_empty());
+        assert_eq!(work["duplicates"][0]["id"], "RSI-5");
+        assert_eq!(work["duplicates"][0]["of"], "RSI-1");
+        assert_eq!(work["stale"][0]["id"], "RSI-4");
+        assert_eq!(work["promote"].as_array().unwrap().len(), 1, "{work}");
+        assert_eq!(work["promote"][0]["evidence"], json!(["RSI-1", "RSI-2"]));
+        assert_eq!(work_count(&work, &overflow), 3);
+        // 교훈: 근거가 확인된 것은 조용하고, 원본 기록에 없는 과제를 든 것은 표시된다
+        let lesson = |id: &str, ev: [&str; 2]| Line {
+            t: 50,
+            ev: "lesson".into(),
+            id: Some(id.into()),
+            title: Some("글".into()),
+            evidence: Some(ev.iter().map(|e| e.to_string()).collect()),
+            ..Line::default()
+        };
+        lines.push(lesson("L-1", ["RSI-1", "RSI-2"]));
+        lines.push(lesson("L-2", ["RSI-1", "RSI-3"]));
+        let (work, _) = dream_work(&seen(&lines), &[], now);
+        let unfounded = work["unfounded"].as_array().unwrap();
+        assert_eq!(unfounded.len(), 1, "{work}");
+        assert_eq!(unfounded[0]["id"], "L-2");
+        assert!(
+            unfounded[0]["problems"][0]
+                .as_str()
+                .unwrap()
+                .contains("RSI-3")
+        );
+        // 교훈이 근거로 든 과제는 다시 후보로 내지 않는다
+        assert!(work["promote"].as_array().unwrap().is_empty());
     }
 }

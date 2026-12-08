@@ -41,6 +41,8 @@ const SUBS: &[&str] = &[
     "handoff",
     "pause",
     "resume",
+    "dream",
+    "lesson",
 ];
 
 fn append(repo: &Repo, mut line: Map<String, Value>) {
