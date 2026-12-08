@@ -11,7 +11,7 @@ lead(coor 모드의 coordinator, dev 모드의 주 담당)가 요청을 받아 �
 
 명령 표기: 이 문서의 `fullops`는 Claude Code 세션에서 그대로 실행된다. Codex·grok·agy 세션에서는 고정 위치 실행본을 전체 경로로 부른다: `~/.fullops/bin/fullops`(Windows는 `%USERPROFILE%\.fullops\bin\fullops.exe`).
 
-세션을 시작하면 `fullops status`를 먼저 실행한다. 역할, 현재 인박스, 병렬 방침, 준비된 행, 열린 결정, 통합 대기와 보류, 열린 Run이 나온다. 막힌 이유는 `fullops why`로, 규칙 전체는 `fullops rules`로 본다.
+세션을 시작하면 `fullops status`를 먼저 실행한다. 역할, 현재 인박스, 병렬 방침, 준비된 행, 열린 결정, 통합 대기와 보류, 열린 Run이 나온다. 막힌 이유는 `fullops why`로, 규칙 전체는 `fullops rules`로 본다. 과제별 자리(진행·리뷰·병합 대기·배포 대기·결정 대기)와 놀고 있는 역할만 보려면 `fullops status --summary`다. 상태를 쓰지 않으므로 상위 조율자도 lead에게 묻지 않고 직접 본다.
 
 ## route: 요청을 받을 때
 
@@ -31,14 +31,14 @@ fullops route <KEY> (--request-file <경로> | --request "<글>")
 
 ```
 fullops dispatch <KEY> [--role <역할>] [--purpose build|fix|review|research] [--run <ID>]
-        [--terminal <핸들>] [--agent <CLI> --model <모델> --effort <effort> --why "<이유>"] [--sha <40자>] [--reason limit] [--dry-run]
+        [--terminal <핸들>] [--agent <CLI> --model <모델> --effort <effort> --why "<이유>"] [--sha <40자>] [--reason limit|credit|conflict|lost|other] [--dry-run]
 ```
 
 1. `fullops dispatch <KEY>`가 선행 조건을 검사하고, 준비 커밋을 만들어 게시하고, 대상 워크트리를 기본 브랜치에 맞추고, 환경 파일을 연결하고, Orca에 worker를 띄운다. 걸린 조건은 `FullOps[D-nn]`과 탈출구로 한꺼번에 나온다.
 2. 거절되면 출력의 탈출구를 따른다. 자주 걸리는 조건과 해결은 [recovery.md](recovery.md)에 있다.
 3. 새 세션이 기본이다. 있는 터미널에 이어서 맡길 때만 `--terminal <핸들>`을 준다.
 4. 결과를 확인하지 못했다고 나오면 같은 명령을 다시 실행한다. worker는 두 번 뜨지 않는다. Orca가 실패 영수증을 냈으면 Orca의 `next`를 읽고 정한다. 다른 CLI나 호스트로 자동 전환하지 않는다.
-5. 한도로 worker가 끝났으면 같은 모델을 기다렸다가 `fullops dispatch <KEY> --reason limit`으로 다시 배정한다. 과제당 2회까지이고 3회째는 결정이 열려 사용자에게 올라간다. 다른 모델로 바꾸는 재배정은 거절된다.
+5. 한도로 worker가 끝났으면 같은 모델을 기다렸다가 `fullops dispatch <KEY> --reason limit`으로 다시 배정한다. 과제당 2회까지이고 3회째는 결정이 열려 사용자에게 올라간다. 다른 모델로 바꾸는 재배정은 거절된다. 다른 원인(크레딧 `credit`, 충돌 `conflict`, 끊김 `lost`, 그 밖 `other`)도 `--reason`으로 적는다. 같은 원인이 반복되면 대체 모델·놀고 있는 같은 종류 역할이 알림으로 나온다. 리셋 시각을 알면 `fullops dispatch <KEY> --reason <원인> --wait-until "<시각>"`으로 배정 대신 대기를 적는다.
 6. 출력된 다음 할 일을 따른다. "턴을 끝내면 Orca가 깨운다"가 나오면 턴을 끝낸다.
 7. worker가 도중에 끊겼으면 다시 배정하기 전에 [recovery.md](recovery.md)대로 워크트리를 살린다(`fullops task recover`).
 
@@ -51,6 +51,7 @@ fullops wait [--run <ID>] [--ack <메시지 ID>]... [--max-minutes <N>] [--no-wa
 - worker가 실행 중이면 턴을 끝낸다. Orca가 메일이 올 때 lead를 깨운다. 깨어나면 `fullops wait --run <R>`로 받는다. Orca가 깨우는 세션에서는 이 명령이 기다리지 않고 받은 것만 돌려준다.
 - Orca가 깨울 수 없는 세션(세션 핸들이 없는 세션)에서는 `fullops wait --run <R>`가 메시지가 올 때까지 기다린다. 대기 없이 턴을 끝내면 종료가 막힌다.
 - 새 lead 세션은 `fullops wait --run <R>`로 이전 세션이 연 Run을 이어받는다. 열린 Run은 `fullops status`에 나온다.
+- lead 세션을 바꾸기 전에 `fullops lead handover [--promise "<외부에 약속한 것>"]…`로 인수인계 파일을 쓴다. 진행 중 과제와 담당, 리뷰, 병합 대기, 배포 대기, 사용자 결정 대기, 약속, 준비된 행, 열린 Run, 놀고 있는 역할이 들어간다. `--promise`를 주지 않으면 앞 파일의 약속을 잇는다. 새 세션의 `fullops status`가 그 파일 경로를 알려 준다.
 - 반환값의 `actionable`이 처리할 메시지이고 `next`가 다음 할 일이다.
 - `ack_by`가 `merge`인 완료 보고는 `fullops merge <KEY>`가 처리 표시까지 한다. 그 밖(리뷰 보고, 실패 보고, 질문, escalation)은 처리한 뒤 `fullops wait --run <R> --ack <메시지 ID> --no-wait`로 표시한다. 표시하지 않은 메시지가 남으면 종료가 막힌다.
 
@@ -72,7 +73,7 @@ fullops merge <KEY> [--completion <메시지 ID>] [--accept-missing-lint "<사�
 2. 종료 코드 3은 사람 손이 필요하다는 뜻이다. 대규모 변경이면 리뷰 결정이 열린다(`fullops-review`). 충돌이면 기본 워크트리에서 해결한 뒤 `fullops merge <KEY> --continue`, 포기는 `--abort`다.
 3. 종료 코드 4(fetch·push 실패)는 다시 실행하면 남은 단계만 한다.
 4. 병합 뒤 lint가 실패하면 병합이 되돌려진다. 수정 배정(`fullops task reopen` 뒤 `fullops dispatch <KEY> --purpose fix`)이나 보류로 간다. 등록 명령이 이 PC에서 시작조차 못 한 것(`LINT-ENV`: 실행 파일 없음, 종료 127)은 코드 실패가 아니라 병합을 되돌리지 않는다. 환경을 고칠 때까지 `fullops hold`로 미루고 `fullops doctor`로 실행 파일을 확인한다.
-5. 지금 병합하지 않을 보고는 `fullops hold <KEY> --reason "<사유>" --owner "<담당>" --resume "<재개 조건>"`으로 보류한다. 재개는 `fullops resume <KEY>`다. 보류는 병합 완료가 아니다.
+5. 지금 병합하지 않을 보고는 `fullops hold <KEY> --reason "<사유>" --owner "<담당>" --resume "<재개 조건>"`으로 보류한다. 재개는 `fullops resume <KEY>`다. 보류는 병합 완료가 아니다. 레포 정책으로 병합을 한동안 미뤄야 하면 `fullops hold --all --reason … --owner … --resume …`로 레포 전체를 보류하고, 풀 때 `fullops resume --all --merge`로 한꺼번에 백그라운드 병합한다. `fullops.toml`의 `[integration] auto_merge_on_accept = true`면 lead의 `fullops review check`가 수락 뒤 바로 백그라운드 병합을 띄운다(기본 꺼짐).
 6. 예약된 워크트리 동기화는 `fullops sync [--role <역할>]`이고 lead 자신의 브랜치는 `fullops sync --self`다. 강제 reset과 삭제는 쓰지 않는다.
 7. 미통합 완료 보고를 두고 턴을 끝내면 종료가 막힌다. 병합하거나 보류한다.
 
