@@ -188,7 +188,8 @@ pub fn check_dispatch(req: &DispatchRequest, facts: &mut dyn Facts) -> Vec<Refus
             && d.brief == brief
     };
     if matches!(req.purpose, Purpose::Build | Purpose::Fix)
-        && req.reason != Some(DispatchReason::Limit)
+        // 원인을 적은 재배정은 앞 worker가 끝내지 못한다는 뜻이다
+        && req.reason.is_none()
         && let Some(live) = state.dispatches.iter().find(same)
     {
         out.push(refusal(

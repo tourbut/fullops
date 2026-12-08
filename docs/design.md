@@ -1442,8 +1442,11 @@ H-03의 탈출구는 경우마다 다르다: 열린 인박스가 같은 키의 �
 ```
 fullops dispatch <KEY> [--role <R>] [--purpose build|fix|review|research] [--run <ID>]
         [--terminal <핸들>] [--agent <CLI> --model <모델> --effort <effort>] [--why "<이유>"]
-        [--sha <40자>] [--reason limit] [--brief "<글>"] [--dry-run]
+        [--sha <40자>] [--reason limit|credit|conflict|lost|other] [--brief "<글>"] [--dry-run]
+fullops dispatch <KEY> --reason <원인> --wait-until "<리셋 시각>"
 ```
+
+재배정 원인(이슈 #89): `--reason`은 dispatch 기록의 `reason`에 남는다. 원인을 적은 Build·Fix 재배정은 D-10의 같은 배정 검사를 건너뛴다(앞 worker가 끝내지 못한다는 뜻이다). D-07(같은 모델, 2회까지)은 `limit`에만 걸린다. 같은 과제에 같은 원인이 이미 있으면 배정 전에 알림 한 줄을 낸다: 몇 번째인지, 그 역할의 `[models]` 후보 가운데 지금과 다른 모델, 놀고 있는 같은 kind 역할, `limit`·`credit`이면 `--wait-until` 안내. `--wait-until`은 배정하지 않고 `tasks[<KEY>].reset_wait`(`reason`, `until`, `at`)를 적는다. `status --summary`와 `lead handover`가 그 과제를 "재배정 대기"로 보이고, 그 과제를 다시 배정하면 지운다. 한도·크레딧 화면을 알아채는 일은 이 명령이 하지 않는다(이슈 #83).
 
 기본값: `--purpose build`. `--role`은 route의 `role`(class가 `design`·`product`이고 인박스가 없으면 설계 역할). tuple은 플래그 → `tasks/<KEY>/route.json`의 `tuples[<역할 또는 reviewer>]` → 그 자리의 `[models]` 후보가 하나뿐이면 그 후보 순이다(2.2.0). 하위 배정이면 KEY는 호출자에 묶인 dispatch의 키여야 하고, `--role`의 기본은 호출자의 역할, tuple은 플래그 → 호출자 dispatch의 tuple 순이다(8.15절).
 

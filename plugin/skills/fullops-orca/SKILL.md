@@ -31,14 +31,14 @@ fullops route <KEY> (--request-file <경로> | --request "<글>")
 
 ```
 fullops dispatch <KEY> [--role <역할>] [--purpose build|fix|review|research] [--run <ID>]
-        [--terminal <핸들>] [--agent <CLI> --model <모델> --effort <effort> --why "<이유>"] [--sha <40자>] [--reason limit] [--dry-run]
+        [--terminal <핸들>] [--agent <CLI> --model <모델> --effort <effort> --why "<이유>"] [--sha <40자>] [--reason limit|credit|conflict|lost|other] [--dry-run]
 ```
 
 1. `fullops dispatch <KEY>`가 선행 조건을 검사하고, 준비 커밋을 만들어 게시하고, 대상 워크트리를 기본 브랜치에 맞추고, 환경 파일을 연결하고, Orca에 worker를 띄운다. 걸린 조건은 `FullOps[D-nn]`과 탈출구로 한꺼번에 나온다.
 2. 거절되면 출력의 탈출구를 따른다. 자주 걸리는 조건과 해결은 [recovery.md](recovery.md)에 있다.
 3. 새 세션이 기본이다. 있는 터미널에 이어서 맡길 때만 `--terminal <핸들>`을 준다.
 4. 결과를 확인하지 못했다고 나오면 같은 명령을 다시 실행한다. worker는 두 번 뜨지 않는다. Orca가 실패 영수증을 냈으면 Orca의 `next`를 읽고 정한다. 다른 CLI나 호스트로 자동 전환하지 않는다.
-5. 한도로 worker가 끝났으면 같은 모델을 기다렸다가 `fullops dispatch <KEY> --reason limit`으로 다시 배정한다. 과제당 2회까지이고 3회째는 결정이 열려 사용자에게 올라간다. 다른 모델로 바꾸는 재배정은 거절된다.
+5. 한도로 worker가 끝났으면 같은 모델을 기다렸다가 `fullops dispatch <KEY> --reason limit`으로 다시 배정한다. 과제당 2회까지이고 3회째는 결정이 열려 사용자에게 올라간다. 다른 모델로 바꾸는 재배정은 거절된다. 다른 원인(크레딧 `credit`, 충돌 `conflict`, 끊김 `lost`, 그 밖 `other`)도 `--reason`으로 적는다. 같은 원인이 반복되면 대체 모델·놀고 있는 같은 종류 역할이 알림으로 나온다. 리셋 시각을 알면 `fullops dispatch <KEY> --reason <원인> --wait-until "<시각>"`으로 배정 대신 대기를 적는다.
 6. 출력된 다음 할 일을 따른다. "턴을 끝내면 Orca가 깨운다"가 나오면 턴을 끝낸다.
 7. worker가 도중에 끊겼으면 다시 배정하기 전에 [recovery.md](recovery.md)대로 워크트리를 살린다(`fullops task recover`).
 

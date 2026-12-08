@@ -102,13 +102,25 @@ pub fn rows(state: &State, plan: &Plan, accepted: &dyn Fn(&Completion) -> bool) 
             (Lane::Deploy, None, t.to_string())
         } else if let Some(t) = human {
             (Lane::Decision, None, t.to_string())
+        } else if let Some(w) = state
+            .tasks
+            .get(&key)
+            .and_then(|t| t.extra.get("reset_wait"))
+        {
+            // `dispatch --wait-until`이 적은 리셋 대기. 다시 배정하면 지워진다
+            let text = |k: &str| w[k].as_str().unwrap_or("?").to_string();
+            let role = state
+                .dispatches
+                .iter()
+                .filter(|d| d.key == key && d.counts())
+                .max_by_key(|d| d.started_at)
+                .map(|d| d.role.clone());
+            let detail = format!("{} 재배정 대기: {}까지", text("reason"), text("until"));
+            (Lane::Working, role, detail)
         } else if let Some(d) = working {
             let mut detail = format!("{} {}", d.role, d.purpose);
             if let Some(reason) = d.reason {
-                detail.push_str(&format!(" | 재배정: {reason}"));
-            }
-            if let Some(at) = d.extra.get("reset_at").and_then(|v| v.as_str()) {
-                detail.push_str(&format!(" | 리셋 {at}까지 대기"));
+                detail.push_str(&format!(" | 재배정 원인: {reason}"));
             }
             (Lane::Working, Some(d.role.clone()), detail)
         } else if let Some(c) = report {

@@ -11,7 +11,10 @@ use std::collections::BTreeMap;
 pub const STATE_V: u32 = 1;
 
 words!(SessionMode { Fresh = "fresh", Retain = "retain" });
-words!(DispatchReason { Limit = "limit" });
+words!(
+    /// 재배정 원인(이슈 #89). `limit`만 D-07(같은 모델, 2회까지)을 따른다.
+    DispatchReason { Limit = "limit", Credit = "credit", Conflict = "conflict", Lost = "lost", Other = "other" }
+);
 words!(SettledHow { Done = "done", Escalated = "escalated", Lost = "lost" });
 words!(
     /// 완료 보고의 결과. Orca 메시지에 값이 없으면 `succeeded`다.
