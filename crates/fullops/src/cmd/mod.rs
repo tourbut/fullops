@@ -27,6 +27,7 @@ mod relocate;
 mod retire;
 mod review;
 mod route;
+mod rsi;
 mod rules;
 mod status;
 mod sync;
@@ -129,6 +130,11 @@ pub static COMMANDS: &[Command] = &[
     ),
     command("env", "환경 파일 연결(link)", env::run),
     command("gc", "닫힌 기록 정리", gc::run),
+    command(
+        "rsi",
+        "RSI 모드: 브레이크(gate), 회차 관찰(tick·observe), 레저(add·set·pause·resume), lead에게 넘기기(handoff), 범위 검사(check)",
+        rsi::run,
+    ),
     recovery(command(
         "status",
         "요약. --summary는 과제별 자리와 놀고 있는 역할만 읽기 전용으로",

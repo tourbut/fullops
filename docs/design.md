@@ -234,6 +234,13 @@ relay = ["orca_session_id:<조율자 세션 ID>"]   # 사람의 답을 중계하
 [integration]                 # 생략 가능(이슈 #89)
 auto_merge_on_accept = false  # 참이면 lead의 `review check`가 수락 기록을 쓴 뒤 그 과제를 백그라운드로 병합한다. `hold --all`이 걸려 있으면 병합하지 않고 같은 사유로 보류한다
 
+[rsi]                         # 생략 가능. RSI 모드(8.16절)의 브레이크. 생략하면 꺼짐
+enabled = false
+max_cycles_per_day = 6        # UTC 하루 회차(`rsi tick`) 상한
+max_tasks_per_day = 2         # UTC 하루 lead에게 넘기는 과제 상한
+max_in_flight = 1             # 넘겼고 아직 병합되지 않은 RSI 과제 상한
+max_consecutive_failures = 2  # 끝에서부터 연속 실패(rejected·no_effect·regressed·refuted)가 닿으면 `rsi resume`까지 멈춘다
+
 [roles.dev]
 branch = "fullops/dev"        # 역할마다 고유
 kind = "worker"               # worker|design|tester|coordinator
@@ -470,6 +477,7 @@ parallel: on
 | `explore/<KEY>-find.json`, `<KEY>-documents-find.json`, `<KEY>-context.json` | JSON (6.1.5절) | `find`, `context` | 탐색 결과. 추천 기록이다. 덮어쓸 때까지 남는다. 2.1.0에서 커밋되는 `docs/evaluations/jev/`에서 옮겼다(파일이 크고 worker는 자기 워크트리에서 같은 파일을 본다) |
 | `explore/history/` | JSON | `find`·`context`의 `--force` | 덮어쓰기 전 사본. 읽는 곳이 없다 |
 | `usage/<YYYY-MM-DD>.jsonl` | JSONL, 추가만 | hook, CLI, `lint` | 날짜(UTC)마다 한 파일. 하루 1MB, 날 파일 60개까지(6.2.4절. 쓰지 않은 날은 세지 않는다). `gc`와 snapshot 정리는 지우지 않는다 |
+| `rsi/ledger.jsonl`, `rsi/lock` | JSONL, 추가만 | `rsi` | RSI 레저(8.16절). 지우지 않는다 |
 
 #### 6.2.1 `state.json`
 
@@ -1354,6 +1362,7 @@ F-01의 `<오류 글>`은 `HookInput.error`(종류 이름)와 `HookInput.error_d
 | `fullops init`, `fullops mode dev`, `fullops upgrade`, `fullops migrate` | 사람, setup 스킬 | 10·13절 | `setup.py`, `update.py` |
 | `fullops install` | 사람, setup 스킬 | 실행본 복사, 네 호스트의 플러그인 등록(grok·agy는 조립한 패키지), grok의 hook 등록 파일, 의존 플러그인·스킬 설치와 확인(10.3절) | `bin/fullops-squad.cjs`(통합 설치기), `deps.py`, `install.py`, `hook_runtime.py` |
 | `fullops doctor`, `fullops env link`, `fullops gc` | 사람, setup 스킬 | 10절 | `deps.py --check`, `grok_trust.py --check`, `env_link.py` |
+| `fullops rsi gate\|tick\|observe\|add\|handoff\|check\|set\|pause\|resume` | RSI 세션, Orca 자동화의 사전 검사, lead(`check`) | RSI 모드의 브레이크·관찰·레저·넘기기·범위 검사(8.16절) | 없음 |
 
 ### 8.3 `route`
 
@@ -2138,6 +2147,54 @@ fullops가 관리하는 세션(lead와 worker)은 나눌 수 있는 일을 서�
 - Workflow가 띄운 에이전트는 도구 호출이 아니어서 T-08·T-13이 보지 못한다. 세는 것은 Workflow 도구 호출 한 번이다.
 - `ultra`로 띄운 Claude Code worker의 권한 모드가 auto나 bypass가 아니면 Workflow 실행마다 승인 창에서 멈춘다(위 "울트라코드"). 그 PC에서는 `ultra`가 사람 없이 이어지지 않는다.
 
+
+### 8.16 RSI 모드(`rsi`)
+
+활성 레포의 개선점과 새 기능을 스스로 찾아 기존 과제 흐름(등록 → 배정 → 리뷰 → 병합)으로 넘기는 자기개선 루프다. 근거는 RRSI(정규화된 재귀적 자기개선: 편집 예산, 증거 레저, 노이즈 바닥, 비용 규칙, 프루닝)와 루프 엔지니어링(트리거·목표·검증·멈추는 규칙, 물리적 브레이크, 인간 승인 지점)이다. 기본은 꺼짐이고 `[rsi] enabled = true`로 켠다. 기본 모드와 다른 명령의 동작은 바꾸지 않는다.
+
+**나눔.** 관찰·브레이크·레저·판정·범위 검사는 이 명령이 LLM 없이 한다. 후보 고르기와 가설·완료 조건 쓰기는 스킬 `fullops-rsi`의 LLM이, 구현·리뷰·병합은 lead 흐름이 한다. 새 LLM 리뷰·통합 시험·상시 eval은 없다.
+
+**돌리는 자리.** 레포별 rsi 워크트리(분리된 HEAD라 7.3절 좌석이 Other다. lead 명령을 부를 수 없고 lead 의무 hook도 받지 않는다)에서 Orca 자동화가 새 세션을 주기적으로 띄우고, 그 세션이 `/loop /fullops:fullops-rsi`로 회차를 돈다. 자동화의 `--precheck`가 `rsi gate`라 브레이크에 걸리면 세션을 띄우지 않는다. RSI 세션은 `state.json`을 읽기만 하고 과제는 lead 세션에 Orca `handoff`로 넘긴다(쓰는 쪽은 lead 하나다). 매 회차는 레저만 읽고 시작하므로 이전 대화에 기대지 않는다. lead 세션에서 `handoff --self`로 직접 돌려도 된다.
+
+**명령.**
+
+| 명령 | 한 일 | 종료 코드 |
+|---|---|---|
+| `rsi gate` | 브레이크만 본다 | 0 진행, 2 멈춤 |
+| `rsi tick` | 브레이크를 보고 회차를 하나 적은 뒤 관찰한다. `next`(`judge`·`propose`·`stop`), 예산, 진행 중 과제의 자리·판정·검사, 후보, 교훈, 구성요소별 최대 이득, lead 주소 | 0, 2 멈춤 |
+| `rsi observe [--all]` | `tick`과 같은 관찰. 회차를 적지 않는다. `--all`은 닫힌 과제까지 | 0 |
+| `rsi add --kind improve\|feature\|prune --title --hypothesis --done-when [--signal] [--component]` | 레저에 제안 `RSI-<n>`(그대로 과제 키)을 적는다. 반증·악화된 가설과 같은 글, 레저가 잡고 있는 신호는 거절 | 0, 2 |
+| `rsi handoff <ID> [--to <주소>\|--self]` | lead 세션(열린 lead Run의 세션 핸들)에 `orchestration send --type handoff`로 과제 본문을 보내고 시작으로 적는다. 보내지 못하면 적지 않는다 | 0, 1, 2, 4 |
+| `rsi check <ID>` | 그 과제의 최근 완료 보고 SHA를 기준(병합 전은 기본 브랜치와의 merge-base, 뒤는 리뷰 기록의 base)과 비교해 범위·누출·복잡도 위반을 낸다. lead가 병합 전에 부른다 | 0 깨끗, 2 위반 |
+| `rsi set <ID> --status adopted\|no_effect\|regressed\|rejected\|refuted\|dropped\|reverted [--note] [--evidence]` | 닫는다. 판정 값(ΔS·ΔC·δ·사건 수·커밋·위반)을 함께 적는다 | 0, 2 |
+| `rsi pause --minutes <N> [--reason]`, `rsi resume` | 사용 한도 대기. `resume`은 대기와 연속 실패 수를 지운다 | 0 |
+
+**레저.** `<git-common-dir>/fullops/rsi/ledger.jsonl`. 사건 줄(`cycle`·`add`·`set`·`pause`·`resume`)을 덧붙이기만 하고 읽을 때 접는다. 과제 줄의 필드: `id`, `kind`, `component`(신호 영역 또는 `--component`), `signal`, `title`, `hypothesis`, `done_when`, `status`(`proposed` → `started` → 닫힘), `note`, `metrics`. 커밋하지 않고 모든 워크트리가 함께 본다. 다른 PC와는 나누지 않는다.
+
+**관찰 신호(실패 군집).** 창은 14일, 신호마다 최소 사건 수(노이즈 바닥)를 넘어야 후보다.
+
+| 신호 | 출처 | 바닥 |
+|---|---|---|
+| `reassign:<원인>` | `state.json` 배정의 재배정 원인. `limit`·`credit`·`lost`는 외부 요인이라 뺀다 | 2 |
+| `rework:<역할>` | `purpose = fix` 배정 | 2 |
+| `failed:<역할>` | 실패 완료 보고 | 2 |
+| `merge-wait` | 완료 보고 뒤 병합까지 하루 초과(보류 뺌) | 2 |
+| `friction:<규칙>` | 사용량 기록의 hook 거부·차단 | 5 |
+| `cli:<명령>`, `refuse:<명령>` | 사용량 기록의 종료 1, 종료 2(종료 4는 외부 요인이라 뺀다) | 3, 5 |
+| `lint:<코드>` | 사용량 기록의 실패한 lint 실행 | 2 |
+| `review:<최상위 폴더>` | 리뷰 기록의 미해결 critical·high 지적 | 2 |
+| `issue:<번호>` | 원격이 있고 `gh`가 있으면 열린 이슈 10개(`bug` 표지는 improve, 그 밖 feature) | - |
+| `prune:rule:<ID>`, `revert:<RSI ID>` | 사용량 기록 14일 이상 동안 한 번도 걸리지 않은 hook 규칙(Effect 뺌), `no_effect`·`regressed`로 닫힌 RSI 변경 | - |
+
+후보는 레저가 잡고 있는 신호(`rejected`·`dropped` 밖의 상태)를 빼고, 실패가 쌓인 구성요소를 뒤로 미루고, 종류(improve, feature, prune)와 사건 수로 줄 세워 8개(프루닝 3개)까지 낸다. 최근 닫힌 3개가 모두 채택이 아니면 정체로 보고 아직 건드리지 않은 구성요소의 후보만 낸다(그런 후보가 있을 때).
+
+**판정.** 병합 전 14일 비율로 기대한 병합 뒤 사건 수 E와 실제 수 A를 비교한다. 노이즈 바닥 δ = 2·√max(E, 병합 전 일별 사건 수의 표본 분산 × 병합 뒤 일수, 1)이다(반복 실행 대신 기록의 경험 분산을 쓴다). 병합 뒤 7일이 안 됐거나 E < 5면 `pending`(한두 건 차이로 판단하지 않는다). E − A > δ면 개선이고, 비용 규칙 ΔC ≤ 0.10 + 1.0·ΔS(ΔS = (E − A)/E, ΔC = 과제당 배정 수의 변화율)를 지키면 `improved`, 아니면 `costly`다. A − E > δ면 `worse`, 그 밖은 `within_noise`다. 신호로 못 재는 과제(이슈·기능·프루닝)는 `manual`이고 `adopted`에 `--evidence`가 필요하다. `adopted`는 병합됐고 판정이 `improved`(또는 증거 있는 `manual`)이고 검사 위반이 없을 때만 받는다.
+
+**범위 검사(`check`).** 가변 하네스는 자기 권한 경계·채점기·감사 기록을 제어하지 않는다. 보호 경로(`**/fullops.toml`, `.fullops/config/**`, 리뷰 기록, `.claude/settings*.json`, `CODEOWNERS`, CI 설정, `crates/fullops-core/src/rules/**`, 이 명령과 `fullops-rsi` 스킬)는 어떤 변경도 위반이다. 시험 경로는 새 파일만 되고 고치거나 지우면 위반이다. 지침 문서(`.fullops/guide/**`, `plugin/skills/**`, `SKILL.md`, `AGENTS.md`, `CLAUDE.md`)에 더한 줄에 레포가 아는 과제 키나 `이슈 #N`·`issue #N`·`PR #N`이 있으면 누출이고, 지침 줄이 순증하면 복잡도 위반이다. 위반을 풀려면 결정 카드로 사람 승인을 받는다.
+
+**브레이크.** 꺼짐, `pause` 대기, 연속 실패 상한, 하루 회차 상한이면 `gate`·`tick`이 종료 코드 2로 멈춘다. `handoff`는 그 밖에 하루 과제 상한, 넘겼고 병합되지 않은 과제 상한, 회차당 하나(편집 예산)를 본다. 종료 계열 hook에서 세션을 띄우지 않는다(RSI는 hook을 더하지 않는다).
+
+**한계.** 노이즈 바닥과 비용은 fullops가 이미 가진 기록(배정·완료 보고·사용량·리뷰 기록)으로만 잰다. 토큰 수는 재지 않는다. 시험 실패 시그니처는 lint 코드 단위로만 묶인다. 병합 뒤 범위 검사는 리뷰 기록이 있어야 한다. 사용량 기록이 60일만 남아 그보다 오래 `pending`인 과제는 사람이 `dropped`로 닫는다.
 
 ## 9. 바깥 도구 연동
 

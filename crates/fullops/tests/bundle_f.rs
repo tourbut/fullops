@@ -884,7 +884,7 @@ fn q9_dist_builds_native_and_directory_packages() {
             .iter()
             .filter_map(|f| f.strip_prefix("skills/")?.split('/').next())
             .collect();
-        assert_eq!(skills.len(), 9, "{skills:?}");
+        assert_eq!(skills.len(), 10, "{skills:?}");
         // G4: 배포본의 스크립트는 render.mjs 하나뿐이다
         let scripts: Vec<&String> = files
             .iter()
@@ -930,7 +930,25 @@ fn sha256(bytes: &[u8]) -> String {
 }
 
 /// 스킬 문서에 나오지만 `fullops`의 것이 아닌 옵션: Orca의 `worker_done --outcome`과 `reply --id --body`, 호스트 CLI의 `--trust`, `npx --yes`, Orca의 `--approve`.
-const FOREIGN_OPTIONS: &[&str] = &["outcome", "id", "body", "trust", "yes", "approve"];
+const FOREIGN_OPTIONS: &[&str] = &[
+    "outcome",
+    "id",
+    "body",
+    "trust",
+    "yes",
+    "approve",
+    // fullops-rsi의 rsi 워크트리·Orca 자동화 예시(`orca worktree create`, `orca automations create`, `git checkout`)
+    "name",
+    "base-branch",
+    "detach",
+    "provider",
+    "workspace",
+    "trigger",
+    "time",
+    "fresh-session",
+    "precheck",
+    "prompt",
+];
 
 /// 인자 해석기가 받는 긴 옵션 이름. 소스에서 읽는다: `Long("이름")`, 공통 옵션의 `"--이름"`, `review`의 `Parsed::new` 목록.
 /// 어느 명령의 옵션인지는 가리지 않는다(문서의 오타와 없어진 옵션을 잡는 것이 목적이다).
@@ -974,7 +992,7 @@ fn skill_docs_name_real_commands_and_skills() {
         .flatten()
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .collect();
-    assert_eq!(known.len(), 9, "{known:?}");
+    assert_eq!(known.len(), 10, "{known:?}");
     // 의존 목록이 설치하는 스킬의 이름. OCR CLI와 그 delegate 스킬은 목록에 없다
     let deps = std::fs::read_to_string(repo_root().join("plugin/deps.toml")).unwrap();
     for name in [
@@ -1005,7 +1023,7 @@ fn skill_docs_name_real_commands_and_skills() {
         .filter(|f| f.ends_with("SKILL.md") && !f.starts_with("fullops-motion/"))
         .map(|f| skills_dir.join(f))
         .collect();
-    assert_eq!(docs.len(), 8);
+    assert_eq!(docs.len(), 9);
     docs.push(repo_root().join("plugin/INSTALL.md"));
     // 스킬의 참조 파일(점진적 공개)도 같은 명령·옵션 검사를 받는다. 실행본 경로 표기는 본문에만 요구한다
     let references: Vec<PathBuf> = all_files(&skills_dir)
