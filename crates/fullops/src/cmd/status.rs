@@ -299,8 +299,13 @@ fn print_summary(ctx: &Ctx) -> Result<u8, CliError> {
         .config()
         .map(|c| super::board::idle(&state, c))
         .unwrap_or_default();
+    let jobs = super::merge_jobs::jobs(repo);
     if ctx.json {
-        ctx.print("", json!({ "tasks": rows, "idle": idle }));
+        let jobs = &jobs[..jobs.len().min(3)];
+        ctx.print(
+            "",
+            json!({ "tasks": rows, "idle": idle, "merge_jobs": jobs }),
+        );
         return Ok(EXIT_OK);
     }
     let mut out = Vec::new();
@@ -341,6 +346,9 @@ fn print_summary(ctx: &Ctx) -> Result<u8, CliError> {
             idle_text.join(", ")
         }
     ));
+    for job in jobs.iter().take(3) {
+        out.push(super::merge_jobs::job_line(job));
+    }
     println!("{}", out.join("\n"));
     Ok(EXIT_OK)
 }

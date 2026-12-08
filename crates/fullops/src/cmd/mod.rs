@@ -17,6 +17,7 @@ mod init;
 mod install;
 mod lint;
 mod merge;
+mod merge_jobs;
 mod migrate;
 mod mode;
 mod models;
@@ -100,7 +101,7 @@ pub static COMMANDS: &[Command] = &[
     ),
     command(
         "merge",
-        "리뷰 판정, 병합, lint, push, 기록, 동기화",
+        "리뷰 판정, 병합, lint, push, 기록, 동기화. 여러 과제는 차례로, --background는 lead 턴 밖에서, --status는 작업 조회",
         merge::run,
     ),
     command("hold", "통합 보류", hold::run),

@@ -7,6 +7,7 @@ use super::hold::{
     ack, archive_done, fetch, is_record, known, landing, load_state, mark_landed, pick, refused,
     task_key, value,
 };
+use super::merge_jobs;
 use super::review::{self, Evidence};
 use super::sync::{self, SyncReport};
 use crate::assets;
@@ -387,8 +388,9 @@ fn record(
 }
 
 pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
-    let (mut key, mut id, mut accept_lint) = (None, None, None);
+    let (mut keys, mut id, mut accept_lint, mut job) = (Vec::new(), None, None, None);
     let (mut no_push, mut resume, mut abort) = (false, false, false);
+    let (mut background, mut status) = (false, false);
     while let Some(arg) = args.next()? {
         match arg {
             Long("completion") => id = Some(value(&mut args)?),
@@ -396,11 +398,39 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             Long("no-push") => no_push = true,
             Long("continue") => resume = true,
             Long("abort") => abort = true,
-            Value(v) if key.is_none() => key = Some(v.string()?),
+            Long("background") => background = true,
+            Long("status") => status = true,
+            // 백그라운드 작업의 하위 프로세스만 쓴다
+            Long("job") => job = Some(value(&mut args)?),
+            Value(v) => keys.push(task_key(Some(v.string()?))?),
             other => return Err(other.unexpected().into()),
         }
     }
-    let key = task_key(key)?;
+    if status {
+        return merge_jobs::print_status(ctx);
+    }
+    if background || job.is_some() || keys.len() > 1 {
+        if id.is_some() || resume || abort {
+            return Err(CliError::Usage(
+                "--completion·--continue·--abort는 과제 하나를 앞에서 병합할 때만 씁니다.".into(),
+            ));
+        }
+        if keys.is_empty() {
+            return Err(CliError::Usage("과제 키가 필요합니다.".into()));
+        }
+        if !ctx.caller()?.actor.is_lead() {
+            return Err(refused("M-01", "", &[&ctx.caller()?.actor.label()]));
+        }
+        let opts = merge_jobs::Options {
+            no_push,
+            accept_lint,
+        };
+        return match background {
+            true => merge_jobs::start(ctx, keys, &opts),
+            false => merge_jobs::batch(ctx, keys, job, &opts),
+        };
+    }
+    let key = task_key(keys.pop().map(|k| k.to_string()))?;
     if accept_lint.as_ref().is_some_and(|r| r.trim().is_empty()) || (resume && abort) {
         return Err(CliError::Usage(
             "--accept-missing-lint에는 사유가 필요하고, --continue와 --abort는 함께 쓰지 않습니다."
