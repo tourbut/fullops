@@ -83,7 +83,7 @@ E < 5만 `pending`이다. B1을 고치면 0건이 되어도 바닥을 못 넘는
 
 `fullops merge`는 병합한 과제의 완료 보고와 배정을 `state.json`에서 `archive.jsonl`로 옮긴다. RSI는 `state.json`만 읽었다. 그래서 병합한 RSI 과제가 계속 "진행 중"으로 남아 다음 넘기기가 `in_flight`로 막히고, 병합 뒤 판정(`judge`)과 범위 검사가 한 번도 돌지 않았다. 병합된 과제의 재배정·수정 배정 사건과 배정 수도 병합과 함께 관찰에서 사라졌다.
 
-고침: 관찰과 넘기기가 `archive.jsonl`의 과제 줄도 읽는다(완료 보고를 읽기 전용 사본에 되살리고, 배정을 활동량·비용·`reassign`·`rework` 신호로 센다). 실패 보고는 archive에 남지 않아 병합 뒤에는 `failed:*`로 세지 못한다.
+고침: 관찰과 넘기기가 `archive.jsonl`의 과제 줄도 읽는다(완료 보고를 읽기 전용 사본에 되살리고, 배정을 활동량·비용·`reassign`·`rework` 신호로 센다). 병합 전에 받은 실패 보고는 archive 줄의 `failed`(시각 목록)로 남겨 병합 뒤에도 `failed:*`로 센다(이 고침 전에 archive로 간 과제의 실패 보고는 남아 있지 않다).
 
 ## 3. non-blocking
 
@@ -122,3 +122,5 @@ E < 5만 `pending`이다. B1을 고치면 0건이 되어도 바닥을 못 넘는
 blocking B1~B9와 non-blocking N1·N3·N4·N5·N9·N10·N11을 같은 브랜치에서 고쳤다(설계 8.16절, `docs/design-changes.md` 24절). 드리밍(`rsi dream`·`rsi lesson`)도 같이 넣었다. 남긴 항목은 3절의 "남긴 것"이다.
 
 병합 흐름 확인(임시 레포, `rsi add` → `handoff --self` → 완료 보고 → `fullops merge`): 범위를 지킨 과제는 병합됐다. `.github/workflows/ci.yml`을 건드린 과제는 `rsi check`가 종료 2, `merge`가 종료 3으로 막았고, 답이 나지 않은 결정으로는 면제가 거절됐고, 답이 난 결정으로 `rsi check --decision`을 적은 뒤 병합됐다. 병합 뒤 두 과제 모두 `landed`로 보였고 `adopted`로 닫혔다(범위 검사는 레저의 `check` 줄 기준으로 다시 했다). 레저에 없는 과제는 같은 경로를 건드려도 그대로 병합됐다. 이 확인에서 B9를 찾아 고쳤다. 확인용 시험은 커밋하지 않았다.
+
+그 확인에서 본 작은 것 셋도 고쳤다. 막힌 병합을 다시 시도할 때마다 같은 `check` 줄이 쌓였다(같은 SHA와 기준이면 적지 않는다. 같은 SHA의 `waive`도 한 번만 적는다). `--by` 없이 답한 결정으로 면제하면 `waive` 줄의 `decided_by`가 비었다(결정의 `--by`, 없으면 `via`를 적고 `via`·`human_turn`도 남긴다. 둘 다 없는 기록이면 면제를 거절한다. `review waive`와 같은 규칙이다). 병합된 과제의 실패 보고가 사라졌다(archive 줄의 `failed`).

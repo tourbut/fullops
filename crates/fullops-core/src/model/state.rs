@@ -463,6 +463,9 @@ pub struct ArchivedTask {
     pub dispatches: Vec<ArchivedDispatch>,
     #[serde(default)]
     pub direct: bool,
+    /// 병합 전에 받은 실패 보고(직접 보고 제외)의 시각. 없으면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failed: Vec<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -1147,3 +1147,4 @@ PR #93.
 - `[rsi]`는 커밋된 값과 작업 트리 값 가운데 더 조이는 쪽. `dream_every_cycles`(기본 12) 추가.
 - 드리밍: `rsi dream`(결정적 재료, 회차 하나), `rsi lesson`(교훈 줄), `tick`의 `next = dream`. 레저 사건 `check`·`waive`·`dream`·`lesson`.
 - 관찰과 넘기기가 `archive.jsonl`의 병합된 과제도 읽는다(그 전에는 병합한 RSI 과제가 계속 진행 중으로 남고 판정이 돌지 않았다).
+- `archive.jsonl`의 과제 줄에 `failed`(병합 전 실패 보고의 시각, 없으면 생략)를 더했다. RSI 관찰이 병합 뒤에도 `failed:*`로 센다. 같은 SHA·기준의 `check` 줄과 같은 SHA의 `waive` 줄은 한 번만 적고, `waive` 줄의 `decided_by`는 결정의 `--by`나 `via`다(둘 다 없으면 거절).

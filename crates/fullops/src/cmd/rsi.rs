@@ -609,10 +609,15 @@ fn read_records(repo: &Repo) -> (State, Vec<ArchivedTask>) {
     (state, tasks)
 }
 
-/// 병합된 과제의 배정: 활동량, 과제당 배정 수, 재배정 원인, 수정 배정.
+/// 병합된 과제의 배정과 실패 보고: 활동량, 과제당 배정 수, 재배정 원인, 수정 배정, 실패.
 fn from_archive(tasks: &[ArchivedTask], s: &mut Signals) {
     for t in tasks {
         let role = t.role.as_ref().map_or("-".to_string(), |r| r.to_string());
+        for at in &t.failed {
+            s.push(format!("failed:{role}"), *at, 2, || {
+                format!("{role} 역할의 실패 보고")
+            });
+        }
         for d in t.dispatches.iter().filter(|d| !d.sub) {
             s.dispatches.push((t.key.to_string(), d.started_at));
             s.activity.push(d.started_at);
@@ -1027,6 +1032,19 @@ impl Check {
             false => self.violations.len(),
         }
     }
+
+    /// 레저에 이 (SHA, 기준)의 `check` 줄이 이미 있다.
+    fn recorded(&self, item: &Item) -> bool {
+        item.checked.as_ref() == Some(&(self.sha.clone(), self.base.clone()))
+    }
+}
+
+/// 결정에 답한 쪽: `--by`의 사람, 없으면 답이 들어온 길(`via`). 리뷰 면제 기록과 같은 규칙이다.
+fn approver(d: &fullops_core::model::Decision) -> Option<String> {
+    d.decided_by
+        .clone()
+        .filter(|by| !by.trim().is_empty())
+        .or_else(|| d.via.map(|via| via.to_string()))
 }
 
 /// 바뀐 경로와 지침에 더한 줄을 본다. `keys`는 레포가 아는 과제 키(한 사례에 맞춘 글을 가린다).
@@ -1195,19 +1213,22 @@ pub(super) fn merge_gate(
             "RSI 과제 {key}의 범위 검사를 하지 못했습니다(git diff 실패). 병합하지 않습니다."
         )));
     };
-    let _lock = lock(repo)?;
-    append(
-        repo,
-        &Line {
-            t: fullops_store::now(),
-            ev: "check".into(),
-            id: Some(key.into()),
-            metrics: Some(
-                json!({ "sha": c.sha, "base": c.base, "violations": c.violations, "waived": c.waived }),
-            ),
-            ..Line::default()
-        },
-    )?;
+    // 막힌 병합을 다시 시도해도 같은 (SHA, 기준)의 줄을 또 쌓지 않는다
+    if !c.recorded(&item) {
+        let _lock = lock(repo)?;
+        append(
+            repo,
+            &Line {
+                t: fullops_store::now(),
+                ev: "check".into(),
+                id: Some(key.into()),
+                metrics: Some(
+                    json!({ "sha": c.sha, "base": c.base, "violations": c.violations, "waived": c.waived }),
+                ),
+                ..Line::default()
+            },
+        )?;
+    }
     if c.blocking() > 0 {
         return Err(human(format!(
             "RSI 과제 {key}의 범위 검사 위반 {}건:\n- {}\n수정 배정하거나, 결정 카드(`fullops decision add --key {key} --sha {sha} --question \"…\"`)로 사람 승인을 받은 뒤 `fullops rsi check {key} --decision <결정 ID>`로 면제를 적습니다.",
@@ -2059,21 +2080,38 @@ fn check_cmd(
                 ),
             );
         };
-        let _lock = lock(&v.repo)?;
-        append(
-            &v.repo,
-            &Line {
-                t: now,
-                ev: "waive".into(),
-                id: Some(id.clone()),
-                note: Some(decision.into()),
-                metrics: Some(
-                    json!({ "sha": c.sha, "decided_by": d.decided_by, "violations": c.violations }),
+        let Some(by) = approver(d) else {
+            return halt(
+                ctx,
+                (
+                    "decision",
+                    format!(
+                        "결정 {decision}의 기록에 답한 사람이 없어 면제를 적지 않습니다. 결정을 새로 열고 `fullops decision answer <ID> --answer \"…\" --by <사람> --sha <SHA>`로 답합니다."
+                    ),
+                    None,
                 ),
-                ..Line::default()
-            },
-        )?;
-        c.waived = true;
+            );
+        };
+        // 같은 SHA의 면제를 이미 적었으면 줄을 또 쌓지 않는다
+        if !c.waived {
+            let human_turn = d.extra.get("human_turn") == Some(&json!(true));
+            let _lock = lock(&v.repo)?;
+            append(
+                &v.repo,
+                &Line {
+                    t: now,
+                    ev: "waive".into(),
+                    id: Some(id.clone()),
+                    note: Some(decision.into()),
+                    metrics: Some(json!({
+                        "sha": c.sha, "decided_by": by, "via": d.via, "human_turn": human_turn,
+                        "violations": c.violations,
+                    })),
+                    ..Line::default()
+                },
+            )?;
+            c.waived = true;
+        }
     }
     let mut human = vec![format!(
         "{id} 검사({}..{}): 위반 {}건{}",
@@ -2709,6 +2747,7 @@ mod tests {
                 {"purpose": "fix", "started_at": 30, "reason": "limit"},
                 {"purpose": "build", "started_at": 40, "reason": null, "sub": true},
             ],
+            "failed": [15, 25],
         }))
         .unwrap();
         let mut s = Signals::default();
@@ -2719,6 +2758,56 @@ mod tests {
         assert_eq!(s.count("rework:dev", 0, 100), 2);
         assert_eq!(s.count("reassign:conflict", 0, 100), 1);
         assert_eq!(s.count("reassign:limit", 0, 100), 0);
+        // 병합 전에 받은 실패 보고도 병합 뒤에 센다
+        assert_eq!(s.count("failed:dev", 0, 100), 2);
+    }
+
+    #[test]
+    fn repeated_check_is_not_recorded_twice_and_waiver_names_who_answered() {
+        let mut lines = vec![line(1, "add", "RSI-1", "")];
+        let c = Check {
+            sha: "abc".into(),
+            base: "def".into(),
+            violations: vec!["보호 경로 변경: x".into()],
+            guide_net: 0,
+            waived: false,
+        };
+        assert!(!c.recorded(Ledger::fold(&lines).item("RSI-1").unwrap()));
+        lines.push(Line {
+            t: 2,
+            ev: "check".into(),
+            id: Some("RSI-1".into()),
+            metrics: Some(json!({"sha": "abc", "base": "def"})),
+            ..Line::default()
+        });
+        let ledger = Ledger::fold(&lines);
+        let item = ledger.item("RSI-1").unwrap();
+        assert!(c.recorded(item));
+        // 수정본(다른 SHA)은 새 줄이다
+        let fixed = Check {
+            sha: "fff".into(),
+            ..c.clone()
+        };
+        assert!(!fixed.recorded(item));
+
+        let decision = |by: Value, via: Value| -> fullops_core::model::Decision {
+            serde_json::from_value(json!({
+                "id": "D001", "status": "answered", "key": "RSI-1", "question": "q",
+                "asked_at": 1, "origin": "user", "sha": null, "expires_at": null,
+                "answer": "진행", "decided_by": by, "via": via, "closed_at": 2,
+            }))
+            .unwrap()
+        };
+        assert_eq!(
+            approver(&decision(json!("kim"), json!("user"))).as_deref(),
+            Some("kim")
+        );
+        // `--by` 없이 답했으면 답이 들어온 길을 적는다. 그것도 없으면 면제하지 않는다
+        assert_eq!(
+            approver(&decision(Value::Null, json!("user"))).as_deref(),
+            Some("user")
+        );
+        assert_eq!(approver(&decision(json!(" "), Value::Null)), None);
     }
 
     #[test]

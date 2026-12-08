@@ -540,7 +540,7 @@ parallel: on
 - `decisions[]`: 필드 뜻은 8.10절. 답한 결정에는 `human_turn`(bool)이 붙는다: 결정을 연 뒤의 사람 턴을 확인하고 받은 답이면 참이다(DC-04. 8.10절). 예시에 없는 필드라 모르는 필드처럼 보존되는 자리(`extra`)에 쓴다. 질문 카드로 물은 결정에는 `card: true`가 같은 자리에 붙는다(T-16. 7.5절).
 - `v`가 바이너리가 아는 값보다 크면 읽는 쪽은 `Unknown`으로 본다. 모르는 필드는 보존한다(`serde(flatten)`으로 받아 다시 쓴다).
 
-통합되고 열린 dispatch가 없는 과제는 `merge`·`settle`·`gc`가 `archive.jsonl`로 옮긴다. 줄 형식은 `{"key","role","sha","received_at","landed_at","rounds","dispatches":[{"purpose","started_at","reason","sub":bool}],"direct":bool}`이다. `sub`는 하위 배정이었는지다. 13.2절 4단계가 넣는 줄은 `landed_at`에 전환 시각을 쓴다(`stage_of` 1번은 `landed_at`이 있는 줄만 본다). `archive_keys`는 줄마다 `key`와 `landed_at`만 뽑는 줄 훑기로 읽는다(줄 전체를 타입으로 풀지 않는다).
+통합되고 열린 dispatch가 없는 과제는 `merge`·`settle`·`gc`가 `archive.jsonl`로 옮긴다. 줄 형식은 `{"key","role","sha","received_at","landed_at","rounds","dispatches":[{"purpose","started_at","reason","sub":bool}],"direct":bool,"failed":[시각]}`이다. `sub`는 하위 배정이었는지다. `failed`는 병합 전에 받은 실패 보고(직접 보고 제외)의 시각이고 없으면 쓰지 않는다(8.16절의 관찰이 읽는다). 13.2절 4단계가 넣는 줄은 `landed_at`에 전환 시각을 쓴다(`stage_of` 1번은 `landed_at`이 있는 줄만 본다). `archive_keys`는 줄마다 `key`와 `landed_at`만 뽑는 줄 훑기로 읽는다(줄 전체를 타입으로 풀지 않는다).
 
 #### 6.2.2 `turns.jsonl`
 
@@ -2173,7 +2173,7 @@ fullops가 관리하는 세션(lead와 worker)은 나눌 수 있는 일을 서�
 
 **레저.** `<git-common-dir>/fullops/rsi/ledger.jsonl`. 사건 줄(`cycle`·`add`·`set`·`pause`·`resume`·`check`·`waive`·`dream`·`lesson`)을 덧붙이기만 하고 읽을 때 접는다. 과제 줄의 필드: `id`, `kind`, `component`(신호 영역 또는 `--component`), `signal`, `title`, `hypothesis`, `done_when`, `status`(`proposed` → `started` → 닫힘), `note`, `metrics`. 커밋하지 않고 모든 워크트리가 함께 본다. 다른 PC와는 나누지 않는다.
 
-**관찰 신호(실패 군집).** 창은 14일, 신호마다 최소 사건 수(노이즈 바닥)를 넘어야 후보다. 병합된 과제는 `state.json`에서 `archive.jsonl`로 옮겨지므로 둘을 함께 읽는다(병합 여부, 배정 수, 재배정 원인, 수정 배정).
+**관찰 신호(실패 군집).** 창은 14일, 신호마다 최소 사건 수(노이즈 바닥)를 넘어야 후보다. 병합된 과제는 `state.json`에서 `archive.jsonl`로 옮겨지므로 둘을 함께 읽는다(병합 여부, 배정 수, 재배정 원인, 수정 배정, 실패 보고).
 
 | 신호 | 출처 | 바닥 |
 |---|---|---|
@@ -2192,7 +2192,7 @@ fullops가 관리하는 세션(lead와 worker)은 나눌 수 있는 일을 서�
 
 **판정.** 사건 수를 활동량(그 창의 사용량 기록 줄 수 + 배정 수)당 비율로 비교한다. 기준 창은 넘기기(handoff) 전 28일이다(구현 기간의 사건을 빼고, 후보를 고른 14일 창보다 길게 잡아 평균 회귀를 줄인다). 기준 창 사건 수 B, 활동량 비 r = 병합 뒤 활동량 ÷ 기준 활동량, 기대 사건 수 E = B·r, 실제 수 A다. 노이즈 바닥 δ = 2·√(max(E·D, 1)·(1 + r))이다. D는 기준 창 일별 사건 수의 과분산(피어슨, 활동이 있던 날만, 1 이상)이고, (1 + r)은 E도 추정값이라 붙는 분산이다(RRSI calibrate가 두 평가의 차이에 √2를 곱하는 것과 같다. 반복 실행 대신 기록으로 잰다). 순서대로 본다: 병합 뒤 7일이 안 됐거나 기준 활동량이 0이면 `pending`, A − E > δ면 `worse`, E ≤ δ면 `pending`(0건이 되어도 바닥을 못 넘는 표본이다. 효과 없음으로 적지 않는다), E − A > δ면 개선이고 비용 규칙 ΔC ≤ 0.10 + 1.0·ΔS(ΔS = (E − A)/E, ΔC = 과제당 배정 수의 변화율)를 지키면 `improved`, 아니면 `costly`, 그 밖은 `within_noise`다. β0 = 0.10은 RRSI 값이고 β1 = 1.0은 보정하지 않은 값이다(ΔS가 한 신호의 상대 감소율이라 RRSI의 β1과 단위가 다르다). 신호로 못 재는 과제(이슈·기능·프루닝)는 `manual`이고 `adopted`에 `--evidence`가 필요하다. `pending`인 과제는 `adopted`·`no_effect`·`regressed`로 닫지 못한다. `adopted`는 병합됐고 판정이 `improved`(또는 증거 있는 `manual`)이고 범위 검사를 했고 막는 위반이 없을 때만 받는다.
 
-**범위 검사(`check`).** 가변 하네스는 자기 권한 경계·채점기·감사 기록을 제어하지 않는다. 보호 경로(`**/fullops.toml`, `.fullops/config/**`, 리뷰 기록, `.claude/settings*.json`, `CODEOWNERS`, CI 설정, `crates/fullops-core/src/rules/**`, 이 명령과 `fullops-rsi` 스킬, 판정이 세는 사용량 기록기 `usage.rs`, 병합 게이트 `merge.rs`)는 어떤 변경도 위반이다. 이름을 바꾼 파일은 옛 경로도 본다. 시험 경로는 새 파일만 되고 고치거나 지우면 위반이다. 소스 안 시험 표지(`#[test]`·`#[cfg(test)]`·`def test_`·`@Test`)가 파일에서 줄어도 위반이다. 지침 문서(`.fullops/guide/**`, `plugin/skills/**`, `SKILL.md`, `AGENTS.md`, `CLAUDE.md`)에 더한 줄에 레포가 아는 과제 키, 이슈·PR 번호(`이슈 #N`, `issues/N`, 맨 `#N`), 12자 넘는 커밋 SHA, Orca 실행 ID가 있으면 누출이고, 지침 줄이 순증하면 복잡도 위반이다. `fullops merge`는 레저에 있는 과제를 M-04 자리에서 같은 검사로 막는다(위반이나 검사 불가는 종료 3. 레저에 없는 과제는 그대로다). 본 SHA와 기준은 레저의 `check` 줄로 남아 병합 뒤 다시 볼 때 쓴다. 위반을 풀려면 `fullops decision add --key <ID> --sha <SHA>`로 사람 승인을 받고 `rsi check <ID> --decision <결정 ID>`로 면제(`waive` 줄)를 적는다.
+**범위 검사(`check`).** 가변 하네스는 자기 권한 경계·채점기·감사 기록을 제어하지 않는다. 보호 경로(`**/fullops.toml`, `.fullops/config/**`, 리뷰 기록, `.claude/settings*.json`, `CODEOWNERS`, CI 설정, `crates/fullops-core/src/rules/**`, 이 명령과 `fullops-rsi` 스킬, 판정이 세는 사용량 기록기 `usage.rs`, 병합 게이트 `merge.rs`)는 어떤 변경도 위반이다. 이름을 바꾼 파일은 옛 경로도 본다. 시험 경로는 새 파일만 되고 고치거나 지우면 위반이다. 소스 안 시험 표지(`#[test]`·`#[cfg(test)]`·`def test_`·`@Test`)가 파일에서 줄어도 위반이다. 지침 문서(`.fullops/guide/**`, `plugin/skills/**`, `SKILL.md`, `AGENTS.md`, `CLAUDE.md`)에 더한 줄에 레포가 아는 과제 키, 이슈·PR 번호(`이슈 #N`, `issues/N`, 맨 `#N`), 12자 넘는 커밋 SHA, Orca 실행 ID가 있으면 누출이고, 지침 줄이 순증하면 복잡도 위반이다. `fullops merge`는 레저에 있는 과제를 M-04 자리에서 같은 검사로 막는다(위반이나 검사 불가는 종료 3. 레저에 없는 과제는 그대로다). 본 SHA와 기준은 레저의 `check` 줄로 남아 병합 뒤 다시 볼 때 쓴다(같은 SHA와 기준이면 줄을 또 쌓지 않는다). 위반을 풀려면 `fullops decision add --key <ID> --sha <SHA>`로 사람 승인을 받고 `rsi check <ID> --decision <결정 ID>`로 면제(`waive` 줄)를 적는다. `waive` 줄은 답한 쪽(`decided_by`: 결정의 `--by`, 없으면 `via`)과 `via`·`human_turn`을 담고, 결정 기록에 둘 다 없으면 면제를 적지 않는다(8.9절 `waive`와 같은 규칙). 같은 SHA의 면제도 한 번만 적는다.
 
 **드리밍.** 레저와 교훈만 정리한다(지침·규칙·코드는 바꾸지 않는다). `rsi tick`은 판정할 것이 없고, 지난 드리밍 뒤 회차가 `dream_every_cycles`(기본 12, 0이면 끔)만큼 쌓였고, 정리할 것이 있으면 `next = dream`을 낸다. `rsi dream`은 LLM 없이 재료를 낸다. 세션 로그는 읽지 않는다.
 
