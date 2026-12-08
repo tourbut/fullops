@@ -498,6 +498,18 @@ fn similar(a: &str, b: &str) -> bool {
 
 type Stop = (&'static str, String, Option<i64>);
 
+/// 끊긴 레저의 멈춤. 관찰·넘기기뿐 아니라 검사와 판정 기록도 이 레저를 믿고 하지 않는다.
+fn tampered(ledger: &Ledger) -> Option<Stop> {
+    let at = ledger.broken.as_ref()?;
+    Some((
+        "tampered",
+        format!(
+            "RSI 레저의 해시 사슬이 {at}에서 끊겼습니다(`fullops rsi` 밖에서 고친 흔적). 사람이 레저를 확인한 뒤 터미널에서 직접 `fullops rsi resume`으로 풉니다."
+        ),
+        None,
+    ))
+}
+
 /// 브레이크. 멈추면 (이유 코드, 글, 다시 볼 시각).
 fn gate(cfg: &RsiConfig, ledger: &Ledger, now: i64) -> Result<(), Stop> {
     if !cfg.enabled {
@@ -507,14 +519,8 @@ fn gate(cfg: &RsiConfig, ledger: &Ledger, now: i64) -> Result<(), Stop> {
             None,
         ));
     }
-    if let Some(at) = &ledger.broken {
-        return Err((
-            "tampered",
-            format!(
-                "RSI 레저의 해시 사슬이 {at}에서 끊겼습니다(`fullops rsi` 밖에서 고친 흔적). 사람이 레저를 확인한 뒤 터미널에서 직접 `fullops rsi resume`으로 풉니다."
-            ),
-            None,
-        ));
+    if let Some(stop) = tampered(ledger) {
+        return Err(stop);
     }
     if let Some(until) = ledger.paused_until.filter(|u| *u > now) {
         let left = (until - now + 59) / 60;
@@ -2139,17 +2145,8 @@ fn check_cmd(
     opts: &BTreeMap<&str, String>,
 ) -> Result<u8, CliError> {
     let v = see(ctx, now)?;
-    if let Some(at) = &v.ledger.broken {
-        return halt(
-            ctx,
-            (
-                "tampered",
-                format!(
-                    "RSI 레저의 해시 사슬이 {at}에서 끊겼습니다(`fullops rsi` 밖에서 고친 흔적). 사람이 레저를 확인한 뒤 터미널에서 직접 `fullops rsi resume`으로 풉니다."
-                ),
-                None,
-            ),
-        );
+    if let Some(stop) = tampered(&v.ledger) {
+        return halt(ctx, stop);
     }
     let item = v
         .ledger
@@ -2260,6 +2257,9 @@ fn set_cmd(ctx: &Ctx, now: i64, id: String, opts: &BTreeMap<&str, String>) -> Re
     let repo = ctx.repo()?;
     let _lock = lock(repo)?;
     let v = see(ctx, now)?;
+    if let Some(stop) = tampered(&v.ledger) {
+        return halt(ctx, stop);
+    }
     let item = v
         .ledger
         .item(&id)
