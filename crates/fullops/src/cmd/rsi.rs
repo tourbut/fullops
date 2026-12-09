@@ -1823,7 +1823,7 @@ fn tracks(v: &Seen, now: i64) -> Vec<Track> {
 
 /// 교훈의 근거로 쓸 수 없는 이유. 레저의 과제를 원본 기록(state.json, PLANS.md, 리뷰 기록, 커밋, 사건 신호)과 대조한다.
 fn ungrounded(i: &Item, v: &Seen) -> Vec<String> {
-    if i.closed_at.is_none() || i.status == "dropped" {
+    if !lesson_evidence(i) {
         return vec![format!("{}: 판정이 끝나지 않았다({})", i.id, i.status)];
     }
     let mut out = Vec::new();
@@ -3156,6 +3156,12 @@ fn dream_cmd(ctx: &Ctx, now: i64) -> Result<u8, CliError> {
 }
 
 /// 교훈을 적거나(`<L-ID>` 없음) 고치거나 합치거나 내린다. LLM이 쓰는 것은 글뿐이고 근거는 여기서 확인한다.
+/// 교훈의 근거가 되는 항목: 판정이 끝난 과제, 또는 버린 이유(note)를 적은 dropped 항목.
+fn lesson_evidence(i: &Item) -> bool {
+    i.closed_at.is_some()
+        && (i.status != "dropped" || i.note.as_deref().is_some_and(|n| !n.trim().is_empty()))
+}
+
 fn lesson_cmd(
     ctx: &Ctx,
     now: i64,
@@ -3199,17 +3205,15 @@ fn lesson_cmd(
     }
     // 근거: 판정이 끝난 과제 2건 이상(한 번의 결과는 교훈으로 올리지 않는다)
     if let Some(evidence) = &evidence {
-        let judged = |id: &String| {
-            ledger
-                .item(id)
-                .is_some_and(|i| i.closed_at.is_some() && i.status != "dropped")
-        };
+        let judged = |id: &String| ledger.item(id).is_some_and(lesson_evidence);
         if let Some(bad) = evidence.iter().find(|id| !judged(id)) {
             return halt(
                 ctx,
                 (
                     "evidence",
-                    format!("{bad}는 레저에서 판정이 끝난 과제가 아닙니다."),
+                    format!(
+                        "{bad}는 레저에서 판정이 끝난 과제나 note를 적은 dropped 항목이 아닙니다."
+                    ),
                     None,
                 ),
             );
@@ -3766,6 +3770,21 @@ mod tests {
             done.title
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dropped_items_with_a_note_count_as_lesson_evidence() {
+        let mut i = item();
+        assert!(!lesson_evidence(&i), "열린 항목");
+        i.closed_at = Some(1);
+        i.status = "dropped".into();
+        i.note = None;
+        assert!(!lesson_evidence(&i), "note 없는 dropped");
+        i.note = Some("--help 탐색이라 고칠 것 없음".into());
+        assert!(lesson_evidence(&i));
+        i.status = "no_effect".into();
+        i.note = None;
+        assert!(lesson_evidence(&i));
     }
 
     fn signals(times: &[i64]) -> Signals {
