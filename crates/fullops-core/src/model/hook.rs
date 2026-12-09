@@ -211,6 +211,12 @@ pub enum Intent {
     RsiResume,
     /// RSI 기록 폴더(`<git-common-dir>/fullops/rsi`)의 경로를 읽기 전용이 아닌 명령이 가리킨다(T-18). 그 명령의 Intent와 함께 낸다.
     RsiRecord,
+    /// 파괴적 정리 명령(T-19). `paths`가 비면 위치와 무관하게 범위가 없다(`docker volume prune` 등).
+    /// 아니면 지우는 대상(`rm -r`·`Remove-Item -Recurse`의 경로, `git -C <폴더> clean`의 폴더)이고 작업 폴더 밖이면 걸린다.
+    Cleanup {
+        what: String,
+        paths: Vec<String>,
+    },
     Other,
     Unparsed,
 }

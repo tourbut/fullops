@@ -130,6 +130,9 @@ pub struct RsiConfig {
     /// 과제 선택 권한. 기본 브랜치에 커밋된 값만 듣고, 사람이 터미널에서 `fullops rsi resume --autonomy agent`로 승인해야 켜진다.
     #[serde(skip_serializing_if = "RsiAutonomy::is_off")]
     pub autonomy: RsiAutonomy,
+    /// 이 레포의 릴리스 절차(명령이나 절차를 적은 문서의 자리). 과제 선택 권한이 켜져 있고 이 값이 커밋돼 있으면 lead가 RSI 과제를 병합한 뒤 릴리스까지 한다. 없으면 병합까지다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub release: Option<String>,
 }
 
 impl Default for RsiConfig {
@@ -143,6 +146,7 @@ impl Default for RsiConfig {
             dream_every_cycles: 12,
             lead: None,
             autonomy: RsiAutonomy::Off,
+            release: None,
         }
     }
 }

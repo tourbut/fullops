@@ -1,0 +1,1 @@
+RSI 과제 RSI-2 (improve, 구성요소 hook): worker가 백그라운드 lint·CI·답을 기다리며 턴을 끝내 X-03에 막힌다(오늘 5건 중 4건). worker 지침(fullops-work 완료 절차)과 X-03 탈출구 문구에 '완료 보고 전 기다릴 것(lint·CI)은 포그라운드로 끝까지 기다린다, 답을 기다리면 ask --wait로 받는다'를 넣는다. 완료 조건: fullops rules --markdown과 hook 시험(X-03 단언) 통과, 14일 friction:X-03 감소.

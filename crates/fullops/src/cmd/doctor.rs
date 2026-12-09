@@ -80,6 +80,13 @@ fn runtime(report: &mut Report, root: Option<&Path>) {
             ));
         }
     }
+    if let Some((fixed, installed)) = cli::stale_against_fixed() {
+        notes.push(format!(
+            "이 실행본({})이 고정 위치 실행본({installed})보다 낮다. 세션 PATH가 이전 플러그인 bin을 가리킨다. `/reload-plugins`나 세션 재시작, 그 전까지는 `{}`로 부른다",
+            env!("CARGO_PKG_VERSION"),
+            fixed.display()
+        ));
+    }
     let detail = format!(
         "이 실행본 {} / 고정 위치 {} / 플러그인 루트 {}",
         env!("CARGO_PKG_VERSION"),

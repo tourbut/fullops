@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "key": "RSI-2",
+  "class": "direct",
+  "role": "dev",
+  "deliverables": [],
+  "origin": "user",
+  "decided_by": "manual",
+  "reason": "지침 문구 두 곳과 설계 사본, 한 역할",
+  "request_file": ".fullops/tasks/RSI-2/request.md",
+  "request_sha256": "7f76b02e2904f82bd54fe9da0b384d6c2db3c5be91c33351d46951cc9c94176b",
+  "probabilities": {},
+  "thresholds": {
+    "deliverable": 0.5,
+    "role": 0.6,
+    "scope": 0.8
+  },
+  "tuples": {},
+  "created_at": 1796823311,
+  "history": []
+}

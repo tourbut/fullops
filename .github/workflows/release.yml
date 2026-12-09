@@ -1,6 +1,6 @@
 # 릴리스 배포본을 만들고 검사한 뒤 main에 바로 커밋하고 태그 v<버전>과 GitHub Release를 만든다
 # (docs/build.md '릴리스 워크플로', install-and-retire.md 1.8절). 배포본 PR은 열지 않는다.
-# 공개 승인은 버전 올림 PR의 머지다. 그 머지의 main push에서 ci.yml이 시험 뒤 이것을 부른다.
+# 공개 승인은 버전 올림 PR의 머지다(RSI 과제 선택 권한이 켜진 RSI 과제의 릴리스는 lead가 머지한다, D10). 그 머지의 main push에서 ci.yml이 시험 뒤 이것을 부른다.
 # 수동 실행(workflow_dispatch)은 다시 돌릴 때 쓴다. 시험은 다시 돌리지 않고 그 커밋의 ci 시험 통과를 확인한다.
 name: release
 

@@ -167,7 +167,7 @@ cargo xtask orca-catalog [--root <폴더>] [--commit <SHA>]
 
 릴리스 절차는 위 '릴리스 워크플로' 하나다. 릴리스 커밋, 카탈로그, 패널 항목을 손으로 만들어 main에 커밋하지 않는다. 사람이 하는 일은 다음뿐이다(`docs/install-and-retire.md` 1.8절, D10).
 
-1. **(승인)** 버전(`Cargo.toml`, `package.json`, `.fullops/fullops.toml`의 `applied_version`, 패널을 바꿨으면 `panel/orca-plugin.json`)을 올리고 릴리스 노트를 쓴 PR을 main에 머지한다. 머지가 공개 승인이다.
+1. **(승인)** 버전(`Cargo.toml`, `package.json`, `.fullops/fullops.toml`의 `applied_version`, 패널을 바꿨으면 `panel/orca-plugin.json`)을 올리고 릴리스 노트를 쓴 PR을 main에 머지한다. 머지가 공개 승인이다. RSI 과제 선택 권한이 켜진 레포에서 RSI 과제를 병합한 뒤의 릴리스는 lead가 1을 사람에게 묻지 않고 한다(설계 8.16절, `[rsi] release`): 버전 올림 PR을 lead가 머지하고, 워크플로가 릴리스를 마치면 `fullops rsi release`로 레저에 적는다.
 2. main의 `ci` 실행이 시험 뒤 `release` 잡으로 배포본 검사·main 커밋·태그·GitHub Release까지 한다. Actions에서 그 실행이 성공했는지 본다. 실패하면 고친 뒤 `release`를 main에서 수동 실행한다.
 3. grok·agy 검증이 필요하면 그 CLI가 있는 PC에서 `cargo xtask dist --root <임시 폴더> --prebuilt dist/native/fullops/bin`을 돌려 출력에 '검증을 건너뛴다'가 없는지 본다.
 4. 깨끗한 PC나 임시 HOME에서 `npx --yes github:tourbut/fullops install --dry-run` → 실제 설치 → `install --check` → `doctor` 순서로 확인한다.

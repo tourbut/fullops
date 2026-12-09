@@ -97,12 +97,15 @@ fn every_rule_has_a_hit_scenario() {
     let by_card = ["T-14", "T-15", "T-16"];
     // RSI 기록 폴더는 Git 공용 디렉터리라 시나리오의 파일 동사가 닿지 않는다. `rsi_brakes_and_records_are_out_of_reach`가 직접 본다
     let by_rsi = ["T-17", "T-18"];
+    // 실제 삭제를 부르지 않도록 `destructive_cleanup_is_refused`가 직접 본다
+    let by_shell = ["T-19"];
     for rule in fullops_core::rules::RULES {
         assert!(
             expected.iter().any(|id| id == rule.id)
                 || by_effect.contains(&rule.id)
                 || by_card.contains(&rule.id)
-                || by_rsi.contains(&rule.id),
+                || by_rsi.contains(&rule.id)
+                || by_shell.contains(&rule.id),
             "{}의 걸림 시나리오가 없다",
             rule.id
         );
@@ -1079,6 +1082,28 @@ fn direct_dev_blocks_until_lint_pass() {
 }
 
 #[test]
+fn direct_completion_lands_without_blocking() {
+    let setup = Setup {
+        mode: "dev".into(),
+        primary_role: Some("dev".into()),
+        ..Setup::default()
+    };
+    let h = Hooks::new(&setup);
+    let sha = h.commit("lead", ".fullops/PLANS.md", "# 계획\n");
+    let completion = |sha: &str| {
+        json!({"v": 1, "completions": [{"id": "direct:abc", "key": "RSI-1", "role": "dev", "branch": "main",
+            "sha": sha, "direct": true, "outcome": "succeeded", "received_at": 1}]})
+    };
+    h.set_state(completion(&sha));
+    // push 전: 막지도 않고 통합 시각도 적지 않는다
+    assert_eq!(h.stop("lead", "s", &[]), json!({}));
+    assert!(h.state().completions[0].landed_at.is_none());
+    h.sb.git_ok(&h.sb.path("lead"), &["push", "-q", "origin", "main"]);
+    assert_eq!(h.stop("lead", "s", &[]), json!({}));
+    assert!(h.state().completions[0].landed_at.is_some());
+}
+
+#[test]
 fn turns_are_counted_without_bodies() {
     let h = Hooks::new(&Setup::default());
     h.claude(
@@ -2033,6 +2058,38 @@ fn missing_tool_notice_ignores_relative_path_entries() {
     let run = h.sb.run(cmd, input.to_string().as_bytes());
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     assert!(run.stdout.contains("PATH에 `git"), "{}", run.stdout);
+}
+
+/// 범위 없는 파괴적 정리와 작업 폴더 밖의 재귀 삭제는 누구도 하지 않는다(T-19). 범위를 밝힌 정리와 작업 폴더 안의 삭제는 통과다.
+#[test]
+fn destructive_cleanup_is_refused() {
+    let h = Hooks::new(&Setup::default());
+    let shell = |command: &str| {
+        let more = json!({"tool_name": "Bash", "tool_input": {"command": command}});
+        h.claude("dev", "s", "PreToolUse", more, &[])
+    };
+    let out = shell("docker volume prune -f");
+    assert_eq!(
+        reason(&out),
+        "FullOps[T-19]: `docker volume prune`: 범위 없는 파괴적 정리나 작업 폴더 밖의 삭제는 다른 프로젝트의 데이터까지 지운다. 다음: 이 작업이 만든 대상만 이름이나 `--filter label=<프로젝트>`로 지정해 지운다. 지울 경로는 작업 폴더 안에서 적는다. 범위 밖 정리가 꼭 필요하면 사람에게 맡긴다"
+    );
+    for command in [
+        "rm -rf ../other",
+        "git -C .. clean -fdx",
+        "docker system prune -a",
+    ] {
+        assert!(
+            reason(&shell(command)).starts_with("FullOps[T-19]"),
+            "{command}"
+        );
+    }
+    for command in [
+        "docker volume prune -f --filter label=proj",
+        "rm -rf target ./node_modules",
+        "git clean -fdx",
+    ] {
+        assert_eq!(shell(command), json!({}), "{command}");
+    }
 }
 
 /// 2.7.0: 세션은 RSI 브레이크를 풀지 못하고(T-17) 레저와 교훈 파일을 직접 고치지 못한다(T-18). 사람의 터미널이 아니면 CLI도 `resume`을 받지 않는다.

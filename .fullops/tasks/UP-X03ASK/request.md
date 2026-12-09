@@ -1,0 +1,1 @@
+KnowsLink RSI 업스트림 제안 RSI-4(hook:X-03, friction:X-03): X-03 Stop 차단이 미결 ask가 있는 worker를 막지 않게. KnowsLink 14일 X-03 39회 중 약 13건이 미결 ask·사람 답 대기, 약 7건이 하위 에이전트·백그라운드 대기. 주인 선택: dispatch에 답 없는 ask가 있으면 X-03 통과(Orca가 답으로 깨운다), 백그라운드 대기는 감지하지 않고 탈출구 문구만 고친다. 단위 시험 추가, 패치 릴리스.

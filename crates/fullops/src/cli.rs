@@ -140,6 +140,37 @@ pub fn plugin_root_of_exe() -> Option<PathBuf> {
     (bin.file_name()? == "bin" && root.join("VERSION").is_file()).then(|| root.to_path_buf())
 }
 
+/// 이 실행본이 고정 위치 실행본이 아니고 `install.json`의 버전보다 낮으면 (고정 위치 실행본, 그 버전).
+/// 업데이트 뒤에도 세션 PATH가 이전 플러그인 bin을 가리키는 경우다(이슈 #84).
+pub fn stale_against_fixed() -> Option<(PathBuf, String)> {
+    let fixed = fullops_store::fixed_bin().filter(|p| p.is_file())?;
+    let exe = std::env::current_exe().ok()?;
+    if fullops_core::model::same_path(&path_text(&exe), &path_text(&fixed)) {
+        return None;
+    }
+    let install = fullops_store::fullops_home()?.join("install.json");
+    let record: serde_json::Value = fullops_store::read_json(&install).yes().flatten()?;
+    let installed = record["version"].as_str()?.to_string();
+    let this = crate::hook::version(env!("CARGO_PKG_VERSION"))?;
+    (crate::hook::version(&installed)? > this).then_some((fixed, installed))
+}
+
+/// 낡은 실행본이면 경고하고 같은 인자로 고정 위치 실행본을 부른다. 부르지 못하면 `None`(이 실행본이 그대로 돈다).
+fn forward_to_fixed(name: &str, rest: &[OsString]) -> Option<ExitCode> {
+    let (fixed, installed) = stale_against_fixed()?;
+    eprintln!(
+        "fullops: 이 실행본({})이 설치본({installed})보다 낮아 {}로 넘긴다. 세션 PATH가 이전 플러그인 bin을 가리킨다. `/reload-plugins`나 세션 재시작으로 고친다.",
+        env!("CARGO_PKG_VERSION"),
+        fixed.display()
+    );
+    let status = std::process::Command::new(&fixed)
+        .arg(name)
+        .args(rest)
+        .status()
+        .ok()?;
+    Some(ExitCode::from(status.code().map_or(1, |c| c as u8)))
+}
+
 /// CLI의 플러그인 루트(설계 8.1절). `install`·`doctor`·`upgrade`가 쓴다.
 /// (1) 자기 실행 파일의 `<X>/bin/` 규칙 (2) `install.json`의 `source` 폴더에 `VERSION`이 있으면 그 폴더 (3) 없음.
 pub fn plugin_root() -> Option<PathBuf> {
@@ -316,6 +347,7 @@ fn usage() -> String {
     for c in cmd::COMMANDS {
         out.push_str(&format!("  {:<12} {}\n", c.name, c.about));
     }
+    out.push_str("\n명령별 옵션: fullops <명령> --help\n");
     out
 }
 
@@ -331,6 +363,15 @@ fn dispatch(name: &str, args: Vec<OsString>, as_json: &mut bool) -> Result<u8, C
                 "모르는 명령입니다: {name}. `fullops help`로 목록을 봅니다."
             ))
         })?;
+    // 명령별 도움말은 레포 없이도 낸다(이슈 #60). 옵션 값이 `--help`·`-h`이면 `--옵션=값` 꼴로 준다
+    let asks_help = rest
+        .iter()
+        .take_while(|a| *a != "--")
+        .any(|a| a == "--help" || a == "-h");
+    if asks_help {
+        print!("{}", cmd::help::text(command));
+        return Ok(EXIT_OK);
+    }
     let start = match repo_arg {
         Some(path) => path,
         None => std::env::current_dir()?,
@@ -415,14 +456,23 @@ pub fn run(first: Option<OsString>, rest: Vec<OsString>) -> ExitCode {
             return ExitCode::SUCCESS;
         }
         "help" | "--help" | "-h" => {
-            print!("{}", usage());
+            // `fullops help <명령>`은 그 명령의 도움말이다
+            let named = rest.first().and_then(|a| a.to_str());
+            let named = cmd::COMMANDS.iter().find(|c| Some(c.name) == named);
+            print!("{}", named.map_or_else(usage, cmd::help::text));
             return ExitCode::SUCCESS;
         }
         "--version" | "-V" => {
             println!("fullops {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
         }
-        _ => {}
+        // 설치·점검은 이 실행본 자신이 해야 한다(doctor는 불일치를 보고한다)
+        "install" | "upgrade" | "doctor" => {}
+        _ => {
+            if let Some(code) = forward_to_fixed(name, &rest) {
+                return code;
+            }
+        }
     }
     let mut as_json = false;
     match dispatch(name, rest, &mut as_json) {

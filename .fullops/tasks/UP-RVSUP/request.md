@@ -1,0 +1,1 @@
+jevpet RSI 업스트림 제안(jevpet 레저 RSI-2): 대체된 reject 리뷰의 미해결 지적을 RSI 후보에서 빼기. jevpet review:.fullops 후보 2회는 JEVPET-AGENT-BREED-20261125의 reject 리뷰(d369b6f4)가 뒤의 accept 리뷰(fd155e7b)로 대체됐는데도 그 high 지적을 미해결로 센 오탐. 같은 과제의 최신 리뷰만 센다(rsi.rs from_reviews). 완료 조건: 새 버전에서 jevpet rsi tick 후보에 review:.fullops가 나오지 않는다. 표적 단위 시험만. 병합 뒤 패치 릴리스.
