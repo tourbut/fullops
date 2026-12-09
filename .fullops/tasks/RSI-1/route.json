@@ -1,0 +1,43 @@
+{
+  "v": 1,
+  "key": "RSI-1",
+  "class": "direct",
+  "role": "dev",
+  "deliverables": [],
+  "origin": "user",
+  "decided_by": "manual",
+  "reason": "한 함수 면제 목록 한 줄과 시험 추가, 한 역할 안에서 끝남",
+  "request_file": ".fullops/tasks/RSI-1/request.md",
+  "request_sha256": "61c5925c150f6cc870c3076d2f60073723a178d9d6cd49fd9abef42ba41c665a",
+  "probabilities": {},
+  "thresholds": {
+    "deliverable": 0.5,
+    "role": 0.6,
+    "scope": 0.8
+  },
+  "tuples": {},
+  "created_at": 1796818179,
+  "history": [
+    {
+      "v": 1,
+      "key": "RSI-1",
+      "class": "unresolved",
+      "role": null,
+      "deliverables": [],
+      "origin": "user",
+      "decided_by": "fallback",
+      "reason": "",
+      "request_file": ".fullops/tasks/RSI-1/request.md",
+      "request_sha256": "f1b7c16b7c7a146f4fabc9d24ddafd59af04d4f3433627e1a22d1e9f4cf28033",
+      "probabilities": {},
+      "thresholds": {
+        "deliverable": 0.5,
+        "role": 0.6,
+        "scope": 0.8
+      },
+      "tuples": {},
+      "created_at": 1796818175,
+      "history": []
+    }
+  ]
+}
