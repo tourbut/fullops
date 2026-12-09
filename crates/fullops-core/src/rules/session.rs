@@ -157,7 +157,7 @@ fn lead_items(facts: &mut dyn Facts, brief: &mut Brief) {
         }
     }
     let installed = env!("CARGO_PKG_VERSION");
-    if let Some(applied) = version.filter(|v| v != installed) {
+    if let Some(applied) = version.filter(|v| crate::config::applied_lags(v, installed)) {
         brief.tail.push(format!(
             "설치 버전 {installed}과 레포의 `applied_version` {applied}이 다르다(`fullops upgrade`)."
         ));

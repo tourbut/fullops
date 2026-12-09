@@ -1,26 +1,31 @@
-# 릴리스 배포본을 만들어 PR로 올린다(install-and-retire.md 1.8절, 4절 P8, D1·D2·D4·D5).
-# main에 바로 push하지 않는다. 사람이 PR을 보고 머지하는 것이 공개 승인이다(D10).
-# 그 PR이 머지되면 publish 잡이 머지 커밋에 태그 v<버전>과 GitHub Release를 만든다.
+# 릴리스 배포본을 만들고 검사한 뒤 main에 바로 커밋하고 태그 v<버전>과 GitHub Release를 만든다
+# (docs/build.md '릴리스 워크플로', install-and-retire.md 1.8절). 배포본 PR은 열지 않는다.
+# 공개 승인은 버전 올림 PR의 머지다. 그 머지의 main push에서 ci.yml이 시험 뒤 이것을 부른다.
+# 수동 실행(workflow_dispatch)은 다시 돌릴 때 쓴다. 시험은 다시 돌리지 않고 그 커밋의 ci 시험 통과를 확인한다.
 name: release
 
 on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       version:
         description: "릴리스 버전. Cargo.toml의 workspace 버전과 같아야 한다(예: 2.0.0)"
         required: true
-  # 릴리스 PR의 머지. 다른 PR이 닫혀도 실행은 생기지만 publish의 조건에서 건너뛴다
-  pull_request:
-    types: [closed]
-    branches: [main]
+      dry_run:
+        description: "검사까지만 하고 커밋·태그·Release를 만들지 않는다. main 밖에서도 돈다"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
-  pull-requests: write
+  checks: read
 
 concurrency:
-  # PR 닫힘마다 생기는 실행이 수동 릴리스 실행의 대기열을 밀어내지 않게 PR별로 나눈다
-  group: ${{ github.event_name == 'pull_request' && format('release-pr-{0}', github.event.pull_request.number) || 'release' }}
+  group: release
   cancel-in-progress: false
 
 defaults:
@@ -30,7 +35,7 @@ defaults:
 jobs:
   check:
     # 패널 카탈로그가 가리키는 커밋이 main에 있어야 사용자가 설치할 수 있다
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || inputs.dry_run
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -44,17 +49,26 @@ jobs:
           package=$(node -p "require('./package.json').version")
           [ "$package" = "$VERSION" ] || { echo "package.json의 버전($package)과 입력($VERSION)이 다르다"; exit 1; }
           [ -f "crates/fullops/assets/releases/$VERSION.md" ] || { echo "릴리스 노트 crates/fullops/assets/releases/$VERSION.md가 없다"; exit 1; }
+          # 이 레포의 적용 기록도 버전 올림 PR에서 함께 올린다(따로 적용 PR을 열지 않는다)
+          applied=$(sed -n 's/^applied_version = "\(.*\)"$/\1/p' .fullops/fullops.toml)
+          [ "$applied" = "$VERSION" ] || { echo ".fullops/fullops.toml의 applied_version($applied)을 $VERSION으로 함께 올린다"; exit 1; }
+      - name: 시험 통과 확인
+        # ci.yml이 부른 실행은 방금 시험이 통과했다. 수동 실행만 그 커밋의 ci 시험 결과를 본다
+        if: github.event_name == 'workflow_dispatch' && !inputs.dry_run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?per_page=100" \
+            -q '[.check_runs[] | select(.name | startswith("test (")) | select(.conclusion == "success") | .name] | unique | length')
+          [ "$passed" -ge 3 ] || { echo "$GITHUB_SHA에서 세 OS의 ci 시험이 통과하지 않았다($passed/3)"; exit 1; }
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2.9.3
       - name: 패널 버전 확인
         # 있는 카탈로그와 겹치는지 보려면 저장소 루트에 써야 한다. 이 잡의 작업 트리는 버린다
         run: cargo xtask orca-catalog --root . --commit "$GITHUB_SHA"
 
-  test:
-    needs: check
-    uses: ./.github/workflows/ci.yml
-
   build:
-    needs: test
+    needs: check
     strategy:
       matrix:
         include:
@@ -73,6 +87,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.targets }}
+      - uses: Swatinem/rust-cache@v2.9.3
       - name: 타깃별 릴리스 빌드
         env:
           TARGETS: ${{ matrix.targets }}
@@ -109,9 +124,15 @@ jobs:
     needs: build
     # POSIX 러너라야 xtask dist가 실행 비트를 준다(docs/build.md '실행 비트')
     runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ inputs.version }}
+      # 검사에 쓰는 호스트 CLI. 판을 고정한다
+      CLAUDE_CODE: "@anthropic-ai/claude-code@2.1.337"
+      ORCA: v1.4.301
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2.9.3
       - uses: actions/download-artifact@v4
         with:
           pattern: bin-*
@@ -122,62 +143,56 @@ jobs:
           for name in fullops.exe fullops-darwin-arm64 fullops-darwin-x64 fullops-linux-x64 fullops-linux-arm64; do
             [ -f "prebuilt/$name" ] || { echo "prebuilt/$name이 없다"; exit 1; }
           done
-      - name: 배포본과 카탈로그 둘
-        run: cargo xtask dist --root . --prebuilt prebuilt --no-validate
-      - name: 패널 카탈로그
-        # 커밋은 이 실행의 main 커밋(github.sha)이다. 릴리스 커밋은 squash 머지되면 main에 남지 않는다
-        run: cargo xtask orca-catalog --root . --commit "$GITHUB_SHA"
-      - name: 릴리스 PR
+      - name: 검사용 호스트 CLI
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
         run: |
-          branch="release/v$VERSION-$GITHUB_RUN_ID"
+          npm install -g "$CLAUDE_CODE"
+          claude --version
+          # orca CLI는 데스크톱 앱에 들어 있다. 서버판 묶음의 orca-ide가 같은 CLI다
+          dir="$RUNNER_TEMP/orca"
+          mkdir -p "$dir"
+          gh release download "$ORCA" -R stablyai/orca -D "$dir" -p orca-server-linux-x64.tar.gz -p orca-server-sha256sums.txt
+          (cd "$dir" && sha256sum --check --ignore-missing orca-server-sha256sums.txt && tar xzf orca-server-linux-x64.tar.gz)
+          echo "ORCA_CLI=$(ls "$dir"/orca-server-*/bin/orca-ide)" >> "$GITHUB_ENV"
+      - name: 배포본과 카탈로그 둘
+        # claude가 PATH에 있으므로 claude plugin validate(통합 패키지, 디렉터리판 --strict)가 함께 돈다
+        run: cargo xtask dist --root . --prebuilt prebuilt
+      - name: 패널 카탈로그
+        # 커밋은 이 실행의 main 커밋(github.sha)이다
+        run: cargo xtask orca-catalog --root . --commit "$GITHUB_SHA"
+      - name: 배포본 검사
+        # 배포본 PR에서 사람이 보던 항목이다
+        run: |
+          "$ORCA_CLI" plugin validate orca-catalog.json --json | tee "$RUNNER_TEMP/orca-validate.json"
+          node -e "const r=JSON.parse(require('fs').readFileSync(process.argv[1])); if(!r.ok||!r.result.valid) process.exit(1)" "$RUNNER_TEMP/orca-validate.json"
+          (cd dist/native/fullops && sha256sum --check --quiet SHA256SUMS)
+          git add -f dist/native/fullops .claude-plugin/marketplace.json .agents/plugins/marketplace.json orca-catalog.json
+          bad=$(git ls-files -s dist/native/fullops/bin | awk '$1 != "100755"')
+          [ -z "$bad" ] || { echo "실행 비트가 없다:"; echo "$bad"; exit 1; }
+          [ "$(cat dist/native/fullops/VERSION)" = "$VERSION" ] || { echo "배포본 VERSION이 $VERSION이 아니다"; exit 1; }
+          got=$(dist/native/fullops/bin/fullops-linux-x64 --version)
+          [ "$got" = "fullops $VERSION" ] || { echo "실행본 판이 다르다: $got"; exit 1; }
+          git diff --cached --stat
+      - name: main 커밋과 태그와 GitHub Release
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git switch -c "$branch"
-          # dist/directory는 싣지 않는다(D2). .gitignore와 상관없이 정한 것만 싣는다
-          git add -f dist/native/fullops .claude-plugin/marketplace.json .agents/plugins/marketplace.json orca-catalog.json
-          git commit -m "릴리스: fullops $VERSION 배포본과 카탈로그"
-          git push origin "$branch"
-          gh pr create --base main --head "$branch" \
-            --title "릴리스: fullops $VERSION" \
-            --body "$(cat <<EOF
-          release 워크플로(실행 $GITHUB_RUN_ID)가 \`$GITHUB_SHA\`에서 만든 배포본이다. 머지하면 npx·Claude Code·Codex·Orca 사용자에게 공개되고, release 워크플로의 \`publish\` 잡이 머지 커밋에 태그 \`v$VERSION\`과 GitHub Release를 만든다.
-
-          - \`dist/native/fullops\`: 바이너리 다섯과 런처, SHA256SUMS
-          - \`.claude-plugin/marketplace.json\`, \`.agents/plugins/marketplace.json\`
-          - \`orca-catalog.json\`: 패널 releases 항목. commit은 \`$GITHUB_SHA\`
-
-          머지 전에 사람이 확인한다(docs/build.md '릴리스 워크플로'):
-          - [ ] 이 브랜치를 받아 \`claude plugin validate dist/native/fullops\` 등 호스트 검증
-          - [ ] \`orca plugin validate orca-catalog.json --json\`, 할 수 있으면 \`orca plugin release-entry panel --json\`(\`$GITHUB_SHA\` 체크아웃)과 releases[0] 비교
-          - [ ] 바이너리 모드가 100755인지(\`git ls-files -s dist/native/fullops/bin\`)
-          EOF
-          )"
-
-  publish:
-    # 릴리스 PR(dist 잡이 연 release/v<버전>-<실행 번호>)이 main에 머지된 뒤에 돈다.
-    # 배포본이 main에 들어간 커밋에 태그를 건다. 2.0.x 릴리스와 같이 바이너리 자산은 붙이지 않는다(배포본은 git 트리에 있다)
-    if: >-
-      github.event_name == 'pull_request' && github.event.pull_request.merged
-      && startsWith(github.event.pull_request.head.ref, 'release/v')
-      && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
-      - name: 태그와 GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HEAD_REF: ${{ github.event.pull_request.head.ref }}
-          SHA: ${{ github.event.pull_request.merge_commit_sha }}
-        run: |
-          version=${HEAD_REF#release/v}
-          version=${version%-*}
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "브랜치 이름에서 버전을 읽지 못했다: $HEAD_REF"; exit 1; }
-          notes="crates/fullops/assets/releases/$version.md"
-          [ -f "$notes" ] || { echo "릴리스 노트 $notes가 없다"; exit 1; }
-          # 태그가 없으면 gh가 머지 커밋에 만든다. 이미 있는 태그·Release는 덮지 않고 실패한다
-          gh release create "v$version" --target "$SHA" --title "fullops $version" --notes-file "$notes"
+          paths=(dist/native/fullops .claude-plugin/marketplace.json .agents/plugins/marketplace.json orca-catalog.json)
+          # 그사이 main이 움직였으면 그 끝 위에 배포본만 다시 얹는다. 작업 트리의 나머지는 커밋하지 않는다
+          for try in 1 2 3; do
+            git fetch -q --depth=1 origin main
+            git reset -q FETCH_HEAD
+            git add -f "${paths[@]}"
+            git diff --cached --quiet || git commit -q -m "릴리스: fullops $VERSION 배포본과 카탈로그"
+            git push origin HEAD:main && break
+            [ "$try" = 3 ] && { echo "main에 push하지 못했다"; exit 1; }
+          done
+          sha=$(git rev-parse HEAD)
+          # 이미 있는 태그·Release는 덮지 않고 실패한다
+          gh release create "v$VERSION" --target "$sha" --title "fullops $VERSION" \
+            --notes-file "crates/fullops/assets/releases/$VERSION.md"
+          echo "릴리스 v$VERSION: $sha"

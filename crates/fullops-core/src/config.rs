@@ -411,6 +411,25 @@ pub fn mode_changed(config: &Config, at_start: &ModeTuple) -> Option<PolicyError
     })
 }
 
+/// 버전 글의 (major, minor, patch). 숫자가 아닌 글자에서 끊고 빠진 자리는 0이다.
+pub fn version_triple(version: &str) -> (u64, u64, u64) {
+    let mut parts = version
+        .split(|c: char| !c.is_ascii_digit())
+        .filter_map(|p| p.parse().ok());
+    let mut next = || parts.next().unwrap_or(0);
+    (next(), next(), next())
+}
+
+/// 마지막 필수 적용이 생긴 판. `fullops upgrade`의 표와 같아야 한다(그쪽 시험이 본다).
+pub const LAST_REQUIRED_APPLY: &str = "2.2.2";
+
+/// 레포의 `applied_version`이 설치 판과 달라 `fullops upgrade`를 알릴지.
+/// 같은 minor 안의 패치 차이는 남은 필수 적용이 없으면 알리지 않는다. 패치 릴리스마다 적용 커밋을 만들지 않게 한다.
+pub fn applied_lags(applied: &str, installed: &str) -> bool {
+    let (a, i) = (version_triple(applied), version_triple(installed));
+    (a.0, a.1) != (i.0, i.1) || a < version_triple(LAST_REQUIRED_APPLY)
+}
+
 /// 코드 파일인가(설계 8.11절 5번). 확장자가 목록에 있고 `exclude`에 안 맞는다.
 pub fn is_code(path: &str, code: &CodeDef, exclude: &globset::GlobSet) -> bool {
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
@@ -424,6 +443,18 @@ pub fn is_code(path: &str, code: &CodeDef, exclude: &globset::GlobSet) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn patch_difference_within_minor_is_not_lag() {
+        assert!(!applied_lags("2.9.0", "2.9.2"));
+        assert!(!applied_lags("2.9.3", "2.9.2"));
+        assert!(!applied_lags("2.9.1", "2.9.1"));
+        assert!(applied_lags("2.8.4", "2.9.0"));
+        assert!(applied_lags("2.10.0", "2.9.9"));
+        assert!(applied_lags("3.9.0", "2.9.0"));
+        // 필수 적용이 남은 판은 같은 minor여도 알린다
+        assert!(applied_lags("2.2.1", "2.2.5"));
+    }
 
     // R2-1: fullops.toml의 원격과 브랜치는 git의 인자로 간다. 옵션·URL·경로로 읽힐 값은 받지 않는다
     #[test]

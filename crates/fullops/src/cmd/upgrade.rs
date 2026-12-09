@@ -4,6 +4,7 @@
 use super::init;
 use crate::assets;
 use crate::cli::{CliError, Ctx, EXIT_OK, EXIT_REFUSED};
+use fullops_core::config::version_triple as triple;
 use fullops_core::layout;
 use serde_json::json;
 use std::path::Path;
@@ -55,17 +56,6 @@ const REQUIRED: &[RequiredApply] = &[
         hint: "`AGENTS.md`·`CLAUDE.md`·`GEMINI.md`의 관리 블록에 질문 카드 규칙이 없다. `fullops init`을 다시 실행해 블록을 새 글로 바꾸고 커밋한다.",
     },
 ];
-
-fn triple(version: &str) -> (u64, u64, u64) {
-    let mut parts = version
-        .split(|c: char| !c.is_ascii_digit())
-        .filter_map(|p| p.parse().ok());
-    (
-        parts.next().unwrap_or(0),
-        parts.next().unwrap_or(0),
-        parts.next().unwrap_or(0),
-    )
-}
 
 pub fn run(ctx: &Ctx, mut parser: lexopt::Parser) -> Result<u8, CliError> {
     use lexopt::prelude::*;
@@ -131,4 +121,15 @@ pub fn run(ctx: &Ctx, mut parser: lexopt::Parser) -> Result<u8, CliError> {
         return Ok(EXIT_REFUSED);
     }
     Ok(EXIT_OK)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn last_required_apply_matches_table() {
+        let last = REQUIRED.iter().map(|r| r.since).max_by_key(|v| triple(v));
+        assert_eq!(last, Some(fullops_core::config::LAST_REQUIRED_APPLY));
+    }
 }
