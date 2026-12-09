@@ -1238,6 +1238,9 @@ mod tests {
             // 이름이 rsi인 워크트리(레포 이름 fullops 아래): 레저 자리가 아니다
             "cargo fmt --manifest-path C:/Users/shin/orca/workspaces/fullops/rsi/Cargo.toml",
             "rm -rf C:\\Users\\shin\\orca\\workspaces\\fullops\\rsi\\target",
+            // 레포 안 회차 기록 폴더(`.fullops/rsi/cycles`): 레저 자리가 아니다
+            "git add .fullops/rsi/cycles/2026-12-09-01.md",
+            "rm C:/repo/.fullops/rsi/cycles/2026-12-09-01.md",
         ] {
             assert!(!has(command, Bash, Intent::RsiRecord), "{command}");
         }
