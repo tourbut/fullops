@@ -459,13 +459,15 @@ const WHOLE_REPO: &str = ":/";
 
 fn git(args: &[Token]) -> Intent {
     let mut args = args.iter();
-    let mut moved = false;
+    let mut dir: Option<String> = None;
     let sub = loop {
         match args.next() {
             // `-C <경로>`와 `-c <설정>`은 값을 하나 먹는다
             Some(t) if t.text == "-C" || t.text == "-c" => {
-                moved |= t.text == "-C";
-                args.next();
+                let value = args.next().map(|v| v.text.clone()).unwrap_or_default();
+                if t.text == "-C" {
+                    dir = Some(value);
+                }
             }
             Some(t) if t.text.starts_with('-') => {}
             Some(t) => break t.text.as_str(),
@@ -514,13 +516,89 @@ fn git(args: &[Token]) -> Intent {
                 }
             }
             // `-C`로 옮겼거나 경로가 따로 오면(`$(…)`·xargs) 어디인지 모른다
-            if (moved && !paths.is_empty()) || (paths.is_empty() && !update) {
+            if (dir.is_some() && !paths.is_empty()) || (paths.is_empty() && !update) {
                 paths = vec![WHOLE_REPO.to_string()];
             }
             Intent::GitAdd { paths, update }
         }
+        // 작업 폴더의 레포를 비우는 것은 그대로 둔다. `-C`로 옮긴 폴더나 적은 경로가 밖이면 T-19가 막는다
+        "clean" => {
+            let (mut paths, mut skip) = (Vec::new(), false);
+            for t in args {
+                let text = t.text.as_str();
+                if std::mem::take(&mut skip) {
+                    continue;
+                }
+                match text {
+                    "-n" | "--dry-run" => return Intent::Other,
+                    "-e" | "--exclude" => skip = true,
+                    _ if text.starts_with('-') => {}
+                    _ => paths.push(text.to_string()),
+                }
+            }
+            match dir {
+                Some(dir) => Intent::Cleanup {
+                    what: "git clean".into(),
+                    paths: vec![dir],
+                },
+                None if !paths.is_empty() => Intent::Cleanup {
+                    what: "git clean".into(),
+                    paths,
+                },
+                None => Intent::Other,
+            }
+        }
         _ => Intent::Other,
     }
+}
+
+/// `docker`·`podman`의 범위 없는 정리. `--filter`가 있으면 범위가 있다고 본다.
+fn container_prune(name: &str, args: &[Token]) -> Option<Intent> {
+    if args
+        .iter()
+        .any(|t| t.text == "--filter" || t.text.starts_with("--filter="))
+    {
+        return None;
+    }
+    let all = args.iter().any(|t| {
+        let short = t.text.strip_prefix('-').filter(|s| !s.starts_with('-'));
+        t.text == "--all" || short.is_some_and(|s| s.contains('a'))
+    });
+    let words: Vec<&str> = args.iter().map(|t| t.text.as_str()).collect();
+    let pair = words.windows(2).find_map(|w| match (w[0], w[1]) {
+        ("volume" | "system", "prune") => Some(w[0]),
+        ("image", "prune") if all => Some("image"),
+        _ => None,
+    })?;
+    let what = format!(
+        "{name} {pair} prune{}",
+        if pair == "image" { " -a" } else { "" }
+    );
+    Some(Intent::Cleanup {
+        what,
+        paths: Vec::new(),
+    })
+}
+
+/// 재귀 삭제(`rm -r`, `Remove-Item -Recurse`)의 대상 경로. 재귀가 아니면 `None`이다.
+fn recursive_remove(args: &[Token]) -> Option<Intent> {
+    let recursive = args.iter().any(|t| {
+        let lower = t.text.to_lowercase();
+        let short = t.text.strip_prefix('-').filter(|s| !s.is_empty());
+        lower == "--recursive"
+            || lower.starts_with("-rec")
+            || short
+                .is_some_and(|s| s.chars().all(|c| "fiIrRdv".contains(c)) && s.contains(['r', 'R']))
+    });
+    let paths: Vec<String> = args
+        .iter()
+        .filter(|t| !t.text.starts_with('-'))
+        .map(|t| t.text.clone())
+        .collect();
+    (recursive && !paths.is_empty()).then(|| Intent::Cleanup {
+        what: "재귀 삭제".into(),
+        paths,
+    })
 }
 
 /// 명령 앞에 붙는 제어 키워드. 뒤따르는 것이 실제 명령이다.
@@ -756,6 +834,10 @@ fn command(tokens: &[Token], scope: Scope, out: &mut Vec<Intent>) {
             out.extend(orca(args, scope.vars))
         }
         "git" => out.push(git(args)),
+        "docker" | "podman" => out.push(container_prune(&name, args).unwrap_or(Intent::Other)),
+        "rm" | "remove-item" | "ri" | "rmdir" | "rd" | "del" | "erase" => {
+            out.push(recursive_remove(args).unwrap_or(Intent::Other))
+        }
         "fullops" => {
             out.push(Intent::Fullops {
                 sub: args.first().map(|t| t.text.clone()).unwrap_or_default(),
@@ -1251,5 +1333,68 @@ mod tests {
             "C:/Users/shin/orca/workspaces/fullops/rsi/src/main.rs"
         ));
         assert!(!rsi_record("/home/u/fullops/rsi"));
+    }
+
+    #[test]
+    fn marks_destructive_cleanup() {
+        let scoped = |what: &str| Intent::Cleanup {
+            what: what.into(),
+            paths: Vec::new(),
+        };
+        let at = |what: &str, paths: &[&str]| Intent::Cleanup {
+            what: what.into(),
+            paths: paths.iter().map(|p| p.to_string()).collect(),
+        };
+        let cases: Vec<(&str, Dialect, Vec<Intent>)> = vec![
+            (
+                "docker volume prune -f",
+                Bash,
+                vec![scoped("docker volume prune")],
+            ),
+            (
+                "sudo docker system prune -af --volumes",
+                Bash,
+                vec![scoped("docker system prune")],
+            ),
+            (
+                "podman image prune -a",
+                Bash,
+                vec![scoped("podman image prune -a")],
+            ),
+            ("docker image prune", Bash, vec![Intent::Other]),
+            (
+                "docker volume prune --filter label=proj",
+                Bash,
+                vec![Intent::Other],
+            ),
+            ("docker volume rm proj_data", Bash, vec![Intent::Other]),
+            (
+                "rm -rf ../other target",
+                Bash,
+                vec![at("재귀 삭제", &["../other", "target"])],
+            ),
+            ("rm -f a.txt", Bash, vec![Intent::Other]),
+            (
+                "Remove-Item -Recurse -Force C:\\x",
+                PowerShell,
+                vec![at("재귀 삭제", &["C:\\x"])],
+            ),
+            ("Remove-Item -Force a.txt", PowerShell, vec![Intent::Other]),
+            (
+                "git -C ../other clean -fdx",
+                Bash,
+                vec![at("git clean", &["../other"])],
+            ),
+            ("git clean -fdx", Bash, vec![Intent::Other]),
+            ("git clean -n -d /x", Bash, vec![Intent::Other]),
+            (
+                "git clean -fd -e keep /x",
+                Bash,
+                vec![at("git clean", &["/x"])],
+            ),
+        ];
+        for (command, dialect, expected) in cases {
+            assert_eq!(of(command, dialect), expected, "{command}");
+        }
     }
 }

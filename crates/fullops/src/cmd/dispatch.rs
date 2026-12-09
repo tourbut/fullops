@@ -1097,7 +1097,10 @@ pub fn run(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
     let next = if orca_wakes(handle.as_deref(), coordinator.as_deref()) {
         "턴을 끝내면 Orca가 깨운다".to_string()
     } else {
-        format!("턴을 끝내기 전에 `fullops wait --run {}`를 백그라운드로 건다", started.run)
+        format!(
+            "턴을 끝내기 전에 `fullops wait --run {}`를 백그라운드로 건다",
+            started.run
+        )
     };
     if effort == "ultracode" {
         ctx.note(messages::flow::ULTRA_STARTED);

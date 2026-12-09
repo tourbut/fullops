@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "key": "UP-X03ASK",
+  "class": "direct",
+  "role": "dev",
+  "deliverables": [],
+  "origin": "user",
+  "decided_by": "manual",
+  "reason": "X-03 판정 한 곳과 탈출구 문구, 시험",
+  "request_file": ".fullops/tasks/UP-X03ASK/request.md",
+  "request_sha256": "52abf4417bfed4aeea478eaa9b81986501150e291989365cbc59f0d20540e929",
+  "probabilities": {},
+  "thresholds": {
+    "deliverable": 0.5,
+    "role": 0.6,
+    "scope": 0.8
+  },
+  "tuples": {},
+  "created_at": 1796829778,
+  "history": []
+}

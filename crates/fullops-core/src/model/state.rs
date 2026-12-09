@@ -143,6 +143,14 @@ impl State {
             .any(|r| r.closed_at.is_none() && self.owns(r, &parent) && open(&r.id))
     }
 
+    /// 그 dispatch가 보낸 질문(`question`) 가운데 lead가 처리 표시하지 않은 것이 있다. Orca가 답으로 worker를 깨우므로
+    /// X-03이 건너뛴다.
+    pub fn asking(&self, dispatch: &DispatchId) -> bool {
+        self.messages.iter().any(|m| {
+            m.kind == "question" && m.dispatch.as_ref() == Some(dispatch) && m.acked_at.is_none()
+        })
+    }
+
     /// 그 Run의 보고를 `owner`가 받는가. 소유한 dispatch가 한도·끊김으로 정산됐으면 같은 키·역할·워크트리에
     /// 다시 낸 배정이 이어받는다(하위 배정은 이어받지 않는다). lead는 worker의 Run을 받지 않는다.
     pub fn owns(&self, run: &Run, owner: &RunOwner) -> bool {
