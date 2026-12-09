@@ -12,6 +12,7 @@ mod done;
 mod env;
 mod find;
 mod gc;
+pub mod help;
 mod hold;
 mod init;
 mod install;

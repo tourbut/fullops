@@ -316,6 +316,7 @@ fn usage() -> String {
     for c in cmd::COMMANDS {
         out.push_str(&format!("  {:<12} {}\n", c.name, c.about));
     }
+    out.push_str("\n명령별 옵션: fullops <명령> --help\n");
     out
 }
 
@@ -331,6 +332,15 @@ fn dispatch(name: &str, args: Vec<OsString>, as_json: &mut bool) -> Result<u8, C
                 "모르는 명령입니다: {name}. `fullops help`로 목록을 봅니다."
             ))
         })?;
+    // 명령별 도움말은 레포 없이도 낸다(이슈 #60). 옵션 값이 `--help`·`-h`이면 `--옵션=값` 꼴로 준다
+    let asks_help = rest
+        .iter()
+        .take_while(|a| *a != "--")
+        .any(|a| a == "--help" || a == "-h");
+    if asks_help {
+        print!("{}", cmd::help::text(command));
+        return Ok(EXIT_OK);
+    }
     let start = match repo_arg {
         Some(path) => path,
         None => std::env::current_dir()?,
@@ -415,7 +425,10 @@ pub fn run(first: Option<OsString>, rest: Vec<OsString>) -> ExitCode {
             return ExitCode::SUCCESS;
         }
         "help" | "--help" | "-h" => {
-            print!("{}", usage());
+            // `fullops help <명령>`은 그 명령의 도움말이다
+            let named = rest.first().and_then(|a| a.to_str());
+            let named = cmd::COMMANDS.iter().find(|c| Some(c.name) == named);
+            print!("{}", named.map_or_else(usage, cmd::help::text));
             return ExitCode::SUCCESS;
         }
         "--version" | "-V" => {

@@ -984,7 +984,7 @@ fn install(ctx: &Ctx, args: &Args) -> Result<u8, CliError> {
 
 /// `install --check`의 결과. `doctor`의 의존 항목이 같은 확인을 쓴다.
 pub(super) struct Check {
-    /// `<호스트>: plugin <id>`·`<호스트>: skill <이름>`·`<호스트>: 설치 기록이 낡았다`·`grok: hook 등록`.
+    /// `<호스트>: plugin <id>`·`<호스트>: skill <이름>`·`<호스트>: 설치 기록이 낡았다`·`grok: hook 등록`. 줄마다 고칠 명령이 붙는다.
     pub missing: Vec<String>,
     /// 선택형 항목. 안내만 한다.
     pub optional: Vec<String>,
@@ -1019,13 +1019,14 @@ pub(super) fn check(deps: &Deps, manifest_sha: &str, hosts: &[HostId]) -> Check 
                 })
             })
         };
+        let fix = format!(". `fullops install --hosts {host}`");
         let own = format!("{}@{}", deps.own.plugin, deps.own.marketplace);
         if deps.own.hosts.contains(&host) && !has(&own) {
-            missing.push(format!("{host}: plugin {own}"));
+            missing.push(format!("{host}: plugin {own}{fix}"));
         }
         for plugin in deps.plugins.iter().filter(|p| p.hosts.contains(&host)) {
             if !has(&plugin.id) {
-                missing.push(format!("{host}: plugin {}", plugin.id));
+                missing.push(format!("{host}: plugin {}{fix}", plugin.id));
             }
         }
         let roots = hosts::skill_roots(host);
@@ -1044,7 +1045,7 @@ pub(super) fn check(deps: &Deps, manifest_sha: &str, hosts: &[HostId]) -> Check 
                     .iter()
                     .any(|r| r.join(name).join("SKILL.md").is_file())
                 {
-                    missing.push(format!("{host}: skill {name}"));
+                    missing.push(format!("{host}: skill {name}{fix}"));
                 }
             }
         }
@@ -1052,10 +1053,10 @@ pub(super) fn check(deps: &Deps, manifest_sha: &str, hosts: &[HostId]) -> Check 
             s.manifest_sha256 == manifest_sha && s.hosts.get(&host).is_some_and(|h| h.complete)
         });
         if !fresh {
-            missing.push(format!("{host}: 설치 기록이 낡았다"));
+            missing.push(format!("{host}: 설치 기록이 낡았다{fix}"));
         }
         if host == HostId::Grok && !grok_hook_ok() {
-            missing.push("grok: hook 등록".to_string());
+            missing.push(format!("grok: hook 등록{fix}"));
         }
     }
     let optional = deps
