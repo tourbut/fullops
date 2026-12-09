@@ -197,6 +197,8 @@ claude plugin list --json; codex plugin list --json; grok plugin list --json; ag
 
 ### 1.8 릴리스 절차(결정됨, D10. 각 단계에 사람 승인이 필요)
 
+RSI 과제 선택 권한이 켜진 레포에서 RSI 과제를 병합한 뒤의 릴리스는 아래 2~5를 lead가 사람에게 묻지 않고 한다(주인 결정 2026-12-10, 설계 8.16절). 1과 그 밖의 릴리스는 그대로다.
+
 릴리스 커밋은 `.github/workflows/release.yml`이 만들어 PR로 올린다. 손으로 main에 커밋하지 않는다. 워크플로는 main에 바로 push하지 않고, 태그와 GitHub Release는 릴리스 PR이 머지된 뒤 그 머지 커밋에 만든다. 명령까지 적은 정본은 `docs/build.md` '릴리스 워크플로'다.
 
 1. **(사람, 한 번만)** 저장소 설정에서 'Allow GitHub Actions to create and approve pull requests'를 켠다.
@@ -400,7 +402,7 @@ P4 `--retire-python`의 안전장치:
 | D7 (새) | npx 캐시를 `source`로 적는 문제 | P1로 고친다 | 4절 P1 |
 | D8 (새) | 옛 판 정리 시점, `fullops-meter` 처분, 옛 판 원본 저장소 | 모든 레포·워크트리 전환 + 2주 뒤 따로 승인(design.md 13.4). `fullops-meter`와 옛 판 원본 레포(`Fullops-Squad-plugin`)는 당분간 남긴다. `fullops-meter`를 남기므로 Claude Code 마켓플레이스 `fullops-squad`도 남는다 | 3절 2단계, 4절 P4 |
 | D9 (새) | 설계와 코드의 어긋남 | 설계를 코드에 맞췄다. (1) 출처 충돌의 종료 코드: 코드대로 그 호스트만 멈추고 install은 4로 끝난다(`deps.rs`의 `exit: 4`, 실패로 적혀 `CliError::External`). (2) 13.2 표의 되돌리기 칸: `--rollback`은 `py-backup/`·`state.json`·`archive.jsonl`을 남긴다. (3) `migrate`의 깨끗한 작업 트리 검사는 실행한 작업 트리만 본다 | design.md 10.3절 '구현 묶음이 정한 것', 13.2절 |
-| D10 (새) | 릴리스·태그·main 커밋·카탈로그 공개의 승인자와 순서 | 1.8절 순서. 각 단계를 사람이 승인한다 | 1.8절, `docs/build.md` '릴리스 워크플로' |
+| D10 (새) | 릴리스·태그·main 커밋·카탈로그 공개의 승인자와 순서 | 1.8절 순서. 각 단계를 사람이 승인한다. RSI 과제 선택 권한이 켜진 RSI 과제의 릴리스는 lead가 한다 | 1.8절, `docs/build.md` '릴리스 워크플로' |
 | D11 (H3 관련) | SmartScreen·macOS 공증이 npx 캐시의 바이너리 실행을 막는지 | 첫 공개 전에 깨끗한 Windows·macOS에서 확인한다 | macOS는 확인했다(아래 'D11 macOS 확인'). Windows는 남음 |
 
 ### D11 macOS 확인(2026-11-16)

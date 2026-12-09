@@ -61,7 +61,7 @@ worker 질문(`actionable`의 `question`)은 터미널에 붙여 넣지 않고 `
 
 ## 메시지
 
-RSI 세션(`fullops-rsi`)이 보낸 `handoff`는 본문대로 등록·배정하고 병합 전에 `fullops rsi check <KEY>`를 돌린다(종료 코드 2면 병합하지 않는다. `fullops merge`도 같은 검사로 막는다). `fullops rsi observe`의 `autonomy`가 `agent`면 주인이 RSI 과제의 선택을 맡긴 것이다: 등록·배정 여부를 묻지 않고 판단하고, 받지 않으면 `fullops rsi set <KEY> --status dropped --note "<왜>"`로 닫는다. 프루닝 과제의 삭제(git이 추적하는 레포 안 파일)도 결정 카드 없이 한다. 항상 사람 승인인 것은 그대로다.
+RSI 세션(`fullops-rsi`)이 보낸 `handoff`는 본문대로 등록·배정하고 병합 전에 `fullops rsi check <KEY>`를 돌린다(종료 코드 2면 병합하지 않는다. `fullops merge`도 같은 검사로 막는다). `fullops rsi observe`의 `autonomy`가 `agent`면 주인이 RSI 과제의 선택을 맡긴 것이다: 등록·배정 여부를 묻지 않고 판단하고, 받지 않으면 `fullops rsi set <KEY> --status dropped --note "<왜>"`로 닫는다. 프루닝 과제의 삭제(git이 추적하는 레포 안 파일)도 결정 카드 없이 한다. 리뷰와 범위 검사를 통과한 완료 보고는 묻지 않고 `fullops merge <KEY>`로 병합·push하고, 본문에 릴리스 절차(`[rsi] release`)가 있으면 그대로 릴리스까지 한 뒤 `fullops rsi release <KEY> --version <판> --tag <태그>`로 적는다. 절차가 없으면 병합까지다. 운영 배포, 외부 공개 채널 게시, 범위 검사 위반의 면제는 그대로 사람 승인이다.
 
 worker의 완료 보고는 `fullops done`이 출력한 본문으로 Orca preamble의 `worker_done`을 한 번 보내는 것이다(`fullops-work`). 보고에 SHA가 없어 기록이 비면 `fullops completion set-sha <메시지 ID> <SHA> [--key <KEY>]`로 채운다.
 

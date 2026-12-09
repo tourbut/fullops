@@ -1,5 +1,5 @@
 # 릴리스 배포본을 만들어 PR로 올린다(install-and-retire.md 1.8절, 4절 P8, D1·D2·D4·D5).
-# main에 바로 push하지 않는다. 사람이 PR을 보고 머지하는 것이 공개 승인이다(D10).
+# main에 바로 push하지 않는다. 사람이 PR을 보고 머지하는 것이 공개 승인이다(D10. RSI 과제 선택 권한이 켜진 RSI 과제의 릴리스는 lead가 머지한다).
 # 그 PR이 머지되면 publish 잡이 머지 커밋에 태그 v<버전>과 GitHub Release를 만든다.
 name: release
 
