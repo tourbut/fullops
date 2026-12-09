@@ -1,5 +1,5 @@
 schema = 2
-applied_version = "2.7.3"
+applied_version = "2.9.0"
 mode = "dev"
 primary_role = "dev"
 # lead 세션은 원본 체크아웃(D:/workspace/fullops, main)에서 돈다
@@ -32,6 +32,7 @@ reviewer = [
 enabled = true
 # lead 세션(D:/workspace/fullops, main)의 Orca 터미널 핸들. 세션을 새로 띄우면 갱신한다
 lead = "term_7271716e-1a25-402c-bd53-169d53afda34"
-max_cycles_per_day = 24
-max_tasks_per_day = 8
+max_cycles_per_day = 120
+max_tasks_per_day = 20
 max_in_flight = 2
+autonomy = "agent"
