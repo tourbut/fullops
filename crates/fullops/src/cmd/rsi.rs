@@ -992,15 +992,18 @@ fn review_result(repo: &Repo, key: &str, sha: &str) -> Option<ReviewResult> {
 }
 
 /// `.fullops/tasks/*/reviews/*/result.json`의 미해결 critical·high 지적을 최상위 폴더별로 센다. 시각은 파일 수정 시각이다.
+/// 같은 과제의 뒤 리뷰(head가 이 리뷰 head의 후손)로 대체된 리뷰는 세지 않는다.
 fn from_reviews(repo: &Repo, s: &mut Signals) {
     let tasks = repo.root.join(".fullops").join("tasks");
     let Ok(keys) = std::fs::read_dir(tasks) else {
         return;
     };
+    let git = GitCli::cli(repo.root.clone());
     for key in keys.filter_map(Result::ok) {
         let Ok(heads) = std::fs::read_dir(key.path().join("reviews")) else {
             continue;
         };
+        let mut reviews = Vec::new();
         for head in heads.filter_map(Result::ok) {
             let path = head.path().join("result.json");
             let Ok(text) = std::fs::read_to_string(&path) else {
@@ -1014,6 +1017,11 @@ fn from_reviews(repo: &Repo, s: &mut Signals) {
                 .ok()
                 .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
                 .map_or(0, |d| d.as_secs() as i64);
+            reviews.push((result, t));
+        }
+        // 조상 관계를 모르면(git 실패) 대체되지 않은 것으로 보고 센다
+        let older = |a: &str, b: &str| git.is_ancestor(a, b).yes() == Some(true);
+        for (result, t) in current_reviews(reviews, older) {
             for f in &result.findings {
                 if f.resolved || !matches!(f.severity.as_str(), "critical" | "high") {
                     continue;
@@ -1025,6 +1033,18 @@ fn from_reviews(repo: &Repo, s: &mut Signals) {
             }
         }
     }
+}
+
+/// 한 과제의 리뷰 가운데 뒤 리뷰로 대체되지 않은 것. `older(a, b)`는 커밋 a가 b의 조상인가다.
+fn current_reviews(
+    reviews: Vec<(ReviewResult, i64)>,
+    older: impl Fn(&str, &str) -> bool,
+) -> Vec<(ReviewResult, i64)> {
+    let heads: Vec<String> = reviews.iter().map(|(r, _)| r.head.clone()).collect();
+    reviews
+        .into_iter()
+        .filter(|(r, _)| !heads.iter().any(|h| *h != r.head && older(&r.head, h)))
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -3397,6 +3417,27 @@ fn pause_cmd(ctx: &Ctx, now: i64, opts: &BTreeMap<&str, String>) -> Result<u8, C
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn superseded_reviews_are_not_counted() {
+        let review = |head: &str| ReviewResult {
+            head: head.into(),
+            ..Default::default()
+        };
+        // a(reject) → b(accept)로 대체, c는 갈래가 달라 남는다
+        let older = |x: &str, y: &str| x == "a" && y == "b";
+        let kept = current_reviews(
+            vec![(review("a"), 1), (review("b"), 2), (review("c"), 3)],
+            older,
+        );
+        let heads: Vec<&str> = kept.iter().map(|(r, _)| r.head.as_str()).collect();
+        assert_eq!(heads, ["b", "c"]);
+        // 조상 관계를 모르면 모두 센다
+        assert_eq!(
+            current_reviews(vec![(review("a"), 1), (review("b"), 2)], |_, _| false).len(),
+            2
+        );
+    }
 
     fn line(t: i64, ev: &str, id: &str, status: &str) -> Line {
         Line {

@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "key": "UP-RVSUP",
+  "class": "direct",
+  "role": "dev",
+  "deliverables": [],
+  "origin": "user",
+  "decided_by": "manual",
+  "reason": "rsi.rs from_reviews 한 함수 수정과 단위 시험",
+  "request_file": ".fullops/tasks/UP-RVSUP/request.md",
+  "request_sha256": "9e22f98d7bd5f30b6fb94718ce3489b2d40aab44d24fdac9c3d3063928d043ce",
+  "probabilities": {},
+  "thresholds": {
+    "deliverable": 0.5,
+    "role": 0.6,
+    "scope": 0.8
+  },
+  "tuples": {},
+  "created_at": 1796827631,
+  "history": []
+}
