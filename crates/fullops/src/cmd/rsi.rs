@@ -786,6 +786,8 @@ struct Signals {
     /// 가장 오래된 사용량 파일이 `PRUNE_AFTER`보다 오래됐다.
     usage_old: bool,
     notes: Vec<String>,
+    /// 사유가 적힌 CLI 오류 사건: (신호, 사유, 시각). 후보는 이것만 센다(사유 없는 옛 줄은 원인을 짚을 수 없다).
+    reasons: Vec<(String, String, i64)>,
 }
 
 impl Signals {
@@ -978,9 +980,14 @@ fn from_usage(repo: &Repo, now: i64, s: &mut Signals) {
             // 종료 4(바깥 도구 실패)는 외부 요인이라 세지 않는다
             if let Some(cmd) = v["cli"].as_str() {
                 match v["exit"].as_u64() {
-                    Some(1) => s.push(format!("cli:{cmd}"), t, 3, || {
-                        format!("`fullops {cmd}`의 오류 종료")
-                    }),
+                    Some(1) => {
+                        s.push(format!("cli:{cmd}"), t, 3, || {
+                            format!("`fullops {cmd}`의 오류 종료")
+                        });
+                        if let Some(why) = v["reason"].as_str() {
+                            s.reasons.push((format!("cli:{cmd}"), why.to_string(), t));
+                        }
+                    }
                     // 사유가 있으면 사유별로 나눈다. 사유가 없는 옛 줄은 `refuse:<명령>`으로 센다
                     Some(2) => match v["reason"].as_str() {
                         Some(why) => s.push(format!("refuse:{cmd}:{why}"), t, 5, || {
@@ -994,7 +1001,9 @@ fn from_usage(repo: &Repo, now: i64, s: &mut Signals) {
                 }
             }
             if v["passed"] == json!(false) {
-                for code in v["lint"].as_object().into_iter().flat_map(|m| m.keys()) {
+                // 실패를 만든 ERROR 코드만 센다. `errors`가 없는 옛 줄은 함께 찍힌 코드를 모두 센다
+                let failing = v["errors"].as_object().or_else(|| v["lint"].as_object());
+                for code in failing.into_iter().flat_map(|m| m.keys()) {
                     s.push(format!("lint:{code}"), t, 2, || format!("lint {code} 실패"));
                 }
             }
@@ -1177,11 +1186,29 @@ fn candidates(s: &Signals, extra: Vec<Candidate>, ledger: &Ledger, now: i64) -> 
                 .filter_map(|i| i.closed_at)
                 .max();
             let from = dropped.map_or(now - WINDOW, |t| (t + 1).max(now - WINDOW));
-            let n = s.count(signal, from, now + 1);
+            // 사유 없는 거절(`refuse:<명령>`)은 원인을 짚을 수 없어 후보로 내지 않는다
+            if signal.starts_with("refuse:") && signal.matches(':').count() == 1 {
+                return None;
+            }
+            let (n, why) = if signal.starts_with("cli:") {
+                // CLI 오류는 사유가 적힌 사건만 세고 제목에 사유별 건수를 붙인다
+                let mut by = BTreeMap::<&str, u32>::new();
+                for (_, reason, _) in s
+                    .reasons
+                    .iter()
+                    .filter(|(sg, _, t)| sg == signal && (from..now + 1).contains(t))
+                {
+                    *by.entry(reason.as_str()).or_default() += 1;
+                }
+                let parts: Vec<String> = by.iter().map(|(r, c)| format!("{r} {c}")).collect();
+                (by.values().sum(), format!(" (사유: {})", parts.join(", ")))
+            } else {
+                (s.count(signal, from, now + 1), String::new())
+            };
             (n >= meta.min).then(|| Candidate {
                 signal: signal.clone(),
                 kind: "improve",
-                title: format!("{} 최근 14일 {n}회", meta.label),
+                title: format!("{} 최근 14일 {n}회{why}", meta.label),
                 count: Some(n),
             })
         })
@@ -3684,6 +3711,60 @@ mod tests {
         // 판정은 옛 신호에 사유별 하위 신호를 이어 센다(`refuse:lint-x` 같은 이웃은 빼고)
         s.push("refuse:lint-x".into(), t, 5, String::new);
         assert_eq!(s.count_family("refuse:lint", 0, now), 4);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn candidates_count_only_failing_lint_codes_and_reasoned_cli_errors() {
+        let dir = std::env::temp_dir().join(format!("fullops-rsi-warn-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let repo = Repo {
+            root: dir.clone(),
+            git_dir: dir.join(".git"),
+            common_dir: dir.join(".git"),
+        };
+        let usage = repo.shared().join("usage");
+        std::fs::create_dir_all(&usage).unwrap();
+        let now = 400 * DAY;
+        let t = now - 60;
+        let fail = json!({"lint": {"DOC-003": 1, "SIZE-002": 1}, "errors": {"DOC-003": 1}, "passed": false, "t": t});
+        let old = json!({"lint": {"OLD-1": 1}, "passed": false, "t": t});
+        let mut lines = vec![fail.clone(), fail, old.clone(), old];
+        for reason in ["usage", "usage", "usage", "R-02"] {
+            lines.push(json!({"cli": "done", "exit": 1, "reason": reason, "t": t}));
+        }
+        for _ in 0..3 {
+            lines.push(json!({"cli": "merge", "exit": 1, "t": t}));
+            lines.push(json!({"cli": "merge", "exit": 2, "t": t}));
+        }
+        let text = lines
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(
+            usage.join(format!("{}.jsonl", super::super::date_of(t))),
+            text,
+        )
+        .unwrap();
+        let mut s = Signals::default();
+        from_usage(&repo, now, &mut s);
+        let found = candidates(&s, Vec::new(), &Ledger::default(), now);
+        let names: Vec<&str> = found.iter().map(|c| c.signal.as_str()).collect();
+        // WARNING 코드는 빠지고, `errors`가 없는 옛 줄은 함께 찍힌 코드를 센다
+        assert!(
+            names.contains(&"lint:DOC-003") && names.contains(&"lint:OLD-1"),
+            "{names:?}"
+        );
+        assert!(!names.contains(&"lint:SIZE-002"), "{names:?}");
+        // 사유 없는 CLI 오류·거절은 후보가 아니고, 남은 후보에는 사유별 건수가 붙는다
+        assert!(!names.iter().any(|n| n.contains("merge")), "{names:?}");
+        let done = found.iter().find(|c| c.signal == "cli:done").unwrap();
+        assert!(
+            done.title.ends_with("(사유: R-02 1, usage 3)"),
+            "{}",
+            done.title
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

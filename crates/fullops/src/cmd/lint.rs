@@ -549,6 +549,11 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     crate::usage::lint(
         repo,
         result.findings.iter().map(|f| f.code.as_str()),
+        result
+            .findings
+            .iter()
+            .filter(|f| f.severity == Severity::Error)
+            .map(|f| f.code.as_str()),
         result.commands.iter().map(|c| c.status.as_str()),
         result.passed,
     );

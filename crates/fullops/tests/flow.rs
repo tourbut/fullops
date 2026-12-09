@@ -1468,7 +1468,10 @@ fn task_new_writes_a_lint_clean_qa_report() {
     assert_eq!(made.code, Some(0), "{}", made.stderr);
     let path = ".fullops/tasks/Q-1/qa/report.md";
     let text = std::fs::read_to_string(lead.join(path)).unwrap();
-    assert!(text.contains("owner: dev\n") && text.contains("summary: 보고 골격\n"), "{text}");
+    assert!(
+        text.contains("owner: dev\n") && text.contains("summary: 보고 골격\n"),
+        "{text}"
+    );
     assert!(
         fullops_core::lint_rules::doc_findings(path, &text, &[]).is_empty(),
         "{text}"
