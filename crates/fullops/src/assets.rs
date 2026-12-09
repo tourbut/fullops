@@ -212,6 +212,48 @@ pub const REPO_FILES: &[(&str, &str)] = &[
     ("docs/deliverables/README.md", DELIVERABLES_README),
 ];
 
+/// 2.0.0 이후 릴리스에 실린 `REPO_FILES` 템플릿의 판 `(경로, LF로 맞춘 글의 sha256, 그 글이 마지막으로 실린 릴리스)`.
+/// 마지막 릴리스가 빈 행이 지금 템플릿이다. `upgrade`가 레포 파일이 이전 판 그대로인지, `applied_version` 뒤에 템플릿이 바뀌었는지 가린다(#68).
+/// 템플릿을 고치면 지금 행의 빈 칸에 현재 판 번호를 적고 새 글의 해시를 빈 칸으로 더한다(`template_versions_are_recorded`가 잡는다).
+#[rustfmt::skip]
+pub const TEMPLATE_SHA256: &[(&str, &str, &str)] = &[
+    ("PLANS.md", "e42c6123254ff9f60fcc513ac9d9419fef4060b0bc2d641371c4d6e7f5d0c599", "2.0.4"),
+    ("PLANS.md", "318d02ccb4b85e4eeca215a2e9f31f09c3724744d7f536dbc774c25490eb376a", ""),
+    (".gitignore", "3df112b048cbfcd8631fb711881f292b3b528a237e49bfb46aabf044b521c611", "2.0.4"),
+    (".gitignore", "c1f2793f36658052b50a4ebf42f86382cd6e63e15fa974067b0aa992674a6af1", ""),
+    (".env.example", "4782c97dd32f7cc4d336f92c7ef223d509a4859c9521cc93e7a31418d171f659", ""),
+    ("config/lint.json", "d18a21bd28e6b3fe2100aaac6d49092b627002cdf1602217e57ea2ca4dfcc67e", ""),
+    ("config/review.json", "70f0df96517bc993e393e51d838e983a486695e633be92b57f86deacd267a940", ""),
+    ("guide/FULLOPS.md", "b3b92dfd4e71a98418a5e850c060ae3518fb16649ae0d28d4fbde4ddbe62986f", "2.1.1"),
+    ("guide/FULLOPS.md", "8efa239bbdc6214de3e85e0df4c3dfc4ec856298703408e4d3d45d9f68086c5e", "2.2.4"),
+    ("guide/FULLOPS.md", "6846a4d759f9d5dfe0cd42a25ff4586fb19566e215fa59bd74201d0a8387396f", ""),
+    ("guide/project.md", "5a122abc5927e1a9367d953fd1b837b696c66fabf75e1a09a2195932b6e9d275", "2.2.4"),
+    ("guide/project.md", "f519222b201582e06afcf2e2d12c86407d3f935d49cc853b85d6995f7bf3079b", ""),
+    ("guide/lint.md", "41c2d64f0fcbc9bff869f1be8b237696caf03bcc3b6e63a9d68bddbdd5ad20d5", "2.2.3"),
+    ("guide/lint.md", "837f8b589ee1e5ad0e1d0eb277aaae3c59d20305115ba821938695bed1b4b634", "2.3.3"),
+    ("guide/lint.md", "0e8fc8b0d581d03e9618751be8796a0564481e46b6e5b08cbb49f41eb846e67a", ""),
+    ("guide/rules/delegation.md", "72ec4e3b43d12641d847546645b317687539eb245f279169ccbfc633af125ba0", "2.2.4"),
+    ("guide/rules/delegation.md", "ed492bde324786adfc6a5cf6ce758939e9ef10a706563896e482ce346c529674", "2.3.0"),
+    ("guide/rules/delegation.md", "dd17471ca797547ec5c3c631b1e747837c5aa7c2c42570e7bdbcb25c9758515c", ""),
+    ("guide/rules/common/README.md", "9faa7f4a376f6009830e27ba6f122ddeb96d351ea71ca40798f5d408a41aed12", ""),
+    ("guide/rules/common/coding-style.md", "4bfae58fa596aaa93eb32a4a36c4b8f50c0da99fe6b9596477fad978ecf1a035", ""),
+    ("guide/rules/common/security.md", "d50e6f431b037879e67f303da3a8bd0c1b6e2750c6d7721e2894d66643cd6674", ""),
+    ("guide/rules/common/testing.md", "4bcef2204b99a63b52427cdb1c84e79d7c46096fd5c7c259bb058cb2a3f689d2", ""),
+    ("guide/rules/common/ECC-LICENSE.txt", "326146379f01bb137c0a5d3c54770c1aa31076705c8b88a7f6b26a460f6221b2", ""),
+    ("guide/agents/document-writing.md", "c567b0811576f1ef42a6b61c22c52c272387c5a1e3f0bc9d7265f32e9cc02b60", ""),
+    ("guide/agents/domain.md", "2b177e6574a555b36b8227f04a0a6fe9966ad3a4f05c8652543bd9bcc5123786", ""),
+    ("guide/agents/issue-tracker.md", "250087dd31186f586f9f1dfb86652a4321bc229a5d5a17c2627037f35bd07833", ""),
+    ("guide/agents/triage-labels.md", "4d655e3509e9f32a9643f0031a3b27a0a7be35de00bca5bc31a9e7a9e9c5a772", ""),
+    ("templates/handover.md", "02b8f7bd71b791c7c9658b4629e518c0079798192eedc67a9d8d1c06be7aa06d", "2.2.4"),
+    ("templates/handover.md", "ee783851afdb65cb0a081298bbf92f30313f68dd9071d71190d0ec5998009d54", "2.3.3"),
+    ("templates/handover.md", "20859b96a68e1250e4fa2d818a99f5a188c85ad1af516ce825465f6ecb6d57c0", "2.7.0"),
+    ("templates/handover.md", "c88c4e019869789ec09d9f300339e7889c10fd6c8b6fa13b11c8f63052322a94", ""),
+    ("templates/review-report.md", "0db6d863e938dd35fcb1dec0fc192a516abc1f21e628d5594e1299dc663f1764", ""),
+    ("templates/intent.md", "6fcf4460b27e04391c097bd50f8fa64f1a57dff2f0c895e6d5445025939dc688", ""),
+    ("docs/deliverables/README.md", "ef5ac8c0a70a51793cbbdb37849104066d8ee8af6aca528d2bfc0c3146a7b318", "2.0.4"),
+    ("docs/deliverables/README.md", "219497c72d19423590fe20931e72350115c150dc8c58090a917f46ed1c565638", ""),
+];
+
 /// 빈 채로 두는 폴더. `init`이 `.gitkeep`을 둔다.
 pub const REPO_DIRS: &[&str] = &[
     "inbox",
@@ -279,6 +321,24 @@ pub const RELEASES: &[(&str, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn template_versions_are_recorded() {
+        for (rel, text) in REPO_FILES {
+            let sha = fullops_core::model::sha256_hex(text.replace("\r\n", "\n").as_bytes());
+            assert!(
+                TEMPLATE_SHA256.contains(&(rel, sha.as_str(), "")),
+                "{rel} 템플릿이 바뀌었다: TEMPLATE_SHA256의 지금 행에 판 번호를 적고 (\"{rel}\", \"{sha}\", \"\")를 더한다"
+            );
+        }
+        assert_eq!(
+            TEMPLATE_SHA256
+                .iter()
+                .filter(|(_, _, last)| last.is_empty())
+                .count(),
+            REPO_FILES.len()
+        );
+    }
 
     #[test]
     fn fresh_init_has_no_memo_warnings() {
