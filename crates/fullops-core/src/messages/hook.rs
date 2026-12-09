@@ -204,7 +204,7 @@ pub const INBOX_RULE: &str = "인박스 규칙: 현재 과제는 역할 인박�
 pub const LINT_GATE: &str = "lint 게이트: 코드를 바꾸면 커밋하고 `fullops lint --from <기준>`을 통과시킨다. 통과 기록이 없으면 종료가 한 번 막힌다(dev 직접 작업은 계속 막힌다).";
 pub const LEAD_MERGE: &str =
     "완료 보고마다 `fullops merge <KEY>`로 리뷰 판정·병합·push·동기화를 바로 처리한다.";
-pub const LEAD_WAIT: &str = "대기: worker가 실행 중이면 턴을 끝낸다. Orca가 메일이 올 때 깨운다. 깨어나면 `fullops wait --run <R>`(또는 Orca 알림의 `orca orchestration check --run <R>`)로 받는다. Orca가 깨우는 세션에서는 이 명령이 기다리지 않고 받은 것만 돌려주고, Orca가 깨울 수 없는 세션에서는 기다린다.";
+pub const LEAD_WAIT: &str = "대기: worker가 실행 중이면 턴을 끝낸다. Orca가 메일이 올 때 깨운다. 깨어나면 `fullops wait --run <R>`(또는 Orca 알림의 `orca orchestration check --run <R>`)로 받는다. Orca가 깨우는 세션에서는 이 명령이 기다리지 않고 받은 것만 돌려준다. Orca가 깨울 수 없는 세션은 턴을 끝내기 전에 이 명령을 백그라운드로 한 번 걸어 둔다(백그라운드 명령이 세션을 깨우지 않는 호스트는 포그라운드로 기다린다).";
 pub const LEAD_HUMAN: &str = "항상 사람 승인: 운영 배포, 운영 부하 테스트, backfill, 운영 데이터 정리. 되돌릴 수 있는 선택과 버그 수정 여부는 사용자에게 올리지 않고 스스로 정한다.";
 
 /// S-01이 담는 내용(설계 7.7절). 줄이는 순서가 있는 항목만 따로 둔다.

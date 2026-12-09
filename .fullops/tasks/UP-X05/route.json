@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "key": "UP-X05",
+  "class": "direct",
+  "role": "dev",
+  "deliverables": [],
+  "origin": "user",
+  "decided_by": "manual",
+  "reason": "지침 문구 3곳 수정, 한 역할",
+  "request_file": ".fullops/tasks/UP-X05/request.md",
+  "request_sha256": "b7139b6fd1ab81bcd422485528915f4a525109bcc6d263efbbb5698b3074a06b",
+  "probabilities": {},
+  "thresholds": {
+    "deliverable": 0.5,
+    "role": 0.6,
+    "scope": 0.8
+  },
+  "tuples": {},
+  "created_at": 1796823029,
+  "history": []
+}
