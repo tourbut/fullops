@@ -1495,6 +1495,47 @@ fn task_new_writes_a_lint_clean_qa_report() {
 }
 
 #[test]
+fn rsi_gate_stays_idle_until_there_is_something_to_do() {
+    let sb = Sandbox::with(&Setup::default());
+    let lead = sb.path("lead");
+    let toml = lead.join(".fullops/fullops.toml");
+    let text = std::fs::read_to_string(&toml).unwrap();
+    std::fs::write(
+        &toml,
+        format!("{text}\n[rsi]\nenabled = true\nlead = \"term_lead\"\n"),
+    )
+    .unwrap();
+    // `[rsi]`는 기본 브랜치에 커밋한 값만 듣는다
+    sb.git_ok(&lead, &["commit", "-qam", "rsi 켜기"]);
+    sb.git_ok(&lead, &["push", "-q", "origin", "HEAD"]);
+    let gate = || {
+        let run = sb.cli(&lead, &["rsi", "gate", "--json"]);
+        let out: Value = serde_json::from_str(&run.stdout).unwrap_or(Value::Null);
+        (run.code, out["stop"].clone())
+    };
+    // 판정·드리밍·후보·제안이 없으면 빈 세션을 띄우지 않는다
+    assert_eq!(gate(), (Some(2), json!("idle")));
+    let added = sb.cli(
+        &lead,
+        &[
+            "rsi",
+            "add",
+            "--kind",
+            "improve",
+            "--title",
+            "t",
+            "--hypothesis",
+            "h",
+            "--done-when",
+            "d",
+        ],
+    );
+    assert_eq!(added.code, Some(0), "{}", added.stderr);
+    // 열린 제안이 생기면 진행한다
+    assert_eq!(gate().0, Some(0));
+}
+
+#[test]
 fn plan_set_takes_status_flag() {
     let sb = Sandbox::with(&Setup::default());
     let lead = sb.path("lead");
