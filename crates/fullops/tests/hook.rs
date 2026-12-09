@@ -1082,6 +1082,28 @@ fn direct_dev_blocks_until_lint_pass() {
 }
 
 #[test]
+fn direct_completion_lands_without_blocking() {
+    let setup = Setup {
+        mode: "dev".into(),
+        primary_role: Some("dev".into()),
+        ..Setup::default()
+    };
+    let h = Hooks::new(&setup);
+    let sha = h.commit("lead", ".fullops/PLANS.md", "# 계획\n");
+    let completion = |sha: &str| {
+        json!({"v": 1, "completions": [{"id": "direct:abc", "key": "RSI-1", "role": "dev", "branch": "main",
+            "sha": sha, "direct": true, "outcome": "succeeded", "received_at": 1}]})
+    };
+    h.set_state(completion(&sha));
+    // push 전: 막지도 않고 통합 시각도 적지 않는다
+    assert_eq!(h.stop("lead", "s", &[]), json!({}));
+    assert!(h.state().completions[0].landed_at.is_none());
+    h.sb.git_ok(&h.sb.path("lead"), &["push", "-q", "origin", "main"]);
+    assert_eq!(h.stop("lead", "s", &[]), json!({}));
+    assert!(h.state().completions[0].landed_at.is_some());
+}
+
+#[test]
 fn turns_are_counted_without_bodies() {
     let h = Hooks::new(&Setup::default());
     h.claude(
