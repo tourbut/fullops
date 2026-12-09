@@ -2198,10 +2198,30 @@ fn halt(ctx: &Ctx, (stop, mut why, resume_at): Stop) -> Result<u8, CliError> {
     Ok(EXIT_REFUSED)
 }
 
+/// 다른 세션이 돌고 있다고 보는 시간: tick으로 연 회차가 이만큼 안에 기록(`record`)되지 않았으면 끝난 것으로 본다.
+const BUSY_WINDOW: i64 = 30 * 60;
+
+/// tick으로 열고 아직 기록하지 않은 최근 회차의 시각(다른 RSI 세션이 그 회차를 돌고 있다).
+fn busy(ledger: &Ledger, now: i64) -> Option<i64> {
+    ledger
+        .cycles
+        .last()
+        .copied()
+        .filter(|t| now - t < BUSY_WINDOW && !ledger.recorded.contains(t))
+}
+
 fn gate_cmd(ctx: &Ctx, now: i64) -> Result<u8, CliError> {
     let (cfg, ledger) = (rsi_config(ctx)?, read_ledger(ctx.repo()?));
     if let Err(stop) = gate(&cfg, &ledger, now) {
         return halt(ctx, stop);
+    }
+    // 자동화가 같은 워크트리에 세션을 겹쳐 띄우지 않게 한다
+    if let Some(t) = busy(&ledger, now) {
+        let why = format!(
+            "다른 RSI 세션이 회차(유닉스 초 {t})를 돌고 있습니다. 기록하거나 {}분이 지나면 다시 봅니다.",
+            BUSY_WINDOW / 60
+        );
+        return halt(ctx, ("busy", why, Some(t + BUSY_WINDOW)));
     }
     // 사전 검사가 여기서 멈추면 자동화가 세션을 띄우지 않는다
     if idle(destination(ctx, &cfg)?.1, &ledger) {
@@ -3770,6 +3790,21 @@ mod tests {
             done.title
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_unrecorded_recent_cycle_keeps_the_gate_busy() {
+        let mut ledger = Ledger::default();
+        assert_eq!(busy(&ledger, 1000), None);
+        ledger.cycles.push(1000);
+        assert_eq!(busy(&ledger, 1000 + 60), Some(1000));
+        assert_eq!(
+            busy(&ledger, 1000 + BUSY_WINDOW),
+            None,
+            "오래된 회차는 끝난 것으로 본다"
+        );
+        ledger.recorded.insert(1000);
+        assert_eq!(busy(&ledger, 1000 + 60), None, "기록한 회차");
     }
 
     #[test]
