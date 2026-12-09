@@ -26,7 +26,7 @@ description: FullOps 활성 레포에서 RSI 모드(개선점·새 기능을 스
 1. 작업 트리를 기본 브랜치 끝으로 맞춘다: `git checkout --detach <기본 브랜치>`. rsi 워크트리는 고친 것이 없어야 한다.
 2. `fullops rsi tick --json`을 실행한다.
    - 종료 코드 2면 브레이크다(`stop`: `disabled`, `paused`, `failures`, `daily_cycles`). 루프를 끝낸다(다음 깨우기를 예약하지 않는다).
-   - 결과의 `next`가 할 일이다: `judge` → 3번, `dream` → 6번, `propose` → 4번, `stop` → 루프를 끝낸다.
+   - 결과의 `next`가 할 일이다: `judge` → 3번, `dream` → 6번, `propose` → 4번, `stop` → 루프를 끝낸다. lead 주소가 없으면(`lead`가 `null`) 제안이 있어도 `stop`이다. 넘기기를 시도하지 않고 끝낸다(주소를 추측해 `--to`로 주지 않는다).
 3. 판정(`judge`의 과제마다). `judge.verdict`와 `check`를 보고 하나를 적는다.
 
    | 상황 | 명령 |
@@ -42,9 +42,10 @@ description: FullOps 활성 레포에서 RSI 모드(개선점·새 기능을 스
    `pending`은 표본이 모자란 것이다. 건드리지 않는다(`set`이 `adopted`·`no_effect`·`regressed`를 거절한다). 판정 뒤 `next`가 `propose`였으면 4번으로 간다.
 4. 고르기. `proposed`(레저에 이미 적힌 제안)가 있으면 그것부터, 없으면 `candidates`의 맨 앞(가장 많이 반복된 군집)을 고른다. `lessons`에 있는 가설과 같은 뜻이면 건너뛴다. 후보가 없고 새 기능 아이디어가 있으면 그것도 된다.
    - 후보마다 원인을 코드·문서에서 짧게 확인하고 가설을 한 문장으로 쓴다. 완료 조건은 기계로 확인할 수 있어야 한다(예: "`lint:E1` 사건이 병합 뒤 14일 기대치보다 2σ 넘게 줄어든다", "`fullops plan ready`가 X를 낸다").
-   - `fullops rsi add --kind improve|feature|prune --title "…" --hypothesis "…" --done-when "…" [--signal <후보의 signal>] [--component <구성요소>]`
+   - 원인이 이 레포에서 못 바꾸는 것(fullops 실행본에 내장된 지시서 양식·기본 지침·안내 문구, 플러그인 스킬)이면 `--kind upstream`으로 적는다. 레포의 사본(`.fullops/templates/handover.md`)을 고쳐도 `fullops task new`는 내장 양식을 쓴다. 업스트림 제안은 넘기지 않는다(`handoff`가 거절한다). `fullops rsi observe`에 따로 남아 사람이 fullops 쪽에 전한다.
+   - `fullops rsi add --kind improve|feature|prune|upstream --title "…" --hypothesis "…" --done-when "…" [--signal <후보의 signal>] [--component <구성요소>]`
    - `prune`(쓰이지 않는 규칙·문서, 효과 없는 변경 되돌리기)은 lead가 결정 카드로 사람 승인을 받은 뒤에만 지운다.
-5. 넘기기: `fullops rsi handoff <ID>`. lead 세션(열린 lead Run의 세션)에 Orca handoff로 과제 본문을 보내고 레저에 시작으로 적는다. lead 주소를 모르면 `--to <주소>`를 준다. 종료 코드 2(오늘 과제 상한, 진행 중 상한, 회차당 하나)면 루프를 끝낸다.
+5. 넘기기: `fullops rsi handoff <ID>`. lead 세션(열린 lead Run의 세션, 없으면 `[rsi] lead`의 고정 주소)에 Orca handoff로 과제 본문을 보내고 레저에 시작으로 적는다. 종료 코드 2(오늘 과제 상한, 진행 중 상한, 회차당 하나, lead 주소 없음, 업스트림 제안)면 루프를 끝낸다.
 6. 드리밍(`next = dream`일 때만. 이 회차는 드리밍만 한다). `fullops rsi dream --json`의 재료만 보고 레저와 교훈만 고친다. 세션 로그를 다시 읽지 않고 지침·규칙·코드는 건드리지 않는다.
    - `duplicates`, `stale`: 닫을 것은 `fullops rsi set <ID> --status dropped --note "<왜>"`.
    - `unfounded`(근거가 원본 기록과 맞지 않는 교훈): 근거를 바로잡아 `fullops rsi lesson <L-ID> --text "…" --evidence <ID,ID>`로 고치거나 `fullops rsi lesson <L-ID> --status retired --note "<왜>"`로 내린다.
@@ -68,9 +69,10 @@ lead 컨텍스트를 RSI가 먹지 않고 `state.json`을 쓰는 쪽이 lead 하
    max_in_flight = 1             # 병합 전 RSI 과제 상한
    max_consecutive_failures = 2  # 연속 실패 시 정지
    dream_every_cycles = 12       # 드리밍 주기(회차 수). 0이면 끈다
+   lead = "term_…"               # lead 세션의 Orca 주소(터미널 핸들이나 orca_session_id:…). 열린 lead Run이 없을 때 여기로 넘긴다
    ```
 
-3. 자동화 등록: Orca가 rsi 워크트리에서 새 Claude 세션을 주기적으로 띄우고, 그 세션이 `/loop`로 회차를 상한까지 돈 뒤 멈춘다. 사전 검사가 브레이크에 걸리면(종료 코드 2) 세션을 띄우지 않으므로 토큰을 쓰지 않는다.
+3. 자동화 등록: Orca가 rsi 워크트리에서 새 Claude 세션을 주기적으로 띄우고, 그 세션이 `/loop`로 회차를 상한까지 돈 뒤 멈춘다. 사전 검사가 브레이크에 걸리거나 넘길 lead 주소도 판정할 과제도 없으면(종료 코드 2) 세션을 띄우지 않으므로 토큰을 쓰지 않는다.
 
    ```
    orca automations create --name rsi-<레포> --provider claude --workspace path:<rsi 워크트리 경로> \
