@@ -1171,7 +1171,7 @@ PR #97. 재검토 기록은 `docs/rsi-review.md`.
 - 근거 기록: 권한이 켜져 있으면 `rsi handoff`에 `--why`, `rsi set --status dropped|rejected`에 `--note`가 필수다(없으면 종료 1). 레저 줄의 `why`·`autonomy`, `observe --all`의 닫힌 과제 줄, `observe`·`tick` JSON의 `autonomy`.
 - hook 규칙은 더하지 않았다(규칙 수 그대로). 승인 명령이 `resume`이라 T-17이 세션의 호출을 막는다. `fullops.toml` 편집을 막는 규칙은 접었다(이유는 8.16절).
 
-## 27. 다음 판: RSI 회차 기록 (2026-12-09)
+## 27. 2.9.0: RSI 회차 기록 (2026-12-09)
 
 레포 주인의 요청: RSI를 한 번 돌 때마다 회차로 저장하고, 한 일을 `.fullops` 아래에 표준 양식대로 적게 한다.
 
