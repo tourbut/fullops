@@ -1,0 +1,1 @@
+RSI 과제 RSI-1 (improve, 구성요소 lint): init이 깐 guide/project.md가 setup 뒤 lint DOC-003으로 실패한다. doc_findings 면제 목록에 넣어 setup 직후 DOC-003을 없앤다. 완료 조건: lint_rules.rs 시험에서 assets/repo/guide/project.md 원문(include_str)을 .fullops/guide/project.md 경로로 doc_findings에 넣으면 빈 결과, cargo test 통과.

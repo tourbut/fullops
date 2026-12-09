@@ -1147,8 +1147,8 @@ pub fn doc_findings(path: &str, text: &str, index: &[DeliverableRow]) -> Vec<Lin
             .collect();
     }
     let name = relative.rsplit('/').next().unwrap_or(relative);
-    // 인박스·끝난 지시서·템플릿과 init이 깐 안내 문서(guide/rules/·guide/agents/·FULLOPS.md·lint.md·PLANS.md·
-    // 산출물 인덱스)는 공통 front matter를 요구하지 않는다
+    // 인박스·끝난 지시서·템플릿과 init이 깐 안내 문서(guide/rules/·guide/agents/·FULLOPS.md·lint.md·project.md·
+    // PLANS.md·산출물 인덱스)는 공통 front matter를 요구하지 않는다
     let exempt = ["inbox/", "templates/", "guide/rules/", "guide/agents/"]
         .iter()
         .any(|dir| relative.starts_with(dir))
@@ -1157,6 +1157,7 @@ pub fn doc_findings(path: &str, text: &str, index: &[DeliverableRow]) -> Vec<Lin
         || [
             "guide/FULLOPS.md",
             "guide/lint.md",
+            "guide/project.md",
             "PLANS.md",
             "docs/deliverables/README.md",
         ]
@@ -1185,6 +1186,13 @@ mod tests {
         assert!(docs.is_match(".fullops/docs/design-docs/design.md"));
         assert!(!docs.is_match(".fullops/tasks/K/plan.md"));
         assert!(doc_excludes(None, TEMPLATE).is_empty());
+    }
+
+    #[test]
+    fn init_project_md_needs_no_front_matter() {
+        let stock = include_str!("../../fullops/assets/repo/guide/project.md");
+        let index = parse_deliverable_index(INDEX);
+        assert!(doc_findings(".fullops/guide/project.md", stock, &index).is_empty());
     }
 
     #[test]
