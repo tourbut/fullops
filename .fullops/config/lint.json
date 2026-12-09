@@ -2,7 +2,8 @@
   "schema_version": 1,
   "commands": [
     { "name": "cargo-build", "kind": "build", "run": ["cargo", "build", "--all-targets"], "cwd": "." },
-    { "name": "cargo-test", "kind": "test", "run": ["cargo", "test", "--no-fail-fast"], "cwd": "." },
+    { "name": "fullops-unit", "kind": "test", "run": ["cargo", "test", "-p", "fullops", "--bins"], "cwd": ".", "paths": ["crates/fullops/**", "Cargo.toml", "Cargo.lock"] },
+    { "name": "libs-test", "kind": "test", "run": ["cargo", "test", "-p", "fullops-core", "-p", "fullops-ext", "-p", "fullops-store"], "cwd": ".", "paths": ["crates/fullops-core/**", "crates/fullops-ext/**", "crates/fullops-store/**", "Cargo.toml", "Cargo.lock"] },
     { "name": "npx-test", "kind": "test", "run": ["node", "--test", "npx/fullops.test.cjs"], "cwd": ".", "paths": ["npx/**"] },
     { "name": "panel-test", "kind": "test", "run": ["node", "--test"], "cwd": "panel", "paths": ["panel/**"] }
   ],

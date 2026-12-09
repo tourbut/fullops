@@ -598,14 +598,31 @@ const READS: [&str; 16] = [
 /// 스크립트를 인자로 받는 해석기. 공백이 든 인자도 경로를 품을 수 있다.
 const INTERPRETERS: [&str; 7] = ["python", "python3", "py", "node", "perl", "ruby", "php"];
 
-/// RSI 기록 폴더(`…/fullops/rsi`)나 그 아래를 가리키는 글인가. 경로 구분자와 대소문자는 가리지 않는다.
+/// RSI 기록 폴더(`<git-common-dir>/fullops/rsi`)나 그 아래를 가리키는 글인가. 경로 구분자와 대소문자는 가리지 않는다.
+/// `fullops/rsi` 바로 앞 마디가 Git 디렉터리(`.git`, `*.git`)이거나 풀지 못한 자리(`$(…)`, `$VAR`, `%VAR%`, 없음)일 때만이다.
+/// 그래서 `…/workspaces/fullops/rsi/…`처럼 `rsi`라는 워크트리는 통과한다.
+/// shortcut: `--separate-git-dir`처럼 이름이 `.git`이 아닌 공용 디렉터리는 못 알아본다, 그런 레포가 생기면 Facts로 공용 디렉터리를 받아 비교한다.
 pub fn rsi_record(text: &str) -> bool {
     let text = text.replace('\\', "/").to_lowercase();
     text.match_indices("fullops/rsi").any(|(at, word)| {
         let next = text
             .get(at + word.len()..)
             .and_then(|rest| rest.chars().next());
-        next.is_none_or(|c| !(c.is_alphanumeric() || c == '-' || c == '_' || c == '.'))
+        let ends = next.is_none_or(|c| !(c.is_alphanumeric() || c == '-' || c == '_' || c == '.'));
+        let before = &text[..at];
+        let parent = match before.strip_suffix('/') {
+            Some(dir) => dir
+                .rsplit(['/', '"', '\'', '`', '=', ' '])
+                .next()
+                .unwrap_or(""),
+            None if before.ends_with(|c: char| c.is_alphanumeric() || "-_.".contains(c)) => {
+                return false;
+            }
+            None => "",
+        };
+        let git_dir =
+            parent.is_empty() || parent.ends_with(".git") || parent.contains(['$', '%', ')', '}']);
+        ends && git_dir
     })
 }
 
@@ -1218,8 +1235,18 @@ mod tests {
             "grep -rn fullops/rsi docs",
             "cargo test -p fullops --bin fullops rsi",
             "ls plugin/skills/fullops-rsi crates/fullops/src/cmd/rsi.rs",
+            // 이름이 rsi인 워크트리(레포 이름 fullops 아래): 레저 자리가 아니다
+            "cargo fmt --manifest-path C:/Users/shin/orca/workspaces/fullops/rsi/Cargo.toml",
+            "rm -rf C:\\Users\\shin\\orca\\workspaces\\fullops\\rsi\\target",
         ] {
             assert!(!has(command, Bash, Intent::RsiRecord), "{command}");
         }
+        // 편집 대상 경로 판정도 같은 함수다
+        assert!(rsi_record("C:\\repo\\.git\\fullops\\rsi\\ledger.jsonl"));
+        assert!(rsi_record("/srv/proj.git/fullops/rsi/lessons.md"));
+        assert!(!rsi_record(
+            "C:/Users/shin/orca/workspaces/fullops/rsi/src/main.rs"
+        ));
+        assert!(!rsi_record("/home/u/fullops/rsi"));
     }
 }

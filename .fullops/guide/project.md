@@ -17,7 +17,7 @@ setup에서 이 레포를 직접 확인하고 채운다. 원본 템플릿의 기
 | 기술 스택·아키텍처 정본 | Rust 에디션 2024 cargo 워크스페이스. 설계 정본 [docs/design.md](../../docs/design.md), 빌드 [docs/build.md](../../docs/build.md) |
 | 공통 개발 기준 | [rules/common/README.md](rules/common/README.md) — `fullops-common-0.3.7` |
 | 보안·코딩 규칙 | [docs/design.md](../../docs/design.md)의 보안 절과 공통 기준 |
-| 테스트·린트·빌드 명령 | 레포 루트에서 `cargo build --all-targets`, `cargo test --no-fail-fast`, `node --test npx/fullops.test.cjs`, `panel/`에서 `node --test` (CI `.github/workflows/ci.yml`과 같다). lint 등록은 `config/lint.json` |
+| 테스트·린트·빌드 명령 | CI(`.github/workflows/ci.yml`)는 레포 루트에서 `cargo build --all-targets`, `cargo test --no-fail-fast`, `node --test npx/fullops.test.cjs`, `panel/`에서 `node --test`. `fullops lint`(`config/lint.json`)는 600초 안에 끝나도록 빌드와 바뀐 크레이트의 단위 시험(`cargo test -p fullops --bins`, `cargo test -p fullops-core -p fullops-ext -p fullops-store`)만 돌리고, 통합 시험 전체는 CI가 맡는다 |
 | 문서 언어 | 한국어 |
 
 개발 문서 기본 경로는 `.fullops/docs/`다. 기존 정본이 있으면 이동·복제하지 말고 아래 매핑과 산출물 인덱스를 해당 경로로 갱신한다.
