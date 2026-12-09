@@ -25,7 +25,8 @@ permissions:
   checks: read
 
 concurrency:
-  group: release
+  # dry_run은 실제 릴리스를 막지 않게 따로 줄 선다
+  group: ${{ inputs.dry_run && format('release-dry-run-{0}', github.ref) || 'release' }}
   cancel-in-progress: false
 
 defaults:
