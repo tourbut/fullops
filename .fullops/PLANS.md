@@ -11,7 +11,7 @@
 | UP-REVSHA | 완료 보고 여러 건인 과제에서 review need·check·waive가 최신 보고 SHA를 고르고 waive가 --sha를 받는다 | dev | 대기 | KnowsLink RSI-8 (msg_9e9ea7ee0308) |
 | UP-RSINOTE | rsi set이 --note만으로 상태를 유지한 채 메모를 갱신한다 | dev | 대기 | KnowsLink RSI-9 (msg_cae2d0db8dc9) |
 | UP-REASONLESS | 사유 코드 없는 옛 CLI 사건을 cli·refuse 후보 군집에서 빼고 후보에 사유별 건수를 붙인다 | dev | 대기 선행: UP-DROPSIG | jevpet RSI-9 (msg_97c8c9a1a2ac) |
-| UP-PLANSET | plan set이 --status 플래그를 받고, 기존 행에 plan add --status만 주면 plan set을 안내한다 | dev | 대기 | KnowsLink RSI-11 (msg_0fab39a3848d) |
+| UP-PLANSET | plan set이 --status 플래그를 받고, 기존 행에 plan add --status만 주면 plan set을 안내한다 | dev | 완료(2.9.2 PR 대기) | KnowsLink RSI-11 (msg_0fab39a3848d) |
 | UP-X03BG | 완료 알림을 받지 않은 백그라운드 하위 에이전트가 있는 worker 세션의 Stop에서 X-03을 한 번의 안내로 낮춘다 | dev | 대기 선행: UP-X01WAIT | jevpet RSI-10 (msg_e42b47ad845e) |
 | UP-QAREPORT | task new가 qa/report.md를 DOC-003 통과 front matter로 미리 만든다 | dev | 대기 선행: UP-STAMP | KnowsLink RSI-12 (msg_174c3eae1db1) |
 

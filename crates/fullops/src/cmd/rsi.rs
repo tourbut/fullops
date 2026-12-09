@@ -348,6 +348,12 @@ impl Ledger {
                     item.why = line.why.clone().or(item.why.take());
                     item.autonomous |= line.autonomy.as_deref() == Some("agent");
                 }
+                "note" => {
+                    if let Some(item) = l.items.iter_mut().find(|i| Some(&i.id) == line.id.as_ref())
+                    {
+                        item.note = line.note.clone().or(item.note.take());
+                    }
+                }
                 _ => {}
             }
         }
@@ -2834,6 +2840,12 @@ fn set_cmd(ctx: &Ctx, now: i64, id: String, opts: &BTreeMap<&str, String>) -> Re
         "dropped",
         "reverted",
     ];
+    // `--note`만 주면 상태를 그대로 두고 메모만 갱신한다(제안의 전달 경과 등)
+    if opt(opts, "status").is_none()
+        && let Some(note) = opt(opts, "note")
+    {
+        return note_cmd(ctx, now, id, note);
+    }
     let status = opt(opts, "status")
         .filter(|s| SETTABLE.contains(s))
         .ok_or_else(|| {
@@ -3007,6 +3019,39 @@ fn release_cmd(
     ctx.print(
         &format!("{id}의 릴리스를 레저에 적었습니다(판 {version}, 태그 {tag})."),
         json!({ "id": id, "version": version, "tag": tag }),
+    );
+    Ok(EXIT_OK)
+}
+
+/// `rsi set <ID> --note`(상태 없이): 열린 항목의 메모만 바꾸는 `note` 줄을 남긴다.
+fn note_cmd(ctx: &Ctx, now: i64, id: String, note: &str) -> Result<u8, CliError> {
+    let repo = ctx.repo()?;
+    let _lock = lock(repo)?;
+    let ledger = read_ledger(repo);
+    if let Some(stop) = tampered(&ledger) {
+        return halt(ctx, stop);
+    }
+    let item = ledger
+        .item(&id)
+        .ok_or_else(|| CliError::Usage(format!("레저에 {id}가 없습니다.")))?;
+    if item.closed_at.is_some() {
+        let why = format!("{id}는 이미 {}로 닫혔습니다.", item.status);
+        return halt(ctx, ("closed", why, None));
+    }
+    let status = item.status.clone();
+    append(
+        repo,
+        &Line {
+            t: now,
+            ev: "note".into(),
+            id: Some(id.clone()),
+            note: Some(note.to_string()),
+            ..Line::default()
+        },
+    )?;
+    ctx.print(
+        &format!("{id}의 메모를 바꿨습니다(상태 {status} 그대로)."),
+        json!({ "id": id, "status": status, "note": note }),
     );
     Ok(EXIT_OK)
 }
@@ -3278,6 +3323,7 @@ fn action(l: &Line) -> Option<String> {
         ),
         ("waive", _) => format!("- 위반 면제 {id}{}", because("결정", l.note.clone())),
         ("release", _) => format!("- 릴리스 {id}{by}: {}", released(l).unwrap_or_default()),
+        ("note", _) => format!("- 메모 {id}{}", because("메모", l.note.clone())),
         ("dream", _) => "- 드리밍(레저와 교훈 정리)".into(),
         ("pause" | "resume" | "grant", _) => format!("- {}", l.ev),
         _ => return None,
@@ -3755,6 +3801,21 @@ mod tests {
             verdict(&signals(&before), &issue, landed, now).verdict,
             "manual"
         );
+    }
+
+    #[test]
+    fn note_lines_keep_status_and_replace_note() {
+        let note = Line {
+            note: Some("lead에게 넘김".into()),
+            ..line(2, "note", "E1", "")
+        };
+        let l = Ledger::fold(&[line(1, "add", "E1", ""), note]);
+        let item = l.item("E1").unwrap();
+        assert_eq!(
+            (item.status.as_str(), item.note.as_deref()),
+            ("proposed", Some("lead에게 넘김"))
+        );
+        assert!(item.closed_at.is_none() && item.started_at.is_none());
     }
 
     #[test]
