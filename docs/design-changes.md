@@ -1170,3 +1170,14 @@ PR #97. 재검토 기록은 `docs/rsi-review.md`.
 - 프루닝 과제의 삭제도 권한이 켜져 있으면 결정 카드 없이 한다(주인 결정). 대상은 git이 추적하는 레포 안 파일이다. 프루닝이 아닌 과제의 파일 삭제, 운영 배포, 기본 동작 변경, 외부 공개, 범위 검사 위반의 면제는 사람 승인이다.
 - 근거 기록: 권한이 켜져 있으면 `rsi handoff`에 `--why`, `rsi set --status dropped|rejected`에 `--note`가 필수다(없으면 종료 1). 레저 줄의 `why`·`autonomy`, `observe --all`의 닫힌 과제 줄, `observe`·`tick` JSON의 `autonomy`.
 - hook 규칙은 더하지 않았다(규칙 수 그대로). 승인 명령이 `resume`이라 T-17이 세션의 호출을 막는다. `fullops.toml` 편집을 막는 규칙은 접었다(이유는 8.16절).
+
+## 27. 다음 판: RSI 회차 기록 (2026-12-09)
+
+레포 주인의 요청: RSI를 한 번 돌 때마다 회차로 저장하고, 한 일을 `.fullops` 아래에 표준 양식대로 적게 한다.
+
+- 회차 기록. 양식은 실행본에 내장한다(`assets/repo/templates/rsi-cycle.md`). `rsi record --summary --next --end`가 회차·시각·판·gate·관찰·레저 사건·권한 상태를 채우고 세션은 서술 셋만 준다. 회차마다 한 번이다. 자리는 `.fullops/rsi/cycles/<UTC 날짜>-<그날 순번>.md`이고 lint의 DOC-003을 통과한다(8.16절).
+- 기본 브랜치에 들어가는 길. 기록은 `<git-common-dir>/fullops/rsi/records/`에서 기다리고 lead가 `rsi land`로 기록만 담은 커밋 하나를 만든다(push하지 않는다). 직접 push, 전용 브랜치, 넘길 때만 커밋하는 안은 접었다(이유는 8.16절).
+- 빠진 기록 알림. `tick`·`observe`가 가장 최근에 끝난 회차의 기록이 없으면 알린다. 레저 사건 `record`, JSON `records`(`cycle`·`missing`·`waiting`).
+- `rsi check`의 dev 직접 작업. merge-base가 완료 SHA 자신이라 범위가 비던 것을, 지시서 기록의 `base`부터 그 브랜치에 직접 올린 커밋(병합 커밋 제외)만 보게 고쳤다.
+- `[rsi]`의 커밋된 값. 로컬 기본 브랜치가 원격 추적 ref의 조상이면 원격 추적 ref에서 읽는다. 과제 선택 권한의 승인과 커밋 확인도 같은 ref를 쓴다. 커밋된 값은 켜짐인데 작업 트리만 꺼짐이면 `disabled` 멈춤 글이 맞추는 명령을 알린다.
+- hook 규칙은 더하지 않았다. `.fullops/rsi/cycles/`는 T-18이 막는 레저 자리가 아니다.
