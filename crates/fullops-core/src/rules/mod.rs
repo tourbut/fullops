@@ -210,7 +210,7 @@ pub static RULES: &[Rule] = &[
         [("", "커밋한 뒤 `fullops lint --from <시작점>`. dev 직접 작업이면 다시 끝내도 통과하지 않는다: 하위 에이전트가 아직 쓰고 있으면 끝날 때까지 기다린 뒤 커밋한다. 그 밖에는 적용할 검사가 없으면 이유를 말하고 다시 끝낸다")],
         "Stop lint 통과 게이트"),
     rule!("X-03", Stop, bound, BlockOnce, stop::x03,
-        [("", "`fullops done`을 실행하고 출력된 본문으로 preamble의 `worker_done`을 보낸다. 판단이 필요하면 preamble의 `ask`, 막혔으면 `escalation`. 하위 worker는 `fullops done` 없이 preamble의 `worker_done`을 바로 보낸다")],
+        [("", "`fullops done`을 실행하고 출력된 본문으로 preamble의 `worker_done`을 보낸다. lint·CI·하위 에이전트 결과를 기다리는 중이면 턴을 끝내지 않고 포그라운드로 기다린다. 판단이 필요하면 preamble의 `ask`(답을 기다리는 동안은 막지 않는다), 막혔으면 `escalation`. 하위 worker는 `fullops done` 없이 preamble의 `worker_done`을 바로 보낸다")],
         "Stop 미정산 dispatch"),
     rule!("X-04", Stop, all, BlockOnce, stop::x04,
         [("", "`fullops task new`와 `fullops dispatch`로 배정하거나 `fullops plan add <KEY> --status \"보류(<사유>)\"`")],

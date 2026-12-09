@@ -98,7 +98,7 @@ pub(super) fn x03(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
     };
     // state.json의 기록: 없으면(또는 읽지 못하면) Orca에 묻는다
     let recorded = match facts.state() {
-        Known::Yes(state) if state.sub_open(&id) => return Finding::None,
+        Known::Yes(state) if state.sub_open(&id) || state.asking(&id) => return Finding::None,
         Known::Yes(state) => state.dispatch(&id).map(|d| d.settled.is_some()),
         Known::Unknown(_) => None,
     };

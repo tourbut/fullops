@@ -8,6 +8,8 @@
 | UP-HELP | fullops 하위 명령이 -h/--help에 사용법을 exit 0으로 낸다 | dev | 대기 | KnowsLink RSI-6 (msg_c66f0d9daa4a) |
 | UP-STAMP | doc stamp가 처음 쓰는 front matter의 owner·summary를 추론한다 | dev | 대기 | KnowsLink RSI-7 (msg_8f02df4ac1eb) |
 | UP-X01WAIT | X-01이 진행 중인 lint 실행을 기다리는 Stop을 막지 않는다 | dev | 대기 선행: UP-X03ASK | KnowsLink RSI-5 (msg_d2a80c3994c5) |
+| UP-REVSHA | 완료 보고 여러 건인 과제에서 review need·check·waive가 최신 보고 SHA를 고르고 waive가 --sha를 받는다 | dev | 대기 | KnowsLink RSI-8 (msg_9e9ea7ee0308) |
+| UP-RSINOTE | rsi set이 --note만으로 상태를 유지한 채 메모를 갱신한다 | dev | 대기 | KnowsLink RSI-9 (msg_cae2d0db8dc9) |
 
 행은 표 구분선 바로 아래부터 이어 적는다. 착수 전 상태 칸은 아래 셋 중 하나로 시작한다.
 - `대기`: 선행 과제가 모두 report 노드 이상이면 배정한다. 선행 과제는 같은 칸에 `선행: <과제 키>, <과제 키>`로 적는다.

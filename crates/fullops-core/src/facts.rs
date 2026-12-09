@@ -465,4 +465,27 @@ mod tests {
         state.runs[0].closed_at = Some(5);
         assert!(!state.sub_open(&id("dsp_1")));
     }
+
+    #[test]
+    fn asking_sees_only_unacked_questions_of_that_dispatch() {
+        let id = |s: &str| DispatchId::new(s).unwrap();
+        let message = |kind: &str, dispatch: &str| Message {
+            id: MessageId::new("msg_q").unwrap(),
+            delivery: None,
+            run: RunId::new("run_1").unwrap(),
+            kind: kind.into(),
+            dispatch: Some(id(dispatch)),
+            received_at: 1,
+            acked_at: None,
+            extra: Extra::new(),
+        };
+        let mut state = State::default();
+        state.messages = vec![
+            message("worker_done", "dsp_1"),
+            message("question", "dsp_2"),
+        ];
+        assert!(!state.asking(&id("dsp_1")) && state.asking(&id("dsp_2")));
+        state.messages[1].acked_at = Some(2);
+        assert!(!state.asking(&id("dsp_2")));
+    }
 }
