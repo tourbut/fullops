@@ -7,12 +7,12 @@
 | UP-DROPSIG | dropped로 닫은 RSI 신호는 닫은 뒤 새 사건만 세어 후보에서 뺀다 | dev | 완료(2.9.2 PR 대기) | jevpet RSI-7 (msg_3bdca5341c05) |
 | UP-HELP | fullops 하위 명령이 -h/--help에 사용법을 exit 0으로 낸다 | dev | 버림: PR #124(명령별 --help)가 같은 일을 한다. jevpet RSI-12도 같은 건 | KnowsLink RSI-6 (msg_c66f0d9daa4a) |
 | UP-STAMP | doc stamp가 처음 쓰는 front matter의 owner·summary를 추론한다 | dev | 완료(2.9.2 PR 대기) | KnowsLink RSI-7 (msg_8f02df4ac1eb) |
-| UP-X01WAIT | X-01이 진행 중인 lint 실행을 기다리는 Stop을 막지 않는다 | dev | 대기 선행: UP-X03ASK | KnowsLink RSI-5 (msg_d2a80c3994c5) |
+| UP-X01WAIT | X-01이 진행 중인 lint 실행을 기다리는 Stop을 막지 않는다 | dev | 완료(2.9.2 PR) | KnowsLink RSI-5 (msg_d2a80c3994c5) |
 | UP-REVSHA | 완료 보고 여러 건인 과제에서 review need·check·waive가 최신 보고 SHA를 고르고 waive가 --sha를 받는다 | dev | 완료(2.9.3 대기) | KnowsLink RSI-8 (msg_9e9ea7ee0308) |
 | UP-RSINOTE | rsi set이 --note만으로 상태를 유지한 채 메모를 갱신한다 | dev | 완료(2.9.2 PR 대기) | KnowsLink RSI-9 (msg_cae2d0db8dc9) |
 | UP-REASONLESS | 사유 코드 없는 옛 CLI 사건을 cli·refuse 후보 군집에서 빼고 후보에 사유별 건수를 붙인다 | dev | 완료(2.9.3 대기) | jevpet RSI-9 (msg_97c8c9a1a2ac) |
 | UP-PLANSET | plan set이 --status 플래그를 받고, 기존 행에 plan add --status만 주면 plan set을 안내한다 | dev | 완료(2.9.2 PR 대기) | KnowsLink RSI-11 (msg_0fab39a3848d) |
-| UP-X03BG | 완료 알림을 받지 않은 백그라운드 하위 에이전트가 있는 worker 세션의 Stop에서 X-03을 한 번의 안내로 낮춘다 | dev | 대기 선행: UP-X01WAIT | jevpet RSI-10 (msg_e42b47ad845e) |
+| UP-X03BG | 완료 알림을 받지 않은 백그라운드 하위 에이전트가 있는 worker 세션의 Stop에서 X-03을 한 번의 안내로 낮춘다 | dev | 버림: 백그라운드 대기 감지는 RSI-4 결정(미결 ask만 통과, 문구로 안내)에서 뺐다. 2.9.1 X-03 탈출구 문구가 포그라운드 대기를 안내한다 | jevpet RSI-10 (msg_e42b47ad845e) |
 | UP-QAREPORT | task new가 qa/report.md를 DOC-003 통과 front matter로 미리 만든다 | dev | 완료(2.9.2 PR 대기) | KnowsLink RSI-12 (msg_174c3eae1db1) |
 | UP-LINTWARN | RSI lint 후보가 실패 실행에 함께 찍힌 WARNING 코드를 실패로 세지 않는다 | dev | 완료(UP-REASONLESS와 함께, 2.9.3 대기) | KnowsLink RSI-23 (msg_9889a8d95711) |
 
