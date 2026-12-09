@@ -5,7 +5,8 @@
 use fullops_core::model::{HostId, RuleTrace, Verdict};
 use fullops_store::Repo;
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// 하루 파일의 한도. 넘으면 그날 남은 줄은 버린다.
@@ -120,19 +121,42 @@ pub fn sub_of(first: Option<&str>) -> Option<&'static str> {
     SUBS.iter().copied().find(|s| *s == first)
 }
 
-/// CLI 명령 한 번.
-pub fn cli(repo: &Repo, command: &str, sub: Option<&str>, exit: u8) {
+thread_local! {
+    static REASON: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// 이번 CLI 줄의 사유 코드를 정한다. 고정 낱말이나 규칙 ID만 넘긴다(문구·경로 금지).
+pub fn set_reason(reason: String) {
+    REASON.with(|r| *r.borrow_mut() = Some(reason));
+}
+
+/// 명령이 정한 사유 코드를 꺼낸다(한 번 꺼내면 비운다).
+pub fn take_reason() -> Option<String> {
+    REASON.with(|r| r.borrow_mut().take())
+}
+
+/// 사유 코드 묶음: 정렬·중복 제거 뒤 3개까지 `+`로 잇는다.
+pub fn bundle<'a>(parts: impl Iterator<Item = &'a str>) -> String {
+    let parts: BTreeSet<&str> = parts.collect();
+    parts.into_iter().take(3).collect::<Vec<_>>().join("+")
+}
+
+/// CLI 명령 한 번. `reason`은 종료 코드가 0이 아닐 때의 고정 사유 코드다.
+pub fn cli(repo: &Repo, command: &str, sub: Option<&str>, exit: u8, reason: Option<&str>) {
     let mut line = Map::new();
     line.insert("cli".into(), command.into());
     if let Some(sub) = sub {
         line.insert("sub".into(), sub.into());
     }
     line.insert("exit".into(), exit.into());
+    if let Some(reason) = reason.filter(|_| exit != 0) {
+        line.insert("reason".into(), reason.into());
+    }
     append(repo, line);
 }
 
 /// 레포 규칙 코드도 `[A-Z]+-숫자` 꼴만 그대로 남긴다. 그 밖은 `OTHER`로 센다.
-fn code_name(code: &str) -> &str {
+pub fn code_name(code: &str) -> &str {
     let ok = code.split_once('-').is_some_and(|(a, n)| {
         !a.is_empty()
             && a.bytes().all(|b| b.is_ascii_uppercase())
@@ -218,8 +242,8 @@ mod tests {
             &[rule("X-00", "pass"), rule("X-01", "block")],
             None,
         );
-        cli(&repo, "review", sub_of(Some("check")), 0);
-        cli(&repo, "route", sub_of(Some("TASK-1")), 3);
+        cli(&repo, "review", sub_of(Some("check")), 0, Some("ignored"));
+        cli(&repo, "route", sub_of(Some("TASK-1")), 3, Some("human"));
         lint(
             &repo,
             ["SIZE-001", "SIZE-001", "my rule!"].into_iter(),
@@ -234,12 +258,25 @@ mod tests {
         assert_eq!(got[1]["sub"], "check");
         assert!(got[2].get("sub").is_none());
         assert_eq!(got[2]["exit"], 3);
+        assert!(got[1].get("reason").is_none());
+        assert_eq!(got[2]["reason"], "human");
         assert_eq!(got[3]["lint"], json!({"SIZE-001": 2, "OTHER": 1}));
         assert_eq!(got[3]["cmds"], json!({"passed": 1, "failed": 1}));
         let text = serde_json::to_string(&got).unwrap();
         for raw in ["secret-fingerprint", "reason text", "TASK-1", "my rule"] {
             assert!(!text.contains(raw), "{raw}");
         }
+    }
+
+    #[test]
+    fn bundles_and_takes_reason_once() {
+        assert_eq!(
+            bundle(["SIZE-001", "DOC-003", "SIZE-001", "failed", "A-1"].into_iter()),
+            "A-1+DOC-003+SIZE-001"
+        );
+        set_reason("dirty-tree".into());
+        assert_eq!(take_reason().as_deref(), Some("dirty-tree"));
+        assert_eq!(take_reason(), None);
     }
 
     #[test]
@@ -250,7 +287,7 @@ mod tests {
         for day in 0..KEEP_DAYS {
             std::fs::write(dir.join(format!("2000-01-{day:02}.jsonl")), "").unwrap();
         }
-        cli(&repo, "status", None, 0);
+        cli(&repo, "status", None, 0, None);
         let mut names: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
             .map(|e| e.unwrap().file_name())
@@ -264,7 +301,7 @@ mod tests {
             crate::cmd::date_of(fullops_store::now())
         ));
         std::fs::write(&today, vec![b'x'; DAY_LIMIT as usize + 1]).unwrap();
-        cli(&repo, "status", None, 0);
+        cli(&repo, "status", None, 0, None);
         assert_eq!(std::fs::metadata(&today).unwrap().len(), DAY_LIMIT + 1);
     }
 }

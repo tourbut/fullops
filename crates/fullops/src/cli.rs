@@ -63,6 +63,15 @@ impl CliError {
         }
     }
 
+    /// 사용량 기록의 고정 사유 코드. 거절은 규칙 ID 묶음이다(규칙 ID는 코드 상수라 문구·경로가 없다).
+    fn reason(&self) -> String {
+        match self {
+            CliError::Refused(list) => crate::usage::bundle(list.iter().map(|r| r.rule)),
+            CliError::Human { .. } => "human".into(),
+            other => other.kind().into(),
+        }
+    }
+
     /// `--json` 오류 형태의 `error.kind`. 거절과 사람 손이 필요한 종료는 자기 형태가 따로 있다.
     fn kind(&self) -> &'static str {
         match self {
@@ -363,9 +372,15 @@ fn dispatch(name: &str, args: Vec<OsString>, as_json: &mut bool) -> Result<u8, C
     let sub = crate::usage::sub_of(rest.first().and_then(|a| a.to_str()));
     let usage_repo = repo.clone();
     let result = run_in(command, json_flag, start, repo, rest);
+    let set = crate::usage::take_reason();
     if let Some(repo) = &usage_repo {
         let exit = result.as_ref().map_or_else(CliError::exit, |code| *code);
-        crate::usage::cli(repo, command.name, sub, exit);
+        // 명령이 정한 사유가 먼저다. 정하지 않은 0 아닌 종료는 `other`다
+        let reason = set.unwrap_or_else(|| match &result {
+            Err(e) => e.reason(),
+            Ok(_) => "other".into(),
+        });
+        crate::usage::cli(repo, command.name, sub, exit, Some(&reason));
     }
     result
 }

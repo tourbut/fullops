@@ -282,6 +282,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let repo = ctx.repo()?;
     // 리뷰 사본은 읽기 전용이다(설계 8.9절): 설치된 의존성이 없어 명령이 환경 탓에 실패하고, 실행 산출물이 사본을 더럽혀 정리를 막는다
     if ctx.caller()?.actor.seat == Seat::Reviewer {
+        crate::usage::set_reason("review-copy".into());
         return Err(CliError::Refused(vec![Refusal {
             rule: "LINT",
             reason: msg::reason("LINT-SNAPSHOT", &[]).unwrap_or_default(),
@@ -297,6 +298,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     dirty.retain(|e| !layout::is_record(&e.path));
     if !dirty.is_empty() {
         let files: Vec<&str> = dirty.iter().take(3).map(|e| e.path.as_str()).collect();
+        crate::usage::set_reason("dirty-tree".into());
         return Err(CliError::Refused(vec![Refusal {
             rule: "LINT",
             reason: msg::reason("LINT", &[files.join(", ")]).unwrap_or_default(),
@@ -550,6 +552,20 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         result.commands.iter().map(|c| c.status.as_str()),
         result.passed,
     );
+    if !result.passed {
+        // 사유: 실패한 error finding의 규칙 ID와 실패·시간 초과·실행 불가 명령의 상태
+        let codes = result
+            .findings
+            .iter()
+            .filter(|f| f.severity == Severity::Error)
+            .map(|f| crate::usage::code_name(&f.code));
+        let statuses = result
+            .commands
+            .iter()
+            .map(|c| c.status.as_str())
+            .filter(|s| matches!(*s, "failed" | "timeout" | "unrunnable"));
+        crate::usage::set_reason(crate::usage::bundle(codes.chain(statuses)));
+    }
     let result_path = dir.join("result.json");
     fullops_store::write_json(&result_path, &result)?;
     if let Some(out) = &out {

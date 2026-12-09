@@ -614,6 +614,18 @@ impl Signals {
             .count() as u32
     }
 
+    /// 신호와 사유별 하위 신호(`<신호>:<사유>`)를 함께 센다. 사유가 붙기 전에 연 과제(`refuse:lint`)를 병합 뒤 줄과 이어 판정한다.
+    fn count_family(&self, signal: &str, from: i64, to: i64) -> u32 {
+        self.events
+            .iter()
+            .filter(|(s, t)| {
+                (from..to).contains(t)
+                    && s.strip_prefix(signal)
+                        .is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
+            })
+            .count() as u32
+    }
+
     fn exposure(&self, from: i64, to: i64) -> u32 {
         self.activity
             .iter()
@@ -779,9 +791,15 @@ fn from_usage(repo: &Repo, now: i64, s: &mut Signals) {
                     Some(1) => s.push(format!("cli:{cmd}"), t, 3, || {
                         format!("`fullops {cmd}`의 오류 종료")
                     }),
-                    Some(2) => s.push(format!("refuse:{cmd}"), t, 5, || {
-                        format!("`fullops {cmd}`의 거절(종료 2)")
-                    }),
+                    // 사유가 있으면 사유별로 나눈다. 사유가 없는 옛 줄은 `refuse:<명령>`으로 센다
+                    Some(2) => match v["reason"].as_str() {
+                        Some(why) => s.push(format!("refuse:{cmd}:{why}"), t, 5, || {
+                            format!("`fullops {cmd}`의 거절(종료 2, 사유 {why})")
+                        }),
+                        None => s.push(format!("refuse:{cmd}"), t, 5, || {
+                            format!("`fullops {cmd}`의 거절(종료 2)")
+                        }),
+                    },
                     _ => {}
                 }
             }
@@ -1051,8 +1069,8 @@ fn verdict(s: &Signals, item: &Item, landed: i64, now: i64) -> Judge {
     };
     let start = item.started_at.map_or(landed, |t| t.min(landed));
     let from = start - BASELINE;
-    let before = s.count(signal, from, start);
-    let after = s.count(signal, landed, now + 1);
+    let before = s.count_family(signal, from, start);
+    let after = s.count_family(signal, landed, now + 1);
     let (base, post) = (s.exposure(from, start), s.exposure(landed, now + 1));
     let ratio = match base {
         0 => 0.0,
@@ -1066,7 +1084,7 @@ fn verdict(s: &Signals, item: &Item, landed: i64, now: i64) -> Judge {
         .filter(|(a, b)| s.exposure(*a, *b) > 0)
         .map(|(a, b)| {
             let mean = rate * f64::from(s.exposure(a, b));
-            (f64::from(s.count(signal, a, b)) - mean).powi(2) / mean
+            (f64::from(s.count_family(signal, a, b)) - mean).powi(2) / mean
         })
         .collect();
     let dispersion = match days.len() > 1 && rate > 0.0 {
@@ -1749,6 +1767,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
 
 /// 멈춤을 알리고 종료 코드 2로 끝낸다(상태는 바꾸지 않는다). Orca 자동화의 `--precheck`가 이 코드로 회차를 건너뛴다.
 fn halt(ctx: &Ctx, (stop, why, resume_at): Stop) -> Result<u8, CliError> {
+    crate::usage::set_reason(stop.into());
     ctx.print(
         &format!("RSI 멈춤[{stop}]: {why}"),
         json!({ "go": false, "stop": stop, "why": why, "resume_at": resume_at }),
@@ -2758,6 +2777,43 @@ mod tests {
         let (stop, _, resume) = gate(&cfg, &Ledger::fold(&cycles), day + 3).unwrap_err();
         assert_eq!((stop, resume), ("daily_cycles", Some(day + DAY)));
         assert!(gate(&cfg, &Ledger::fold(&cycles[..2]), day + 3).is_ok());
+    }
+
+    #[test]
+    fn refusals_split_by_reason_and_old_lines_stay_whole() {
+        let dir = std::env::temp_dir().join(format!("fullops-rsi-reason-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let repo = Repo {
+            root: dir.clone(),
+            git_dir: dir.join(".git"),
+            common_dir: dir.join(".git"),
+        };
+        let usage = repo.shared().join("usage");
+        std::fs::create_dir_all(&usage).unwrap();
+        let now = 400 * DAY;
+        let t = now - 60;
+        let text = [
+            json!({"cli": "lint", "exit": 2, "t": t}),
+            json!({"cli": "lint", "exit": 2, "reason": "DOC-003", "t": t}),
+            json!({"cli": "lint", "exit": 2, "reason": "DOC-003", "t": t}),
+            json!({"cli": "lint", "exit": 2, "reason": "dirty-tree", "t": t}),
+        ]
+        .map(|v| v.to_string())
+        .join("\n");
+        std::fs::write(
+            usage.join(format!("{}.jsonl", super::super::date_of(t))),
+            text,
+        )
+        .unwrap();
+        let mut s = Signals::default();
+        from_usage(&repo, now, &mut s);
+        assert_eq!(s.count("refuse:lint", 0, now), 1);
+        assert_eq!(s.count("refuse:lint:DOC-003", 0, now), 2);
+        assert_eq!(s.count("refuse:lint:dirty-tree", 0, now), 1);
+        // 판정은 옛 신호에 사유별 하위 신호를 이어 센다(`refuse:lint-x` 같은 이웃은 빼고)
+        s.push("refuse:lint-x".into(), t, 5, String::new);
+        assert_eq!(s.count_family("refuse:lint", 0, now), 4);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn signals(times: &[i64]) -> Signals {
