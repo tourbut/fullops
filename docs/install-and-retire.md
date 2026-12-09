@@ -200,7 +200,7 @@ claude plugin list --json; codex plugin list --json; grok plugin list --json; ag
 릴리스 커밋은 `.github/workflows/release.yml`이 만들어 main에 바로 push한다. 손으로 main에 커밋하지 않는다. 배포본 PR은 열지 않는다(2026-12-10 레포 주인 결정. 사람이 보던 검사를 워크플로가 한다). 명령까지 적은 정본은 `docs/build.md` '릴리스 워크플로'다.
 
 1. **(사람 승인)** 버전(`Cargo.toml`과 `package.json`, `.fullops/fullops.toml`의 `applied_version`. 패널을 바꿨으면 `panel/orca-plugin.json`도)을 올리고 `crates/fullops/assets/releases/<버전>.md`를 쓴 PR을 main에 머지한다. 머지가 공개 승인이다.
-2. 그 main push의 `ci`가 태그 없는 버전을 보고, 시험이 통과하면 `release.yml`을 부른다. 워크플로가 버전 확인 → 네 러너 빌드 → `cargo xtask dist --root . --prebuilt prebuilt`(`claude plugin validate` 포함) → `cargo xtask orca-catalog --root . --commit <그 main 커밋>`(패널, 1.5절 (A)) → `orca plugin validate orca-catalog.json --json`, `SHA256SUMS`, 바이너리 모드 100755, `fullops --version` 확인 → `dist/native/fullops`와 카탈로그 셋을 main에 커밋 → 그 커밋에 태그 `v<버전>`과 GitHub Release(노트는 `crates/fullops/assets/releases/<버전>.md`, 바이너리 자산 없음)를 만든다.
+2. 그 main push의 `ci`가 태그 없는 버전을 보고, 시험이 통과하면 `release.yml`을 부른다. 워크플로가 버전 확인 → 네 러너 빌드 → `cargo xtask dist --root . --prebuilt prebuilt --no-validate` → `cargo xtask orca-catalog --root . --commit <그 main 커밋>`(패널, 1.5절 (A)) → `claude plugin validate dist/native/fullops`, `orca plugin validate orca-catalog.json --json`, `SHA256SUMS`, 바이너리 모드 100755, `fullops --version` 확인 → `dist/native/fullops`와 카탈로그 셋을 main에 커밋 → 그 커밋에 태그 `v<버전>`과 GitHub Release(노트는 `crates/fullops/assets/releases/<버전>.md`, 바이너리 자산 없음)를 만든다.
 3. 실패하면 고친 뒤 `release`를 main에서 수동 실행한다.
 4. 깨끗한 PC나 임시 HOME에서 `npx --yes github:tourbut/fullops install --dry-run`을 돌리고, 실제 설치 → `install --check` → `doctor` 순서로 확인한다.
 

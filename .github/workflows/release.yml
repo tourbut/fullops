@@ -156,14 +156,15 @@ jobs:
           (cd "$dir" && sha256sum --check --ignore-missing orca-server-sha256sums.txt && tar xzf orca-server-linux-x64.tar.gz)
           echo "ORCA_CLI=$(ls "$dir"/orca-server-*/bin/orca-ide)" >> "$GITHUB_ENV"
       - name: 배포본과 카탈로그 둘
-        # claude가 PATH에 있으므로 claude plugin validate(통합 패키지, 디렉터리판 --strict)가 함께 돈다
-        run: cargo xtask dist --root . --prebuilt prebuilt
+        # 호스트 검증은 아래 '배포본 검사'에서 싣는 통합 패키지만 한다. 디렉터리판(--strict)은 싣지 않아 릴리스를 막지 않는다
+        run: cargo xtask dist --root . --prebuilt prebuilt --no-validate
       - name: 패널 카탈로그
         # 커밋은 이 실행의 main 커밋(github.sha)이다
         run: cargo xtask orca-catalog --root . --commit "$GITHUB_SHA"
       - name: 배포본 검사
         # 배포본 PR에서 사람이 보던 항목이다
         run: |
+          claude plugin validate dist/native/fullops
           "$ORCA_CLI" plugin validate orca-catalog.json --json | tee "$RUNNER_TEMP/orca-validate.json"
           node -e "const r=JSON.parse(require('fs').readFileSync(process.argv[1])); if(!r.ok||!r.result.valid) process.exit(1)" "$RUNNER_TEMP/orca-validate.json"
           (cd dist/native/fullops && sha256sum --check --quiet SHA256SUMS)

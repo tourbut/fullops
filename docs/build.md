@@ -112,12 +112,12 @@ cargo xtask dist [--root <폴더>] [--target <타깃>]... [--prebuilt <폴더>] 
 |---|---|
 | `check` | main에서 돌았는지, 버전이 `Cargo.toml`·`package.json`·`applied_version`과 같은지, 릴리스 노트가 있는지 본다. 수동 실행이면 그 커밋의 ci 시험 통과를 본다. `cargo xtask orca-catalog --root .`로 패널 버전이 겹치지 않는지도 빌드 전에 미리 본다 |
 | `build` | 타깃마다 `cargo build --release -p fullops --target <타깃>`. Windows 러너가 `x86_64-pc-windows-msvc`, macOS 러너가 `aarch64-apple-darwin`과 `x86_64-apple-darwin`, Linux 러너가 `x86_64-unknown-linux-gnu`, arm64 Linux 러너(`ubuntu-24.04-arm`)가 `aarch64-unknown-linux-gnu`를 빌드하고 `file`로 리눅스 실행본의 아키텍처가 이름과 맞는지 본 뒤 패키지 안의 이름으로 아티팩트에 올린다. `Swatinem/rust-cache`로 의존 크레이트 빌드를 캐시한다 |
-| `dist` | Linux 러너에서 바이너리 다섯을 모으고 검사용 호스트 CLI(판 고정한 `@anthropic-ai/claude-code`, Orca 서버판 묶음의 `orca-ide`)를 받는다. `cargo xtask dist --root . --prebuilt prebuilt`(claude가 PATH에 있어 `claude plugin validate`가 함께 돈다), `cargo xtask orca-catalog --root . --commit <이 실행의 main 커밋>`. 이어 `orca plugin validate orca-catalog.json --json`, `SHA256SUMS`, 바이너리 모드 100755, 배포본 `VERSION`과 `fullops-linux-x64 --version`이 버전과 같은지 본다. 통과하면 main 끝 위에 배포본만 커밋해 push하고(main이 움직였으면 다시 얹는다, 세 번까지) 그 커밋에 `gh release create v<버전> --title "fullops <버전>" --notes-file crates/fullops/assets/releases/<버전>.md` |
+| `dist` | Linux 러너에서 바이너리 다섯을 모으고 검사용 호스트 CLI(판 고정한 `@anthropic-ai/claude-code`, Orca 서버판 묶음의 `orca-ide`)를 받는다. `cargo xtask dist --root . --prebuilt prebuilt --no-validate`, `cargo xtask orca-catalog --root . --commit <이 실행의 main 커밋>`. 이어 `claude plugin validate dist/native/fullops`, `orca plugin validate orca-catalog.json --json`, `SHA256SUMS`, 바이너리 모드 100755, 배포본 `VERSION`과 `fullops-linux-x64 --version`이 버전과 같은지 본다. 통과하면 main 끝 위에 배포본만 커밋해 push하고(main이 움직였으면 다시 얹는다, 세 번까지) 그 커밋에 `gh release create v<버전> --title "fullops <버전>" --notes-file crates/fullops/assets/releases/<버전>.md` |
 
 - POSIX 러너에서 만들므로 런처와 macOS·Linux 바이너리의 실행 비트가 커밋에 잡힌다(위 '실행 비트').
 - `GITHUB_TOKEN`의 push는 워크플로를 다시 부르지 않는다. 릴리스 커밋 뒤에 ci가 또 돌지 않는다.
 - main에 branch protection이 걸리면 `github-actions[bot]`의 push를 허용해야 한다. 지금은 걸려 있지 않다.
-- grok·agy 검증은 CI에서 하지 않는다(그 CLI가 없어 건너뛴다).
+- grok·agy 검증과 디렉터리판의 `claude plugin validate --strict`는 CI에서 하지 않는다. 디렉터리판은 릴리스 커밋에 싣지 않고, 최신 Claude Code는 `bin/` 폴더를 경고로 내어 `--strict`에서 실패한다.
 - GitHub Release에는 2.0.x처럼 바이너리 자산을 붙이지 않는다. 바이너리는 git 트리의 `dist/native/fullops/bin`에 있다.
 - 태그나 Release가 이미 있으면 덮지 않고 실패한다. 빠진 판은 손으로 만든다: `gh release create v<버전> --target <릴리스 커밋> --title "fullops <버전>" --notes-file crates/fullops/assets/releases/<버전>.md`(태그가 이미 있으면 `--target`은 무시된다).
 
