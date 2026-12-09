@@ -14,7 +14,7 @@ description: FullOps setup이 완료된 레포에서 기획·설계·구현·이
 1. 요청한 단계나 D01~D13 가운데 대상을 정한다. 지정이 없으면 현재 작업에 영향을 받는 문서만 고른다.
 2. 기존 원천 문서·코드·검증 결과를 읽는다. 입력이 부족한 절은 미확정으로 표시하고 필요한 입력을 적는다.
 3. 원천을 갱신하고 상위 요구사항과 하위 영향 문서를 잇는다(`upstream`·`downstream`). 원천 경로가 기존 프로젝트에 이미 있으면 인덱스의 대응을 그 경로로 바꿔 다시 쓴다. 원문을 두 곳에서 관리하지 않는다.
-4. front matter는 손으로 쓰지 않고 명령으로 쓴다: `fullops doc stamp --path <문서 경로> --task <과제 키> [--status draft|review|approved]`. 처음 쓰는 문서는 `--owner <담당>`과 `--summary "<요약>"`을 함께 준다. 본문은 건드리지 않고 `updated`를 오늘로 바꾸며 과제 키를 `tasks`에 더한다.
+4. front matter는 손으로 쓰지 않고 명령으로 쓴다: `fullops doc stamp --path <문서 경로> --task <과제 키> [--status draft|review|approved]`. 처음 쓰는 문서에서 `--owner`·`--summary`를 빼면 부른 역할과 첫 `# ` 제목으로 채운다. 본문은 건드리지 않고 `updated`를 오늘로 바꾸며 과제 키를 `tasks`에 더한다.
 5. `fullops doc check --id <Dnn>`으로 그 산출물의 원천 문서 존재, 로컬 링크, front matter 필수 필드, 인덱스 상태와 문서 상태의 일치를 본다. 전체는 `--id` 없이 실행한다. `--strict`면 경고도 오류다. 바뀐 원천 문서의 front matter가 어긋나면 lint의 DOC-002 오류로 병합이 막히므로 `fullops doc stamp`로 다시 쓴다.
 6. 인덱스의 상태와 원천 링크를 갱신하고 결과를 그 과제의 완료 보고에 적는다(바꾼 산출물 ID). `approved`는 실제 승인 근거가 있을 때만 쓴다.
 
