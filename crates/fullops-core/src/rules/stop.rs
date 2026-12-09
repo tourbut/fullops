@@ -310,11 +310,19 @@ pub(super) fn x05(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
 
 /// X-06
 pub(super) fn x06(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
+    // dev 직접 작업의 완료 기록은 통합을 기다리지 않는다. 기본 브랜치에 들어갔으면 통합 시각만 적는다(RSI가 병합을 안다)
     let open: Vec<(MessageId, Option<TaskKey>, Option<Sha>, bool)> = known!(facts.state())
         .completions
         .iter()
-        .filter(|c| !c.direct && c.outcome == WorkOutcome::Succeeded && c.landed_at.is_none())
-        .map(|c| (c.id.clone(), c.key.clone(), c.sha.clone(), c.hold.is_some()))
+        .filter(|c| c.outcome == WorkOutcome::Succeeded && c.landed_at.is_none())
+        .map(|c| {
+            (
+                c.id.clone(),
+                c.key.clone(),
+                c.sha.clone(),
+                c.hold.is_some() || c.direct,
+            )
+        })
         .collect();
     let (mut landed, mut left) = (Vec::new(), Vec::new());
     for (id, key, sha, held) in open {
