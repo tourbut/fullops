@@ -437,7 +437,11 @@ pub fn run(ctx: &Ctx, args: &Args, apply: bool) -> Result<u8, CliError> {
         )));
     }
     ctx.print(&done.join("\n"), fields);
-    Ok(if runtime_pending { EXIT_HUMAN } else { EXIT_OK })
+    if runtime_pending {
+        crate::usage::set_reason("runtime-pending".into());
+        return Ok(EXIT_HUMAN);
+    }
+    Ok(EXIT_OK)
 }
 
 /// `--restore <시각>`: 그 정리가 옮긴 것을 원래 자리로 되돌린다. 원래 자리에 이미 무엇이 있으면 건너뛴다.

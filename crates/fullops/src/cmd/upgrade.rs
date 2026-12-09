@@ -126,5 +126,9 @@ pub fn run(ctx: &Ctx, mut parser: lexopt::Parser) -> Result<u8, CliError> {
             "raised": raised,
         }),
     );
-    Ok(if verify && !ok { EXIT_REFUSED } else { EXIT_OK })
+    if verify && !ok {
+        crate::usage::set_reason("verify".into());
+        return Ok(EXIT_REFUSED);
+    }
+    Ok(EXIT_OK)
 }

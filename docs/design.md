@@ -592,6 +592,7 @@ token, 이슈 본문, 댓글, 프롬프트는 넣지 않는다. 필드는 두 �
 {"hook":"Stop","host":"claude","v":"block","rules":["X-00:pass","X-01:block","X-03:pass"],"t":1795000000}
 {"hook":"PreToolUse","host":"claude","err":"timeout","t":1795000000}
 {"cli":"review","sub":"check","exit":0,"t":1795000000}
+{"cli":"lint","exit":2,"reason":"DOC-003","t":1795000000}
 {"lint":{"SIZE-001":2,"SEC-001":1},"cmds":{"passed":2,"failed":1},"passed":false,"t":1795000000}
 ```
 
@@ -599,7 +600,7 @@ token, 이슈 본문, 댓글, 프롬프트는 넣지 않는다. 필드는 두 �
 - `rules`: 평가한 규칙마다 `<ID>:<결과>`. 결과는 `pass`(평가했고 걸리지 않음), `effect`(조용히 처리한 효과 규칙), `context`, `warn`(한 번 막기를 이미 막은 뒤의 경고), `deny`, `block`, `unknown`(사실을 몰라 건너뜀)이다. 대상(7.5절 표의 "대상" 칸)이 아닌 호출자에게는 평가하지 않으므로 그 ID가 없다. `deny`가 나면 뒤 규칙은 평가하지 않는다. X-07은 앞 규칙이 막거나 경고하면 평가하지 않는다. agy처럼 프롬프트 이벤트가 없는 호스트에서는 P 규칙이 다른 이벤트 줄에 함께 실린다.
 - `rules`가 없는 `hook` 줄: 규칙을 평가하지 않은 호출이다. 대부분은 규칙 후보가 없는 PreToolUse(7.4절 끝)이고, 그 밖에는 정상 종료가 아닌 Stop이다.
 - 활성 레포를 찾지 못한 hook 호출(비활성 레포. S-06만 도는 새 세션)은 쓸 자리가 없어 남지 않는다.
-- `cli`: 8.2절 명령 이름(`resume`·`settle`·`completion`도 각자 이름이다). `sub`: 첫 인자가 알려진 하위 명령 낱말(`new`·`check`·`snapshot`·`answer`·`stamp` 등)일 때만 있다. `exit`: 종료 코드. 활성 레포를 찾은 호출만 남는다. `hook`·`help`·`--version`은 남지 않는다. `merge`가 띄운 `lint`도 따로 한 줄이다.
+- `cli`: 8.2절 명령 이름(`resume`·`settle`·`completion`도 각자 이름이다). `sub`: 첫 인자가 알려진 하위 명령 낱말(`new`·`check`·`snapshot`·`answer`·`stamp` 등)일 때만 있다. `exit`: 종료 코드. `reason`: 종료 코드가 0이 아닐 때의 고정 사유 코드다. 실패한 lint는 error finding의 규칙 ID와 실패한 레포 명령의 상태(`failed`·`timeout`·`unrunnable`)를 정렬해 3개까지 `+`로 잇는다(`[A-Z]+-숫자` 꼴이 아닌 레포 코드는 `OTHER`). lint 거절은 `dirty-tree`·`review-copy`, 그 밖의 거절은 거절 규칙 ID 묶음, 오류는 `error.kind`(`usage`·`internal`·`inactive`·`policy`·`external`)나 `human`, `rsi` 멈춤은 멈춤 코드, 명령이 정하지 않은 것은 `other`다. 문구·경로는 넣지 않는다. 2.7.1까지의 줄에는 없다. 활성 레포를 찾은 호출만 남는다. `hook`·`help`·`--version`은 남지 않는다. `merge`가 띄운 `lint`도 따로 한 줄이다.
 - `lint`: 한 실행의 finding 코드별 개수(`[A-Z]+-숫자` 꼴이 아닌 레포 코드는 `OTHER`로 센다). `cmds`: 레포 명령의 상태별 수. `passed`: 통과. 거절로 끝난 실행(더러운 작업 트리, 리뷰 사본)은 `lint` 줄 없이 `cli` 줄만 남는다.
 
 읽는 법. 기간의 날 파일을 이어 읽어 센다. 사용량 감사의 재현 스크립트 `usage.py`(레포 밖 감사 보고서 폴더의 `scripts/`)도 같은 셈이다.
@@ -617,7 +618,7 @@ for f in sorted(glob.glob(sys.argv[1] + '/fullops/usage/*.jsonl')):  # 인자: g
             for r in o.get('rules', []):
                 c[('rule',) + tuple(r.split(':'))] += 1
         elif 'cli' in o:
-            c['cli', o['cli'], o.get('sub', ''), o['exit']] += 1
+            c['cli', o['cli'], o.get('sub', ''), o['exit'], o.get('reason', '')] += 1
         elif 'lint' in o:
             c['lint 실행', o['passed']] += 1
             for code, n in o['lint'].items():
@@ -2190,7 +2191,7 @@ fullops가 관리하는 세션(lead와 worker)은 나눌 수 있는 일을 서�
 | `failed:<역할>` | 실패 완료 보고 | 2 |
 | `merge-wait` | 완료 보고 뒤 병합까지 하루 초과(보류 뺌) | 2 |
 | `friction:<규칙>` | 사용량 기록의 hook 거부·차단 | 5 |
-| `cli:<명령>`, `refuse:<명령>` | 사용량 기록의 종료 1, 종료 2(종료 4는 외부 요인이라 뺀다) | 3, 5 |
+| `cli:<명령>`, `refuse:<명령>:<사유>` | 사용량 기록의 종료 1, 종료 2(종료 4는 외부 요인이라 뺀다). 거절은 `reason`별로 나누고, `reason`이 없는 옛 줄은 `refuse:<명령>`으로 센다. 판정은 `refuse:<명령>` 과제의 사건에 사유별 하위 신호를 함께 센다 | 3, 5 |
 | `lint:<코드>` | 사용량 기록의 실패한 lint 실행 | 2 |
 | `review:<최상위 폴더>` | 리뷰 기록의 미해결 critical·high 지적 | 2 |
 | `issue:<번호>` | 원격이 있고 `gh`가 있으면 열린 이슈 10개(`bug` 표지는 improve, 그 밖 feature) | - |
