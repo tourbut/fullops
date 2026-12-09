@@ -1,3 +1,11 @@
+---
+title: 프로젝트 설정
+status: draft
+updated: 2026-12-09
+owner: dev
+summary: "fullops 레포의 프로젝트 정본 연결, 검증 명령, RSI 업스트림 분류"
+---
+
 # 프로젝트 설정
 
 setup에서 이 레포를 직접 확인하고 채운다. 원본 템플릿의 기술 스택·remote를 상속하지 않는다.
