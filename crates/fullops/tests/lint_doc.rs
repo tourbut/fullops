@@ -534,7 +534,11 @@ fn doc_stamp_rewrites_front_matter_in_fixed_order() {
     sb.write(&note, "# 회의록\n\n내용\n");
     let run = stamp(&["--path", "docs/notes/meeting.md"]);
     assert_eq!(run.code, Some(0), "{run:?}");
-    assert!(stamped(&note).contains("owner: lead\nsummary: 회의록\n"), "{}", stamped(&note));
+    assert!(
+        stamped(&note).contains("owner: lead\nsummary: 회의록\n"),
+        "{}",
+        stamped(&note)
+    );
     let run = stamp(&[
         "--path",
         "docs/notes/meeting.md",

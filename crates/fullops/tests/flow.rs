@@ -1437,6 +1437,31 @@ fn task_new_reopen_and_recover() {
 }
 
 #[test]
+fn plan_set_takes_status_flag() {
+    let sb = Sandbox::with(&Setup::default());
+    let lead = sb.path("lead");
+    let run = |args: &[&str]| sb.cli(&lead, args);
+    let add = [
+        "plan", "add", "A-1", "--role", "dev", "--goal", "g", "--source", "x",
+    ];
+    assert_eq!(run(&add).code, Some(0));
+    assert_eq!(
+        run(&["plan", "set", "A-1", "--status", "보류(x)"]).code,
+        Some(0)
+    );
+    let rows = out(&run(&["plan", "list", "--json"]))["rows"].clone();
+    assert_eq!(rows[0]["status"], "보류(x)");
+    // 있는 행에 add를 다시 부르면 set의 --status 꼴을 알린다
+    let again = run(&add);
+    assert_eq!(again.code, Some(1));
+    assert!(
+        again.stderr.contains("plan set A-1 --status"),
+        "{}",
+        again.stderr
+    );
+}
+
+#[test]
 fn plan_edits_only_the_task_table() {
     let sb = Sandbox::with(&Setup::default());
     let lead = sb.path("lead");

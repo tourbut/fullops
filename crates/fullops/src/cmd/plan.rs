@@ -245,7 +245,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             let key = TaskKey::new(key).map_err(|e| usage(e.to_string()))?;
             if plan.rows.iter().any(|r| r.key == key) {
                 return Err(usage(format!(
-                    "PLANS.md에 이미 `{key}` 행이 있다. 상태는 `fullops plan set`으로 바꾼다."
+                    "PLANS.md에 이미 `{key}` 행이 있다. 상태는 `fullops plan set {key} --status \"<상태 칸 글>\"`로 바꾼다."
                 )));
             }
             let mut status = status.unwrap_or_else(|| "대기".into());
@@ -269,12 +269,21 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             );
         }
         "set" => {
-            let form = "사용법: fullops plan set <KEY> \"<상태 칸 글>\"";
-            let mut word = || match args.next() {
-                Ok(Some(Value(v))) => Ok(v.string()?),
-                _ => Err(usage(form)),
+            let form =
+                "사용법: fullops plan set <KEY> \"<상태 칸 글>\" (또는 --status \"<상태 칸 글>\")";
+            // 상태는 위치 인자나 `plan add`와 같은 `--status`로 받는다
+            let (mut key, mut status) = (None, None);
+            while let Some(arg) = args.next()? {
+                match arg {
+                    Long("status") if status.is_none() => status = Some(args.value()?.string()?),
+                    Value(v) if key.is_none() => key = Some(v.string()?),
+                    Value(v) if status.is_none() => status = Some(v.string()?),
+                    _ => return Err(usage(form)),
+                }
+            }
+            let (Some(key), Some(status)) = (key, status) else {
+                return Err(usage(form));
             };
-            let (key, status) = (word()?, word()?);
             let Some(row) = plan.rows.iter().find(|r| r.key.as_str() == key) else {
                 return Err(usage(format!("PLANS.md에 `{key}` 행이 없다.")));
             };
