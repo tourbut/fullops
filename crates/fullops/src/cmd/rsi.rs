@@ -348,6 +348,12 @@ impl Ledger {
                     item.why = line.why.clone().or(item.why.take());
                     item.autonomous |= line.autonomy.as_deref() == Some("agent");
                 }
+                "note" => {
+                    if let Some(item) = l.items.iter_mut().find(|i| Some(&i.id) == line.id.as_ref())
+                    {
+                        item.note = line.note.clone().or(item.note.take());
+                    }
+                }
                 _ => {}
             }
         }
@@ -780,6 +786,8 @@ struct Signals {
     /// 가장 오래된 사용량 파일이 `PRUNE_AFTER`보다 오래됐다.
     usage_old: bool,
     notes: Vec<String>,
+    /// 사유가 적힌 CLI 오류 사건: (신호, 사유, 시각). 후보는 이것만 센다(사유 없는 옛 줄은 원인을 짚을 수 없다).
+    reasons: Vec<(String, String, i64)>,
 }
 
 impl Signals {
@@ -972,9 +980,14 @@ fn from_usage(repo: &Repo, now: i64, s: &mut Signals) {
             // 종료 4(바깥 도구 실패)는 외부 요인이라 세지 않는다
             if let Some(cmd) = v["cli"].as_str() {
                 match v["exit"].as_u64() {
-                    Some(1) => s.push(format!("cli:{cmd}"), t, 3, || {
-                        format!("`fullops {cmd}`의 오류 종료")
-                    }),
+                    Some(1) => {
+                        s.push(format!("cli:{cmd}"), t, 3, || {
+                            format!("`fullops {cmd}`의 오류 종료")
+                        });
+                        if let Some(why) = v["reason"].as_str() {
+                            s.reasons.push((format!("cli:{cmd}"), why.to_string(), t));
+                        }
+                    }
                     // 사유가 있으면 사유별로 나눈다. 사유가 없는 옛 줄은 `refuse:<명령>`으로 센다
                     Some(2) => match v["reason"].as_str() {
                         Some(why) => s.push(format!("refuse:{cmd}:{why}"), t, 5, || {
@@ -988,7 +1001,9 @@ fn from_usage(repo: &Repo, now: i64, s: &mut Signals) {
                 }
             }
             if v["passed"] == json!(false) {
-                for code in v["lint"].as_object().into_iter().flat_map(|m| m.keys()) {
+                // 실패를 만든 ERROR 코드만 센다. `errors`가 없는 옛 줄은 함께 찍힌 코드를 모두 센다
+                let failing = v["errors"].as_object().or_else(|| v["lint"].as_object());
+                for code in failing.into_iter().flat_map(|m| m.keys()) {
                     s.push(format!("lint:{code}"), t, 2, || format!("lint {code} 실패"));
                 }
             }
@@ -1163,15 +1178,47 @@ fn candidates(s: &Signals, extra: Vec<Candidate>, ledger: &Ledger, now: i64) -> 
         .meta
         .iter()
         .filter_map(|(signal, meta)| {
-            let n = s.count(signal, now - WINDOW, now + 1);
+            // dropped로 닫은 신호는 닫은 뒤의 사건만 센다(같은 판단을 회차마다 되풀이하지 않게)
+            let dropped = ledger
+                .items
+                .iter()
+                .filter(|i| i.status == "dropped" && i.signal.as_deref() == Some(signal.as_str()))
+                .filter_map(|i| i.closed_at)
+                .max();
+            let from = dropped.map_or(now - WINDOW, |t| (t + 1).max(now - WINDOW));
+            // 사유 없는 거절(`refuse:<명령>`)은 원인을 짚을 수 없어 후보로 내지 않는다
+            if signal.starts_with("refuse:") && signal.matches(':').count() == 1 {
+                return None;
+            }
+            let (n, why) = if signal.starts_with("cli:") {
+                // CLI 오류는 사유가 적힌 사건만 세고 제목에 사유별 건수를 붙인다
+                let mut by = BTreeMap::<&str, u32>::new();
+                for (_, reason, _) in s
+                    .reasons
+                    .iter()
+                    .filter(|(sg, _, t)| sg == signal && (from..now + 1).contains(t))
+                {
+                    *by.entry(reason.as_str()).or_default() += 1;
+                }
+                let parts: Vec<String> = by.iter().map(|(r, c)| format!("{r} {c}")).collect();
+                (by.values().sum(), format!(" (사유: {})", parts.join(", ")))
+            } else {
+                (s.count(signal, from, now + 1), String::new())
+            };
             (n >= meta.min).then(|| Candidate {
                 signal: signal.clone(),
                 kind: "improve",
-                title: format!("{} 최근 14일 {n}회", meta.label),
+                title: format!("{} 최근 14일 {n}회{why}", meta.label),
                 count: Some(n),
             })
         })
-        .chain(extra)
+        // 사건 수가 없는 후보(이슈·정리)는 dropped로 닫았으면 다시 내지 않는다
+        .chain(extra.into_iter().filter(|c| {
+            !ledger
+                .items
+                .iter()
+                .any(|i| i.status == "dropped" && i.signal.as_deref() == Some(c.signal.as_str()))
+        }))
         .filter(|c| {
             !ledger.items.iter().any(|i| {
                 i.signal.as_deref() == Some(c.signal.as_str())
@@ -1776,7 +1823,7 @@ fn tracks(v: &Seen, now: i64) -> Vec<Track> {
 
 /// 교훈의 근거로 쓸 수 없는 이유. 레저의 과제를 원본 기록(state.json, PLANS.md, 리뷰 기록, 커밋, 사건 신호)과 대조한다.
 fn ungrounded(i: &Item, v: &Seen) -> Vec<String> {
-    if i.closed_at.is_none() || i.status == "dropped" {
+    if !lesson_evidence(i) {
         return vec![format!("{}: 판정이 끝나지 않았다({})", i.id, i.status)];
     }
     let mut out = Vec::new();
@@ -2151,10 +2198,30 @@ fn halt(ctx: &Ctx, (stop, mut why, resume_at): Stop) -> Result<u8, CliError> {
     Ok(EXIT_REFUSED)
 }
 
+/// 다른 세션이 돌고 있다고 보는 시간: tick으로 연 회차가 이만큼 안에 기록(`record`)되지 않았으면 끝난 것으로 본다.
+const BUSY_WINDOW: i64 = 30 * 60;
+
+/// tick으로 열고 아직 기록하지 않은 최근 회차의 시각(다른 RSI 세션이 그 회차를 돌고 있다).
+fn busy(ledger: &Ledger, now: i64) -> Option<i64> {
+    ledger
+        .cycles
+        .last()
+        .copied()
+        .filter(|t| now - t < BUSY_WINDOW && !ledger.recorded.contains(t))
+}
+
 fn gate_cmd(ctx: &Ctx, now: i64) -> Result<u8, CliError> {
     let (cfg, ledger) = (rsi_config(ctx)?, read_ledger(ctx.repo()?));
     if let Err(stop) = gate(&cfg, &ledger, now) {
         return halt(ctx, stop);
+    }
+    // 자동화가 같은 워크트리에 세션을 겹쳐 띄우지 않게 한다
+    if let Some(t) = busy(&ledger, now) {
+        let why = format!(
+            "다른 RSI 세션이 회차(유닉스 초 {t})를 돌고 있습니다. 기록하거나 {}분이 지나면 다시 봅니다.",
+            BUSY_WINDOW / 60
+        );
+        return halt(ctx, ("busy", why, Some(t + BUSY_WINDOW)));
     }
     // 사전 검사가 여기서 멈추면 자동화가 세션을 띄우지 않는다
     if idle(destination(ctx, &cfg)?.1, &ledger) {
@@ -2820,6 +2887,12 @@ fn set_cmd(ctx: &Ctx, now: i64, id: String, opts: &BTreeMap<&str, String>) -> Re
         "dropped",
         "reverted",
     ];
+    // `--note`만 주면 상태를 그대로 두고 메모만 갱신한다(제안의 전달 경과 등)
+    if opt(opts, "status").is_none()
+        && let Some(note) = opt(opts, "note")
+    {
+        return note_cmd(ctx, now, id, note);
+    }
     let status = opt(opts, "status")
         .filter(|s| SETTABLE.contains(s))
         .ok_or_else(|| {
@@ -2997,6 +3070,39 @@ fn release_cmd(
     Ok(EXIT_OK)
 }
 
+/// `rsi set <ID> --note`(상태 없이): 열린 항목의 메모만 바꾸는 `note` 줄을 남긴다.
+fn note_cmd(ctx: &Ctx, now: i64, id: String, note: &str) -> Result<u8, CliError> {
+    let repo = ctx.repo()?;
+    let _lock = lock(repo)?;
+    let ledger = read_ledger(repo);
+    if let Some(stop) = tampered(&ledger) {
+        return halt(ctx, stop);
+    }
+    let item = ledger
+        .item(&id)
+        .ok_or_else(|| CliError::Usage(format!("레저에 {id}가 없습니다.")))?;
+    if item.closed_at.is_some() {
+        let why = format!("{id}는 이미 {}로 닫혔습니다.", item.status);
+        return halt(ctx, ("closed", why, None));
+    }
+    let status = item.status.clone();
+    append(
+        repo,
+        &Line {
+            t: now,
+            ev: "note".into(),
+            id: Some(id.clone()),
+            note: Some(note.to_string()),
+            ..Line::default()
+        },
+    )?;
+    ctx.print(
+        &format!("{id}의 메모를 바꿨습니다(상태 {status} 그대로)."),
+        json!({ "id": id, "status": status, "note": note }),
+    );
+    Ok(EXIT_OK)
+}
+
 /// 드리밍의 결정적 부분. 회차 하나를 쓴다(`tick`이 방금 연 회차가 있으면 그 회차에 든다).
 /// 넘친 교훈을 보관으로 내리고, LLM 단계가 쓸 재료(중복·오래된 과제·교훈 후보·근거 없는 교훈)를 낸다. 지침·규칙·코드는 건드리지 않는다.
 fn dream_cmd(ctx: &Ctx, now: i64) -> Result<u8, CliError> {
@@ -3070,6 +3176,12 @@ fn dream_cmd(ctx: &Ctx, now: i64) -> Result<u8, CliError> {
 }
 
 /// 교훈을 적거나(`<L-ID>` 없음) 고치거나 합치거나 내린다. LLM이 쓰는 것은 글뿐이고 근거는 여기서 확인한다.
+/// 교훈의 근거가 되는 항목: 판정이 끝난 과제, 또는 버린 이유(note)를 적은 dropped 항목.
+fn lesson_evidence(i: &Item) -> bool {
+    i.closed_at.is_some()
+        && (i.status != "dropped" || i.note.as_deref().is_some_and(|n| !n.trim().is_empty()))
+}
+
 fn lesson_cmd(
     ctx: &Ctx,
     now: i64,
@@ -3113,17 +3225,15 @@ fn lesson_cmd(
     }
     // 근거: 판정이 끝난 과제 2건 이상(한 번의 결과는 교훈으로 올리지 않는다)
     if let Some(evidence) = &evidence {
-        let judged = |id: &String| {
-            ledger
-                .item(id)
-                .is_some_and(|i| i.closed_at.is_some() && i.status != "dropped")
-        };
+        let judged = |id: &String| ledger.item(id).is_some_and(lesson_evidence);
         if let Some(bad) = evidence.iter().find(|id| !judged(id)) {
             return halt(
                 ctx,
                 (
                     "evidence",
-                    format!("{bad}는 레저에서 판정이 끝난 과제가 아닙니다."),
+                    format!(
+                        "{bad}는 레저에서 판정이 끝난 과제나 note를 적은 dropped 항목이 아닙니다."
+                    ),
                     None,
                 ),
             );
@@ -3264,6 +3374,7 @@ fn action(l: &Line) -> Option<String> {
         ),
         ("waive", _) => format!("- 위반 면제 {id}{}", because("결정", l.note.clone())),
         ("release", _) => format!("- 릴리스 {id}{by}: {}", released(l).unwrap_or_default()),
+        ("note", _) => format!("- 메모 {id}{}", because("메모", l.note.clone())),
         ("dream", _) => "- 드리밍(레저와 교훈 정리)".into(),
         ("pause" | "resume" | "grant", _) => format!("- {}", l.ev),
         _ => return None,
@@ -3627,6 +3738,90 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn candidates_count_only_failing_lint_codes_and_reasoned_cli_errors() {
+        let dir = std::env::temp_dir().join(format!("fullops-rsi-warn-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let repo = Repo {
+            root: dir.clone(),
+            git_dir: dir.join(".git"),
+            common_dir: dir.join(".git"),
+        };
+        let usage = repo.shared().join("usage");
+        std::fs::create_dir_all(&usage).unwrap();
+        let now = 400 * DAY;
+        let t = now - 60;
+        let fail = json!({"lint": {"DOC-003": 1, "SIZE-002": 1}, "errors": {"DOC-003": 1}, "passed": false, "t": t});
+        let old = json!({"lint": {"OLD-1": 1}, "passed": false, "t": t});
+        let mut lines = vec![fail.clone(), fail, old.clone(), old];
+        for reason in ["usage", "usage", "usage", "R-02"] {
+            lines.push(json!({"cli": "done", "exit": 1, "reason": reason, "t": t}));
+        }
+        for _ in 0..3 {
+            lines.push(json!({"cli": "merge", "exit": 1, "t": t}));
+            lines.push(json!({"cli": "merge", "exit": 2, "t": t}));
+        }
+        let text = lines
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(
+            usage.join(format!("{}.jsonl", super::super::date_of(t))),
+            text,
+        )
+        .unwrap();
+        let mut s = Signals::default();
+        from_usage(&repo, now, &mut s);
+        let found = candidates(&s, Vec::new(), &Ledger::default(), now);
+        let names: Vec<&str> = found.iter().map(|c| c.signal.as_str()).collect();
+        // WARNING 코드는 빠지고, `errors`가 없는 옛 줄은 함께 찍힌 코드를 센다
+        assert!(
+            names.contains(&"lint:DOC-003") && names.contains(&"lint:OLD-1"),
+            "{names:?}"
+        );
+        assert!(!names.contains(&"lint:SIZE-002"), "{names:?}");
+        // 사유 없는 CLI 오류·거절은 후보가 아니고, 남은 후보에는 사유별 건수가 붙는다
+        assert!(!names.iter().any(|n| n.contains("merge")), "{names:?}");
+        let done = found.iter().find(|c| c.signal == "cli:done").unwrap();
+        assert!(
+            done.title.ends_with("(사유: R-02 1, usage 3)"),
+            "{}",
+            done.title
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_unrecorded_recent_cycle_keeps_the_gate_busy() {
+        let mut ledger = Ledger::default();
+        assert_eq!(busy(&ledger, 1000), None);
+        ledger.cycles.push(1000);
+        assert_eq!(busy(&ledger, 1000 + 60), Some(1000));
+        assert_eq!(
+            busy(&ledger, 1000 + BUSY_WINDOW),
+            None,
+            "오래된 회차는 끝난 것으로 본다"
+        );
+        ledger.recorded.insert(1000);
+        assert_eq!(busy(&ledger, 1000 + 60), None, "기록한 회차");
+    }
+
+    #[test]
+    fn dropped_items_with_a_note_count_as_lesson_evidence() {
+        let mut i = item();
+        assert!(!lesson_evidence(&i), "열린 항목");
+        i.closed_at = Some(1);
+        i.status = "dropped".into();
+        i.note = None;
+        assert!(!lesson_evidence(&i), "note 없는 dropped");
+        i.note = Some("--help 탐색이라 고칠 것 없음".into());
+        assert!(lesson_evidence(&i));
+        i.status = "no_effect".into();
+        i.note = None;
+        assert!(lesson_evidence(&i));
+    }
+
     fn signals(times: &[i64]) -> Signals {
         let mut s = Signals::default();
         for t in times {
@@ -3741,6 +3936,48 @@ mod tests {
             verdict(&signals(&before), &issue, landed, now).verdict,
             "manual"
         );
+    }
+
+    #[test]
+    fn note_lines_keep_status_and_replace_note() {
+        let note = Line {
+            note: Some("lead에게 넘김".into()),
+            ..line(2, "note", "E1", "")
+        };
+        let l = Ledger::fold(&[line(1, "add", "E1", ""), note]);
+        let item = l.item("E1").unwrap();
+        assert_eq!(
+            (item.status.as_str(), item.note.as_deref()),
+            ("proposed", Some("lead에게 넘김"))
+        );
+        assert!(item.closed_at.is_none() && item.started_at.is_none());
+    }
+
+    #[test]
+    fn dropped_signals_count_only_events_after_closing() {
+        let now = 100 * DAY;
+        let mut s = signals(&[now - 3 * DAY, now - 2 * DAY]);
+        let closed = now - DAY;
+        let dropped = Ledger::fold(&[
+            line(1, "add", "E1", ""),
+            line(closed, "set", "E1", "dropped"),
+        ]);
+        assert!(candidates(&s, Vec::new(), &dropped, now).is_empty());
+        // 닫은 뒤 새 사건이 생기면 그 사건 수로 다시 나온다
+        s.push("lint:E1".into(), now - 2, 2, || "lint E1 실패".into());
+        s.push("lint:E1".into(), now - 1, 2, || "lint E1 실패".into());
+        let found = candidates(&s, Vec::new(), &dropped, now);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].count, Some(2));
+        // 사건 수가 없는 후보(이슈)도 dropped면 빠진다
+        let issue = Candidate {
+            signal: "lint:E1".into(),
+            kind: "fix",
+            title: "이슈".into(),
+            count: None,
+        };
+        let none = signals(&[]);
+        assert!(candidates(&none, vec![issue], &dropped, now).is_empty());
     }
 
     #[test]

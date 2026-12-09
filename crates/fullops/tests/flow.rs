@@ -1437,6 +1437,89 @@ fn task_new_reopen_and_recover() {
 }
 
 #[test]
+fn task_new_writes_a_lint_clean_qa_report() {
+    let sb = Sandbox::with(&Setup::default());
+    let lead = sb.path("lead");
+    let run = |args: &[&str]| sb.cli(&lead, args);
+    let routed = run(&[
+        "route",
+        "Q-1",
+        "--request",
+        "r",
+        "--force",
+        "--class",
+        "direct",
+        "--role",
+        "dev",
+        "--reason",
+        "r",
+    ]);
+    assert_eq!(routed.code, Some(0), "{}", routed.stderr);
+    let made = run(&[
+        "task",
+        "new",
+        "--role",
+        "dev",
+        "--key",
+        "Q-1",
+        "--goal",
+        "보고 골격",
+    ]);
+    assert_eq!(made.code, Some(0), "{}", made.stderr);
+    let path = ".fullops/tasks/Q-1/qa/report.md";
+    let text = std::fs::read_to_string(lead.join(path)).unwrap();
+    assert!(
+        text.contains("owner: dev\n") && text.contains("summary: 보고 골격\n"),
+        "{text}"
+    );
+    assert!(
+        fullops_core::lint_rules::doc_findings(path, &text, &[]).is_empty(),
+        "{text}"
+    );
+    // 이미 있으면 다시 쓰지 않는다
+    std::fs::write(lead.join(path), "손으로 쓴 본문").unwrap();
+    run(&[
+        "task",
+        "new",
+        "--role",
+        "dev",
+        "--key",
+        "Q-1",
+        "--goal",
+        "보고 골격",
+    ]);
+    assert_eq!(
+        std::fs::read_to_string(lead.join(path)).unwrap(),
+        "손으로 쓴 본문"
+    );
+}
+
+#[test]
+fn plan_set_takes_status_flag() {
+    let sb = Sandbox::with(&Setup::default());
+    let lead = sb.path("lead");
+    let run = |args: &[&str]| sb.cli(&lead, args);
+    let add = [
+        "plan", "add", "A-1", "--role", "dev", "--goal", "g", "--source", "x",
+    ];
+    assert_eq!(run(&add).code, Some(0));
+    assert_eq!(
+        run(&["plan", "set", "A-1", "--status", "보류(x)"]).code,
+        Some(0)
+    );
+    let rows = out(&run(&["plan", "list", "--json"]))["rows"].clone();
+    assert_eq!(rows[0]["status"], "보류(x)");
+    // 있는 행에 add를 다시 부르면 set의 --status 꼴을 알린다
+    let again = run(&add);
+    assert_eq!(again.code, Some(1));
+    assert!(
+        again.stderr.contains("plan set A-1 --status"),
+        "{}",
+        again.stderr
+    );
+}
+
+#[test]
 fn plan_edits_only_the_task_table() {
     let sb = Sandbox::with(&Setup::default());
     let lead = sb.path("lead");

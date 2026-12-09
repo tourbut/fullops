@@ -60,7 +60,10 @@ pub(super) fn x01(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
         return Finding::None;
     }
     let head = known!(facts.head());
-    if changed.dirty.is_empty() && known!(facts.pass_covers(&head, &changed.start)) {
+    // 실행 중인 lint를 기다리는 Stop은 막지 않는다. 끝나면 다음 Stop이 통과 기록을 본다
+    if changed.dirty.is_empty()
+        && (facts.lint_running() || known!(facts.pass_covers(&head, &changed.start)))
+    {
         return Finding::None;
     }
     let dirty: Vec<String> = changed

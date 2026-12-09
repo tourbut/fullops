@@ -182,7 +182,9 @@ fn subject(
         (Some(rev), _) => commit(git, rev),
         (None, [one]) => one.sha.clone(),
         (None, []) if ctx.caller()?.actor.direct_dev => commit(git, "HEAD"),
-        _ => None,
+        (None, []) => None,
+        // 여럿이면 보류되지 않은 가장 최근 보고(수정 회차의 새 보고)다
+        (None, many) => latest_open(many),
     };
     let head = head.ok_or_else(|| refused("RV-00", "nohead", &[key.as_str()]))?;
     let completion = open.iter().find(|c| c.sha.as_ref() == Some(&head));
@@ -192,6 +194,14 @@ fn subject(
         stale: !open.is_empty() && completion.is_none(),
         head,
     })
+}
+
+/// 통합되지 않은 완료 보고 여럿 가운데 보류되지 않은 가장 최근 것의 SHA. 모두 보류면 `None`.
+fn latest_open(open: &[&Completion]) -> Option<Sha> {
+    open.iter()
+        .filter(|c| c.hold.is_none())
+        .max_by_key(|c| c.received_at)
+        .and_then(|c| c.sha.clone())
 }
 
 /// 리뷰 규칙 파일과 그 지문. 체크아웃마다 줄끝이 달라도 같은 지문이 되게 LF로 맞춘다. 파일이 없으면 빈 규칙이다.
@@ -777,14 +787,14 @@ fn auto_merge(ctx: &Ctx, key: &TaskKey) -> String {
 }
 
 fn waive(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
-    let parsed = Parsed::new(args, &["decision", "reason"], &[])?;
+    let parsed = Parsed::new(args, &["decision", "reason", "sha"], &[])?;
     let key = task_key(parsed.key.clone())?;
     let (Some(id), Some(reason)) = (
         parsed.get("decision"),
         parsed.get("reason").filter(|r| !r.trim().is_empty()),
     ) else {
         return Err(CliError::Usage(
-            "사용법: fullops review waive <KEY> --decision <ID> --reason \"<사용자 지시 요지>\""
+            "사용법: fullops review waive <KEY> --decision <ID> --reason \"<사용자 지시 요지>\" [--sha <SHA>]"
                 .into(),
         ));
     };
@@ -797,7 +807,13 @@ fn waive(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
         .iter()
         .find(|d| d.id.as_str() == id)
         .and_then(|d| d.sha.as_ref().map(|s| s.to_string()));
-    let subject = subject(ctx, &git, &state, &key, pinned.as_deref())?;
+    let subject = subject(
+        ctx,
+        &git,
+        &state,
+        &key,
+        parsed.get("sha").or(pinned.as_deref()),
+    )?;
     let answered = |d: &&fullops_core::model::Decision| {
         d.id.as_str() == id
             && d.status == fullops_core::model::DecisionStatus::Answered
@@ -1137,6 +1153,28 @@ fn prune(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
 #[cfg(test)]
 mod tests {
     use super::ignored_cache;
+
+    #[test]
+    fn latest_unheld_completion_is_the_review_head() {
+        use fullops_core::model::Completion;
+        let report = |sha: char, at: i64, held: bool| -> Completion {
+            let hold = held
+                .then(|| serde_json::json!({"reason": "r", "owner": "o", "resume": "x", "at": 1}));
+            serde_json::from_value(serde_json::json!({"id": format!("msg_{sha}"), "key": "A-1",
+                "sha": sha.to_string().repeat(40), "outcome": "succeeded", "received_at": at, "hold": hold}))
+            .unwrap()
+        };
+        let (a, b, c) = (
+            report('a', 1, true),
+            report('b', 2, false),
+            report('c', 3, true),
+        );
+        assert_eq!(
+            super::latest_open(&[&a, &b, &c]).unwrap().as_str(),
+            "b".repeat(40)
+        );
+        assert!(super::latest_open(&[&a, &c]).is_none());
+    }
 
     #[test]
     fn only_ignored_generated_caches_pass_cleanup() {

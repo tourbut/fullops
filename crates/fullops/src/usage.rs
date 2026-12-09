@@ -178,15 +178,18 @@ fn tally<'a>(items: impl Iterator<Item = &'a str>) -> Value {
     json!(map)
 }
 
-/// lint 실행 한 번. `codes`는 finding의 코드, `statuses`는 레포 명령의 결과(`passed`·`failed` 등)다.
+/// lint 실행 한 번. `codes`는 finding의 코드, `errors`는 그 가운데 ERROR(실패를 만든) 코드,
+/// `statuses`는 레포 명령의 결과(`passed`·`failed` 등)다.
 pub fn lint<'a>(
     repo: &Repo,
     codes: impl Iterator<Item = &'a str>,
+    errors: impl Iterator<Item = &'a str>,
     statuses: impl Iterator<Item = &'a str>,
     passed: bool,
 ) {
     let mut line = Map::new();
     line.insert("lint".into(), tally(codes.map(code_name)));
+    line.insert("errors".into(), tally(errors.map(code_name)));
     line.insert("cmds".into(), tally(statuses));
     line.insert("passed".into(), passed.into());
     append(repo, line);
@@ -247,6 +250,7 @@ mod tests {
         lint(
             &repo,
             ["SIZE-001", "SIZE-001", "my rule!"].into_iter(),
+            ["my rule!"].into_iter(),
             ["passed", "failed"].into_iter(),
             false,
         );
@@ -262,6 +266,7 @@ mod tests {
         assert_eq!(got[2]["reason"], "human");
         assert_eq!(got[3]["lint"], json!({"SIZE-001": 2, "OTHER": 1}));
         assert_eq!(got[3]["cmds"], json!({"passed": 1, "failed": 1}));
+        assert_eq!(got[3]["errors"], json!({"OTHER": 1}));
         let text = serde_json::to_string(&got).unwrap();
         for raw in ["secret-fingerprint", "reason text", "TASK-1", "my rule"] {
             assert!(!text.contains(raw), "{raw}");
