@@ -229,7 +229,13 @@ impl Ledger {
                 "cycle" => l.cycles.push(line.t),
                 // 대기는 늘리기만 한다(짧은 `pause`로 덮어써 풀 수 없다). 푸는 것은 `resume`뿐이다
                 "pause" => l.paused_until = l.paused_until.max(line.until),
-                "resume" => (l.paused_until, l.resumed_at) = (None, line.t),
+                "resume" => {
+                    (l.paused_until, l.resumed_at) = (None, line.t);
+                    // 끊긴 사슬을 확인하고 푼 것이면 그 앞의 승인은 거둔다(끼운 승인 줄이 확인과 함께 살아나지 않게)
+                    if line.status.as_deref() == Some("tampered") {
+                        l.grant = None;
+                    }
+                }
                 "dream" => l.last_dream = line.t,
                 "grant" => {
                     let field =
@@ -1867,16 +1873,25 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             }
             let repo = ctx.repo()?;
             let _lock = lock(repo)?;
+            let tampered = read_ledger(repo).broken.is_some();
             append(
                 repo,
                 &Line {
                     t: now,
                     ev: "resume".into(),
+                    status: tampered.then(|| "tampered".into()),
                     ..Line::default()
                 },
             )?;
             ctx.print(
-                "RSI 브레이크를 풀었습니다(한도 대기와 연속 실패 수를 지우고, 레저의 끊긴 사슬을 확인한 것으로 적었습니다).",
+                &format!(
+                    "RSI 브레이크를 풀었습니다(한도 대기와 연속 실패 수를 지우고, 레저의 끊긴 사슬을 확인한 것으로 적었습니다).{}",
+                    if tampered {
+                        " 끊긴 레저에 있던 과제 선택 권한의 승인은 거뒀습니다. 다시 맡기려면 `fullops rsi resume --autonomy agent`로 승인합니다."
+                    } else {
+                        ""
+                    }
+                ),
                 json!({ "resumed_at": now }),
             );
             Ok(EXIT_OK)
@@ -3313,6 +3328,12 @@ mod tests {
         assert!(why(autonomy(&agent(), &broken, "main", clean)).contains("사슬"));
         // 승인 줄은 `resume`이 아니다: 브레이크를 풀지 않는다
         assert_eq!(granted.resumed_at, 0);
+        // 브레이크만 푼 `resume`은 승인을 건드리지 않고, 끊긴 사슬을 확인한 `resume`은 그 앞의 승인을 거둔다
+        let resumed = |status: &str| {
+            Ledger::fold(&[grant(5, "main", "abc123"), line(6, "resume", "", status)]).grant
+        };
+        assert!(resumed("").is_some());
+        assert_eq!(resumed("tampered"), None);
         // 사슬에 이어지지 않은 줄(사슬 앞에 끼운 줄)은 승인이 아니다
         let loose = Ledger::fold(&[grant_line(5, "main", "abc123")]);
         assert_eq!(loose.grant, None);
