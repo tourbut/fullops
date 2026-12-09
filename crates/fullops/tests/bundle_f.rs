@@ -1871,6 +1871,42 @@ fn init_mode_and_upgrade() {
     );
 }
 
+/// 이슈 #84: 세션 PATH의 실행본이 설치본보다 낮으면 CLI는 경고하고 고정 위치 실행본으로 넘기고, doctor는 불일치를 알린다.
+#[test]
+fn stale_path_binary_forwards_to_fixed_and_doctor_reports() {
+    let sb = fullops_testkit::Sandbox::empty();
+    let cwd = sb.path("work");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let fixed = sb
+        .home
+        .join(".fullops/bin")
+        .join(format!("fullops{}", std::env::consts::EXE_SUFFIX));
+    std::fs::create_dir_all(fixed.parent().unwrap()).unwrap();
+    std::fs::copy(fullops_testkit::bin("fullops"), &fixed).unwrap();
+    std::fs::write(
+        sb.home.join(".fullops/install.json"),
+        r#"{"version":"99.0.0"}"#,
+    )
+    .unwrap();
+
+    let run = sb.fullops(&cwd, &["why"], &[], b"");
+    assert!(
+        run.stderr.contains("설치본(99.0.0)보다 낮아"),
+        "{}",
+        run.stderr
+    );
+    // 넘겨받은 고정 위치 실행본은 자신이므로 다시 넘기지 않는다
+    assert_eq!(run.stderr.matches("보다 낮아").count(), 1, "{}", run.stderr);
+
+    let doctor = sb.fullops(&cwd, &["doctor"], &[("PATH", "../bin")], b"");
+    assert!(!doctor.stderr.contains("보다 낮아"), "{}", doctor.stderr);
+    assert!(
+        doctor.stdout.contains("고정 위치 실행본(99.0.0)보다 낮다"),
+        "{}",
+        doctor.stdout
+    );
+}
+
 /// P3·P6: doctor는 Python판 잔재와 지금 환경이 보지 않는 다른 홈을 알리기만 한다. 홈은 임시 폴더다(`APPDATA`도 그 아래).
 #[test]
 fn doctor_reports_python_leftovers_and_other_homes() {
