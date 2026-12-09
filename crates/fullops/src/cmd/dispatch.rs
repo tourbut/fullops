@@ -822,12 +822,17 @@ pub fn run(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
             route
         })
     });
-    let paths = [
+    let mut paths = vec![
         layout::route(&key),
         layout::request(&key),
         layout::inbox(&role),
         layout::plans().to_string(),
     ];
+    // `task new`가 만든 검증 보고 골격도 worker 워크트리로 간다
+    let report = format!("{}/qa/report.md", layout::task_dir(&key));
+    if repo.root.join(&report).exists() {
+        paths.push(report);
+    }
     // 3~5단계: 기록 게시, 대상 워크트리 동기화, 기준선 확인. 다시 불러도 이미 된 일은 건너뛴다
     let deliver = |coming: bool| -> Result<(), CliError> {
         publish_records(repo, config, &git, coming)?;

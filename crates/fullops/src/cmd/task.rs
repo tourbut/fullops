@@ -233,6 +233,44 @@ fn with_memo_paths(body: &str, root: &Path, role: &RoleId) -> String {
     format!("{}{}\n\n{}", &body[..end], lines.join("\n"), &body[end..])
 }
 
+/// 과제의 검증 보고 골격 `tasks/<KEY>/qa/report.md`를 lint(DOC-003)를 통과하는 front matter로 만든다.
+/// worker는 본문만 채운다. 이미 있으면 건드리지 않는다.
+fn write_qa_report(
+    repo: &fullops_store::Repo,
+    key: &TaskKey,
+    role: &RoleId,
+    goal: &str,
+) -> Result<(), CliError> {
+    let path = repo
+        .root
+        .join(layout::task_dir(key))
+        .join("qa")
+        .join("report.md");
+    if path.exists() {
+        return Ok(());
+    }
+    let title = format!("{key} 검증 보고");
+    let text = |v: &str| FmValue::Text(v.to_string());
+    let front = fullops_core::lint_rules::ordered(&FrontMatter {
+        fields: vec![
+            ("title".into(), text(&title)),
+            ("status".into(), text("draft")),
+            (
+                "updated".into(),
+                text(&date_of(fullops_store::now() + local_offset(&repo.root))),
+            ),
+            ("owner".into(), text(role.as_str())),
+            ("summary".into(), text(goal)),
+            ("tasks".into(), FmValue::List(vec![key.to_string()])),
+        ],
+    });
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    fullops_store::write_atomic(&path, format!("{}\n# {title}\n", front.render()).as_bytes())?;
+    Ok(())
+}
+
 fn write_inbox(ctx: &Ctx, options: Options, reopen: bool) -> Result<u8, CliError> {
     let (repo, config) = (ctx.repo()?, ctx.config()?);
     let Options {
@@ -351,6 +389,7 @@ fn write_inbox(ctx: &Ctx, options: Options, reopen: bool) -> Result<u8, CliError
         &path,
         format!("{}# {title}\n{body}", front.render()).as_bytes(),
     )?;
+    write_qa_report(repo, &key, &role, &goal)?;
     if rounds > budget {
         ctx.note(&messages::flow::over_budget(budget));
     }
