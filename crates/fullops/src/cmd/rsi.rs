@@ -2227,11 +2227,34 @@ fn gate_cmd(ctx: &Ctx, now: i64) -> Result<u8, CliError> {
     if idle(destination(ctx, &cfg)?.1, &ledger) {
         return halt(ctx, ("no_lead", NO_LEAD.into(), None));
     }
+    // tick과 같은 판단을 회차를 열지 않고 본다. 판정·드리밍·제안이 모두 없으면 빈 세션을 띄우지 않는다
+    if let Ok((_, view)) = outlook(ctx, now, false, false)?
+        && view["next"] == "stop"
+    {
+        let why = "판정할 과제·드리밍·넘길 후보가 없습니다(tick의 next가 stop).".to_string();
+        return halt(ctx, ("idle", why, None));
+    }
     ctx.print("RSI 진행 가능.", json!({ "go": true }));
     Ok(EXIT_OK)
 }
 
 fn observe_cmd(ctx: &Ctx, now: i64, tick: bool, all: bool) -> Result<u8, CliError> {
+    match outlook(ctx, now, tick, all)? {
+        Ok((text, value)) => {
+            ctx.print(&text, value);
+            Ok(EXIT_OK)
+        }
+        Err(stop) => halt(ctx, stop),
+    }
+}
+
+/// `observe`·`tick`의 본문: 출력할 글과 JSON. `tick`이면 브레이크에 걸릴 때 멈춤을 돌려준다.
+fn outlook(
+    ctx: &Ctx,
+    now: i64,
+    tick: bool,
+    all: bool,
+) -> Result<Result<(String, Value), Stop>, CliError> {
     let (repo, cfg) = (ctx.repo()?, &rsi_config(ctx)?);
     let (lead, reachable) = destination(ctx, cfg)?;
     // 잠금은 회차를 적을 때까지만 잡는다(이슈 조회 동안 다른 명령을 막지 않는다)
@@ -2243,7 +2266,7 @@ fn observe_cmd(ctx: &Ctx, now: i64, tick: bool, all: bool) -> Result<u8, CliErro
         let opened = tick && !idle(reachable, &ledger);
         if tick {
             if let Err(stop) = gated {
-                return halt(ctx, stop);
+                return Ok(Err(stop));
             }
             if opened {
                 append(
@@ -2453,8 +2476,8 @@ fn observe_cmd(ctx: &Ctx, now: i64, tick: bool, all: bool) -> Result<u8, CliErro
         true => v.ledger.items.iter().collect(),
         false => Vec::new(),
     };
-    ctx.print(
-        &out.join("\n"),
+    Ok(Ok((
+        out.join("\n"),
         json!({
             "go": gated.is_ok(), "next": next, "lead": lead, "budget": budget,
             "autonomy": if granted.is_ok() { "agent" } else { "off" },
@@ -2464,8 +2487,7 @@ fn observe_cmd(ctx: &Ctx, now: i64, tick: bool, all: bool) -> Result<u8, CliErro
             "records": { "cycle": current, "missing": missing, "waiting": waiting },
             "notes": v.signals.notes, "items": items,
         }),
-    );
-    Ok(EXIT_OK)
+    )))
 }
 
 fn opt<'a>(opts: &'a BTreeMap<&str, String>, name: &str) -> Option<&'a str> {
