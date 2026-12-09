@@ -17,8 +17,9 @@ description: FullOps 활성 레포에서 RSI 모드(개선점·새 기능을 스
 - 회차당 과제 하나다. `fullops rsi handoff`가 두 번째를 거절한다.
 - 이 세션은 `state.json`을 쓰는 lead 명령(`route`, `task new`, `dispatch`, `merge`, `decision`)을 부르지 않는다. lead에게 넘긴다.
 - 새 LLM 리뷰, 통합 시험, 상시 eval을 만들지 않는다. 시험은 바꾼 부분만 표적으로 돌리고 새 시험은 더하기만 한다.
-- 바꾸지 못하는 것(바꾸려면 결정 카드로 사람 승인): 시험·CI 설정, 승인 게이트·권한(`fullops.toml`, `.fullops/config/`, hook 규칙), 리뷰·감사 기록, `[rsi]` 설정, RSI 자신의 관찰 코드와 이 스킬. 운영 배포, 파일 삭제, 기본 동작 변경, 외부 공개도 사람 승인이다. `fullops rsi check`와 `fullops merge`가 경로를 기계로 가린다.
+- 바꾸지 못하는 것(바꾸려면 결정 카드로 사람 승인): 시험·CI 설정, 승인 게이트·권한(`fullops.toml`, `.fullops/config/`, hook 규칙), 리뷰·감사 기록, `[rsi]` 설정, RSI 자신의 관찰 코드와 이 스킬. 운영 배포, 파일 삭제, 기본 동작 변경, 외부 공개도 사람 승인이다(과제 선택 권한이 켜진 `prune` 과제의 삭제만 예외다. 아래). `fullops rsi check`와 `fullops merge`가 경로를 기계로 가린다.
 - 규칙·지침은 일반적이어야 한다. 과제 키, 이슈 번호, 특정 시험·정답에 맞춘 글은 누출로 기각된다. 지침 문서는 늘린 만큼 정리한다.
+- 과제 선택 권한: `tick`의 `autonomy`가 `agent`면 주인이 RSI 과제를 고르고 배정하고 버리는 판단을 에이전트에게 맡긴 것이다. 사람에게 묻지 않고 판단하고 근거를 레저에 남긴다(`handoff --why`, `set --note`. 없으면 종료 코드 1로 거절된다). 세션은 이 권한을 켜지 못한다: `[rsi] autonomy`를 고치지 않고 `fullops rsi resume --autonomy agent`를 부르지 않는다. 켜져 있어도 브레이크, 범위 검사, 위의 바꾸지 못하는 것과 사람 승인(운영 배포, 기본 동작 변경, 외부 공개, 범위 검사 위반의 면제)은 그대로다.
 - 실패가 하네스 결함이 아니라 외부 요인(사용 한도, 크레딧, 네트워크, 모델 지식)으로 보이면 하네스 수정을 제안하지 않는다.
 
 ## 한 회차
@@ -40,12 +41,12 @@ description: FullOps 활성 레포에서 RSI 모드(개선점·새 기능을 스
    | 가설 자체가 틀렸다 | `fullops rsi set <ID> --status refuted --note "<근거>"`. 같은 가설은 다시 받지 않는다 |
 
    `pending`은 표본이 모자란 것이다. 건드리지 않는다(`set`이 `adopted`·`no_effect`·`regressed`를 거절한다). 판정 뒤 `next`가 `propose`였으면 4번으로 간다.
-4. 고르기. `proposed`(레저에 이미 적힌 제안)가 있으면 그것부터, 없으면 `candidates`의 맨 앞(가장 많이 반복된 군집)을 고른다. `lessons`에 있는 가설과 같은 뜻이면 건너뛴다. 후보가 없고 새 기능 아이디어가 있으면 그것도 된다.
+4. 고르기. `proposed`(레저에 이미 적힌 제안)가 있으면 그것부터, 없으면 `candidates`의 맨 앞(가장 많이 반복된 군집)을 고른다. `lessons`에 있는 가설과 같은 뜻이면 건너뛴다. 후보가 없고 새 기능 아이디어가 있으면 그것도 된다. `autonomy`가 `agent`면 이 순서에 묶이지 않는다: 원인·기대 효과·비용을 견주어 고르고, 과제로 만들 가치가 없는 제안은 `fullops rsi set <ID> --status dropped --note "<왜>"`로 버린다.
    - 후보마다 원인을 코드·문서에서 짧게 확인하고 가설을 한 문장으로 쓴다. 완료 조건은 기계로 확인할 수 있어야 한다(예: "`lint:E1` 사건이 병합 뒤 14일 기대치보다 2σ 넘게 줄어든다", "`fullops plan ready`가 X를 낸다").
    - 원인이 이 레포에서 못 바꾸는 것(fullops 실행본에 내장된 지시서 양식·기본 지침·안내 문구, 플러그인 스킬)이면 `--kind upstream`으로 적는다. 레포의 사본(`.fullops/templates/handover.md`)을 고쳐도 `fullops task new`는 내장 양식을 쓴다. 업스트림 제안은 넘기지 않는다(`handoff`가 거절한다). `fullops rsi observe`에 따로 남아 사람이 fullops 쪽에 전한다.
    - `fullops rsi add --kind improve|feature|prune|upstream --title "…" --hypothesis "…" --done-when "…" [--signal <후보의 signal>] [--component <구성요소>]`
-   - `prune`(쓰이지 않는 규칙·문서, 효과 없는 변경 되돌리기)은 lead가 결정 카드로 사람 승인을 받은 뒤에만 지운다.
-5. 넘기기: `fullops rsi handoff <ID>`. lead 세션(열린 lead Run의 세션, 없으면 `[rsi] lead`의 고정 주소)에 Orca handoff로 과제 본문을 보내고 레저에 시작으로 적는다. 종료 코드 2(오늘 과제 상한, 진행 중 상한, 회차당 하나, lead 주소 없음, 업스트림 제안)면 루프를 끝낸다.
+   - `prune`(쓰이지 않는 규칙·문서, 효과 없는 변경 되돌리기)은 lead가 결정 카드로 사람 승인을 받은 뒤에만 지운다. `autonomy`가 `agent`면 결정 카드 없이 지운다: git이 추적하는 레포 안 파일만(커밋으로 되돌릴 수 있는 것) 지우고, 왜 지우는지는 `handoff --why`에 적는다. 보호 경로와 기존 시험의 삭제는 그때도 범위 검사가 막는다.
+5. 넘기기: `fullops rsi handoff <ID>`(`autonomy`가 `agent`면 `--why "<여러 후보 가운데 이것을 고른 근거>"`가 필수다). lead 세션(열린 lead Run의 세션, 없으면 `[rsi] lead`의 고정 주소)에 Orca handoff로 과제 본문을 보내고 레저에 시작으로 적는다. 종료 코드 2(오늘 과제 상한, 진행 중 상한, 회차당 하나, lead 주소 없음, 업스트림 제안)면 루프를 끝낸다.
 6. 드리밍(`next = dream`일 때만. 이 회차는 드리밍만 한다). `fullops rsi dream --json`의 재료만 보고 레저와 교훈만 고친다. 세션 로그를 다시 읽지 않고 지침·규칙·코드는 건드리지 않는다.
    - `duplicates`, `stale`: 닫을 것은 `fullops rsi set <ID> --status dropped --note "<왜>"`.
    - `unfounded`(근거가 원본 기록과 맞지 않는 교훈): 근거를 바로잡아 `fullops rsi lesson <L-ID> --text "…" --evidence <ID,ID>`로 고치거나 `fullops rsi lesson <L-ID> --status retired --note "<왜>"`로 내린다.
@@ -70,7 +71,10 @@ lead 컨텍스트를 RSI가 먹지 않고 `state.json`을 쓰는 쪽이 lead 하
    max_consecutive_failures = 2  # 연속 실패 시 정지
    dream_every_cycles = 12       # 드리밍 주기(회차 수). 0이면 끈다
    lead = "term_…"               # lead 세션의 Orca 주소(터미널 핸들이나 orca_session_id:…). 열린 lead Run이 없을 때 여기로 넘긴다
+   # autonomy = "agent"          # 과제 선택 권한. 기본은 꺼짐("off")
    ```
+
+   과제 선택 권한은 사람만 켠다. `autonomy = "agent"`를 기본 브랜치에 커밋한 뒤 사람이 터미널에서 직접 `fullops rsi resume --autonomy agent`를 실행한다(커밋만으로는 켜지지 않고, 세션의 호출은 hook과 터미널 확인이 막는다). 끄려면 키를 지우거나 `"off"`로 둔다(커밋 전에도 바로 듣는다). 승인 뒤에 그 줄을 건드린 커밋이 생기면 다시 승인해야 한다. 에이전트의 판단과 근거는 `fullops rsi observe --all`에 나온다.
 
 3. 자동화 등록: Orca가 rsi 워크트리에서 새 Claude 세션을 주기적으로 띄우고, 그 세션이 `/loop`로 회차를 상한까지 돈 뒤 멈춘다. 사전 검사가 브레이크에 걸리거나 넘길 lead 주소도 판정할 과제도 없으면(종료 코드 2) 세션을 띄우지 않으므로 토큰을 쓰지 않는다.
 
@@ -82,6 +86,6 @@ lead 컨텍스트를 RSI가 먹지 않고 `state.json`을 쓰는 쪽이 lead 하
    ```
 
    Windows의 사전 검사는 `%USERPROFILE%\.fullops\bin\fullops.exe rsi gate`다. 간격은 `--trigger hourly`, `daily --time 09:00` 같은 프리셋도 된다. 끄려면 `orca automations` 쪽에서 비활성화하거나 `[rsi] enabled = false`로 둔다.
-4. lead 쪽: RSI handoff 메시지는 `fullops wait`의 `actionable`로 들어온다. 본문대로 `fullops route` → `fullops task new` → `fullops dispatch`로 진행하고, 병합 전에 `fullops rsi check <ID>`를 돌린다(`fullops merge`도 같은 검사로 막는다). 사람이 위반을 승인했으면 `fullops rsi check <ID> --decision <결정 ID>`로 면제를 적는다. 처리하면 `--ack`로 표시한다.
+4. lead 쪽: RSI handoff 메시지는 `fullops wait`의 `actionable`로 들어온다. 본문대로 `fullops route` → `fullops task new` → `fullops dispatch`로 진행하고, 병합 전에 `fullops rsi check <ID>`를 돌린다(`fullops merge`도 같은 검사로 막는다). 사람이 위반을 승인했으면 `fullops rsi check <ID> --decision <결정 ID>`로 면제를 적는다. 처리하면 `--ack`로 표시한다. `fullops rsi observe`의 `autonomy`가 `agent`이고 본문에 과제 선택 권한 문단이 있으면 등록·배정 여부를 사용자에게 묻지 않고 판단한다(받지 않으면 `fullops rsi set <ID> --status dropped --note "<왜>"`). 꺼져 있으면 사람 확인이 필요한 과제(새 기능, 범위 변경)는 전처럼 질문 카드로 묻는다.
 
 선택: lead 세션에서 직접 돌릴 수도 있다. 그때는 5번에서 `fullops rsi handoff <ID> --self`로 레저만 적고, 출력된 본문대로 이 세션이 등록·배정한다. lead 컨텍스트를 쓰므로 기본형이 아니다.

@@ -6,7 +6,7 @@ use super::board;
 use super::hold::value;
 use crate::assets::PLANS_MD;
 use crate::cli::{CliError, Ctx, EXIT_OK, EXIT_REFUSED};
-use fullops_core::config::RsiConfig;
+use fullops_core::config::{RsiAutonomy, RsiConfig};
 use fullops_core::model::{
     ArchiveLine, ArchivedTask, Completion, Config, MessageId, Purpose, RunOwner, State, TaskKey,
     WorkOutcome,
@@ -118,7 +118,8 @@ const GUIDES: &[&str] = &[
     ".claude/**/*.md",
 ];
 
-/// 레저의 사건 한 줄. `ev`: `cycle`·`add`·`set`·`pause`·`resume`·`check`·`waive`·`dream`·`lesson`.
+/// 레저의 사건 한 줄. `ev`: `cycle`·`add`·`set`·`pause`·`resume`·`check`·`waive`·`dream`·`lesson`·`grant`.
+/// `grant` 줄은 사람이 터미널에서 적은 과제 선택 권한 승인이다: `status`(`agent`), `metrics`의 `base`(기본 브랜치)·`sha`(그때의 끝 커밋).
 /// `lesson` 줄은 `id`(L-n), `title`(교훈 글), `evidence`, `status`(`active`·`archived`·`retired`)를 쓴다.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 struct Line {
@@ -150,6 +151,12 @@ struct Line {
     /// 닫을 때의 판정 값(ΔS·ΔC·δ·사건 수·커밋·위반).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     metrics: Option<Value>,
+    /// 넘길 때 적는 선택 근거(여러 후보 가운데 왜 이것인가).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    why: Option<String>,
+    /// 과제 선택 권한이 켜진 채 사람 승인 없이 내린 판단(넘기기·버리기)의 줄에 `agent`를 적는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    autonomy: Option<String>,
     /// 해시 사슬: 바로 앞 줄(파일에 적힌 글 그대로)의 `link`. 첫 줄은 `GENESIS`. 2.6.0이 쓴 줄에는 없다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     prev: Option<String>,
@@ -175,6 +182,19 @@ struct Item {
     checked: Option<(String, String)>,
     /// 사람 승인(결정 카드)으로 위반을 면제한 SHA.
     waived: Option<String>,
+    /// 넘길 때 적은 선택 근거.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    why: Option<String>,
+    /// 과제 선택 권한으로 사람 승인 없이 넘기거나 버린 과제.
+    autonomous: bool,
+}
+
+/// 사람이 터미널에서 적은 과제 선택 권한 승인(`grant` 줄).
+#[derive(Debug, Clone, PartialEq)]
+struct Grant {
+    t: i64,
+    base: String,
+    sha: String,
 }
 
 /// 드리밍이 다듬는 교훈 한 줄. 레저의 `lesson` 줄을 접은 것이다.
@@ -197,6 +217,8 @@ struct Ledger {
     last_dream: i64,
     /// 해시 사슬이 끊긴 자리(`chain_break`). `fullops rsi` 밖에서 레저를 고친 흔적이다.
     broken: Option<String>,
+    /// 가장 최근의 과제 선택 권한 승인.
+    grant: Option<Grant>,
 }
 
 impl Ledger {
@@ -207,8 +229,28 @@ impl Ledger {
                 "cycle" => l.cycles.push(line.t),
                 // 대기는 늘리기만 한다(짧은 `pause`로 덮어써 풀 수 없다). 푸는 것은 `resume`뿐이다
                 "pause" => l.paused_until = l.paused_until.max(line.until),
-                "resume" => (l.paused_until, l.resumed_at) = (None, line.t),
+                "resume" => {
+                    (l.paused_until, l.resumed_at) = (None, line.t);
+                    // 끊긴 사슬을 확인하고 푼 것이면 그 앞의 승인은 거둔다(끼운 승인 줄이 확인과 함께 살아나지 않게)
+                    if line.status.as_deref() == Some("tampered") {
+                        l.grant = None;
+                    }
+                }
                 "dream" => l.last_dream = line.t,
+                "grant" => {
+                    let field =
+                        |k: &str| line.metrics.as_ref()?.get(k)?.as_str().map(str::to_string);
+                    // 사슬에 이어진 줄만 승인으로 본다(사슬 앞에 끼운 `prev` 없는 줄은 듣지 않는다)
+                    let chained = line.prev.as_ref().and(line.status.as_deref());
+                    l.grant = match (chained, field("base"), field("sha")) {
+                        (Some("agent"), Some(base), Some(sha)) => Some(Grant {
+                            t: line.t,
+                            base,
+                            sha,
+                        }),
+                        _ => None,
+                    };
+                }
                 "lesson" => {
                     let id = line.id.clone().unwrap_or_default();
                     if !l.lessons.iter().any(|x| x.id == id) {
@@ -266,6 +308,8 @@ impl Ledger {
                     metrics: None,
                     checked: None,
                     waived: None,
+                    why: None,
+                    autonomous: false,
                 }),
                 "set" => {
                     let Some(item) = l.items.iter_mut().find(|i| Some(&i.id) == line.id.as_ref())
@@ -282,6 +326,8 @@ impl Ledger {
                     item.status = status;
                     item.note = line.note.clone().or(item.note.take());
                     item.metrics = line.metrics.clone().or(item.metrics.take());
+                    item.why = line.why.clone().or(item.why.take());
+                    item.autonomous |= line.autonomy.as_deref() == Some("agent");
                 }
                 _ => {}
             }
@@ -455,6 +501,7 @@ fn today(now: i64) -> i64 {
 
 /// `[rsi]`는 기본 브랜치에 커밋된 값과 작업 트리 값 가운데 더 조이는 쪽이다.
 /// 작업 트리에서 고친 값으로 브레이크를 풀 수 없고, 끄는 것은 커밋 없이도 바로 듣는다. 커밋된 값을 못 읽으면 작업 트리 값이다.
+/// `autonomy`만은 커밋된 값을 못 읽으면 꺼짐이다(권한은 커밋된 값만 인정한다).
 fn rsi_config(ctx: &Ctx) -> Result<RsiConfig, CliError> {
     let (repo, config) = (ctx.repo()?, ctx.config()?);
     let blob = (
@@ -471,7 +518,10 @@ fn rsi_config(ctx: &Ctx) -> Result<RsiConfig, CliError> {
 
 fn tighter(committed: Option<RsiConfig>, tree: &RsiConfig) -> RsiConfig {
     let Some(c) = committed else {
-        return tree.clone();
+        return RsiConfig {
+            autonomy: RsiAutonomy::Off,
+            ..tree.clone()
+        };
     };
     RsiConfig {
         enabled: c.enabled && tree.enabled,
@@ -484,7 +534,78 @@ fn tighter(committed: Option<RsiConfig>, tree: &RsiConfig) -> RsiConfig {
         dream_every_cycles: c.dream_every_cycles,
         // 커밋된 주소가 먼저다(작업 트리 편집으로 넘길 곳을 바꾸지 못한다)
         lead: c.lead.or_else(|| tree.lead.clone()),
+        autonomy: match (c.autonomy, tree.autonomy) {
+            (RsiAutonomy::Agent, RsiAutonomy::Agent) => RsiAutonomy::Agent,
+            _ => RsiAutonomy::Off,
+        },
     }
+}
+
+/// 권한 키 줄을 찾는 낱말. 승인 뒤 이 낱말이 든 줄을 건드린 커밋이 있으면 승인은 무효다.
+const AUTONOMY_KEY: &str = "autonomy";
+
+/// 과제 선택 권한(설계 8.16절)이 켜져 있는가. 열쇠는 둘이다: 기본 브랜치에 커밋된 `[rsi] autonomy = "agent"`(`cfg`는 `tighter`를 거친 값)와
+/// 사람이 터미널에서 적은 승인(`grant` 줄). 승인은 그때의 기본 브랜치와 커밋에 묶인다: 그 뒤 키 줄을 건드린 커밋이 있으면(`touched`) 무효다.
+/// 꺼져 있으면 `Err`: 설정이 꺼짐이면 `None`, 설정은 `agent`인데 듣지 않으면 그 이유다. 확인하지 못하면 꺼짐이다.
+fn autonomy<'a>(
+    cfg: &RsiConfig,
+    ledger: &'a Ledger,
+    base: &str,
+    touched: impl FnOnce(&Grant) -> Option<bool>,
+) -> Result<&'a Grant, Option<String>> {
+    if cfg.autonomy != RsiAutonomy::Agent {
+        return Err(None);
+    }
+    let off = |why: &str| {
+        Err(Some(format!(
+            "`[rsi] autonomy = \"agent\"`가 커밋돼 있지만 듣지 않습니다: {why}. 사람이 터미널에서 직접 `fullops rsi resume --autonomy agent`로 승인합니다."
+        )))
+    };
+    if ledger.broken.is_some() {
+        return off("레저의 해시 사슬이 끊겼다");
+    }
+    let Some(grant) = &ledger.grant else {
+        return off("사람의 승인 기록이 없다");
+    };
+    if grant.base != base {
+        return off("승인한 기본 브랜치가 다르다");
+    }
+    match touched(grant) {
+        Some(false) => Ok(grant),
+        Some(true) => off("승인 뒤에 `autonomy` 줄을 건드린 커밋이 있다"),
+        None => off("승인 뒤의 커밋을 git으로 확인하지 못했다"),
+    }
+}
+
+/// 승인한 커밋 뒤로 기본 브랜치에 권한 키 줄을 건드린 커밋이 있는가. git이 실패하면 `None`.
+/// shortcut: 병합 커밋 자체의 차이와 기본 브랜치를 되감은 것은 보지 않는다, 그런 우회가 실제로 보이면 `--diff-merges`를 더한다
+fn key_touched(repo: &Repo, grant: &Grant) -> Option<bool> {
+    if grant.sha.is_empty() || !grant.sha.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let argv = [
+        "git",
+        "log",
+        "--format=%H",
+        "-G",
+        AUTONOMY_KEY,
+        &format!("{}..refs/heads/{}", grant.sha, grant.base),
+        "--",
+        fullops_core::layout::config_toml(),
+    ]
+    .map(str::to_string);
+    let out = fullops_ext::run(&argv, &repo.root, Duration::from_secs(30), &[], None);
+    out.ok().then(|| !out.stdout_text().trim().is_empty())
+}
+
+/// 지금 이 레포에서 듣는 권한. `Seen`을 읽지 않는 명령이 쓴다.
+fn autonomy_now<'a>(
+    ctx: &Ctx,
+    cfg: &RsiConfig,
+    ledger: &'a Ledger,
+) -> Result<Result<&'a Grant, Option<String>>, CliError> {
+    let (repo, base) = (ctx.repo()?, &ctx.config()?.base);
+    Ok(autonomy(cfg, ledger, base, |g| key_touched(repo, g)))
 }
 
 /// 구성요소가 내장 자산의 레포 사본을 가리킨다. fullops 자신의 레포(자산 원본이 있다)는 뺀다.
@@ -1677,7 +1798,7 @@ fn write_lessons(repo: &Repo) {
 
 // ---- 명령 ----
 
-const USAGE: &str = "사용법: fullops rsi gate | tick | observe [--all] | add --kind improve|feature|prune|upstream --title \"…\" --hypothesis \"…\" --done-when \"…\" [--signal <신호>] [--component <구성요소>] | handoff <ID> [--to <주소>|--self] | check <ID> [--decision <결정 ID>] | set <ID> --status <상태> [--note \"…\"] [--evidence \"…\"] | dream | lesson [<L-ID>] [--text \"…\"] [--evidence <ID,ID>] [--status active|retired] [--note \"…\"] | pause --minutes <N> [--reason limit|credit] | resume";
+const USAGE: &str = "사용법: fullops rsi gate | tick | observe [--all] | add --kind improve|feature|prune|upstream --title \"…\" --hypothesis \"…\" --done-when \"…\" [--signal <신호>] [--component <구성요소>] | handoff <ID> [--to <주소>|--self] [--why \"…\"] | check <ID> [--decision <결정 ID>] | set <ID> --status <상태> [--note \"…\"] [--evidence \"…\"] | dream | lesson [<L-ID>] [--text \"…\"] [--evidence <ID,ID>] [--status active|retired] [--note \"…\"] | pause --minutes <N> [--reason limit|credit] | resume [--autonomy agent]";
 
 pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let (mut verb, mut id) = (None, None);
@@ -1699,6 +1820,8 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             Long("to") => "to",
             Long("minutes") => "minutes",
             Long("reason") => "reason",
+            Long("why") => "why",
+            Long("autonomy") => "autonomy",
             Long("self") => {
                 myself = true;
                 continue;
@@ -1745,23 +1868,105 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                     ),
                 );
             }
+            if let Some(mode) = opt(&opts, "autonomy") {
+                return grant_cmd(ctx, now, mode);
+            }
             let repo = ctx.repo()?;
             let _lock = lock(repo)?;
+            let tampered = read_ledger(repo).broken.is_some();
             append(
                 repo,
                 &Line {
                     t: now,
                     ev: "resume".into(),
+                    status: tampered.then(|| "tampered".into()),
                     ..Line::default()
                 },
             )?;
             ctx.print(
-                "RSI 브레이크를 풀었습니다(한도 대기와 연속 실패 수를 지우고, 레저의 끊긴 사슬을 확인한 것으로 적었습니다).",
+                &format!(
+                    "RSI 브레이크를 풀었습니다(한도 대기와 연속 실패 수를 지우고, 레저의 끊긴 사슬을 확인한 것으로 적었습니다).{}",
+                    if tampered {
+                        " 끊긴 레저에 있던 과제 선택 권한의 승인은 거뒀습니다. 다시 맡기려면 `fullops rsi resume --autonomy agent`로 승인합니다."
+                    } else {
+                        ""
+                    }
+                ),
                 json!({ "resumed_at": now }),
             );
             Ok(EXIT_OK)
         }
         _ => Err(CliError::Usage(USAGE.into())),
+    }
+}
+
+/// 과제 선택 권한의 승인(`rsi resume --autonomy agent`). 사람이 터미널에서만 적는다: `resume`의 터미널 확인과 T-17을 그대로 탄다.
+/// 커밋된 `[rsi] autonomy = "agent"`가 있어야 받고, 그때의 기본 브랜치 끝 커밋에 묶는다. 브레이크는 풀지 않는다.
+fn grant_cmd(ctx: &Ctx, now: i64, mode: &str) -> Result<u8, CliError> {
+    if mode != "agent" {
+        return Err(CliError::Usage(
+            "`--autonomy`는 `agent`만 받습니다. 끄려면 `fullops.toml`의 `[rsi] autonomy`를 지우거나 `\"off\"`로 둡니다(커밋 없이도 바로 듣습니다).".into(),
+        ));
+    }
+    let (repo, cfg, base) = (ctx.repo()?, rsi_config(ctx)?, &ctx.config()?.base);
+    let _lock = lock(repo)?;
+    if let Some(stop) = tampered(&read_ledger(repo)) {
+        return halt(ctx, stop);
+    }
+    if cfg.autonomy != RsiAutonomy::Agent {
+        return halt(
+            ctx,
+            (
+                "not_committed",
+                format!(
+                    "기본 브랜치 `{base}`에 `[rsi] autonomy = \"agent\"`가 커밋돼 있지 않습니다(작업 트리 값도 같아야 합니다). 먼저 `fullops.toml`에 적어 커밋합니다."
+                ),
+                None,
+            ),
+        );
+    }
+    let Some(sha) = GitCli::cli(repo.root.clone())
+        .rev_parse(&format!("refs/heads/{base}"))
+        .yes()
+    else {
+        return Err(CliError::External(format!(
+            "기본 브랜치 `{base}`의 끝 커밋을 읽지 못했습니다."
+        )));
+    };
+    append(repo, &grant_line(now, base, sha.as_str()))?;
+    ctx.print(
+        &format!(
+            "과제 선택 권한을 승인했습니다(`{base}` {}). RSI 과제를 고르고 배정하고 버리는 판단을 에이전트가 사람 승인 없이 합니다. 브레이크·범위 검사·되돌릴 수 없는 일의 사람 승인은 그대로입니다. 끄려면 `[rsi] autonomy`를 지우거나 `\"off\"`로 둡니다.",
+            &sha.as_str()[..sha.as_str().len().min(12)]
+        ),
+        json!({ "autonomy": "agent", "base": base, "sha": sha.as_str(), "granted_at": now }),
+    );
+    Ok(EXIT_OK)
+}
+
+fn grant_line(t: i64, base: &str, sha: &str) -> Line {
+    Line {
+        t,
+        ev: "grant".into(),
+        status: Some("agent".into()),
+        metrics: Some(json!({ "base": base, "sha": sha })),
+        ..Line::default()
+    }
+}
+
+/// 사람이 나중에 보는 에이전트 판단의 근거: 넘길 때의 선택 근거와, 권한으로 닫은 과제의 사유.
+fn judged(i: &Item) -> String {
+    let why = i.why.as_ref().map(|w| format!("선택 근거: {w}"));
+    let note = i
+        .note
+        .as_ref()
+        .filter(|_| i.autonomous && i.closed_at.is_some())
+        .map(|n| format!("닫은 사유: {n}"));
+    let parts: Vec<String> = why.into_iter().chain(note).collect();
+    match (i.autonomous, parts.is_empty()) {
+        (false, true) => String::new(),
+        (true, _) => format!(" — 사람 승인 없이 에이전트가 판단({})", parts.join("; ")),
+        (false, false) => format!(" — {}", parts.join("; ")),
     }
 }
 
@@ -1815,6 +2020,7 @@ fn observe_cmd(ctx: &Ctx, now: i64, tick: bool, all: bool) -> Result<u8, CliErro
         gated
     };
     let mut v = see(ctx, now)?;
+    let granted = autonomy(cfg, &v.ledger, &v.config.base, |g| key_touched(repo, g)).map(|g| g.t);
     let mut extra = issues(repo, v.config.remote.is_some(), &mut v.signals.notes);
     extra.extend(prunes(&v.signals, &v.ledger));
     let candidates = candidates(&v.signals, extra, &v.ledger, now);
@@ -1846,6 +2052,9 @@ fn observe_cmd(ctx: &Ctx, now: i64, tick: bool, all: bool) -> Result<u8, CliErro
         .collect();
     if !reachable {
         v.signals.notes.push(format!("넘기지 않습니다: {NO_LEAD}"));
+    }
+    if let Err(Some(why)) = &granted {
+        v.signals.notes.push(format!("과제 선택 권한 꺼짐: {why}"));
     }
     // 넘길 곳이 없으면 제안하지 않는다(같은 제안을 회차마다 다시 넘기려다 상한을 쓰지 않게)
     let can_propose = gated.is_ok()
@@ -1906,6 +2115,11 @@ fn observe_cmd(ctx: &Ctx, now: i64, tick: bool, all: bool) -> Result<u8, CliErro
         lead.as_deref()
             .unwrap_or("모름(열린 lead Run도 `[rsi] lead`도 없음)")
     ));
+    if let Ok(at) = granted {
+        out.push(format!(
+            "과제 선택 권한: agent(사람 승인 유닉스 초 {at}). 고르고 배정하고 버리는 판단을 사람에게 묻지 않습니다. 근거는 `handoff --why`와 `set --note`로 레저에 남깁니다."
+        ));
+    }
     for t in &tracks {
         let verdict = t.judge.as_ref().map(|j| format!(", 판정 {}", j.verdict));
         let bad = t.check.as_ref().map_or(0, Check::blocking);
@@ -1966,7 +2180,13 @@ fn observe_cmd(ctx: &Ctx, now: i64, tick: bool, all: bool) -> Result<u8, CliErro
             .iter()
             .filter(|i| CLOSED.contains(&i.status.as_str()))
         {
-            out.push(format!("- 닫힘 {} [{}] {}", i.id, i.status, i.title));
+            out.push(format!(
+                "- 닫힘 {} [{}] {}{}",
+                i.id,
+                i.status,
+                i.title,
+                judged(i)
+            ));
         }
     }
     out.extend(v.signals.notes.iter().map(|n| format!("알림: {n}")));
@@ -1978,6 +2198,7 @@ fn observe_cmd(ctx: &Ctx, now: i64, tick: bool, all: bool) -> Result<u8, CliErro
         &out.join("\n"),
         json!({
             "go": gated.is_ok(), "next": next, "lead": lead, "budget": budget,
+            "autonomy": if granted.is_ok() { "agent" } else { "off" },
             "in_flight": tracks, "judge": judge, "proposed": proposed, "upstream": upstream,
             "candidates": candidates, "lessons": lessons, "gains": v.ledger.gains(),
             "dream": { "due": dream_due, "cycles_since": since_dream, "work": work_count(&work, &overflow) },
@@ -2086,7 +2307,7 @@ fn add_cmd(ctx: &Ctx, now: i64, opts: &BTreeMap<&str, String>) -> Result<u8, Cli
     Ok(EXIT_OK)
 }
 
-fn handoff_body(item: &Item) -> String {
+fn handoff_body(item: &Item, granted: Option<&Grant>) -> String {
     let id = &item.id;
     let mut body = vec![
         format!(
@@ -2099,18 +2320,30 @@ fn handoff_body(item: &Item) -> String {
     if let Some(signal) = &item.signal {
         body.push(format!("관찰 신호: {signal}"));
     }
+    // 권한이 켜진 프루닝 과제는 삭제도 맡긴 것이다(커밋으로 되돌릴 수 있는 레포 안 파일만)
+    let free_prune = item.kind == "prune" && granted.is_some();
+    let deletion = if free_prune { "" } else { "파일 삭제, " };
     body.extend([
         String::new(),
         format!("과제 키는 {id}를 그대로 씁니다. fullops-orca 흐름대로 `fullops route {id} --request \"<위 내용>\"` → `fullops task new` → `fullops dispatch {id}` → 리뷰 → `fullops merge {id}`로 진행합니다. 지금 배정하지 못하면 `fullops plan add {id}`로 대기 행에 둡니다."),
         format!("병합 전에 `fullops rsi check {id}`를 실행합니다. 종료 코드 2(보호 경로·기존 시험 변경, 누출, 지침 줄 순증)면 수정 배정하거나 결정 카드로 올립니다. `fullops merge {id}`도 같은 검사를 하고 위반이면 병합하지 않습니다. 사람이 승인했으면 `fullops rsi check {id} --decision <결정 ID>`로 면제를 적습니다."),
         "규칙: 이 과제 하나만 바꿉니다. 기존 시험·lint 통과와 위 완료 조건이 채택 조건입니다. 시험은 바꾼 부분만 표적으로 돌리고, 새 시험은 더하기만 합니다. 특정 시험·정답·과제 키·이슈 번호에 맞춘 규칙이나 분기는 기각합니다. 새 LLM 리뷰·통합 시험·상시 eval을 더하지 않습니다. 지침·규칙 문서는 늘린 만큼 정리합니다.".into(),
-        format!("사람 승인: 운영 배포, 파일 삭제, 기본 동작 변경, 외부 공개, 시험·CI·권한·승인 게이트·`[rsi]` 설정 변경은 `fullops decision add --key {id} --sha <완료 보고 SHA> --question \"…\"`로 결정 카드를 열고 멈춥니다."),
+        format!("사람 승인: 운영 배포, {deletion}기본 동작 변경, 외부 공개, 시험·CI·권한·승인 게이트·`[rsi]` 설정 변경은 `fullops decision add --key {id} --sha <완료 보고 SHA> --question \"…\"`로 결정 카드를 열고 멈춥니다."),
     ]);
     if item.kind == "prune" {
         body.push(
-            "이 과제는 삭제·되돌림 후보입니다. 지우기 전에 결정 카드로 사람 승인을 받습니다."
-                .into(),
+            match free_prune {
+                true => "이 과제는 삭제·되돌림 후보입니다. 주인이 맡겼으므로 결정 카드 없이 지웁니다. 지우는 것은 git이 추적하는 레포 안 파일뿐입니다(커밋으로 되돌릴 수 있는 것). 추적하지 않는 파일, 레포 밖의 것, 운영 데이터는 지우지 않습니다. 지운 파일과 근거를 완료 보고에 적습니다. 보호 경로와 기존 시험의 삭제는 전처럼 범위 검사가 막습니다.",
+                false => "이 과제는 삭제·되돌림 후보입니다. 지우기 전에 결정 카드로 사람 승인을 받습니다.",
+            }
+            .into(),
         );
+    }
+    if let Some(grant) = granted {
+        body.push(format!(
+            "과제 선택 권한: 주인이 RSI 과제를 고르고 배정하고 버리는 판단을 에이전트에게 맡겼습니다(`[rsi] autonomy = \"agent\"`, 사람 승인 유닉스 초 {}). 이 과제를 등록·배정할지 사용자에게 묻지 않고 판단합니다(`fullops rsi observe`의 `autonomy`로 확인합니다). `PLANS.md` 행의 원천에는 RSI 레저 {id}를 적습니다. 받지 않기로 하면 `fullops rsi set {id} --status dropped --note \"<왜>\"`로 닫습니다. 위 '사람 승인' 항목과 범위 검사는 그대로입니다.",
+            grant.t
+        ));
     }
     body.push(
         "결과는 RSI 세션이 `fullops rsi tick`으로 state.json에서 읽습니다. 따로 알리지 않아도 됩니다."
@@ -2214,7 +2447,15 @@ fn handoff_cmd(
             ),
         );
     }
-    let body = handoff_body(&item);
+    // 권한이 켜져 있으면 사람이 고르지 않는다: 고른 근거를 레저에 남겨야 넘긴다
+    let granted = autonomy_now(ctx, cfg, &ledger)?.ok();
+    let why = opt(opts, "why");
+    if granted.is_some() && why.is_none() {
+        return Err(CliError::Usage(
+            "과제 선택 권한이 켜져 있습니다. 여러 후보 가운데 이 과제를 고른 근거를 `--why \"…\"`로 적습니다(레저에 남아 사람이 나중에 봅니다).".into(),
+        ));
+    }
+    let body = handoff_body(&item, granted);
     let mut sent_to = None;
     if !myself {
         let Some(to) = opt(opts, "to")
@@ -2257,6 +2498,8 @@ fn handoff_cmd(
             id: Some(id.clone()),
             status: Some("started".into()),
             note: sent_to.as_ref().map(|to| format!("handoff → {to}")),
+            why: why.map(str::to_string),
+            autonomy: granted.map(|_| "agent".into()),
             ..Line::default()
         },
     )?;
@@ -2408,6 +2651,17 @@ fn set_cmd(ctx: &Ctx, now: i64, id: String, opts: &BTreeMap<&str, String>) -> Re
             ),
         );
     }
+    // 권한으로 버리는 과제는 사람이 승인하지 않는다: 사유를 레저에 남겨야 닫는다
+    let discarding = matches!(status, "dropped" | "rejected")
+        && autonomy(&rsi_config(ctx)?, &v.ledger, &v.config.base, |g| {
+            key_touched(repo, g)
+        })
+        .is_ok();
+    if discarding && note.is_none() {
+        return Err(CliError::Usage(format!(
+            "과제 선택 권한이 켜져 있습니다. {status}에는 왜 버리는지 `--note`가 필요합니다(레저에 남아 사람이 나중에 봅니다)."
+        )));
+    }
     let t = (item.status == "started").then(|| track(item, &v, now));
     if matches!(status, "adopted" | "no_effect" | "regressed") {
         let Some(t) = t.as_ref().filter(|t| t.landed_at.is_some()) else {
@@ -2490,6 +2744,7 @@ fn set_cmd(ctx: &Ctx, now: i64, id: String, opts: &BTreeMap<&str, String>) -> Re
             status: Some(status.into()),
             note,
             metrics,
+            autonomy: discarding.then(|| "agent".into()),
             ..Line::default()
         },
     )?;
@@ -2841,6 +3096,8 @@ mod tests {
             metrics: None,
             checked: None,
             waived: None,
+            why: None,
+            autonomous: false,
         }
     }
 
@@ -3005,6 +3262,209 @@ mod tests {
         assert_eq!(tighter(Some(committed.clone()), &loose), committed);
         assert!(!tighter(Some(committed.clone()), &RsiConfig::default()).enabled);
         assert_eq!(tighter(None, &loose), loose);
+    }
+
+    fn agent() -> RsiConfig {
+        RsiConfig {
+            enabled: true,
+            autonomy: RsiAutonomy::Agent,
+            ..RsiConfig::default()
+        }
+    }
+
+    /// `rsi resume --autonomy agent`가 적는 줄(`append`가 `prev`를 잇는다).
+    fn grant(t: i64, base: &str, sha: &str) -> Line {
+        Line {
+            prev: Some(GENESIS.into()),
+            ..grant_line(t, base, sha)
+        }
+    }
+
+    #[test]
+    fn autonomy_listens_only_to_the_committed_key() {
+        let off = RsiConfig {
+            enabled: true,
+            ..RsiConfig::default()
+        };
+        // 커밋된 값과 작업 트리 값이 모두 agent일 때만 켜진다
+        assert_eq!(
+            tighter(Some(agent()), &agent()).autonomy,
+            RsiAutonomy::Agent
+        );
+        // 작업 트리에서만 켠 값(커밋 전)은 듣지 않는다
+        assert_eq!(
+            tighter(Some(off.clone()), &agent()).autonomy,
+            RsiAutonomy::Off
+        );
+        // 커밋된 값을 못 읽으면 브레이크와 달리 꺼짐이다
+        assert_eq!(tighter(None, &agent()).autonomy, RsiAutonomy::Off);
+        // 끄는 것은 커밋 없이도 바로 듣는다
+        assert_eq!(tighter(Some(agent()), &off).autonomy, RsiAutonomy::Off);
+        // 기본은 꺼짐이고, 모르는 값은 설정 오류다
+        assert_eq!(RsiConfig::default().autonomy, RsiAutonomy::Off);
+        let parse = |v: &str| serde_json::from_value::<RsiConfig>(json!({ "autonomy": v }));
+        assert_eq!(parse("agent").unwrap().autonomy, RsiAutonomy::Agent);
+        assert!(parse("yolo").is_err());
+    }
+
+    #[test]
+    fn autonomy_needs_a_human_grant_bound_to_the_commit() {
+        let clean = |_: &Grant| Some(false);
+        let granted = Ledger::fold(&[grant(5, "main", "abc123")]);
+        assert_eq!(autonomy(&agent(), &granted, "main", clean).unwrap().t, 5);
+        // 설정이 꺼져 있으면 승인이 있어도 꺼짐이고 알릴 것도 없다
+        let off = RsiConfig {
+            enabled: true,
+            ..RsiConfig::default()
+        };
+        assert_eq!(autonomy(&off, &granted, "main", clean), Err(None));
+        // 커밋만 있고 사람의 승인이 없다(에이전트가 스스로 커밋해 켠 경우)
+        let why = |r: Result<&Grant, Option<String>>| r.unwrap_err().unwrap();
+        assert!(
+            why(autonomy(&agent(), &Ledger::default(), "main", clean)).contains("승인 기록이 없다")
+        );
+        // 승인 뒤 키 줄을 건드린 커밋(껐다가 다시 켠 경우), 다른 기본 브랜치, git 실패, 끊긴 레저는 모두 꺼짐이다
+        assert!(why(autonomy(&agent(), &granted, "main", |_| Some(true))).contains("건드린 커밋"));
+        assert!(why(autonomy(&agent(), &granted, "other", clean)).contains("기본 브랜치"));
+        assert!(why(autonomy(&agent(), &granted, "main", |_| None)).contains("확인하지 못했다"));
+        let broken = Ledger {
+            broken: Some("3번째 줄".into()),
+            ..Ledger::fold(&[grant(5, "main", "abc123")])
+        };
+        assert!(why(autonomy(&agent(), &broken, "main", clean)).contains("사슬"));
+        // 승인 줄은 `resume`이 아니다: 브레이크를 풀지 않는다
+        assert_eq!(granted.resumed_at, 0);
+        // 브레이크만 푼 `resume`은 승인을 건드리지 않고, 끊긴 사슬을 확인한 `resume`은 그 앞의 승인을 거둔다
+        let resumed = |status: &str| {
+            Ledger::fold(&[grant(5, "main", "abc123"), line(6, "resume", "", status)]).grant
+        };
+        assert!(resumed("").is_some());
+        assert_eq!(resumed("tampered"), None);
+        // 사슬에 이어지지 않은 줄(사슬 앞에 끼운 줄)은 승인이 아니다
+        let loose = Ledger::fold(&[grant_line(5, "main", "abc123")]);
+        assert_eq!(loose.grant, None);
+    }
+
+    #[test]
+    fn autonomy_keeps_brakes_and_scope_check() {
+        let cfg = agent();
+        let mut lines = vec![
+            grant(1, "main", "abc123"),
+            line(2, "add", "RSI-1", ""),
+            line(3, "add", "RSI-2", ""),
+            line(4, "set", "RSI-1", "no_effect"),
+            line(5, "set", "RSI-2", "regressed"),
+        ];
+        // 연속 실패 브레이크
+        assert_eq!(
+            gate(&cfg, &Ledger::fold(&lines), 10).unwrap_err().0,
+            "failures"
+        );
+        lines.push(line(6, "resume", "", ""));
+        // 한도 대기
+        lines.push(Line {
+            until: Some(5000),
+            ..line(7, "pause", "", "")
+        });
+        assert_eq!(
+            gate(&cfg, &Ledger::fold(&lines), 10).unwrap_err().0,
+            "paused"
+        );
+        // 하루 회차 상한
+        let cycles: Vec<Line> = (0..cfg.max_cycles_per_day as i64)
+            .map(|t| line(t, "cycle", "", ""))
+            .collect();
+        assert_eq!(
+            gate(&cfg, &Ledger::fold(&cycles), 10).unwrap_err().0,
+            "daily_cycles"
+        );
+        // 작업 트리에서 상한을 풀어도 커밋된 쪽이 남는다(권한이 켜져 있어도)
+        let loose = RsiConfig {
+            max_tasks_per_day: 99,
+            max_in_flight: 99,
+            ..agent()
+        };
+        let kept = tighter(Some(agent()), &loose);
+        assert_eq!((kept.max_tasks_per_day, kept.max_in_flight), (2, 1));
+        // RSI 과제가 자기 권한 설정을 바꾸면 범위 검사 위반이다(사람 승인 필요)
+        let (found, _) = violations(
+            &[('M', ".fullops/fullops.toml".into())],
+            "",
+            &BTreeSet::new(),
+        );
+        assert!(found[0].contains("보호 경로"), "{found:?}");
+    }
+
+    #[test]
+    fn agent_choices_leave_their_reason_in_the_ledger() {
+        let lines = [
+            line(1, "add", "RSI-1", ""),
+            Line {
+                why: Some("사건 수가 가장 많다".into()),
+                autonomy: Some("agent".into()),
+                ..line(2, "set", "RSI-1", "started")
+            },
+            line(3, "add", "RSI-2", ""),
+            Line {
+                note: Some("RSI-1과 같은 원인".into()),
+                autonomy: Some("agent".into()),
+                ..line(4, "set", "RSI-2", "dropped")
+            },
+            line(5, "add", "RSI-3", ""),
+            line(6, "set", "RSI-3", "started"),
+            line(7, "set", "RSI-1", "adopted"),
+        ];
+        let l = Ledger::fold(&lines);
+        let (picked, dropped, plain) = (&l.items[0], &l.items[1], &l.items[2]);
+        // 닫은 뒤에도 선택 근거가 남는다
+        assert_eq!(picked.why.as_deref(), Some("사건 수가 가장 많다"));
+        assert!(picked.autonomous && dropped.autonomous && !plain.autonomous);
+        assert!(judged(picked).contains("선택 근거: 사건 수가 가장 많다"));
+        assert!(judged(dropped).contains("닫은 사유: RSI-1과 같은 원인"));
+        assert_eq!(judged(plain), "");
+        // 넘기는 본문: 권한이 켜졌을 때만 lead에게 묻지 말라고 적는다. 사람 승인 항목은 어느 쪽에도 남는다
+        let g = Grant {
+            t: 9,
+            base: "main".into(),
+            sha: "abc123".into(),
+        };
+        let (on, off) = (handoff_body(plain, Some(&g)), handoff_body(plain, None));
+        assert!(on.contains("과제 선택 권한") && on.contains("묻지 않고"));
+        assert!(!off.contains("과제 선택 권한"));
+        assert!(on.contains("사람 승인: 운영 배포") && off.contains("사람 승인: 운영 배포"));
+    }
+
+    #[test]
+    fn prune_deletion_needs_no_decision_card_only_with_autonomy() {
+        let g = Grant {
+            t: 9,
+            base: "main".into(),
+            sha: "abc123".into(),
+        };
+        let prune = Item {
+            kind: "prune".into(),
+            ..item()
+        };
+        let card = "지우기 전에 결정 카드로 사람 승인";
+        // 권한이 꺼져 있으면 전처럼 삭제 전에 사람 승인이다
+        let off = handoff_body(&prune, None);
+        assert!(off.contains(card) && off.contains("운영 배포, 파일 삭제, 기본 동작 변경"));
+        // 켜져 있으면 프루닝의 삭제만 맡긴다: 되돌릴 수 있는 레포 안 파일로 좁히고 나머지 사람 승인은 남는다
+        let on = handoff_body(&prune, Some(&g));
+        assert!(!on.contains(card) && on.contains("결정 카드 없이 지웁니다"));
+        assert!(
+            on.contains("git이 추적하는 레포 안 파일뿐") && on.contains("범위 검사가 막습니다")
+        );
+        assert!(on.contains("사람 승인: 운영 배포, 기본 동작 변경, 외부 공개"));
+        // 프루닝이 아닌 과제의 파일 삭제는 권한이 켜져도 사람 승인이다
+        let other = handoff_body(&item(), Some(&g));
+        assert!(other.contains("운영 배포, 파일 삭제, 기본 동작 변경"));
+        // 보호 경로와 기존 시험의 삭제는 어느 쪽이든 범위 검사 위반이다
+        let gone = [
+            ('D', "crates/fullops-core/src/rules/tool.rs".to_string()),
+            ('D', "crates/fullops/tests/flow.rs".to_string()),
+        ];
+        assert_eq!(violations(&gone, "", &BTreeSet::new()).0.len(), 2);
     }
 
     #[test]

@@ -92,6 +92,23 @@ pub struct RawConfig {
     pub rsi: RsiConfig,
 }
 
+/// `[rsi] autonomy`: RSI 과제를 고르고 배정하고 버리는 판단을 누가 하는가(설계 8.16절 "과제 선택 권한").
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RsiAutonomy {
+    /// 기존 흐름. 사람 확인이 필요한 과제는 lead가 묻는다.
+    #[default]
+    Off,
+    /// 에이전트(RSI 회차와 lead)가 사람 승인 없이 판단한다. 브레이크·범위 검사·되돌릴 수 없는 일의 사람 승인은 그대로다.
+    Agent,
+}
+
+impl RsiAutonomy {
+    fn is_off(&self) -> bool {
+        *self == Self::Off
+    }
+}
+
 /// `[rsi]`: RSI 모드(설계 8.16절)의 브레이크. 생략하면 꺼짐이다. 값을 하나만 적어도 나머지는 기본값이다.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -110,6 +127,9 @@ pub struct RsiConfig {
     /// lead 세션의 고정 Orca 주소. 열린 lead Run이 없으면 `rsi handoff`가 이 주소로 넘긴다. 둘 다 없으면 넘기지 않는다.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lead: Option<String>,
+    /// 과제 선택 권한. 기본 브랜치에 커밋된 값만 듣고, 사람이 터미널에서 `fullops rsi resume --autonomy agent`로 승인해야 켜진다.
+    #[serde(skip_serializing_if = "RsiAutonomy::is_off")]
+    pub autonomy: RsiAutonomy,
 }
 
 impl Default for RsiConfig {
@@ -122,6 +142,7 @@ impl Default for RsiConfig {
             max_consecutive_failures: 2,
             dream_every_cycles: 12,
             lead: None,
+            autonomy: RsiAutonomy::Off,
         }
     }
 }
