@@ -7,6 +7,8 @@ pub const PLANS_MD: &str = include_str!("../assets/repo/PLANS.md");
 
 /// 인박스 본문의 내장 템플릿. `task new`가 쓰고 `done`의 R-04가 템플릿 안내 문장을 가리는 데 쓴다.
 pub const HANDOVER_TEMPLATE: &str = include_str!("../assets/repo/templates/handover.md");
+/// RSI 회차 기록 양식. `rsi record`가 채운다. 레포에 사본을 깔지 않는다(실행본의 글만 쓴다).
+pub const RSI_CYCLE_TEMPLATE: &str = include_str!("../assets/repo/templates/rsi-cycle.md");
 
 /// `.fullops/config/lint.json`의 내장 템플릿. `lint_excludes`의 `template_lint_json` 인자다.
 pub const LINT_JSON: &str = include_str!("../assets/repo/config/lint.json");

@@ -4,9 +4,10 @@
 
 use super::board;
 use super::hold::value;
-use crate::assets::PLANS_MD;
+use crate::assets::{PLANS_MD, RSI_CYCLE_TEMPLATE};
 use crate::cli::{CliError, Ctx, EXIT_OK, EXIT_REFUSED};
 use fullops_core::config::{RsiAutonomy, RsiConfig};
+use fullops_core::frontmatter::{FmValue, parse_front_matter};
 use fullops_core::model::{
     ArchiveLine, ArchivedTask, Completion, Config, MessageId, Purpose, RunOwner, State, TaskKey,
     WorkOutcome,
@@ -118,7 +119,8 @@ const GUIDES: &[&str] = &[
     ".claude/**/*.md",
 ];
 
-/// 레저의 사건 한 줄. `ev`: `cycle`·`add`·`set`·`pause`·`resume`·`check`·`waive`·`dream`·`lesson`·`grant`.
+/// 레저의 사건 한 줄. `ev`: `cycle`·`add`·`set`·`pause`·`resume`·`check`·`waive`·`dream`·`lesson`·`grant`·`record`.
+/// `record` 줄은 회차 기록을 쓴 표시다: `note`(파일 이름), `metrics`의 `cycle`(그 회차 줄의 `t`).
 /// `grant` 줄은 사람이 터미널에서 적은 과제 선택 권한 승인이다: `status`(`agent`), `metrics`의 `base`(기본 브랜치)·`sha`(그때의 끝 커밋).
 /// `lesson` 줄은 `id`(L-n), `title`(교훈 글), `evidence`, `status`(`active`·`archived`·`retired`)를 쓴다.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -219,6 +221,8 @@ struct Ledger {
     broken: Option<String>,
     /// 가장 최근의 과제 선택 권한 승인.
     grant: Option<Grant>,
+    /// 기록(`record` 줄)이 있는 회차의 시각.
+    recorded: BTreeSet<i64>,
 }
 
 impl Ledger {
@@ -237,6 +241,10 @@ impl Ledger {
                     }
                 }
                 "dream" => l.last_dream = line.t,
+                "record" => {
+                    let cycle = line.metrics.as_ref().and_then(|m| m["cycle"].as_i64());
+                    l.recorded.extend(cycle);
+                }
                 "grant" => {
                     let field =
                         |k: &str| line.metrics.as_ref()?.get(k)?.as_str().map(str::to_string);
@@ -420,13 +428,18 @@ fn dir(repo: &Repo) -> PathBuf {
     repo.shared().join("rsi")
 }
 
-fn read_ledger(repo: &Repo) -> Ledger {
+/// 레저의 글과 줄. 깨진 줄(쓰다 끊긴 끝 줄 등)은 건너뛴다.
+fn read_lines(repo: &Repo) -> (String, Vec<Line>) {
     let text = std::fs::read_to_string(dir(repo).join("ledger.jsonl")).unwrap_or_default();
-    // 깨진 줄(쓰다 끊긴 끝 줄 등)은 건너뛴다
-    let lines: Vec<Line> = text
+    let lines = text
         .lines()
         .filter_map(|l| serde_json::from_str(l).ok())
         .collect();
+    (text, lines)
+}
+
+fn read_ledger(repo: &Repo) -> Ledger {
+    let (text, lines) = read_lines(repo);
     let head = std::fs::read_to_string(dir(repo).join(HEAD)).ok();
     Ledger {
         broken: chain_break(&text, head.as_deref()),
@@ -504,16 +517,49 @@ fn today(now: i64) -> i64 {
 /// `autonomy`만은 커밋된 값을 못 읽으면 꺼짐이다(권한은 커밋된 값만 인정한다).
 fn rsi_config(ctx: &Ctx) -> Result<RsiConfig, CliError> {
     let (repo, config) = (ctx.repo()?, ctx.config()?);
+    Ok(tighter(committed(repo, config), &config.rsi))
+}
+
+/// 기본 브랜치를 읽는 ref. 로컬 브랜치가 원격 추적 ref보다 뒤처져 있으면(로컬이 그 조상이면) 원격 추적 ref다:
+/// 원격에 병합된 `[rsi]` 값을 로컬 브랜치를 당기기 전에도 듣는다. 갈라졌거나 확인하지 못하면 로컬이다.
+fn base_ref(repo: &Repo, config: &Config) -> String {
+    let local = format!("refs/heads/{}", config.base);
+    let Some(remote) = &config.remote else {
+        return local;
+    };
+    let tracking = format!("refs/remotes/{remote}/{}", config.base);
+    match GitCli::cli(repo.root.clone())
+        .is_ancestor(&local, &tracking)
+        .yes()
+    {
+        Some(true) => tracking,
+        _ => local,
+    }
+}
+
+/// 기본 브랜치(`base_ref`)에 커밋된 `[rsi]`. 못 읽으면 `None`.
+fn committed(repo: &Repo, config: &Config) -> Option<RsiConfig> {
     let blob = (
-        format!("refs/heads/{}", config.base),
+        base_ref(repo, config),
         fullops_core::layout::config_toml().to_string(),
     );
-    let committed = GitCli::cli(repo.root.clone())
+    let text = GitCli::cli(repo.root.clone())
         .show_blobs(&[blob])
-        .yes()
-        .and_then(|mut b| b.pop().flatten())
-        .and_then(|b| fullops_store::parse_config(&String::from_utf8_lossy(&b)).ok());
-    Ok(tighter(committed.map(|c| c.rsi), &config.rsi))
+        .yes()?
+        .pop()??;
+    let parsed = fullops_store::parse_config(&String::from_utf8_lossy(&text)).ok()?;
+    Some(parsed.rsi)
+}
+
+/// `disabled`로 멈춘 까닭이 뒤처진 작업 트리일 때의 안내: 커밋된 값은 켜짐인데 이 작업 트리의 값만 꺼짐이다.
+fn stale_tree(ctx: &Ctx) -> Option<String> {
+    let (repo, config) = (ctx.repo().ok()?, ctx.config().ok()?);
+    let from = base_ref(repo, config);
+    (committed(repo, config)?.enabled && !config.rsi.enabled).then(|| {
+        format!(
+            " `{from}`에 커밋된 값은 켜짐인데 이 작업 트리의 `fullops.toml`은 꺼짐입니다. 작업 트리가 뒤처졌으면 `git checkout --detach {from}`(브랜치를 쓰는 체크아웃은 `git merge --ff-only {from}`)으로 맞춥니다."
+        )
+    })
 }
 
 fn tighter(committed: Option<RsiConfig>, tree: &RsiConfig) -> RsiConfig {
@@ -579,7 +625,7 @@ fn autonomy<'a>(
 
 /// 승인한 커밋 뒤로 기본 브랜치에 권한 키 줄을 건드린 커밋이 있는가. git이 실패하면 `None`.
 /// shortcut: 병합 커밋 자체의 차이와 기본 브랜치를 되감은 것은 보지 않는다, 그런 우회가 실제로 보이면 `--diff-merges`를 더한다
-fn key_touched(repo: &Repo, grant: &Grant) -> Option<bool> {
+fn key_touched(repo: &Repo, to: &str, grant: &Grant) -> Option<bool> {
     if grant.sha.is_empty() || !grant.sha.chars().all(|c| c.is_ascii_hexdigit()) {
         return None;
     }
@@ -589,7 +635,7 @@ fn key_touched(repo: &Repo, grant: &Grant) -> Option<bool> {
         "--format=%H",
         "-G",
         AUTONOMY_KEY,
-        &format!("{}..refs/heads/{}", grant.sha, grant.base),
+        &format!("{}..{to}", grant.sha),
         "--",
         fullops_core::layout::config_toml(),
     ]
@@ -604,8 +650,11 @@ fn autonomy_now<'a>(
     cfg: &RsiConfig,
     ledger: &'a Ledger,
 ) -> Result<Result<&'a Grant, Option<String>>, CliError> {
-    let (repo, base) = (ctx.repo()?, &ctx.config()?.base);
-    Ok(autonomy(cfg, ledger, base, |g| key_touched(repo, g)))
+    let (repo, config) = (ctx.repo()?, ctx.config()?);
+    let to = base_ref(repo, config);
+    Ok(autonomy(cfg, ledger, &config.base, |g| {
+        key_touched(repo, &to, g)
+    }))
 }
 
 /// 구성요소가 내장 자산의 레포 사본을 가리킨다. fullops 자신의 레포(자산 원본이 있다)는 뺀다.
@@ -1380,6 +1429,9 @@ fn check(
         .filter(|c| c.key.as_ref().is_some_and(|k| k.as_str() == id) && c.sha.is_some())
         .max_by_key(|c| c.received_at)?;
     let sha = c.sha.as_ref()?.as_str().to_string();
+    if c.direct {
+        return direct_check(repo, state, plan_keys, item, c, &sha);
+    }
     let base = match c.landed_at {
         Some(_) => review_result(repo, id, &sha).map(|r| r.base).or_else(|| {
             let (seen, base) = item.checked.as_ref()?;
@@ -1393,6 +1445,65 @@ fn check(
     check_range(repo, state, plan_keys, item, &base, &sha)
 }
 
+/// dev 직접 작업의 범위 검사. 완료 SHA가 기본 브랜치 위에 있어 merge-base는 SHA 자신이고 범위가 빈다.
+/// 그 과제 첫 차수 지시서(`done`이 완료 SHA에 함께 커밋한 기록)의 `base`(`task new` 때의 기본 브랜치 끝)부터 완료 SHA까지,
+/// 이 브랜치에 직접 올린 커밋(첫 부모 줄기의 병합 아닌 커밋)만 본다: 당겨 온 병합(다른 PR)은 이 과제의 변경이 아니다. 못 읽으면 검사하지 못한 것이다.
+/// shortcut: 그 사이 직접 올린 다른 과제의 커밋은 함께 세고 병합 커밋 안에서만 바뀐 줄은 못 본다, 그런 오탐·누락이 실제로 보이면 과제의 커밋을 표시해 고른다
+fn direct_check(
+    repo: &Repo,
+    state: &State,
+    plan_keys: &BTreeSet<String>,
+    item: &Item,
+    c: &Completion,
+    sha: &str,
+) -> Option<Check> {
+    let git = GitCli::cli(repo.root.clone());
+    let log = fullops_core::layout::handover_log(c.key.as_ref()?, c.role.as_ref()?, 0);
+    let text = git.show_blobs(&[(sha.to_string(), log)]).yes()?.pop()??;
+    let (fm, _) = parse_front_matter(&String::from_utf8_lossy(&text)).ok()?;
+    // 레포의 글에서 온 값이다: 커밋 ID 꼴만 git에 넘긴다
+    let base = fm
+        .get("base")
+        .filter(|b| !b.is_empty() && b.chars().all(|c| c.is_ascii_hexdigit()))?;
+    let argv = [
+        "git",
+        "rev-list",
+        "--first-parent",
+        "--no-merges",
+        "--reverse",
+        &format!("{base}..{sha}"),
+    ]
+    .map(str::to_string);
+    let out = fullops_ext::run(&argv, &repo.root, Duration::from_secs(30), &[], None);
+    if !out.ok() {
+        return None;
+    }
+    let (mut changes, mut diff) = (Vec::<(char, String)>::new(), String::new());
+    for commit in out.stdout_text().lines() {
+        let (now, text) = range_changes(&git, &format!("{commit}^"), commit)?;
+        // 이 과제가 앞 커밋에서 더한 파일을 뒤 커밋이 고친 것은 더한 것이다(새 시험을 다듬은 것)
+        let added: BTreeSet<String> = changes
+            .iter()
+            .filter(|(status, _)| *status == 'A')
+            .map(|(_, path)| path.clone())
+            .collect();
+        changes.extend(now.into_iter().filter(|(_, path)| !added.contains(path)));
+        diff.push_str(&text);
+    }
+    Some(inspect(state, plan_keys, item, base, sha, &changes, &diff))
+}
+
+/// 두 커밋 사이에 바뀐 경로와 `-U0` diff.
+fn range_changes(git: &GitCli, base: &str, sha: &str) -> Option<(Vec<(char, String)>, String)> {
+    let mut changes = Vec::new();
+    for n in git.name_status(base, sha).yes()? {
+        // 이름을 바꿔 보호 경로를 빠져나가지 못하게 옛 경로도 삭제로 본다
+        changes.extend(n.old_path.map(|old| ('D', old)));
+        changes.push((n.status, n.path));
+    }
+    Some((changes, git.diff_u0(base, sha).yes()?))
+}
+
 fn check_range(
     repo: &Repo,
     state: &State,
@@ -1401,25 +1512,30 @@ fn check_range(
     base: &str,
     sha: &str,
 ) -> Option<Check> {
-    let git = GitCli::cli(repo.root.clone());
-    let mut changes = Vec::new();
-    for n in git.name_status(base, sha).yes()? {
-        // 이름을 바꿔 보호 경로를 빠져나가지 못하게 옛 경로도 삭제로 본다
-        changes.extend(n.old_path.map(|old| ('D', old)));
-        changes.push((n.status, n.path));
-    }
-    let diff = git.diff_u0(base, sha).yes()?;
+    let (changes, diff) = range_changes(&GitCli::cli(repo.root.clone()), base, sha)?;
+    Some(inspect(state, plan_keys, item, base, sha, &changes, &diff))
+}
+
+fn inspect(
+    state: &State,
+    plan_keys: &BTreeSet<String>,
+    item: &Item,
+    base: &str,
+    sha: &str,
+    changes: &[(char, String)],
+    diff: &str,
+) -> Check {
     let mut keys: BTreeSet<String> = state.tasks.keys().map(TaskKey::to_string).collect();
     keys.extend(plan_keys.iter().cloned());
     keys.insert(item.id.clone());
-    let (violations, guide_net) = violations(&changes, &diff, &keys);
-    Some(Check {
+    let (violations, guide_net) = violations(changes, diff, &keys);
+    Check {
         sha: sha.to_string(),
         base: base.to_string(),
         violations,
         guide_net,
         waived: item.waived.as_deref() == Some(sha),
-    })
+    }
 }
 
 /// `merge`가 부른다. 레저의 RSI 과제는 범위 검사를 통과하거나 사람 승인(`rsi check --decision`)이 있어야 병합한다.
@@ -1798,7 +1914,7 @@ fn write_lessons(repo: &Repo) {
 
 // ---- 명령 ----
 
-const USAGE: &str = "사용법: fullops rsi gate | tick | observe [--all] | add --kind improve|feature|prune|upstream --title \"…\" --hypothesis \"…\" --done-when \"…\" [--signal <신호>] [--component <구성요소>] | handoff <ID> [--to <주소>|--self] [--why \"…\"] | check <ID> [--decision <결정 ID>] | set <ID> --status <상태> [--note \"…\"] [--evidence \"…\"] | dream | lesson [<L-ID>] [--text \"…\"] [--evidence <ID,ID>] [--status active|retired] [--note \"…\"] | pause --minutes <N> [--reason limit|credit] | resume [--autonomy agent]";
+const USAGE: &str = "사용법: fullops rsi gate | tick | observe [--all] | add --kind improve|feature|prune|upstream --title \"…\" --hypothesis \"…\" --done-when \"…\" [--signal <신호>] [--component <구성요소>] | handoff <ID> [--to <주소>|--self] [--why \"…\"] | check <ID> [--decision <결정 ID>] | set <ID> --status <상태> [--note \"…\"] [--evidence \"…\"] | dream | lesson [<L-ID>] [--text \"…\"] [--evidence <ID,ID>] [--status active|retired] [--note \"…\"] | record --summary \"…\" --next \"…\" --end \"…\" | land | pause --minutes <N> [--reason limit|credit] | resume [--autonomy agent]";
 
 pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let (mut verb, mut id) = (None, None);
@@ -1822,6 +1938,9 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             Long("reason") => "reason",
             Long("why") => "why",
             Long("autonomy") => "autonomy",
+            Long("summary") => "summary",
+            Long("next") => "next",
+            Long("end") => "end",
             Long("self") => {
                 myself = true;
                 continue;
@@ -1855,6 +1974,8 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         Some("set") => set_cmd(ctx, now, id()?, &opts),
         Some("dream") => dream_cmd(ctx, now),
         Some("lesson") => lesson_cmd(ctx, now, lesson, &opts),
+        Some("record") => record_cmd(ctx, now, &opts),
+        Some("land") => land_cmd(ctx),
         Some("pause") => pause_cmd(ctx, now, &opts),
         Some("resume") => {
             // 브레이크는 사람이 푼다: 에이전트의 도구 호출은 터미널에 붙어 있지 않다(hook이 없는 호스트와 T-17이 놓친 꼴을 여기서 막는다)
@@ -1926,7 +2047,7 @@ fn grant_cmd(ctx: &Ctx, now: i64, mode: &str) -> Result<u8, CliError> {
         );
     }
     let Some(sha) = GitCli::cli(repo.root.clone())
-        .rev_parse(&format!("refs/heads/{base}"))
+        .rev_parse(&base_ref(repo, ctx.config()?))
         .yes()
     else {
         return Err(CliError::External(format!(
@@ -1971,7 +2092,10 @@ fn judged(i: &Item) -> String {
 }
 
 /// 멈춤을 알리고 종료 코드 2로 끝낸다(상태는 바꾸지 않는다). Orca 자동화의 `--precheck`가 이 코드로 회차를 건너뛴다.
-fn halt(ctx: &Ctx, (stop, why, resume_at): Stop) -> Result<u8, CliError> {
+fn halt(ctx: &Ctx, (stop, mut why, resume_at): Stop) -> Result<u8, CliError> {
+    if stop == "disabled" {
+        why.push_str(&stale_tree(ctx).unwrap_or_default());
+    }
     crate::usage::set_reason(stop.into());
     ctx.print(
         &format!("RSI 멈춤[{stop}]: {why}"),
@@ -1997,16 +2121,17 @@ fn observe_cmd(ctx: &Ctx, now: i64, tick: bool, all: bool) -> Result<u8, CliErro
     let (repo, cfg) = (ctx.repo()?, &rsi_config(ctx)?);
     let (lead, reachable) = destination(ctx, cfg)?;
     // 잠금은 회차를 적을 때까지만 잡는다(이슈 조회 동안 다른 명령을 막지 않는다)
-    let gated = {
+    let (gated, opened) = {
         let _lock = if tick { Some(lock(repo)?) } else { None };
         let ledger = read_ledger(repo);
         let gated = gate(cfg, &ledger, now);
+        // 할 일이 없는 회차는 적지 않는다(하루 회차 상한을 쓰지 않는다)
+        let opened = tick && !idle(reachable, &ledger);
         if tick {
             if let Err(stop) = gated {
                 return halt(ctx, stop);
             }
-            // 할 일이 없는 회차는 적지 않는다(하루 회차 상한을 쓰지 않는다)
-            if !idle(reachable, &ledger) {
+            if opened {
                 append(
                     repo,
                     &Line {
@@ -2017,10 +2142,26 @@ fn observe_cmd(ctx: &Ctx, now: i64, tick: bool, all: bool) -> Result<u8, CliErro
                 )?;
             }
         }
-        gated
+        (gated, opened)
     };
     let mut v = see(ctx, now)?;
-    let granted = autonomy(cfg, &v.ledger, &v.config.base, |g| key_touched(repo, g)).map(|g| g.t);
+    let missing = unrecorded(&v.ledger, opened);
+    // 이번 `tick`이 연 회차의 이름. 적지 않은 빈 회차면 없다(기록할 것이 없다)
+    let current = v.ledger.cycles.last().filter(|_| opened);
+    let current = current.map(|t| cycle_name(&v.ledger.cycles, *t).0);
+    if let Some(name) = &missing {
+        v.signals.notes.push(format!(
+            "회차 {name}의 기록이 없습니다. 회차를 끝낼 때 `fullops rsi record`를 실행합니다."
+        ));
+    }
+    // 커밋할 수 있는 자리(lead)에서만 알린다
+    let waiting = waiting(repo).len();
+    if waiting > 0 && ctx.caller().is_ok_and(|c| c.actor.is_lead()) {
+        v.signals.notes.push(format!(
+            "기본 브랜치에 들어가지 않은 회차 기록 {waiting}건: `fullops rsi land`로 커밋합니다."
+        ));
+    }
+    let granted = autonomy_now(ctx, cfg, &v.ledger)?.map(|g| g.t);
     let mut extra = issues(repo, v.config.remote.is_some(), &mut v.signals.notes);
     extra.extend(prunes(&v.signals, &v.ledger));
     let candidates = candidates(&v.signals, extra, &v.ledger, now);
@@ -2202,6 +2343,7 @@ fn observe_cmd(ctx: &Ctx, now: i64, tick: bool, all: bool) -> Result<u8, CliErro
             "in_flight": tracks, "judge": judge, "proposed": proposed, "upstream": upstream,
             "candidates": candidates, "lessons": lessons, "gains": v.ledger.gains(),
             "dream": { "due": dream_due, "cycles_since": since_dream, "work": work_count(&work, &overflow) },
+            "records": { "cycle": current, "missing": missing, "waiting": waiting },
             "notes": v.signals.notes, "items": items,
         }),
     );
@@ -2346,7 +2488,7 @@ fn handoff_body(item: &Item, granted: Option<&Grant>) -> String {
         ));
     }
     body.push(
-        "결과는 RSI 세션이 `fullops rsi tick`으로 state.json에서 읽습니다. 따로 알리지 않아도 됩니다."
+        "결과는 RSI 세션이 `fullops rsi tick`으로 state.json에서 읽습니다. 따로 알리지 않아도 됩니다. 등록하기 전에 `fullops rsi land`를 한 번 실행해 쌓인 RSI 회차 기록을 커밋합니다(없으면 아무 일도 하지 않습니다)."
             .into(),
     );
     body.join("\n")
@@ -2653,10 +2795,7 @@ fn set_cmd(ctx: &Ctx, now: i64, id: String, opts: &BTreeMap<&str, String>) -> Re
     }
     // 권한으로 버리는 과제는 사람이 승인하지 않는다: 사유를 레저에 남겨야 닫는다
     let discarding = matches!(status, "dropped" | "rejected")
-        && autonomy(&rsi_config(ctx)?, &v.ledger, &v.config.base, |g| {
-            key_touched(repo, g)
-        })
-        .is_ok();
+        && autonomy_now(ctx, &rsi_config(ctx)?, &v.ledger)?.is_ok();
     if discarding && note.is_none() {
         return Err(CliError::Usage(format!(
             "과제 선택 권한이 켜져 있습니다. {status}에는 왜 버리는지 `--note`가 필요합니다(레저에 남아 사람이 나중에 봅니다)."
@@ -2934,6 +3073,298 @@ fn lesson_cmd(
     ctx.print(
         &format!("교훈 {id}를 적었습니다."),
         json!({ "id": id, "status": status.unwrap_or("active") }),
+    );
+    Ok(EXIT_OK)
+}
+
+// ---- 회차 기록: 회차마다 파일 하나(양식은 실행본에 내장) ----
+
+/// 레포 안 회차 기록 폴더. 레저(`<git-common-dir>/fullops/rsi/`)와 다른 자리다(T-18은 이 자리를 막지 않는다).
+const CYCLES: &str = ".fullops/rsi/cycles";
+/// 기록에 싣는 레저 사건과 후보의 수.
+const RECORD_SHOW: usize = 20;
+
+/// 기본 브랜치에 들어가기를 기다리는 기록의 자리. rsi 워크트리는 분리된 HEAD라 커밋하지 않는다: `rsi land`가 옮겨 커밋한다.
+fn waiting_dir(repo: &Repo) -> PathBuf {
+    dir(repo).join("records")
+}
+
+/// 기다리는 기록의 파일 이름(이름순).
+fn waiting(repo: &Repo) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(waiting_dir(repo))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| n.ends_with(".md"))
+        .collect();
+    names.sort();
+    names
+}
+
+/// 회차의 이름(`<UTC 날짜>-<그날 순번>`)과 전체 순번(1부터).
+fn cycle_name(cycles: &[i64], t: i64) -> (String, usize) {
+    let upto = |from: i64| cycles.iter().filter(|c| (from..=t).contains(*c)).count();
+    let date = super::task::date_of(t);
+    (format!("{date}-{:02}", upto(today(t))), upto(i64::MIN))
+}
+
+/// 기록이 빠진 가장 최근 회차의 이름. `open`이면 방금 연 회차(아직 도는 중)는 건너뛴다.
+/// 가장 최근 회차 하나만 본다(이 기능 전의 옛 회차를 모두 알리지 않는다).
+fn unrecorded(ledger: &Ledger, open: bool) -> Option<String> {
+    let t = *ledger.cycles.iter().rev().nth(usize::from(open))?;
+    (!ledger.recorded.contains(&t)).then(|| cycle_name(&ledger.cycles, t).0)
+}
+
+/// 기록의 '한 일' 한 줄: 레저 사건, 그 ID, 근거.
+fn action(l: &Line) -> Option<String> {
+    let id = l.id.as_deref().unwrap_or("");
+    let text = |v: &Option<String>| v.clone().unwrap_or_default();
+    let because =
+        |label: &str, v: Option<String>| v.map(|t| format!(" — {label}: {t}")).unwrap_or_default();
+    let by = match l.autonomy {
+        Some(_) => "(에이전트 판단)",
+        None => "",
+    };
+    let evidence = || {
+        let m = l.metrics.as_ref()?;
+        m["evidence"].as_str().map(str::to_string)
+    };
+    Some(match (l.ev.as_str(), l.status.as_deref()) {
+        ("add", _) => format!(
+            "- {} {id} ({}) {}{}",
+            match l.kind.as_deref() {
+                Some(UPSTREAM) => "업스트림 제안",
+                _ => "제안",
+            },
+            text(&l.kind),
+            text(&l.title),
+            because("가설", l.hypothesis.clone())
+        ),
+        ("set", Some("started")) => format!("- 넘기기 {id}{by}{}", because("근거", l.why.clone())),
+        ("set", Some("dropped")) => format!("- 버리기 {id}{by}{}", because("근거", l.note.clone())),
+        ("set", Some(status)) => format!(
+            "- 판정 {id} → {status}{by}{}",
+            because("근거", l.note.clone().or_else(evidence))
+        ),
+        ("lesson", status) => format!(
+            "- 교훈 {id}({}) {}",
+            status.unwrap_or("고침"),
+            text(&l.title)
+        ),
+        ("check", _) => format!(
+            "- 범위 검사 {id}: 위반 {}건",
+            l.metrics
+                .as_ref()
+                .and_then(|m| m["violations"].as_array())
+                .map_or(0, Vec::len)
+        ),
+        ("waive", _) => format!("- 위반 면제 {id}{}", because("결정", l.note.clone())),
+        ("dream", _) => "- 드리밍(레저와 교훈 정리)".into(),
+        ("pause" | "resume" | "grant", _) => format!("- {}", l.ev),
+        _ => return None,
+    })
+}
+
+/// 양식의 `<이름>` 자리를 채운다. front matter의 값은 다시 읽어도 같은 글이 되게 `render`가 따옴표를 붙인다.
+fn render_record(fields: &[(&str, String)]) -> String {
+    let fill = |text: &str| {
+        fields.iter().fold(text.to_string(), |t, (k, v)| {
+            t.replace(&format!("<{k}>"), v)
+        })
+    };
+    let (mut fm, body_at) =
+        parse_front_matter(RSI_CYCLE_TEMPLATE).expect("내장 양식의 front matter");
+    for (_, value) in &mut fm.fields {
+        if let FmValue::Text(text) = value {
+            *text = fill(text);
+        }
+    }
+    // lint(DOC-003)가 보는 필드 순서로 쓴다
+    fullops_core::lint_rules::ordered(&fm).render() + &fill(&RSI_CYCLE_TEMPLATE[body_at..])
+}
+
+/// 이번 회차(가장 최근 `cycle` 줄)의 기록을 쓴다. 기계가 아는 칸은 레저와 관찰에서 채우고, 세션은 서술 셋(`--summary`·`--next`·`--end`)만 준다.
+/// 회차마다 한 번이다(이미 기록한 회차면 `recorded`로 멈춘다).
+fn record_cmd(ctx: &Ctx, now: i64, opts: &BTreeMap<&str, String>) -> Result<u8, CliError> {
+    // 서술은 한 줄로 접는다(front matter에도 든다)
+    let need = |name: &str| {
+        opt(opts, name)
+            .map(|v| v.split_whitespace().collect::<Vec<_>>().join(" "))
+            .ok_or_else(|| {
+                CliError::Usage(format!(
+                    "`--{name}`이 필요합니다. 사용법: fullops rsi record --summary \"<이번 회차에 한 일>\" --next \"<다음 회차에 볼 것>\" --end \"<끝난 이유: tick의 next나 멈춘 이유>\""
+                ))
+            })
+    };
+    let (summary, next, end) = (need("summary")?, need("next")?, need("end")?);
+    let (repo, cfg) = (ctx.repo()?, &rsi_config(ctx)?);
+    let v = see(ctx, now)?;
+    if let Some(stop) = tampered(&v.ledger) {
+        return halt(ctx, stop);
+    }
+    let Some(&cycle) = v.ledger.cycles.last() else {
+        return halt(
+            ctx,
+            (
+                "no_cycle",
+                "기록할 회차가 없습니다(`fullops rsi tick`이 회차를 적은 뒤에 실행합니다).".into(),
+                None,
+            ),
+        );
+    };
+    let (name, n) = cycle_name(&v.ledger.cycles, cycle);
+    // 회차마다 한 번이다: 회차를 적지 않은 빈 `tick` 뒤에 앞 회차의 기록을 덮어쓰지 않는다
+    if v.ledger.recorded.contains(&cycle) {
+        return halt(
+            ctx,
+            (
+                "recorded",
+                format!("회차 {name}은 이미 기록했습니다. 기록은 회차마다 한 번 씁니다."),
+                None,
+            ),
+        );
+    }
+    let granted = autonomy_now(ctx, cfg, &v.ledger)?;
+    let gate = match gate(cfg, &v.ledger, now) {
+        Ok(()) => "go",
+        Err((stop, ..)) => stop,
+    };
+    // 관찰: 신호 후보(이슈 조회는 하지 않는다)와 과제 수
+    let found = candidates(&v.signals, prunes(&v.signals, &v.ledger), &v.ledger, now);
+    let count = |status: &str| v.ledger.items.iter().filter(|i| i.status == status).count();
+    let mut observed = vec![format!(
+        "- 신호 후보 {}개 · 진행 중 과제 {} · 열린 제안 {}",
+        found.len(),
+        count("started"),
+        count("proposed")
+    )];
+    observed.extend(found.iter().take(RECORD_SHOW).map(|c| {
+        let times = c.count.map(|n| format!(", {n}건")).unwrap_or_default();
+        format!("- 후보 `{}`({}{times}) {}", c.signal, c.kind, c.title)
+    }));
+    let (_, lines) = read_lines(repo);
+    let from = lines.iter().rposition(|l| l.ev == "cycle").unwrap_or(0);
+    let mut actions: Vec<String> = lines[from..].iter().filter_map(action).collect();
+    if actions.is_empty() {
+        actions.push("- 레저에 적은 일 없음".into());
+    }
+    if actions.len() > RECORD_SHOW {
+        let more = actions.len() - RECORD_SHOW;
+        actions.truncate(RECORD_SHOW);
+        actions.push(format!("- … 외 {more}건(`fullops rsi observe --all`)"));
+    }
+    let seconds = cycle.rem_euclid(DAY);
+    let at = format!(
+        "{}T{:02}:{:02}:{:02}Z",
+        super::task::date_of(cycle),
+        seconds / 3600,
+        seconds % 3600 / 60,
+        seconds % 60
+    );
+    let text = render_record(&[
+        ("이름", name.clone()),
+        ("날짜", super::task::date_of(cycle)),
+        ("회차", n.to_string()),
+        ("시각", at),
+        ("판", env!("CARGO_PKG_VERSION").into()),
+        ("gate", gate.into()),
+        (
+            "autonomy",
+            if granted.is_ok() { "agent" } else { "off" }.into(),
+        ),
+        (
+            "권한",
+            match &granted {
+                Ok(g) => format!("agent(사람 승인 유닉스 초 {})", g.t),
+                Err(Some(why)) => format!("off — {why}"),
+                Err(None) => "off".into(),
+            },
+        ),
+        ("관찰", observed.join("\n")),
+        ("한 일", actions.join("\n")),
+        ("요약", summary),
+        ("끝난 이유", end),
+        ("다음", next),
+    ]);
+    let file = format!("{name}.md");
+    {
+        let _lock = lock(repo)?;
+        std::fs::create_dir_all(waiting_dir(repo))?;
+        std::fs::write(waiting_dir(repo).join(&file), &text)?;
+        append(
+            repo,
+            &Line {
+                t: now,
+                ev: "record".into(),
+                note: Some(file.clone()),
+                metrics: Some(json!({ "cycle": cycle })),
+                ..Line::default()
+            },
+        )?;
+    }
+    // lead 세션에서 돈 회차(`handoff --self`)는 바로 커밋한다
+    let landed = match ctx.caller().is_ok_and(|c| c.actor.is_lead()) {
+        true => land(repo)?,
+        false => 0,
+    };
+    let path = format!("{CYCLES}/{file}");
+    ctx.print(
+        &match landed {
+            0 => format!(
+                "회차 기록 {name}을 적었습니다. lead가 기본 브랜치에서 `fullops rsi land`로 `{path}`에 커밋합니다(기다리는 기록 {}건).",
+                waiting(repo).len()
+            ),
+            _ => format!("회차 기록을 `{path}`에 커밋했습니다(push하지 않았습니다)."),
+        },
+        json!({ "record": name, "cycle": n, "path": path, "landed": landed > 0, "waiting": waiting(repo).len() }),
+    );
+    Ok(EXIT_OK)
+}
+
+/// 기다리는 회차 기록을 이 작업 트리의 `CYCLES`로 옮겨 기록만 담은 커밋 하나로 만든다. 새 파일만 더하므로 다른 작업과 충돌하지 않는다.
+/// 커밋한 뒤에 기다리는 파일을 지운다(커밋이 실패하면 남아 다음에 다시 한다). push하지 않는다.
+fn land(repo: &Repo) -> Result<usize, CliError> {
+    let _lock = lock(repo)?;
+    let names = waiting(repo);
+    if names.is_empty() {
+        return Ok(0);
+    }
+    std::fs::create_dir_all(repo.root.join(CYCLES))?;
+    for name in &names {
+        std::fs::copy(
+            waiting_dir(repo).join(name),
+            repo.root.join(CYCLES).join(name),
+        )?;
+    }
+    let paths: Vec<String> = names.iter().map(|n| format!("{CYCLES}/{n}")).collect();
+    GitCli::cli(repo.root.clone())
+        .commit_only(&paths, &format!("fullops: RSI 회차 기록 {}건", names.len()))
+        .map_err(|e| CliError::External(format!("회차 기록 커밋을 만들지 못했다: {e}")))?;
+    for name in &names {
+        let _ = std::fs::remove_file(waiting_dir(repo).join(name));
+    }
+    Ok(names.len())
+}
+
+fn land_cmd(ctx: &Ctx) -> Result<u8, CliError> {
+    if !ctx.caller()?.actor.is_lead() {
+        return halt(
+            ctx,
+            (
+                "not_lead",
+                "회차 기록은 lead 자리(기본 브랜치를 체크아웃한 작업 트리)에서 커밋합니다. rsi 워크트리는 분리된 HEAD라 커밋하지 않습니다.".into(),
+                None,
+            ),
+        );
+    }
+    let n = land(ctx.repo()?)?;
+    ctx.print(
+        &match n {
+            0 => "커밋할 회차 기록이 없습니다.".to_string(),
+            n => format!("RSI 회차 기록 {n}건을 `{CYCLES}/`에 커밋했습니다(push하지 않았습니다)."),
+        },
+        json!({ "landed": n }),
     );
     Ok(EXIT_OK)
 }
@@ -3882,5 +4313,197 @@ mod tests {
             gate(&cfg, &Ledger::fold(&lines), 10).unwrap_err().0,
             "failures"
         );
+    }
+
+    fn git(dir: &std::path::Path, args: &[&str]) -> String {
+        let out = std::process::Command::new("git")
+            .current_dir(dir)
+            .args(args)
+            .output()
+            .expect("git");
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    /// 커밋 하나가 있는 임시 git 레포(기본 브랜치 `main`).
+    fn git_repo(name: &str) -> Repo {
+        let dir = std::env::temp_dir().join(format!("fullops-rsi-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".fullops")).unwrap();
+        git(&dir, &["init", "-q", "-b", "main"]);
+        for pair in ["user.name=t", "user.email=t@t", "commit.gpgsign=false"] {
+            let (k, v) = pair.split_once('=').unwrap();
+            git(&dir, &["config", k, v]);
+        }
+        commit(&dir, ".fullops/fullops.toml", CONFIG);
+        Repo {
+            root: dir.clone(),
+            git_dir: dir.join(".git"),
+            common_dir: dir.join(".git"),
+        }
+    }
+
+    const CONFIG: &str = "schema = 2\napplied_version = \"2.8.0\"\nmode = \"coor\"\nrouting = \"legacy\"\ntest_level = \"lite\"\nparallel = \"on\"\n\n[git]\nbase = \"main\"\nremote = \"origin\"\n\n[roles.dev]\nbranch = \"fullops/dev\"\nkind = \"worker\"\n";
+
+    fn commit(dir: &std::path::Path, path: &str, text: &str) -> String {
+        std::fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
+        std::fs::write(dir.join(path), text).unwrap();
+        git(dir, &["add", "-A"]);
+        git(dir, &["commit", "-q", "-m", path]);
+        git(dir, &["rev-parse", "HEAD"])
+    }
+
+    #[test]
+    fn direct_dev_check_compares_against_the_handover_base() {
+        // dev 직접 작업의 완료 SHA는 기본 브랜치 위에 있다: merge-base로는 범위가 비어 보호 경로 변경을 놓친다
+        let repo = git_repo("direct");
+        let base = git(&repo.root, &["rev-parse", "HEAD"]);
+        // 그 사이 당겨 온 다른 PR의 병합은 이 과제의 변경이 아니다
+        git(&repo.root, &["checkout", "-q", "-b", "other"]);
+        commit(&repo.root, ".github/ci.yml", "on: push\n");
+        git(&repo.root, &["checkout", "-q", "main"]);
+        git(
+            &repo.root,
+            &["merge", "-q", "--no-ff", "-m", "merge", "other"],
+        );
+        commit(
+            &repo.root,
+            ".fullops/fullops.toml",
+            &format!("{CONFIG}\n[rsi]\nenabled = true\n"),
+        );
+        let log = format!("---\nkey: RSI-1\nbase: {base}\n---\n# RSI-1\n");
+        let sha = commit(&repo.root, ".fullops/tasks/RSI-1/dev.r0.md", &log);
+        let mut state = State::default();
+        state.completions.push(
+            serde_json::from_value(json!({
+                "id": "direct:abc", "key": "RSI-1", "role": "dev", "sha": sha, "direct": true,
+                "outcome": "succeeded", "received_at": 1,
+            }))
+            .expect("완료 기록"),
+        );
+        let config = fullops_store::parse_config(CONFIG).expect("valid");
+        let ledger = Ledger::fold(&[line(1, "add", "RSI-1", "")]);
+        let item = ledger.item("RSI-1").unwrap();
+        let c = check(&repo, &config, &state, &BTreeSet::new(), item).expect("검사");
+        assert_eq!(c.base, base);
+        assert_eq!(c.violations.len(), 1, "{c:?}");
+        assert!(c.violations[0].contains("fullops.toml"), "{c:?}");
+        let _ = std::fs::remove_dir_all(&repo.root);
+    }
+
+    #[test]
+    fn committed_rsi_follows_the_tracking_ref_when_local_base_is_behind() {
+        let repo = git_repo("behind");
+        let config = fullops_store::parse_config(CONFIG).expect("valid");
+        let old = git(&repo.root, &["rev-parse", "HEAD"]);
+        let new = commit(
+            &repo.root,
+            ".fullops/fullops.toml",
+            &format!("{CONFIG}\n[rsi]\nenabled = true\n"),
+        );
+        // 원격에는 새 커밋이 있고 로컬 main은 그 앞에 머문다(fetch만 하고 당기지 않은 체크아웃)
+        git(
+            &repo.root,
+            &["update-ref", "refs/remotes/origin/main", &new],
+        );
+        git(&repo.root, &["reset", "-q", "--hard", &old]);
+        assert_eq!(base_ref(&repo, &config), "refs/remotes/origin/main");
+        assert!(committed(&repo, &config).expect("커밋된 값").enabled);
+        // 로컬이 앞서거나 갈라지면 로컬을 읽는다
+        commit(&repo.root, "x.txt", "x");
+        assert_eq!(base_ref(&repo, &config), "refs/heads/main");
+        assert!(!committed(&repo, &config).expect("커밋된 값").enabled);
+        let _ = std::fs::remove_dir_all(&repo.root);
+    }
+
+    #[test]
+    fn cycle_record_fills_the_built_in_form_and_passes_doc_lint() {
+        let fields = [
+            ("이름", "2026-12-09-02".to_string()),
+            ("날짜", "2026-12-09".into()),
+            ("회차", "7".into()),
+            ("시각", "2026-12-09T03:00:00Z".into()),
+            ("판", "2.8.0".into()),
+            ("gate", "go".into()),
+            ("autonomy", "off".into()),
+            ("권한", "off".into()),
+            ("관찰", "- 신호 후보 1개".into()),
+            ("한 일", "- 넘기기 RSI-3 — 근거: 가장 잦다".into()),
+            ("요약", "제안 하나: \"lint\" 줄이기 #1".into()),
+            ("끝난 이유", "stop: 넘긴 뒤 끝".into()),
+            ("다음", "RSI-3 병합 여부".into()),
+        ];
+        let text = render_record(&fields);
+        let path = format!("{CYCLES}/2026-12-09-02.md");
+        let found = fullops_core::lint_rules::doc_findings(&path, &text, &[]);
+        assert!(found.is_empty(), "{found:?}");
+        let (fm, _) = parse_front_matter(&text).expect("front matter");
+        assert_eq!(fm.get("summary"), Some("제안 하나: \"lint\" 줄이기 #1"));
+        assert_eq!(fm.get("cycle"), Some("7"));
+        for (key, value) in &fields {
+            assert!(!text.contains(&format!("<{key}>")), "{key}");
+            assert!(text.contains(value.as_str()), "{key}");
+        }
+        // 기록 폴더는 레저 자리가 아니다: T-18이 막지 않는다
+        assert!(!fullops_core::shell::rsi_record(&path));
+    }
+
+    #[test]
+    fn a_cycle_without_a_record_is_reported_and_records_land_as_one_commit() {
+        let day = 20_000 * DAY;
+        let mut lines = vec![
+            line(day + 10, "cycle", "", ""),
+            line(day + 20, "cycle", "", ""),
+        ];
+        let ledger = Ledger::fold(&lines);
+        assert_eq!(
+            cycle_name(&ledger.cycles, day + 20),
+            ("2024-10-04-02".into(), 2)
+        );
+        // 방금 연 회차는 건너뛰고 그 앞 회차의 빠진 기록을 알린다
+        assert_eq!(unrecorded(&ledger, true).as_deref(), Some("2024-10-04-01"));
+        assert_eq!(unrecorded(&ledger, false).as_deref(), Some("2024-10-04-02"));
+        lines.push(Line {
+            t: day + 15,
+            ev: "record".into(),
+            metrics: Some(json!({ "cycle": day + 10 })),
+            ..Line::default()
+        });
+        assert_eq!(unrecorded(&Ledger::fold(&lines), true), None);
+        assert_eq!(unrecorded(&Ledger::default(), false), None);
+        // 한 일: 레저 사건마다 ID와 근거
+        let handed = Line {
+            why: Some("가장 잦다".into()),
+            autonomy: Some("agent".into()),
+            ..line(1, "set", "RSI-1", "started")
+        };
+        assert_eq!(
+            action(&handed).as_deref(),
+            Some("- 넘기기 RSI-1(에이전트 판단) — 근거: 가장 잦다")
+        );
+        assert_eq!(action(&line(1, "cycle", "", "")), None);
+
+        // 기다리는 기록은 기본 브랜치의 기록 폴더로 옮겨져 커밋 하나가 된다
+        let repo = git_repo("land");
+        std::fs::create_dir_all(waiting_dir(&repo)).unwrap();
+        for name in ["2024-10-04-01.md", "2024-10-04-02.md"] {
+            std::fs::write(waiting_dir(&repo).join(name), "---\ntitle: t\n---\n").unwrap();
+        }
+        let before = git(&repo.root, &["rev-list", "--count", "HEAD"]);
+        assert_eq!(land(&repo).expect("land"), 2);
+        assert_eq!(
+            git(&repo.root, &["rev-list", "--count", "HEAD"]),
+            "2",
+            "{before}"
+        );
+        assert_eq!(
+            git(&repo.root, &["show", "--name-only", "--format=", "HEAD"])
+                .lines()
+                .count(),
+            2
+        );
+        assert!(waiting(&repo).is_empty());
+        assert_eq!(land(&repo).expect("land"), 0);
+        let _ = std::fs::remove_dir_all(&repo.root);
     }
 }
