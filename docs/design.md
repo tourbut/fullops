@@ -240,6 +240,7 @@ max_cycles_per_day = 6        # UTC 하루 회차(`rsi tick`) 상한
 max_tasks_per_day = 2         # UTC 하루 lead에게 넘기는 과제 상한
 max_in_flight = 1             # 넘겼고 아직 병합되지 않은 RSI 과제 상한
 max_consecutive_failures = 2  # 끝에서부터 연속 실패(rejected·no_effect·regressed·refuted)가 닿으면 `rsi resume`까지 멈춘다
+# lead = "term_…"             # lead 세션의 고정 Orca 주소. 열린 lead Run이 없을 때 `rsi handoff`가 여기로 넘긴다
 
 [roles.dev]
 branch = "fullops/dev"        # 역할마다 고유
@@ -2167,11 +2168,11 @@ fullops가 관리하는 세션(lead와 worker)은 나눌 수 있는 일을 서�
 
 | 명령 | 한 일 | 종료 코드 |
 |---|---|---|
-| `rsi gate` | 브레이크만 본다 | 0 진행, 2 멈춤 |
-| `rsi tick` | 브레이크를 보고 회차를 하나 적은 뒤 관찰한다. `next`(`judge`·`dream`·`propose`·`stop`), 예산, 진행 중 과제의 자리·판정·검사, 후보, 교훈, 구성요소별 최대 이득, lead 주소 | 0, 2 멈춤 |
+| `rsi gate` | 브레이크를 본다. 넘길 곳(lead 주소, 또는 이 세션이 lead)도 판정할 진행 중 과제도 없으면 `no_lead`로 멈춘다(자동화가 세션을 띄우지 않는다) | 0 진행, 2 멈춤 |
+| `rsi tick` | 브레이크를 보고 회차를 하나 적은 뒤 관찰한다. `next`(`judge`·`dream`·`propose`·`stop`), 예산, 진행 중 과제의 자리·판정·검사, 후보, 교훈, 구성요소별 최대 이득, lead 주소, 업스트림 제안(`upstream`). 넘길 곳이 없으면 `propose`를 내지 않고, 판정할 진행 중 과제도 없으면 회차를 적지 않는다(하루 회차 상한을 쓰지 않는다). 진행 중 과제에는 그 과제가 잡은 신호의 창 안 사건 수(`signal`, `count`)를 붙인다 | 0, 2 멈춤 |
 | `rsi observe [--all]` | `tick`과 같은 관찰. 회차를 적지 않는다. `--all`은 닫힌 과제까지 | 0 |
-| `rsi add --kind improve\|feature\|prune --title --hypothesis --done-when [--signal] [--component]` | 레저에 제안 `RSI-<n>`(그대로 과제 키)을 적는다. 반증·악화·무효로 닫힌 가설과 같은 뜻의 글(글자 2-gram 자카드 0.6 이상), 레저가 잡고 있는 신호는 거절 | 0, 2 |
-| `rsi handoff <ID> [--to <주소>\|--self]` | lead 세션(열린 lead Run의 세션 핸들)에 `orchestration send --type handoff`로 과제 본문을 보내고 시작으로 적는다. 보내지 못하면 적지 않는다 | 0, 1, 2, 4 |
+| `rsi add --kind improve\|feature\|prune\|upstream --title --hypothesis --done-when [--signal] [--component]` | 레저에 제안 `RSI-<n>`(그대로 과제 키)을 적는다. 반증·악화·무효로 닫힌 가설과 같은 뜻의 글(글자 2-gram 자카드 0.6 이상), 레저가 잡고 있는 신호는 거절. `upstream`은 fullops 업스트림 제안이다: 원인이 실행본에 내장된 자산(지시서 양식, 기본 지침)이라 이 레포에서 고칠 수 없다. `--component`가 내장 양식의 레포 사본(`templates/handover.md`)이면 종류를 `upstream`으로 바꿔 적는다 | 0, 2 |
+| `rsi handoff <ID> [--to <주소>\|--self]` | lead 세션(열린 lead Run의 세션 핸들, 없으면 `[rsi] lead`)에 `orchestration send --type handoff`로 과제 본문을 보내고 시작으로 적는다. 보내지 못하면 적지 않는다. 주소가 없으면 `no_lead`, 업스트림 제안이면 `upstream`으로 거절한다 | 0, 1, 2, 4 |
 | `rsi check <ID> [--decision <결정 ID>]` | 그 과제의 최근 완료 보고 SHA를 기준(병합 전은 기본 브랜치와의 merge-base, 뒤는 리뷰 기록의 base, 없으면 `merge`가 레저에 적은 기준)과 비교해 범위·누출·복잡도 위반을 낸다. `--decision`은 그 과제와 그 SHA에 묶여 답이 난 결정으로 위반 면제를 레저에 적는다 | 0 깨끗·면제, 2 위반 |
 | `rsi set <ID> --status adopted\|no_effect\|regressed\|rejected\|refuted\|dropped\|reverted [--note] [--evidence]` | 닫는다. 판정 값(ΔS·ΔC·δ·사건 수·커밋·위반)을 함께 적는다 | 0, 2 |
 | `rsi dream` | 드리밍의 결정적 부분(아래). 회차 하나를 쓴다 | 0, 2 멈춤 |
@@ -2211,7 +2212,7 @@ fullops가 관리하는 세션(lead와 worker)은 나눌 수 있는 일을 서�
 
 교훈은 레저의 `lesson` 줄(`L-<n>`, 글, 근거 과제, `active`·`archived`·`retired`)이고 `rsi lesson`으로만 쓴다. `lessons.md`와 `lessons-archive.md`(레저와 같은 폴더)는 사람이 보는 파생 파일이고 명령은 레저만 읽는다. 스킬의 LLM 단계는 재료를 받아 교훈 글을 고치거나 합치고, 중복·오래된 과제를 `dropped`로 닫는 것까지만 한다. `tick`의 `lessons`는 색인의 교훈과, 아직 교훈에 들지 않은 최근 반증·악화·무효 가설 8건이다. 드리밍은 회차 하나를 쓴다(`tick`이 방금 연 회차가 있으면 그 회차에 든다).
 
-**브레이크.** 꺼짐, `pause` 대기, 연속 실패 상한, 하루 회차 상한이면 `gate`·`tick`·`dream`이 종료 코드 2로 멈춘다. `handoff`는 그 밖에 하루 과제 상한, 넘겼고 병합되지 않은 과제 상한, 회차당 하나(편집 예산)를 본다. `[rsi]` 값은 기본 브랜치에 커밋된 것과 작업 트리의 것 가운데 더 조이는 쪽을 쓴다(커밋하지 않은 편집으로 브레이크를 풀 수 없고, 끄는 것은 바로 듣는다). 레저의 해시 사슬이 끊겨 있으면 `tampered`로 멈추고, `rsi check`와 `rsi set`(판정 기록)도 멈추고, `fullops merge`는 어느 과제든 종료 3으로 막는다(과제 줄을 지워 병합 검사를 건너뛰지 못하게). 푸는 길은 사람의 `rsi resume`뿐이다: 세션은 부르지 못하고(T-17), 더 짧은 `pause`로 대기를 줄이지 못하고, 실패로 닫은 과제를 `reverted`로 고쳐 적어도 연속 실패 수는 줄지 않는다. 종료 계열 hook에서 세션을 띄우지 않는다(RSI는 hook을 더하지 않는다).
+**브레이크.** 꺼짐, `pause` 대기, 연속 실패 상한, 하루 회차 상한이면 `gate`·`tick`·`dream`이 종료 코드 2로 멈춘다. `handoff`는 그 밖에 하루 과제 상한, 넘겼고 병합되지 않은 과제 상한, 회차당 하나(편집 예산)를 본다. `[rsi]` 값은 기본 브랜치에 커밋된 것과 작업 트리의 것 가운데 더 조이는 쪽을 쓴다(커밋하지 않은 편집으로 브레이크를 풀 수 없고, 끄는 것은 바로 듣는다). `lead`는 커밋된 값이 먼저고 없으면 작업 트리 값이다. 레저의 해시 사슬이 끊겨 있으면 `tampered`로 멈추고, `rsi check`와 `rsi set`(판정 기록)도 멈추고, `fullops merge`는 어느 과제든 종료 3으로 막는다(과제 줄을 지워 병합 검사를 건너뛰지 못하게). 푸는 길은 사람의 `rsi resume`뿐이다: 세션은 부르지 못하고(T-17), 더 짧은 `pause`로 대기를 줄이지 못하고, 실패로 닫은 과제를 `reverted`로 고쳐 적어도 연속 실패 수는 줄지 않는다. 종료 계열 hook에서 세션을 띄우지 않는다(RSI는 hook을 더하지 않는다).
 
 **한계.** 노이즈 바닥과 비용은 fullops가 이미 가진 기록(배정·완료 보고·사용량·리뷰 기록)으로만 잰다. 토큰 수는 재지 않는다. 시험 실패 시그니처는 lint 코드 단위로만 묶인다. `review:*` 신호의 시각은 리뷰 기록 파일의 수정 시각이라 워크트리를 새로 만들면 틀린다. 판정을 회차마다 다시 보므로 오탐률이 조금 오른다. 병합 뒤 판정 전인 변경은 겹칠 수 있다(`max_in_flight`는 병합 전만 센다). 해시 사슬에는 비밀 값이 없다: 줄과 `ledger.head`를 함께 고치면(다시 계산해 쓰거나, 사슬 줄을 모두 자르고 `ledger.head`도 지우면) 알 수 없고, 그 쓰기는 T-18과 `rsi resume`의 터미널 확인으로만 막는다(가짜 터미널을 붙이거나 hook이 놓치는 스크립트로 쓰는 세션은 막지 못한다). 2.6.0 레저의 사슬 없는 앞부분은 검사하지 않는다. 재검토 기록은 `docs/rsi-review.md`.
 

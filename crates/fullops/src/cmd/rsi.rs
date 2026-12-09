@@ -49,6 +49,10 @@ const PRUNE_SHOW: usize = 3;
 /// 최근 닫힌 과제가 이만큼 모두 채택되지 않았으면 정체로 보고 아직 건드리지 않은 구성요소를 먼저 낸다.
 const STALL: usize = 3;
 const KINDS: &[&str] = &["improve", "feature", "prune"];
+/// fullops 업스트림 제안: 원인이 실행본에 내장된 자산이라 이 레포에서 고칠 수 없다. lead에게 넘기지 않는다.
+const UPSTREAM: &str = "upstream";
+/// 레포에 사본이 있어도 실행본이 내장한 글만 쓰는 자산(`.fullops/` 기준). `task new`는 내장 지시서 양식으로 인박스를 만든다.
+const EMBEDDED: &[&str] = &["templates/handover.md"];
 /// 연속 실패로 세는 닫힘.
 const FAILED: &[&str] = &["rejected", "no_effect", "regressed", "refuted"];
 const CLOSED: &[&str] = &[
@@ -478,7 +482,22 @@ fn tighter(committed: Option<RsiConfig>, tree: &RsiConfig) -> RsiConfig {
             .max_consecutive_failures
             .min(tree.max_consecutive_failures),
         dream_every_cycles: c.dream_every_cycles,
+        // 커밋된 주소가 먼저다(작업 트리 편집으로 넘길 곳을 바꾸지 못한다)
+        lead: c.lead.or_else(|| tree.lead.clone()),
     }
+}
+
+/// 구성요소가 내장 자산의 레포 사본을 가리킨다. fullops 자신의 레포(자산 원본이 있다)는 뺀다.
+fn embedded(repo: &Repo, component: &str) -> bool {
+    let rel = component.trim().replace('\\', "/");
+    let rel = rel.trim_start_matches("./");
+    let rel = rel.strip_prefix(".fullops/").unwrap_or(rel);
+    EMBEDDED.contains(&rel)
+        && !repo
+            .root
+            .join("crates/fullops/assets/repo")
+            .join(rel)
+            .exists()
 }
 
 /// 글자 2-gram 자카드로 본 같은 뜻의 글. 띄어쓰기·조사가 조금 달라도 잡는다.
@@ -1335,6 +1354,19 @@ struct Track {
     judge: Option<Judge>,
     #[serde(skip_serializing_if = "Option::is_none")]
     check: Option<Check>,
+    /// 이 과제가 잡고 있는 신호와 창 안 사건 수. 잡힌 신호는 후보에서 빠지므로 여기서 보인다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    signal: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    count: Option<u32>,
+}
+
+/// 과제가 잡고 있는 신호의 창 안 사건 수를 줄 끝에 붙이는 글.
+fn held(signal: Option<&str>, s: &Signals, now: i64) -> String {
+    signal.map_or(String::new(), |sg| {
+        let n = s.count(sg, now - WINDOW, now + 1);
+        format!(" (신호 {sg} 최근 14일 {n}회)")
+    })
 }
 
 fn track(item: &Item, v: &Seen, now: i64) -> Track {
@@ -1365,18 +1397,42 @@ fn track(item: &Item, v: &Seen, now: i64) -> Track {
         landed_at: landed,
         judge: landed.map(|t| verdict(&v.signals, item, t, now)),
         check: check(&v.repo, &v.config, &v.state, &v.plan_keys, item),
+        signal: item.signal.clone(),
+        count: item
+            .signal
+            .as_deref()
+            .map(|sg| v.signals.count(sg, now - WINDOW, now + 1)),
     }
 }
 
-/// lead 세션의 Orca 주소: 열린 lead Run 가운데 가장 최근 것의 세션 핸들.
-fn lead_address(state: &State) -> Option<String> {
+const NO_LEAD: &str = "lead 주소를 모릅니다(열린 lead Run이 없고 `[rsi] lead`도 없습니다). `fullops.toml`에 `[rsi] lead = \"<Orca 주소>\"`를 적어 커밋하거나, lead 세션에서 `handoff --self`로 돌립니다.";
+
+/// 넘길 곳: lead 주소와, 넘길 수 있는지. 이 세션이 lead면 주소 없이도 `handoff --self`로 넘긴다.
+fn destination(ctx: &Ctx, cfg: &RsiConfig) -> Result<(Option<String>, bool), CliError> {
+    let state = fullops_store::read_state(ctx.repo()?)
+        .yes()
+        .unwrap_or_default();
+    let lead = lead_address(&state, cfg);
+    let reachable = lead.is_some() || ctx.caller().is_ok_and(|c| c.actor.is_lead());
+    Ok((lead, reachable))
+}
+
+/// 할 일이 없는 회차: 넘길 곳이 없고 판정할 진행 중 과제도 없다. 회차로 적지 않고 세션도 띄우지 않는다.
+fn idle(reachable: bool, ledger: &Ledger) -> bool {
+    !reachable && !ledger.items.iter().any(|i| i.status == "started")
+}
+
+/// lead 세션의 Orca 주소: 열린 lead Run 가운데 가장 최근 것의 세션 핸들, 없으면 `[rsi] lead`의 고정 주소.
+fn lead_address(state: &State, cfg: &RsiConfig) -> Option<String> {
     let handle = state
         .runs
         .iter()
         .filter(|r| r.owner == RunOwner::Lead && r.closed_at.is_none())
-        .max_by_key(|r| r.opened_at)?
-        .coordinator
-        .clone()?;
+        .max_by_key(|r| r.opened_at)
+        .and_then(|r| r.coordinator.clone())
+        .or_else(|| cfg.lead.clone())
+        .map(|h| h.trim().to_string())
+        .filter(|h| !h.is_empty())?;
     Some(match handle.starts_with("term_") || handle.contains(':') {
         true => handle,
         false => format!("orca_session_id:{handle}"),
@@ -1603,7 +1659,7 @@ fn write_lessons(repo: &Repo) {
 
 // ---- 명령 ----
 
-const USAGE: &str = "사용법: fullops rsi gate | tick | observe [--all] | add --kind improve|feature|prune --title \"…\" --hypothesis \"…\" --done-when \"…\" [--signal <신호>] [--component <구성요소>] | handoff <ID> [--to <주소>|--self] | check <ID> [--decision <결정 ID>] | set <ID> --status <상태> [--note \"…\"] [--evidence \"…\"] | dream | lesson [<L-ID>] [--text \"…\"] [--evidence <ID,ID>] [--status active|retired] [--note \"…\"] | pause --minutes <N> [--reason limit|credit] | resume";
+const USAGE: &str = "사용법: fullops rsi gate | tick | observe [--all] | add --kind improve|feature|prune|upstream --title \"…\" --hypothesis \"…\" --done-when \"…\" [--signal <신호>] [--component <구성요소>] | handoff <ID> [--to <주소>|--self] | check <ID> [--decision <결정 ID>] | set <ID> --status <상태> [--note \"…\"] [--evidence \"…\"] | dream | lesson [<L-ID>] [--text \"…\"] [--evidence <ID,ID>] [--status active|retired] [--note \"…\"] | pause --minutes <N> [--reason limit|credit] | resume";
 
 pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let (mut verb, mut id) = (None, None);
@@ -1701,33 +1757,41 @@ fn halt(ctx: &Ctx, (stop, why, resume_at): Stop) -> Result<u8, CliError> {
 }
 
 fn gate_cmd(ctx: &Ctx, now: i64) -> Result<u8, CliError> {
-    match gate(&rsi_config(ctx)?, &read_ledger(ctx.repo()?), now) {
-        Err(stop) => halt(ctx, stop),
-        Ok(()) => {
-            ctx.print("RSI 진행 가능.", json!({ "go": true }));
-            Ok(EXIT_OK)
-        }
+    let (cfg, ledger) = (rsi_config(ctx)?, read_ledger(ctx.repo()?));
+    if let Err(stop) = gate(&cfg, &ledger, now) {
+        return halt(ctx, stop);
     }
+    // 사전 검사가 여기서 멈추면 자동화가 세션을 띄우지 않는다
+    if idle(destination(ctx, &cfg)?.1, &ledger) {
+        return halt(ctx, ("no_lead", NO_LEAD.into(), None));
+    }
+    ctx.print("RSI 진행 가능.", json!({ "go": true }));
+    Ok(EXIT_OK)
 }
 
 fn observe_cmd(ctx: &Ctx, now: i64, tick: bool, all: bool) -> Result<u8, CliError> {
     let (repo, cfg) = (ctx.repo()?, &rsi_config(ctx)?);
+    let (lead, reachable) = destination(ctx, cfg)?;
     // 잠금은 회차를 적을 때까지만 잡는다(이슈 조회 동안 다른 명령을 막지 않는다)
     let gated = {
         let _lock = if tick { Some(lock(repo)?) } else { None };
-        let gated = gate(cfg, &read_ledger(repo), now);
+        let ledger = read_ledger(repo);
+        let gated = gate(cfg, &ledger, now);
         if tick {
             if let Err(stop) = gated {
                 return halt(ctx, stop);
             }
-            append(
-                repo,
-                &Line {
-                    t: now,
-                    ev: "cycle".into(),
-                    ..Line::default()
-                },
-            )?;
+            // 할 일이 없는 회차는 적지 않는다(하루 회차 상한을 쓰지 않는다)
+            if !idle(reachable, &ledger) {
+                append(
+                    repo,
+                    &Line {
+                        t: now,
+                        ev: "cycle".into(),
+                        ..Line::default()
+                    },
+                )?;
+            }
         }
         gated
     };
@@ -1753,9 +1817,20 @@ fn observe_cmd(ctx: &Ctx, now: i64, tick: bool, all: bool) -> Result<u8, CliErro
         .ledger
         .items
         .iter()
-        .filter(|i| i.status == "proposed")
+        .filter(|i| i.status == "proposed" && i.kind != UPSTREAM)
         .collect();
+    let upstream: Vec<&Item> = v
+        .ledger
+        .items
+        .iter()
+        .filter(|i| i.status == "proposed" && i.kind == UPSTREAM)
+        .collect();
+    if !reachable {
+        v.signals.notes.push(format!("넘기지 않습니다: {NO_LEAD}"));
+    }
+    // 넘길 곳이 없으면 제안하지 않는다(같은 제안을 회차마다 다시 넘기려다 상한을 쓰지 않게)
     let can_propose = gated.is_ok()
+        && reachable
         && started_today < cfg.max_tasks_per_day
         && in_flight < cfg.max_in_flight
         && (!candidates.is_empty() || !proposed.is_empty());
@@ -1784,7 +1859,6 @@ fn observe_cmd(ctx: &Ctx, now: i64, tick: bool, all: bool) -> Result<u8, CliErro
                 .map(|i| json!({"id": i.id, "status": i.status, "component": i.component, "hypothesis": i.hypothesis, "note": i.note})),
         )
         .collect();
-    let lead = lead_address(&v.state);
     let budget = json!({
         "tasks_left_today": cfg.max_tasks_per_day.saturating_sub(started_today),
         "cycles_left_today": cfg.max_cycles_per_day.saturating_sub(v.ledger.cycles_since(today(now))),
@@ -1810,13 +1884,14 @@ fn observe_cmd(ctx: &Ctx, now: i64, tick: bool, all: bool) -> Result<u8, CliErro
     }
     out.push(format!(
         "lead 주소: {}",
-        lead.as_deref().unwrap_or("모름(열린 lead Run이 없음)")
+        lead.as_deref()
+            .unwrap_or("모름(열린 lead Run도 `[rsi] lead`도 없음)")
     ));
     for t in &tracks {
         let verdict = t.judge.as_ref().map(|j| format!(", 판정 {}", j.verdict));
         let bad = t.check.as_ref().map_or(0, Check::blocking);
         out.push(format!(
-            "- 진행 {} [{}{}{}] {}",
+            "- 진행 {} [{}{}{}] {}{}",
             t.id,
             t.phase,
             verdict.unwrap_or_default(),
@@ -1825,11 +1900,27 @@ fn observe_cmd(ctx: &Ctx, now: i64, tick: bool, all: bool) -> Result<u8, CliErro
             } else {
                 String::new()
             },
-            t.title
+            t.title,
+            held(t.signal.as_deref(), &v.signals, now)
         ));
     }
     for i in &proposed {
-        out.push(format!("- 제안 {} ({}) {}", i.id, i.kind, i.title));
+        out.push(format!(
+            "- 제안 {} ({}) {}{}",
+            i.id,
+            i.kind,
+            i.title,
+            held(i.signal.as_deref(), &v.signals, now)
+        ));
+    }
+    for i in &upstream {
+        out.push(format!(
+            "- 업스트림 제안 {} [{}] {}{} — 이 레포에서 못 고침, lead에게 넘기지 않음",
+            i.id,
+            i.component,
+            i.title,
+            held(i.signal.as_deref(), &v.signals, now)
+        ));
     }
     for c in &candidates {
         out.push(format!("- 후보 {} ({}) {}", c.signal, c.kind, c.title));
@@ -1868,7 +1959,7 @@ fn observe_cmd(ctx: &Ctx, now: i64, tick: bool, all: bool) -> Result<u8, CliErro
         &out.join("\n"),
         json!({
             "go": gated.is_ok(), "next": next, "lead": lead, "budget": budget,
-            "in_flight": tracks, "judge": judge, "proposed": proposed,
+            "in_flight": tracks, "judge": judge, "proposed": proposed, "upstream": upstream,
             "candidates": candidates, "lessons": lessons, "gains": v.ledger.gains(),
             "dream": { "due": dream_due, "cycles_since": since_dream, "work": work_count(&work, &overflow) },
             "notes": v.signals.notes, "items": items,
@@ -1893,14 +1984,19 @@ fn add_cmd(ctx: &Ctx, now: i64, opts: &BTreeMap<&str, String>) -> Result<u8, Cli
         need("hypothesis")?,
         need("done-when")?,
     );
-    if !KINDS.contains(&kind) {
+    if !KINDS.contains(&kind) && kind != UPSTREAM {
         return Err(CliError::Usage(format!(
-            "--kind는 improve·feature·prune 가운데 하나입니다: {kind}"
+            "--kind는 improve·feature·prune·upstream 가운데 하나입니다: {kind}"
         )));
     }
     let signal = opt(opts, "signal");
     let component = opt(opts, "component").or(signal.map(area)).unwrap_or(kind);
     let repo = ctx.repo()?;
+    // 내장 자산의 레포 사본은 고쳐도 듣지 않는다: 이 레포 과제가 아니라 업스트림 제안으로 적는다
+    let kind = match embedded(repo, component) {
+        true => UPSTREAM,
+        false => kind,
+    };
     let _lock = lock(repo)?;
     let ledger = read_ledger(repo);
     if let Some(old) = ledger.items.iter().find(|i| {
@@ -1961,10 +2057,13 @@ fn add_cmd(ctx: &Ctx, now: i64, opts: &BTreeMap<&str, String>) -> Result<u8, Cli
             ..Line::default()
         },
     )?;
-    ctx.print(
-        &format!("레저에 {id}를 제안으로 적었습니다. 넘기기: `fullops rsi handoff {id}`"),
-        json!({ "id": id }),
-    );
+    let human = match kind == UPSTREAM {
+        true => format!(
+            "레저에 {id}를 fullops 업스트림 제안으로 적었습니다(원인이 실행본에 내장된 자산이라 이 레포에서 고칠 수 없습니다). lead에게 넘기지 않고 `fullops rsi observe`에 따로 보입니다."
+        ),
+        false => format!("레저에 {id}를 제안으로 적었습니다. 넘기기: `fullops rsi handoff {id}`"),
+    };
+    ctx.print(&human, json!({ "id": id, "kind": kind }));
     Ok(EXIT_OK)
 }
 
@@ -2021,6 +2120,18 @@ fn handoff_cmd(
             (
                 "status",
                 format!("{id}는 이미 {}입니다.", item.status),
+                None,
+            ),
+        );
+    }
+    if item.kind == UPSTREAM {
+        return halt(
+            ctx,
+            (
+                "upstream",
+                format!(
+                    "{id}는 fullops 업스트림 제안입니다(원인이 실행본에 내장된 자산). 이 레포 과제로 넘기지 않습니다."
+                ),
                 None,
             ),
         );
@@ -2087,10 +2198,12 @@ fn handoff_cmd(
     let body = handoff_body(&item);
     let mut sent_to = None;
     if !myself {
-        let to = opt(opts, "to")
+        let Some(to) = opt(opts, "to")
             .map(str::to_string)
-            .or_else(|| lead_address(&state))
-            .ok_or_else(|| CliError::Usage("lead 주소를 모릅니다(열린 lead Run이 없습니다). `--to <주소>`를 주거나, lead 세션이면 `--self`를 씁니다.".into()))?;
+            .or_else(|| lead_address(&state, cfg))
+        else {
+            return halt(ctx, ("no_lead", NO_LEAD.into(), None));
+        };
         let argv: Vec<String> = [
             fullops_ext::orca_program().as_str(),
             "orchestration",
@@ -3157,6 +3270,66 @@ mod tests {
             ..Ledger::default()
         };
         assert_eq!(gate(&cfg, &broken, 10).unwrap_err().0, "tampered");
+    }
+
+    #[test]
+    fn handoff_goes_to_open_lead_run_then_fixed_address_and_idles_without_either() {
+        let fixed = RsiConfig {
+            lead: Some("term_fixed".into()),
+            ..RsiConfig::default()
+        };
+        let run = |closed: Option<i64>| State {
+            runs: vec![
+                serde_json::from_value(json!({
+                    "id": "run_1", "owner": "lead", "coordinator": "abc",
+                    "opened_at": 1, "closed_at": closed,
+                }))
+                .expect("run"),
+            ],
+            ..State::default()
+        };
+        // 열린 lead Run이 먼저, 닫혔으면 `[rsi] lead`, 둘 다 없으면 모른다
+        assert_eq!(
+            lead_address(&run(None), &fixed).as_deref(),
+            Some("orca_session_id:abc")
+        );
+        assert_eq!(
+            lead_address(&run(Some(2)), &fixed).as_deref(),
+            Some("term_fixed")
+        );
+        assert_eq!(lead_address(&run(Some(2)), &RsiConfig::default()), None);
+        // 커밋된 주소가 작업 트리 값보다 먼저다
+        let tree = RsiConfig {
+            lead: Some("term_tree".into()),
+            ..RsiConfig::default()
+        };
+        assert_eq!(tighter(Some(fixed.clone()), &tree).lead, fixed.lead);
+        assert_eq!(tighter(Some(RsiConfig::default()), &tree).lead, tree.lead);
+        // 넘길 곳이 없어도 판정할 진행 중 과제가 있으면 회차를 연다
+        let proposed = Ledger::fold(&[line(1, "add", "RSI-1", "")]);
+        assert!(idle(false, &proposed));
+        assert!(!idle(true, &proposed));
+        let started = Ledger::fold(&[
+            line(1, "add", "RSI-1", ""),
+            line(2, "set", "RSI-1", "started"),
+        ]);
+        assert!(!idle(false, &started));
+    }
+
+    #[test]
+    fn embedded_asset_copies_are_upstream_and_held_signals_show_their_count() {
+        let repo = seen(&[]).repo;
+        assert!(embedded(&repo, "templates/handover.md"));
+        assert!(embedded(&repo, ".fullops\\templates\\handover.md"));
+        assert!(!embedded(&repo, "lint"));
+        assert!(!embedded(&repo, ".fullops/guide/project.md"));
+        let now = 20 * DAY;
+        let s = signals(&[now - DAY, now - 2 * DAY, now - 15 * DAY]);
+        assert_eq!(
+            held(Some("lint:E1"), &s, now),
+            " (신호 lint:E1 최근 14일 2회)"
+        );
+        assert_eq!(held(None, &s, now), "");
     }
 
     #[test]
