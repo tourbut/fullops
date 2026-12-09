@@ -506,3 +506,119 @@ pub(super) fn t18(input: &HookInput, facts: &mut dyn Facts) -> Finding {
         None => Finding::None,
     }
 }
+
+/// 지울 경로가 작업 폴더(워크트리 루트 `root`) 밖인가. 상대 경로는 `cwd` 기준이다. 경로를 글자로만 푼다(링크를 따라가지 않는다).
+/// 홈(`~`·`$HOME`·`%USERPROFILE%`)으로 시작하면 밖이고, 그 밖의 풀리지 않은 변수는 모르므로 통과다. 작업 폴더보다 깊은 임시 폴더(`tmp`·`temp`) 아래는 통과다.
+fn outside(cwd: &str, root: &str, path: &str) -> bool {
+    let norm = |text: &str| {
+        let text = text.replace('\\', "/").to_lowercase();
+        // Git Bash의 `/c/…`는 `c:/…`다
+        let bytes = text.as_bytes();
+        let text = if bytes.len() >= 3
+            && bytes[0] == b'/'
+            && bytes[1].is_ascii_alphabetic()
+            && bytes[2] == b'/'
+        {
+            format!("{}:{}", bytes[1] as char, &text[2..])
+        } else {
+            text
+        };
+        let mut parts: Vec<&str> = Vec::new();
+        for part in text.split('/') {
+            match part {
+                "" | "." if !parts.is_empty() => {}
+                ".." => {
+                    if parts.len() > 1 {
+                        parts.pop();
+                    }
+                }
+                _ => parts.push(part),
+            }
+        }
+        parts.join("/")
+    };
+    let lower = path.to_lowercase();
+    if [
+        "~",
+        "$home",
+        "${home}",
+        "$env:userprofile",
+        "$env:home",
+        "%userprofile%",
+    ]
+    .iter()
+    .any(|home| lower.starts_with(home))
+    {
+        return true;
+    }
+    if path.contains(['$', '%', '`']) {
+        return false;
+    }
+    let absolute = path.starts_with(['/', '\\']) || path.get(1..2) == Some(":");
+    let full = norm(&if absolute {
+        path.to_string()
+    } else {
+        format!("{cwd}/{path}")
+    });
+    let root = norm(root);
+    // 작업 폴더 자체가 임시 폴더 아래일 수 있다: 그보다 깊은 임시 폴더만 통과다
+    let temps = |p: &str| p.split('/').filter(|s| *s == "tmp" || *s == "temp").count();
+    if temps(&full) > temps(&root) {
+        return false;
+    }
+    !(full == root || full.starts_with(&format!("{root}/")))
+}
+
+/// T-19: 범위 없는 파괴적 정리(`docker volume prune` 등)와 작업 폴더 밖의 재귀 삭제·`git clean`은 다른 프로젝트의 데이터를 지운다.
+pub(super) fn t19(input: &HookInput, _facts: &mut dyn Facts) -> Finding {
+    let cwd = input.cwd.to_string_lossy();
+    let root = call::root();
+    let root = root.to_string_lossy();
+    for intent in call::intents() {
+        let Intent::Cleanup { what, paths } = &intent else {
+            continue;
+        };
+        if paths.is_empty() {
+            return hit(what.clone(), vec![format!("`{what}`")]);
+        }
+        if let Some(path) = paths.iter().find(|p| outside(&cwd, &root, p)) {
+            return hit(what.clone(), vec![format!("{what} `{path}`")]);
+        }
+    }
+    Finding::None
+}
+
+#[cfg(test)]
+mod cleanup_tests {
+    use super::outside;
+
+    #[test]
+    fn paths_outside_the_work_folder() {
+        let (cwd, root) = (r"C:\work\repo\sub", r"C:\work\repo");
+        for path in [
+            "target",
+            "./a/../b",
+            "../target",
+            r"C:\work\repo\target",
+            "/c/work/repo/x",
+            "/tmp/x",
+            r"C:\Users\u\AppData\Local\Temp\x",
+            "$OUT/x",
+        ] {
+            assert!(!outside(cwd, root, path), "{path}");
+        }
+        for path in [
+            "../..",
+            "../../other",
+            r"C:\work\other",
+            "/c/work",
+            "/",
+            "~/x",
+            "$HOME/x",
+            "%USERPROFILE%\\x",
+            "D:/data",
+        ] {
+            assert!(outside(cwd, root, path), "{path}");
+        }
+    }
+}

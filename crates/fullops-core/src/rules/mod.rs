@@ -203,6 +203,9 @@ pub static RULES: &[Rule] = &[
     rule!("T-18", PreToolUse, all, Deny, tool::t18,
         [("", "`fullops rsi add|set|lesson|dream|pause`로 적는다. 읽기는 `fullops rsi observe`")],
         "없음"),
+    rule!("T-19", PreToolUse, all, Deny, tool::t19,
+        [("", "이 작업이 만든 대상만 이름이나 `--filter label=<프로젝트>`로 지정해 지운다. 지울 경로는 작업 폴더 안에서 적는다. 범위 밖 정리가 꼭 필요하면 사람에게 맡긴다")],
+        "없음"),
     rule!("X-00", Stop, all, BlockOnce, stop::x00, [("", "설정을 고치거나 새 세션")],
         "미설정 레포 빈 판정, fail-open, 정책 오류 차단"),
     // dev 직접 작업이면 check가 Finding::Hit.always로 BlockAlways로 올린다(설계 7.5절 표)

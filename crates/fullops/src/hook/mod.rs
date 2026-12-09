@@ -383,6 +383,7 @@ fn intent_names(input: &HookInput, scene: &Scene) -> Vec<String> {
                 Intent::Fullops { .. } => "Fullops",
                 Intent::RsiResume => "RsiResume",
                 Intent::RsiRecord => "RsiRecord",
+                Intent::Cleanup { .. } => "Cleanup",
                 Intent::Other => "Other",
                 Intent::Unparsed => "Unparsed",
             }
