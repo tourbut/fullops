@@ -931,6 +931,23 @@ fn orca_cli_reads_the_fixture_shapes() {
     cli.send_escalation(&dispatch, None, "제목", "본문")
         .unwrap();
     assert!(!last_argv(&sb).iter().any(|a| a == "--task-id"));
+    // 받는 쪽이 bot이라 escalation을 거절하면 status로 다시 보낸다
+    reply(
+        &sb,
+        &["orchestration", "send", "--type", "escalation"],
+        json!({"ok": false, "error": {"code": "runtime_error",
+            "message": "A bot takes --type question, --type handoff or --type status"}}),
+        1,
+    );
+    reply(
+        &sb,
+        &["orchestration", "send", "--type", "status"],
+        fixture("send.escalation.json"),
+        0,
+    );
+    cli.send_escalation(&dispatch, None, "제목", "본문")
+        .unwrap();
+    assert!(has(&last_argv(&sb), &["send", "--type", "status"]));
 
     // terminal 명령은 여러 줄 형태다. connected인 터미널만 센다
     let mut terminals = fixture("terminal_list.json");
