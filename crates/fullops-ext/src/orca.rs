@@ -474,22 +474,31 @@ impl Orca for OrcaCli {
         body: &str,
     ) -> Result<(), ExtError> {
         plain(&[dispatch.as_str(), task.unwrap_or_default(), subject, body])?;
-        let mut args = vec![
-            "orchestration",
-            "send",
-            "--type",
-            "escalation",
-            "--subject",
-            subject,
-            "--body",
-            body,
-            "--dispatch-id",
-            dispatch.as_str(),
-        ];
-        if let Some(task) = task {
-            args.extend(["--task-id", task]);
+        let send = |kind: &str| {
+            let mut args = vec![
+                "orchestration",
+                "send",
+                "--type",
+                kind,
+                "--subject",
+                subject,
+                "--body",
+                body,
+                "--dispatch-id",
+                dispatch.as_str(),
+            ];
+            if let Some(task) = task {
+                args.extend(["--task-id", task]);
+            }
+            self.ask(&args).map(drop)
+        };
+        match send("escalation") {
+            // 받는 쪽이 Orca bot이면 escalation을 거절한다(question·handoff·status만 받는다). 알림이 사라지지 않게 status로 보낸다
+            Err(ExtError::Failed { stderr, .. }) if stderr.contains("A bot takes") => {
+                send("status")
+            }
+            other => other,
         }
-        self.ask(&args).map(drop)
     }
 
     fn terminals_in(&self, worktree: &Path) -> Result<Vec<String>, ExtError> {
