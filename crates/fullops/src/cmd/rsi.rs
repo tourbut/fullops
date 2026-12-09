@@ -2320,17 +2320,23 @@ fn handoff_body(item: &Item, granted: Option<&Grant>) -> String {
     if let Some(signal) = &item.signal {
         body.push(format!("관찰 신호: {signal}"));
     }
+    // 권한이 켜진 프루닝 과제는 삭제도 맡긴 것이다(커밋으로 되돌릴 수 있는 레포 안 파일만)
+    let free_prune = item.kind == "prune" && granted.is_some();
+    let deletion = if free_prune { "" } else { "파일 삭제, " };
     body.extend([
         String::new(),
         format!("과제 키는 {id}를 그대로 씁니다. fullops-orca 흐름대로 `fullops route {id} --request \"<위 내용>\"` → `fullops task new` → `fullops dispatch {id}` → 리뷰 → `fullops merge {id}`로 진행합니다. 지금 배정하지 못하면 `fullops plan add {id}`로 대기 행에 둡니다."),
         format!("병합 전에 `fullops rsi check {id}`를 실행합니다. 종료 코드 2(보호 경로·기존 시험 변경, 누출, 지침 줄 순증)면 수정 배정하거나 결정 카드로 올립니다. `fullops merge {id}`도 같은 검사를 하고 위반이면 병합하지 않습니다. 사람이 승인했으면 `fullops rsi check {id} --decision <결정 ID>`로 면제를 적습니다."),
         "규칙: 이 과제 하나만 바꿉니다. 기존 시험·lint 통과와 위 완료 조건이 채택 조건입니다. 시험은 바꾼 부분만 표적으로 돌리고, 새 시험은 더하기만 합니다. 특정 시험·정답·과제 키·이슈 번호에 맞춘 규칙이나 분기는 기각합니다. 새 LLM 리뷰·통합 시험·상시 eval을 더하지 않습니다. 지침·규칙 문서는 늘린 만큼 정리합니다.".into(),
-        format!("사람 승인: 운영 배포, 파일 삭제, 기본 동작 변경, 외부 공개, 시험·CI·권한·승인 게이트·`[rsi]` 설정 변경은 `fullops decision add --key {id} --sha <완료 보고 SHA> --question \"…\"`로 결정 카드를 열고 멈춥니다."),
+        format!("사람 승인: 운영 배포, {deletion}기본 동작 변경, 외부 공개, 시험·CI·권한·승인 게이트·`[rsi]` 설정 변경은 `fullops decision add --key {id} --sha <완료 보고 SHA> --question \"…\"`로 결정 카드를 열고 멈춥니다."),
     ]);
     if item.kind == "prune" {
         body.push(
-            "이 과제는 삭제·되돌림 후보입니다. 지우기 전에 결정 카드로 사람 승인을 받습니다."
-                .into(),
+            match free_prune {
+                true => "이 과제는 삭제·되돌림 후보입니다. 주인이 맡겼으므로 결정 카드 없이 지웁니다. 지우는 것은 git이 추적하는 레포 안 파일뿐입니다(커밋으로 되돌릴 수 있는 것). 추적하지 않는 파일, 레포 밖의 것, 운영 데이터는 지우지 않습니다. 지운 파일과 근거를 완료 보고에 적습니다. 보호 경로와 기존 시험의 삭제는 전처럼 범위 검사가 막습니다.",
+                false => "이 과제는 삭제·되돌림 후보입니다. 지우기 전에 결정 카드로 사람 승인을 받습니다.",
+            }
+            .into(),
         );
     }
     if let Some(grant) = granted {
@@ -3426,6 +3432,39 @@ mod tests {
         assert!(on.contains("과제 선택 권한") && on.contains("묻지 않고"));
         assert!(!off.contains("과제 선택 권한"));
         assert!(on.contains("사람 승인: 운영 배포") && off.contains("사람 승인: 운영 배포"));
+    }
+
+    #[test]
+    fn prune_deletion_needs_no_decision_card_only_with_autonomy() {
+        let g = Grant {
+            t: 9,
+            base: "main".into(),
+            sha: "abc123".into(),
+        };
+        let prune = Item {
+            kind: "prune".into(),
+            ..item()
+        };
+        let card = "지우기 전에 결정 카드로 사람 승인";
+        // 권한이 꺼져 있으면 전처럼 삭제 전에 사람 승인이다
+        let off = handoff_body(&prune, None);
+        assert!(off.contains(card) && off.contains("운영 배포, 파일 삭제, 기본 동작 변경"));
+        // 켜져 있으면 프루닝의 삭제만 맡긴다: 되돌릴 수 있는 레포 안 파일로 좁히고 나머지 사람 승인은 남는다
+        let on = handoff_body(&prune, Some(&g));
+        assert!(!on.contains(card) && on.contains("결정 카드 없이 지웁니다"));
+        assert!(
+            on.contains("git이 추적하는 레포 안 파일뿐") && on.contains("범위 검사가 막습니다")
+        );
+        assert!(on.contains("사람 승인: 운영 배포, 기본 동작 변경, 외부 공개"));
+        // 프루닝이 아닌 과제의 파일 삭제는 권한이 켜져도 사람 승인이다
+        let other = handoff_body(&item(), Some(&g));
+        assert!(other.contains("운영 배포, 파일 삭제, 기본 동작 변경"));
+        // 보호 경로와 기존 시험의 삭제는 어느 쪽이든 범위 검사 위반이다
+        let gone = [
+            ('D', "crates/fullops-core/src/rules/tool.rs".to_string()),
+            ('D', "crates/fullops/tests/flow.rs".to_string()),
+        ];
+        assert_eq!(violations(&gone, "", &BTreeSet::new()).0.len(), 2);
     }
 
     #[test]

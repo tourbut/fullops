@@ -241,7 +241,7 @@ max_tasks_per_day = 2         # UTC 하루 lead에게 넘기는 과제 상한
 max_in_flight = 1             # 넘겼고 아직 병합되지 않은 RSI 과제 상한
 max_consecutive_failures = 2  # 끝에서부터 연속 실패(rejected·no_effect·regressed·refuted)가 닿으면 `rsi resume`까지 멈춘다
 # lead = "term_…"             # lead 세션의 고정 Orca 주소. 열린 lead Run이 없을 때 `rsi handoff`가 여기로 넘긴다
-# autonomy = "agent"          # 과제 선택 권한(8.16절). "off"(기본) | "agent". 기본 브랜치에 커밋된 값만 듣고, 사람의 터미널 승인이 있어야 켜진다
+# autonomy = "agent"          # 과제 선택 권한(8.16절). "off"(기본) | "agent"(2.8.0). 기본 브랜치에 커밋된 값만 듣고, 사람의 터미널 승인이 있어야 켜진다
 
 [roles.dev]
 branch = "fullops/dev"        # 역할마다 고유
@@ -2225,7 +2225,8 @@ fullops가 관리하는 세션(lead와 worker)은 나눌 수 있는 일을 서�
 | 넘기기(`handoff`) | 기계 브레이크뿐이다 | `--why`가 필수고 `why`·`autonomy` 줄로 남는다 |
 | lead의 등록·배정 | 기계 게이트는 없다. 역할 안내(제품 범위 변경은 사용자 확인, 묶음 작업은 승인 뒤 배정)와 `PLANS.md`의 원천 칸·위임 범위에 따라 lead가 새 기능·범위 변경을 질문 카드로 묻는다 | 넘기는 본문이 묻지 않고 판단하라고 적는다. lead는 `rsi observe`의 `autonomy`로 확인한다 |
 | 버리기(`set --status dropped\|rejected`) | 없다(`--note`는 선택) | `--note`가 필수고 `autonomy` 줄로 남는다 |
-| 프루닝의 삭제, 운영 배포·파일 삭제·기본 동작 변경·외부 공개, 시험·CI·권한·`[rsi]` 설정 변경 | 결정 카드(넘기는 본문과 스킬). 보호 경로는 범위 검사가 강제한다 | 그대로 |
+| 프루닝 과제(`prune`)의 삭제 | 결정 카드(넘기는 본문과 스킬) | 결정 카드 없이 지운다. 넘기는 본문이 대상을 git이 추적하는 레포 안 파일(커밋으로 되돌릴 수 있는 것)로 좁히고, 근거는 `handoff --why`로 남는다. 보호 경로와 기존 시험의 삭제는 범위 검사가 그대로 막는다 |
+| 운영 배포·기본 동작 변경·외부 공개, 프루닝이 아닌 과제의 파일 삭제, 시험·CI·권한·`[rsi]` 설정 변경 | 결정 카드(넘기는 본문과 스킬). 보호 경로는 범위 검사가 강제한다 | 그대로 |
 | 범위 검사 위반의 면제(`check --decision`) | SHA에 묶인 결정과 사람 턴(DC-04) | 그대로 |
 | 대규모 변경의 리뷰 결정(M-04) | `merge`가 여는 결정 | 그대로 |
 | 브레이크 풀기(`resume`), 업스트림 제안 전달 | T-17·터미널 확인, `handoff` 거절 | 그대로 |
