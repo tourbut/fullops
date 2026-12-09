@@ -27,7 +27,7 @@ description: FullOps 활성 레포에서 RSI 모드(개선점·새 기능을 스
 1. 작업 트리를 기본 브랜치 끝으로 맞춘다: `git checkout --detach <기본 브랜치>`. rsi 워크트리는 고친 것이 없어야 한다.
 2. `fullops rsi tick --json`을 실행한다.
    - 종료 코드 2면 브레이크다(`stop`: `disabled`, `paused`, `failures`, `daily_cycles`). 루프를 끝낸다(다음 깨우기를 예약하지 않는다).
-   - 결과의 `next`가 할 일이다: `judge` → 3번, `dream` → 6번, `propose` → 4번, `stop` → 루프를 끝낸다. lead 주소가 없으면(`lead`가 `null`) 제안이 있어도 `stop`이다. 넘기기를 시도하지 않고 끝낸다(주소를 추측해 `--to`로 주지 않는다).
+   - 결과의 `next`가 할 일이다: `judge` → 3번, `dream` → 6번, `propose` → 4번, `stop` → 7번(기록) 뒤 루프를 끝낸다. lead 주소가 없으면(`lead`가 `null`) 제안이 있어도 `stop`이다. 넘기기를 시도하지 않고 끝낸다(주소를 추측해 `--to`로 주지 않는다).
 3. 판정(`judge`의 과제마다). `judge.verdict`와 `check`를 보고 하나를 적는다.
 
    | 상황 | 명령 |
@@ -51,7 +51,8 @@ description: FullOps 활성 레포에서 RSI 모드(개선점·새 기능을 스
    - `duplicates`, `stale`: 닫을 것은 `fullops rsi set <ID> --status dropped --note "<왜>"`.
    - `unfounded`(근거가 원본 기록과 맞지 않는 교훈): 근거를 바로잡아 `fullops rsi lesson <L-ID> --text "…" --evidence <ID,ID>`로 고치거나 `fullops rsi lesson <L-ID> --status retired --note "<왜>"`로 내린다.
    - `promote`: 묶음의 가설과 사유가 같은 것을 가리킬 때만 한 줄 교훈으로 올린다: `fullops rsi lesson --text "…" --evidence <ID,ID>`. 같은 뜻의 교훈이 있으면 그 교훈의 글과 근거를 고쳐 합친다. 한 번의 결과는 올리지 않는다(`lesson`이 근거 2건 미만을 거절한다).
-7. 다음 회차: `/loop`가 자기 간격으로 다시 부르면 1번부터 한다. 할 일이 없으면(`next = stop`) 루프를 끝낸다.
+7. 기록(필수). `tick`이 종료 코드 0이었으면 회차를 어떻게 끝내든(넘김, 판정만, 드리밍, `stop`, `handoff` 거절) 끝내기 전에 한 번 실행한다: `fullops rsi record --summary "<이번 회차에 한 일>" --next "<다음 회차에 볼 것>" --end "<끝난 이유: tick의 next나 멈춘 이유>"`. 서술 셋은 각각 한 줄로 짧게 쓴다. 회차·시각·실행본 판·gate·관찰·레저 사건(ID와 근거)·권한 상태는 명령이 내장 양식으로 채운다. 기록 파일을 손으로 만들거나 고치지 않는다(회차마다 한 번이다). `tick`이 종료 코드 2로 멈췄거나 결과의 `records.cycle`이 `null`이면(적지 않은 빈 회차) 기록하지 않는다. 기록이 빠진 회차는 다음 `tick`·`observe`의 알림에 나온다.
+8. 다음 회차: `/loop`가 자기 간격으로 다시 부르면 1번부터 한다. 할 일이 없으면(`next = stop`) 루프를 끝낸다.
 
 사용 한도·크레딧 화면이 보이면 리셋까지 분을 세어 `fullops rsi pause --minutes <N> --reason limit|credit`을 실행하고 루프를 끝낸다. 연속 실패나 끊긴 레저(`tampered`)로 멈추면 이유를 알리고 루프를 끝낸다. 푸는 것은 사람이 레저(`fullops rsi observe --all`)를 본 뒤 터미널에서 하는 `fullops rsi resume`뿐이다: 세션은 `resume`을 부르지 않고 레저·교훈 파일(`<git-common-dir>/fullops/rsi/`)을 직접 고치지 않는다(hook이 막는다).
 
@@ -86,6 +87,6 @@ lead 컨텍스트를 RSI가 먹지 않고 `state.json`을 쓰는 쪽이 lead 하
    ```
 
    Windows의 사전 검사는 `%USERPROFILE%\.fullops\bin\fullops.exe rsi gate`다. 간격은 `--trigger hourly`, `daily --time 09:00` 같은 프리셋도 된다. 끄려면 `orca automations` 쪽에서 비활성화하거나 `[rsi] enabled = false`로 둔다.
-4. lead 쪽: RSI handoff 메시지는 `fullops wait`의 `actionable`로 들어온다. 본문대로 `fullops route` → `fullops task new` → `fullops dispatch`로 진행하고, 병합 전에 `fullops rsi check <ID>`를 돌린다(`fullops merge`도 같은 검사로 막는다). 사람이 위반을 승인했으면 `fullops rsi check <ID> --decision <결정 ID>`로 면제를 적는다. 처리하면 `--ack`로 표시한다. `fullops rsi observe`의 `autonomy`가 `agent`이고 본문에 과제 선택 권한 문단이 있으면 등록·배정 여부를 사용자에게 묻지 않고 판단한다(받지 않으면 `fullops rsi set <ID> --status dropped --note "<왜>"`). 꺼져 있으면 사람 확인이 필요한 과제(새 기능, 범위 변경)는 전처럼 질문 카드로 묻는다.
+4. lead 쪽: RSI handoff 메시지는 `fullops wait`의 `actionable`로 들어온다. 본문대로 `fullops route` → `fullops task new` → `fullops dispatch`로 진행하고, 병합 전에 `fullops rsi check <ID>`를 돌린다(`fullops merge`도 같은 검사로 막는다). 사람이 위반을 승인했으면 `fullops rsi check <ID> --decision <결정 ID>`로 면제를 적는다. 처리하면 `--ack`로 표시한다. 회차 기록은 lead가 기본 브랜치에 넣는다: handoff를 받으면 등록하기 전에 `fullops rsi land`를 한 번 실행한다(쌓인 기록을 `.fullops/rsi/cycles/<날짜>-<순번>.md`로 옮겨 기록만 담은 커밋 하나를 만든다. push하지 않는다). rsi 워크트리는 분리된 HEAD라 커밋하지 않고, `--self`로 lead 세션에서 돈 회차는 `record`가 바로 커밋한다. `fullops rsi observe`의 `autonomy`가 `agent`이고 본문에 과제 선택 권한 문단이 있으면 등록·배정 여부를 사용자에게 묻지 않고 판단한다(받지 않으면 `fullops rsi set <ID> --status dropped --note "<왜>"`). 꺼져 있으면 사람 확인이 필요한 과제(새 기능, 범위 변경)는 전처럼 질문 카드로 묻는다.
 
 선택: lead 세션에서 직접 돌릴 수도 있다. 그때는 5번에서 `fullops rsi handoff <ID> --self`로 레저만 적고, 출력된 본문대로 이 세션이 등록·배정한다. lead 컨텍스트를 쓰므로 기본형이 아니다.
