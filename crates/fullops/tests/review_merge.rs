@@ -638,6 +638,9 @@ fn large_change_asks_once_then_waives() {
         (&need["required"], &need["action"], &need["code_lines"]),
         (&json!(true), &json!("ask"), &json!(400))
     );
+    // 키 없이 부르면 기준 브랜치와 HEAD의 갈림점부터 HEAD까지다(이슈 #60)
+    let here = out(&w.sb.cli(&w.sb.path("dev"), &["review", "need", "--json"]));
+    assert_eq!(here["code_lines"], json!(400));
     let run = w.cli(&["merge", "A-1", "--json"]);
     expect(&run, 3, &["FullOps[M-04]", "fullops decision answer D001"]);
     assert_eq!(out(&run)["human"]["decision"], "D001");

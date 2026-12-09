@@ -339,7 +339,21 @@ fn need(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
             .ok_or_else(|| CliError::Usage(format!("--{name} `{rev}`를 커밋으로 풀지 못했습니다.")))
     };
     let (base, head) = match (&parsed.key, parsed.get("from"), parsed.get("to")) {
-        (None, Some(from), Some(to)) => (rev("from", from)?, rev("to", to)?),
+        // 과제 키가 없으면 기본 범위는 기준 브랜치(원격이 있으면 원격 쪽)와 HEAD의 갈림점부터 HEAD까지다(이슈 #60)
+        (None, from, to) => {
+            let base_ref = ctx.config()?.base_ref();
+            if from.is_none() || to.is_none() {
+                ctx.note(&format!(
+                    "범위: --from {} --to {}",
+                    from.unwrap_or(&base_ref),
+                    to.unwrap_or("HEAD")
+                ));
+            }
+            (
+                rev("from", from.unwrap_or(&base_ref))?,
+                rev("to", to.unwrap_or("HEAD"))?,
+            )
+        }
         (Some(_), None, None) => {
             let key = task_key(parsed.key.clone())?;
             let subject = subject(ctx, &git, &load_state(ctx)?, &key, None)?;
@@ -347,7 +361,7 @@ fn need(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
         }
         _ => {
             return Err(CliError::Usage(
-                "사용법: fullops review need <KEY> | --from <ref> --to <ref>".into(),
+                "사용법: fullops review need <KEY> | [--from <ref>] [--to <ref>]".into(),
             ));
         }
     };

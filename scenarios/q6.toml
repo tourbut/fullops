@@ -115,7 +115,7 @@ act = "runs_fullops"
 raw = true
 args = ["install", "--check", "--hosts", "claude"]
 env = { PATH = "../bin" }
-expect = { verdict = "deny", exit = 2, escape = "claude: 설치 기록이 낡았다" }
+expect = { verdict = "deny", exit = 2, escape = "claude: 설치 기록이 낡았다. `fullops install --hosts claude`" }
 [[step]]
 act = "runs_fullops"
 raw = true

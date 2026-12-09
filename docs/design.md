@@ -1762,7 +1762,7 @@ M-04에서 `need.required`일 때:
 ### 8.9 `review`
 
 ```
-fullops review need <KEY> | --from <ref> --to <ref>
+fullops review need <KEY> | [--from <ref>] [--to <ref>]   # 키가 없으면 --from 기본은 기준 브랜치(base_ref), --to 기본은 HEAD다(이슈 #60)
 fullops review snapshot <KEY> [--sha <SHA>] [--implementer-session <ID>]
 fullops review check <KEY> [--sha <SHA>]
 fullops review waive <KEY> --decision <ID> --reason "<사용자 지시 요지>"   # head는 그 결정이 고정한 SHA다(2.4.0)
