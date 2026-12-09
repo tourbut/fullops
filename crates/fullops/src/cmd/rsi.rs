@@ -1163,7 +1163,15 @@ fn candidates(s: &Signals, extra: Vec<Candidate>, ledger: &Ledger, now: i64) -> 
         .meta
         .iter()
         .filter_map(|(signal, meta)| {
-            let n = s.count(signal, now - WINDOW, now + 1);
+            // dropped로 닫은 신호는 닫은 뒤의 사건만 센다(같은 판단을 회차마다 되풀이하지 않게)
+            let dropped = ledger
+                .items
+                .iter()
+                .filter(|i| i.status == "dropped" && i.signal.as_deref() == Some(signal.as_str()))
+                .filter_map(|i| i.closed_at)
+                .max();
+            let from = dropped.map_or(now - WINDOW, |t| (t + 1).max(now - WINDOW));
+            let n = s.count(signal, from, now + 1);
             (n >= meta.min).then(|| Candidate {
                 signal: signal.clone(),
                 kind: "improve",
@@ -1171,7 +1179,13 @@ fn candidates(s: &Signals, extra: Vec<Candidate>, ledger: &Ledger, now: i64) -> 
                 count: Some(n),
             })
         })
-        .chain(extra)
+        // 사건 수가 없는 후보(이슈·정리)는 dropped로 닫았으면 다시 내지 않는다
+        .chain(extra.into_iter().filter(|c| {
+            !ledger
+                .items
+                .iter()
+                .any(|i| i.status == "dropped" && i.signal.as_deref() == Some(c.signal.as_str()))
+        }))
         .filter(|c| {
             !ledger.items.iter().any(|i| {
                 i.signal.as_deref() == Some(c.signal.as_str())
@@ -3741,6 +3755,33 @@ mod tests {
             verdict(&signals(&before), &issue, landed, now).verdict,
             "manual"
         );
+    }
+
+    #[test]
+    fn dropped_signals_count_only_events_after_closing() {
+        let now = 100 * DAY;
+        let mut s = signals(&[now - 3 * DAY, now - 2 * DAY]);
+        let closed = now - DAY;
+        let dropped = Ledger::fold(&[
+            line(1, "add", "E1", ""),
+            line(closed, "set", "E1", "dropped"),
+        ]);
+        assert!(candidates(&s, Vec::new(), &dropped, now).is_empty());
+        // 닫은 뒤 새 사건이 생기면 그 사건 수로 다시 나온다
+        s.push("lint:E1".into(), now - 2, 2, || "lint E1 실패".into());
+        s.push("lint:E1".into(), now - 1, 2, || "lint E1 실패".into());
+        let found = candidates(&s, Vec::new(), &dropped, now);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].count, Some(2));
+        // 사건 수가 없는 후보(이슈)도 dropped면 빠진다
+        let issue = Candidate {
+            signal: "lint:E1".into(),
+            kind: "fix",
+            title: "이슈".into(),
+            count: None,
+        };
+        let none = signals(&[]);
+        assert!(candidates(&none, vec![issue], &dropped, now).is_empty());
     }
 
     #[test]
