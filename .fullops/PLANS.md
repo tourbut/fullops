@@ -16,7 +16,7 @@
 | UP-QAREPORT | task new가 qa/report.md를 DOC-003 통과 front matter로 미리 만든다 | dev | 완료(2.9.2 PR 대기) | KnowsLink RSI-12 (msg_174c3eae1db1) |
 | UP-LINTWARN | RSI lint 후보가 실패 실행에 함께 찍힌 WARNING 코드를 실패로 세지 않는다 | dev | 완료(UP-REASONLESS와 함께, 2.9.3 대기) | KnowsLink RSI-23 (msg_9889a8d95711) |
 | UP-LESSONDROP | rsi lesson이 note를 적은 dropped 항목을 근거로 받는다 | dev | 완료(2.9.2 PR) | KnowsLink RSI-33 (msg_56e5f0e00052) |
-| UP-GATEBUSY | rsi gate가 기록 전인 최근 회차가 있으면 busy로 멈춘다 | dev | 대기 | KnowsLink RSI-34 (msg_7bcbb5467749) |
+| UP-GATEBUSY | rsi gate가 기록 전인 최근 회차가 있으면 busy로 멈춘다 | dev | 완료(2.9.2 PR) | KnowsLink RSI-34 (msg_7bcbb5467749) |
 
 행은 표 구분선 바로 아래부터 이어 적는다. 착수 전 상태 칸은 아래 셋 중 하나로 시작한다.
 - `대기`: 선행 과제가 모두 report 노드 이상이면 배정한다. 선행 과제는 같은 칸에 `선행: <과제 키>, <과제 키>`로 적는다.
