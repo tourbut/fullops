@@ -32,9 +32,6 @@ reviewer = [
 enabled = true
 # lead 세션(D:/workspace/fullops, main)의 Orca 터미널 핸들. 세션을 새로 띄우면 갱신한다
 lead = "term_7271716e-1a25-402c-bd53-169d53afda34"
-max_cycles_per_day = 120
-max_tasks_per_day = 20
-max_in_flight = 2
 autonomy = "agent"
 # 과제 선택 권한이 켜져 있을 때 lead가 RSI 과제를 병합한 뒤 따르는 릴리스 절차(설계 8.16절)
 release = "docs/build.md '릴리스 워크플로'. 패치 판을 올리고(Cargo.toml·Cargo.lock·package.json) crates/fullops/assets/releases/<판>.md와 assets.rs 목록, docs/design-changes.md를 써서 main에 넣는다 → `gh workflow run release --ref main -f version=<판>` → 워크플로가 연 릴리스 PR의 CI가 통과하면 머지 → publish 잡의 태그 v<판>과 GitHub Release 확인 → 이 PC에 설치(`npx --yes github:tourbut/fullops install`, grok은 --trust)"
