@@ -125,7 +125,7 @@ npx가 받는 것은 작은 실행기([npx/fullops.cjs](npx/fullops.cjs))와 mai
 
 Orca 패널은 따로 설치합니다: `orca plugin catalog add tourbut/fullops` 뒤 `orca plugin install tourbut.fullops-panel`(Orca가 보여 주는 `--approve` 명령으로 사람이 승인합니다). 패널은 이 저장소의 `panel/`이고 루트의 `orca-catalog.json`이 가리킵니다. 카탈로그는 첫 패널 릴리스 때 생기므로 이 명령은 그 뒤부터 통합니다.
 
-배포본(`dist/native/fullops`, 바이너리 다섯 포함)과 카탈로그는 **릴리스 커밋에서만** main에 올립니다. 릴리스 커밋은 릴리스 워크플로(`.github/workflows/release.yml`)가 PR로 올리고 사람이 검토해 머지합니다. 개발 커밋은 `dist/`를 건드리지 않습니다. 지금 main에는 아직 릴리스 커밋이 없어 npx 설치가 "배포본이 없다"고 알리고 멈춥니다. 빌드와 릴리스 절차는 [docs/build.md](docs/build.md), 옛 판(fullops-squad 1.24.0)을 쓰던 레포를 옮기는 순서는 [docs/migrate-from-python.md](docs/migrate-from-python.md), PC 쪽 정리의 세부는 [docs/install-and-retire.md](docs/install-and-retire.md)에 있습니다.
+배포본(`dist/native/fullops`, 바이너리 다섯 포함)과 카탈로그는 **릴리스 커밋에서만** main에 올립니다. 릴리스 커밋은 버전 올림 PR이 머지되면 릴리스 워크플로(`.github/workflows/release.yml`)가 검사한 뒤 main에 바로 올리고 태그를 겁니다. 개발 커밋은 `dist/`를 건드리지 않습니다. 지금 main에는 아직 릴리스 커밋이 없어 npx 설치가 "배포본이 없다"고 알리고 멈춥니다. 빌드와 릴리스 절차는 [docs/build.md](docs/build.md), 옛 판(fullops-squad 1.24.0)을 쓰던 레포를 옮기는 순서는 [docs/migrate-from-python.md](docs/migrate-from-python.md), PC 쪽 정리의 세부는 [docs/install-and-retire.md](docs/install-and-retire.md)에 있습니다.
 
 ## 관련 저장소
 

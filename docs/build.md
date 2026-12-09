@@ -101,24 +101,39 @@ cargo xtask dist [--root <폴더>] [--target <타깃>]... [--prebuilt <폴더>] 
 
 ## 릴리스 워크플로
 
-`.github/workflows/release.yml`이 릴리스 커밋을 만들어 PR로 올린다(`docs/install-and-retire.md` 1.8절, 5절 D1·D2·D4·D5·D10). 릴리스 커밋과 패널 카탈로그 항목은 손으로 만들지 않는다. 사람이 PR을 보고 머지하는 것이 공개 승인이다. 워크플로는 main에 바로 push하지 않는다. 릴리스 PR이 머지되면 같은 워크플로의 `publish` 잡이 머지 커밋에 태그 `v<버전>`과 GitHub Release를 만든다. 서명 없이 시작하고 출처는 `tourbut/fullops`(`plugin/deps.toml`의 `[self].source`)다.
+`.github/workflows/release.yml`이 배포본을 만들고 검사한 뒤 릴리스 커밋을 main에 바로 push하고, 그 커밋에 태그 `v<버전>`과 GitHub Release를 만든다(`docs/install-and-retire.md` 1.8절, 5절 D1·D2·D4·D5·D10). 배포본 PR은 열지 않는다. 공개 승인은 버전 올림 PR의 머지다. 릴리스 커밋과 패널 카탈로그 항목은 손으로 만들지 않는다. 서명 없이 시작하고 출처는 `tourbut/fullops`(`plugin/deps.toml`의 `[self].source`)다.
 
 - 릴리스 커밋에는 `dist/native/fullops`(바이너리 다섯 포함), 카탈로그 둘(`.claude-plugin/marketplace.json`, `.agents/plugins/marketplace.json`), Orca 패널 카탈로그 `orca-catalog.json`만 싣는다. `dist/directory/`는 싣지 않는다. 개발 커밋은 이것들을 건드리지 않는다.
-- 돌리기 전에 `Cargo.toml`의 workspace 버전과 `package.json`의 `version`을 함께 올리고 `crates/fullops/assets/releases/<버전>.md`를 써서 main에 머지해 둔다. 패널을 바꿨으면 `panel/orca-plugin.json`의 `version`도 올린다. 그 뒤 GitHub Actions에서 `release`를 main에서 수동 실행(workflow_dispatch)하고 버전을 넣는다.
+- 버전 올림 PR에서 `Cargo.toml`의 workspace 버전, `package.json`의 `version`, `.fullops/fullops.toml`의 `applied_version`을 함께 올리고 `crates/fullops/assets/releases/<버전>.md`를 쓴다. 패널을 바꿨으면 `panel/orca-plugin.json`의 `version`도 올린다. 이 레포의 적용 기록을 따로 PR로 올리지 않는다.
+- 그 PR이 main에 머지되면 `ci.yml`의 main push 실행이 `Cargo.toml`의 버전에 태그가 없는 것을 보고, 세 OS와 arm64 시험이 통과한 뒤 `release.yml`을 부른다(`release` 잡). 수동 실행은 없다.
+- 수동 실행(workflow_dispatch, 버전 입력)은 실패한 릴리스를 다시 돌릴 때 쓴다. 시험을 다시 돌리지 않고 그 main 커밋에서 `test (<OS>)` 셋이 통과했는지 본다. `dry_run`을 켜면 main 밖에서도 돌고 검사까지만 한다(커밋·태그·Release 없음).
 
 | 잡 | 하는 일 |
 |---|---|
-| `check` | main에서 돌았는지, 입력 버전이 `Cargo.toml`·`package.json`의 버전과 같은지, 릴리스 노트가 있는지 본다. `cargo xtask orca-catalog --root .`로 패널 버전이 겹치지 않는지도 네 빌드 전에 미리 본다 |
-| `test` | `ci.yml`을 부른다(Windows·macOS·Linux의 빌드·시험, 교차 검사, 패널과 npx 실행기의 `node --test`, `ubuntu-24.04-arm` 러너의 arm64 빌드·`file` 확인·설치기 판정 시험) |
-| `build` | 타깃마다 `cargo build --release -p fullops --target <타깃>`. Windows 러너가 `x86_64-pc-windows-msvc`, macOS 러너가 `aarch64-apple-darwin`과 `x86_64-apple-darwin`, Linux 러너가 `x86_64-unknown-linux-gnu`, arm64 Linux 러너(`ubuntu-24.04-arm`)가 `aarch64-unknown-linux-gnu`를 빌드하고 `file`로 리눅스 실행본의 아키텍처가 이름과 맞는지 본 뒤 패키지 안의 이름으로 아티팩트에 올린다 |
-| `dist` | Linux 러너에서 바이너리 다섯을 모아 `cargo xtask dist --root . --prebuilt prebuilt --no-validate`, 이어 `cargo xtask orca-catalog --root . --commit <이 실행의 main 커밋>`. 새 브랜치 `release/v<버전>-<실행 번호>`에 커밋하고 main으로 PR을 연다 |
-| `publish` | 수동 실행이 아니라 `release/v<버전>-<실행 번호>` PR이 main에 머지될 때(`pull_request` `closed`, `merged`) 돈다. 브랜치 이름에서 버전을 읽어 `gh release create v<버전> --target <머지 커밋> --title "fullops <버전>" --notes-file crates/fullops/assets/releases/<버전>.md`. 앞의 네 잡은 이 이벤트에서 건너뛴다 |
+| `check` | main에서 돌았는지, 버전이 `Cargo.toml`·`package.json`·`applied_version`과 같은지, 릴리스 노트가 있는지 본다. 수동 실행이면 그 커밋의 ci 시험 통과를 본다. `cargo xtask orca-catalog --root .`로 패널 버전이 겹치지 않는지도 빌드 전에 미리 본다 |
+| `build` | 타깃마다 `cargo build --release -p fullops --target <타깃>`. Windows 러너가 `x86_64-pc-windows-msvc`, macOS 러너가 `aarch64-apple-darwin`과 `x86_64-apple-darwin`, Linux 러너가 `x86_64-unknown-linux-gnu`, arm64 Linux 러너(`ubuntu-24.04-arm`)가 `aarch64-unknown-linux-gnu`를 빌드하고 `file`로 리눅스 실행본의 아키텍처가 이름과 맞는지 본 뒤 패키지 안의 이름으로 아티팩트에 올린다. `Swatinem/rust-cache`로 의존 크레이트 빌드를 캐시한다 |
+| `dist` | Linux 러너에서 바이너리 다섯을 모으고 검사용 호스트 CLI(판 고정한 `@anthropic-ai/claude-code`, Orca 서버판 묶음의 `orca-ide`)를 받는다. `cargo xtask dist --root . --prebuilt prebuilt --no-validate`, `cargo xtask orca-catalog --root . --commit <이 실행의 main 커밋>`. 이어 `claude plugin validate dist/native/fullops`, `orca plugin validate orca-catalog.json --json`, `SHA256SUMS`, 바이너리 모드 100755, 배포본 `VERSION`과 `fullops-linux-x64 --version`이 버전과 같은지 본다. 통과하면 main 끝 위에 배포본만 커밋해 push하고(main이 움직였으면 다시 얹는다, 세 번까지) 그 커밋에 `gh release create v<버전> --title "fullops <버전>" --notes-file crates/fullops/assets/releases/<버전>.md` |
 
 - POSIX 러너에서 만들므로 런처와 macOS·Linux 바이너리의 실행 비트가 커밋에 잡힌다(위 '실행 비트').
-- 저장소 설정에서 'Allow GitHub Actions to create and approve pull requests'가 켜져 있어야 PR을 열 수 있다. `GITHUB_TOKEN`이 연 PR에서는 `ci` 워크플로가 다시 돌지 않는다(이미 `test` 잡에서 돌았다).
-- 호스트 CLI 검증은 CI에서 하지 않는다(`--no-validate`). 머지 전에 사람이 그 브랜치를 받아 위 '검증'의 명령을 돌린다.
-- 태그는 워크플로 시점이 아니라 머지 뒤에 건다. 사용자가 받는 배포본은 main에 머지된 트리이고, 머지 전에는 그 커밋이 없다(2.0.x 태그도 릴리스 PR의 머지 커밋에 걸었다). 머지하지 않고 닫은 PR은 태그를 남기지 않는다. GitHub Release에는 2.0.x처럼 바이너리 자산을 붙이지 않는다. 바이너리는 git 트리의 `dist/native/fullops/bin`에 있다.
-- 태그나 Release가 이미 있으면 `publish`는 덮지 않고 실패한다. 빠진 판은 손으로 만든다: `gh release create v<버전> --target <머지 커밋> --title "fullops <버전>" --notes-file crates/fullops/assets/releases/<버전>.md`(태그가 이미 있으면 `--target`은 무시된다).
+- `GITHUB_TOKEN`의 push는 워크플로를 다시 부르지 않는다. 릴리스 커밋 뒤에 ci가 또 돌지 않는다.
+- main에 branch protection이 걸리면 `github-actions[bot]`의 push를 허용해야 한다. 지금은 걸려 있지 않다.
+- grok·agy 검증과 디렉터리판의 `claude plugin validate --strict`는 CI에서 하지 않는다. 디렉터리판은 릴리스 커밋에 싣지 않고, 최신 Claude Code는 `bin/` 폴더를 경고로 내어 `--strict`에서 실패한다.
+- GitHub Release에는 2.0.x처럼 바이너리 자산을 붙이지 않는다. 바이너리는 git 트리의 `dist/native/fullops/bin`에 있다.
+- 태그나 Release가 이미 있으면 덮지 않고 실패한다. 빠진 판은 손으로 만든다: `gh release create v<버전> --target <릴리스 커밋> --title "fullops <버전>" --notes-file crates/fullops/assets/releases/<버전>.md`(태그가 이미 있으면 `--target`은 무시된다).
+
+### CI 범위
+
+`ci.yml`은 main push와 pull_request에서만 돈다. 기능 브랜치의 push에서는 돌지 않는다. 같은 PR(또는 같은 ref)의 이전 실행은 취소한다. main은 돌고 있는 실행을 끊지 않는다(릴리스가 그 안에서 돈다).
+
+| 바뀐 파일 | 도는 것 |
+|---|---|
+| `dist/`·`.claude-plugin/`·`.agents/plugins/`·`orca-catalog.json`만 | `dist` 잡: `SHA256SUMS`, 바이너리 모드, 카탈로그 JSON |
+| `docs/`·`plugin/skills/`·`.fullops/`·루트의 `*.md`만 | Linux `test` 하나(문서를 읽는 시험이 여러 통합 시험에 흩어져 있어 Linux 전체 시험으로 본다) |
+| 그 밖 | PR은 Linux·Windows `test`. main은 Windows·macOS·Linux `test`와 `arm64` |
+
+- 릴리스가 걸린 main push는 늘 전체를 돈다.
+- 시험 잡은 `Swatinem/rust-cache`를 쓴다. 캐시는 main 실행만 저장하고 PR은 읽기만 한다.
+- 필수 상태 검사(branch protection)는 없다. 걸게 되면 잡 이름이 범위에 따라 건너뛰어질 수 있으므로 건너뜀을 통과로 치는 검사(예: `changes`)를 고른다.
 
 ### Orca 패널 카탈로그
 
@@ -129,12 +144,12 @@ cargo xtask orca-catalog [--root <폴더>] [--commit <SHA>]
 ```
 
 - `--root`의 기본은 `xtask dist`와 같은 `target/dist`다. 저장소 루트(`--root .`)에 쓰는 것은 릴리스 워크플로뿐이다. `--commit`을 빼면 HEAD를 쓰는데, 개발 브랜치의 커밋은 squash 머지 뒤 main에 남지 않아 그 항목으로는 사용자가 패널을 설치하지 못한다.
-- `orca plugin release-entry panel`이 내는 releases 항목을 같은 규칙으로 만든다(CI에는 orca CLI가 없다). 그 커밋의 `panel/` git 객체를 읽어 Orca의 내용 해시(`contentHash`)를 재고, `orca-plugin.json`에서 `version`·`execution`·`minimumOrca`·`name`·`contributes`·`capabilities`를 옮긴다. 해시 규칙은 Orca 1.4.256의 `hashPluginTree`와 대조했다(`xtask/src/orca_catalog.rs`의 시험).
+- `orca plugin release-entry panel`이 내는 releases 항목을 같은 규칙으로 만든다(빌드 러너에는 orca CLI가 없다. 검사는 `dist` 잡이 Orca 서버판 묶음으로 한다). 그 커밋의 `panel/` git 객체를 읽어 Orca의 내용 해시(`contentHash`)를 재고, `orca-plugin.json`에서 `version`·`execution`·`minimumOrca`·`name`·`contributes`·`capabilities`를 옮긴다. 해시 규칙은 Orca 1.4.256의 `hashPluginTree`와 대조했다(`xtask/src/orca_catalog.rs`의 시험).
 - `source`는 `{kind: "git", url: "https://github.com/tourbut/fullops.git", ref: "main", path: "panel"}`다. `ref`는 Orca가 받아 오는 브랜치이고, 패널 버전은 각 release의 `commit`(40자 SHA)으로 가리킨다(D5). 본체 태그 `v<버전>`과 겹치지 않는다.
-- `commit`은 릴리스 커밋이 아니라 워크플로가 돈 main 커밋이다. 릴리스 커밋은 PR이 squash 머지되면 main에 남지 않지만, 그 부모인 main 커밋은 남는다. 그래서 `release`를 main에서만 돌린다.
+- `commit`은 릴리스 커밋이 아니라 워크플로가 돈 main 커밋이다. 그 커밋이 main에 있어야 하므로 `release`를 main에서만 돌린다.
 - 이미 `<루트>/orca-catalog.json`이 있으면 releases를 이어 쓴다. 패널 내용이 그대로면 항목을 늘리지 않고, 내용이 바뀌었는데 `panel/orca-plugin.json`의 `version`이 이미 있으면 멈춘다. 새 항목은 맨 앞에 두고 32개까지 남긴다.
 - 패널이 `panels` 밖의 기여(명령·단축키 등)를 더하면 그 요약 규칙을 `xtask/src/orca_catalog.rs`에 더해야 한다. 그 전까지는 멈춘다(요약이 매니페스트와 다르면 Orca가 설치를 거절한다).
-- 첫 공개 전에 사람이 패널을 Orca에서 실제로 돌려 본다(`panel/README.md` '확인', 미정-M4). 머지 전에 `orca plugin validate orca-catalog.json --json`으로 카탈로그를 확인하고, 할 수 있으면 그 커밋을 체크아웃해 `orca plugin release-entry panel --json`과 releases 맨 앞 항목을 비교한다.
+- 첫 공개 전에 사람이 패널을 Orca에서 실제로 돌려 본다(`panel/README.md` '확인', 미정-M4). 카탈로그는 릴리스 워크플로가 `orca plugin validate orca-catalog.json --json`으로 확인한다. 할 수 있으면 그 커밋을 체크아웃해 `orca plugin release-entry panel --json`과 releases 맨 앞 항목을 비교한다.
 
 사용자 설치는 `orca plugin catalog add tourbut/fullops`(카탈로그 승인) → `orca plugin install tourbut.fullops-panel`(코드 실행 승인)이다(`panel/README.md` '설치').
 
@@ -152,10 +167,9 @@ cargo xtask orca-catalog [--root <폴더>] [--commit <SHA>]
 
 릴리스 절차는 위 '릴리스 워크플로' 하나다. 릴리스 커밋, 카탈로그, 패널 항목을 손으로 만들어 main에 커밋하지 않는다. 사람이 하는 일은 다음뿐이다(`docs/install-and-retire.md` 1.8절, D10).
 
-1. 한 번만: 저장소 설정에서 'Allow GitHub Actions to create and approve pull requests'를 켠다.
-2. 버전(`Cargo.toml`, `package.json`, 패널을 바꿨으면 `panel/orca-plugin.json`)을 올리고 릴리스 노트를 써서 main에 머지한 뒤, `release`를 main에서 수동 실행한다.
-3. **(승인)** 워크플로가 연 PR을 검토한다. 호스트 CLI(`claude`·`grok`·`agy`)가 있는 PC에서 그 브랜치를 받아 `cargo xtask dist --root <임시 폴더> --prebuilt dist/native/fullops/bin`을 돌려 출력에 '검증을 건너뛴다'가 없는지 본다(PR의 바이너리로 다시 조립해 위 '검증'을 모두 돌린다). `orca plugin validate orca-catalog.json --json`과 바이너리 모드(`git ls-files -s dist/native/fullops/bin`이 100755)도 본다. 통과하면 머지한다. 머지가 공개 승인이다. RSI 과제 선택 권한이 켜진 레포에서 RSI 과제를 병합한 뒤의 릴리스는 lead가 2~5를 사람에게 묻지 않고 한다(설계 8.16절, `[rsi] release`): 같은 확인을 lead가 하고 머지한 뒤 `fullops rsi release`로 레저에 적는다.
-4. 머지하면 `publish` 잡이 태그 `v<버전>`과 GitHub Release를 만든다. Actions에서 그 실행이 성공했는지 본다.
-5. 깨끗한 PC나 임시 HOME에서 `npx --yes github:tourbut/fullops install --dry-run` → 실제 설치 → `install --check` → `doctor` 순서로 확인한다.
+1. **(승인)** 버전(`Cargo.toml`, `package.json`, `.fullops/fullops.toml`의 `applied_version`, 패널을 바꿨으면 `panel/orca-plugin.json`)을 올리고 릴리스 노트를 쓴 PR을 main에 머지한다. 머지가 공개 승인이다. RSI 과제 선택 권한이 켜진 레포에서 RSI 과제를 병합한 뒤의 릴리스는 lead가 1을 사람에게 묻지 않고 한다(설계 8.16절, `[rsi] release`): 버전 올림 PR을 lead가 머지하고, 워크플로가 릴리스를 마치면 `fullops rsi release`로 레저에 적는다.
+2. main의 `ci` 실행이 시험 뒤 `release` 잡으로 배포본 검사·main 커밋·태그·GitHub Release까지 한다. Actions에서 그 실행이 성공했는지 본다. 실패하면 고친 뒤 `release`를 main에서 수동 실행한다.
+3. grok·agy 검증이 필요하면 그 CLI가 있는 PC에서 `cargo xtask dist --root <임시 폴더> --prebuilt dist/native/fullops/bin`을 돌려 출력에 '검증을 건너뛴다'가 없는지 본다.
+4. 깨끗한 PC나 임시 HOME에서 `npx --yes github:tourbut/fullops install --dry-run` → 실제 설치 → `install --check` → `doctor` 순서로 확인한다.
 
 이력이 커지는 것이 문제가 되면 기본 브랜치를 배포 전용 브랜치로 바꾸는 쪽으로 옮긴다. 사용자가 등록한 마켓플레이스 출처(`tourbut/fullops`)는 그대로 둘 수 있다.

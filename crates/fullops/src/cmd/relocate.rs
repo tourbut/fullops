@@ -5,6 +5,7 @@
 use super::init;
 use crate::assets;
 use crate::cli::CliError;
+use fullops_core::config::version_triple as triple;
 use fullops_core::layout::{self, DIR, LEGACY_DIR};
 use fullops_core::messages::install as msg;
 use fullops_core::model::{HeadRef, Known, Refusal};
@@ -121,14 +122,6 @@ fn add_excludes(text: &str) -> Option<String> {
         &text[..open + 1],
         added.join(&format!(",{indent}"))
     ))
-}
-
-fn triple(version: &str) -> (u64, u64, u64) {
-    let mut parts = version
-        .split(|c: char| !c.is_ascii_digit())
-        .filter_map(|p| p.parse().ok());
-    let mut next = || parts.next().unwrap_or(0);
-    (next(), next(), next())
 }
 
 /// 옮길 것의 계획. 경로는 모두 레포 폴더 기준이다(옛 것은 `.fullops-squad/`, 새 것은 `.fullops/`).

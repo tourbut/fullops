@@ -5,6 +5,7 @@
 use super::init;
 use crate::assets;
 use crate::cli::{CliError, Ctx, EXIT_OK, EXIT_REFUSED};
+use fullops_core::config::version_triple as triple;
 use fullops_core::layout;
 use serde_json::json;
 use std::path::Path;
@@ -56,17 +57,6 @@ const REQUIRED: &[RequiredApply] = &[
         hint: "`AGENTS.md`·`CLAUDE.md`·`GEMINI.md`의 관리 블록에 질문 카드 규칙이 없다. `fullops init`을 다시 실행해 블록을 새 글로 바꾸고 커밋한다.",
     },
 ];
-
-fn triple(version: &str) -> (u64, u64, u64) {
-    let mut parts = version
-        .split(|c: char| !c.is_ascii_digit())
-        .filter_map(|p| p.parse().ok());
-    (
-        parts.next().unwrap_or(0),
-        parts.next().unwrap_or(0),
-        parts.next().unwrap_or(0),
-    )
-}
 
 /// 내장 템플릿과 글이 다른 레포 템플릿 파일 `(.fullops/ 기준 경로, 새 글, 이전 판 그대로인가)`.
 /// 이전 판 그대로가 아니면 사람이 고친 파일이고, `applied` 뒤에 템플릿이 바뀐 것만 든다. 없는 파일은 `init`이 더한다.
@@ -256,6 +246,12 @@ pub fn run(ctx: &Ctx, mut parser: lexopt::Parser) -> Result<u8, CliError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn last_required_apply_matches_table() {
+        let last = REQUIRED.iter().map(|r| r.since).max_by_key(|v| triple(v));
+        assert_eq!(last, Some(fullops_core::config::LAST_REQUIRED_APPLY));
+    }
 
     #[test]
     fn only_old_stock_and_edited_after_applied_templates_show() {

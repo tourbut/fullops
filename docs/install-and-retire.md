@@ -104,7 +104,7 @@ Windows에서 npx를 거치지 않을 때는 `<폴더>\bin\fullops.exe install`�
 
 | 안 | 배포 절차 | 사용자 설치 | 갱신 |
 |---|---|---|---|
-| **(A) 카탈로그. tourbut/fullops 루트에 `orca-catalog.json`(v2)** | 릴리스 워크플로가 `cargo xtask orca-catalog --root .`로 `orca plugin release-entry panel`과 같은 releases 항목(`version`, `commit`, `contentHash` 등)을 만들어 `orca-catalog.json`(`{id: "tourbut.fullops-panel", source {kind: "git", url, ref: "main", path: "panel"}}`)에 넣고 릴리스 PR에 싣는다. `ref`는 Orca가 받아 오는 브랜치이고 패널 버전은 항목의 `commit`이 가리킨다(`docs/build.md` '릴리스 워크플로'). 사람은 PR을 머지하기 전에 `orca plugin validate orca-catalog.json --json`으로 확인한다 | `orca plugin catalog add tourbut/fullops`(카탈로그 승인 `cat1-…` 지문) → `orca plugin install tourbut.fullops-panel`(코드 실행 승인) | 카탈로그가 새 releases를 내면 자동이다(`pluginUpdatePolicy` 기본 auto [확인: `plugin-update-policy.js`]) |
+| **(A) 카탈로그. tourbut/fullops 루트에 `orca-catalog.json`(v2)** | 릴리스 워크플로가 `cargo xtask orca-catalog --root .`로 `orca plugin release-entry panel`과 같은 releases 항목(`version`, `commit`, `contentHash` 등)을 만들어 `orca-catalog.json`(`{id: "tourbut.fullops-panel", source {kind: "git", url, ref: "main", path: "panel"}}`)에 넣고 릴리스 커밋에 싣는다. `ref`는 Orca가 받아 오는 브랜치이고 패널 버전은 항목의 `commit`이 가리킨다(`docs/build.md` '릴리스 워크플로'). 릴리스 워크플로가 커밋 전에 `orca plugin validate orca-catalog.json --json`으로 확인한다 | `orca plugin catalog add tourbut/fullops`(카탈로그 승인 `cat1-…` 지문) → `orca plugin install tourbut.fullops-panel`(코드 실행 승인) | 카탈로그가 새 releases를 내면 자동이다(`pluginUpdatePolicy` 기본 auto [확인: `plugin-update-policy.js`]) |
 | (A') 레포 주인이 이미 운영하는 카탈로그가 있으면 거기에 항목 추가 | 같음(source의 url은 tourbut/fullops, path는 `panel`) | 이미 그 카탈로그를 등록한 사람은 `orca plugin install tourbut.fullops-panel`만 하면 된다 | 같음 |
 | (B) 패널만 루트에 둔 별도 저장소(예: `tourbut/fullops-panel`) | `panel/`을 그 저장소로 옮기거나 동기화한다 → 태그 `v2.0.0` → 저장소에 `orca-plugin` 토픽 | `orca plugin install tourbut/fullops-panel`(승인) | `orca plugin update tourbut.fullops-panel`(최신 `vX.Y.Z` 태그로) |
 | (C) 로컬 폴더(개발용) | - | `orca plugin install <경로>\panel`. 키가 `local.fullops-panel`이 되어 나중의 `tourbut.fullops-panel`과 별개로 남는다 | 폴더를 다시 복사한다 |
@@ -195,18 +195,16 @@ $fx = "$out\dist\native\fullops\bin\fullops.exe"
 claude plugin list --json; codex plugin list --json; grok plugin list --json; agy plugin list --json
 ```
 
-### 1.8 릴리스 절차(결정됨, D10. 각 단계에 사람 승인이 필요)
+### 1.8 릴리스 절차(결정됨, D10. 승인은 버전 올림 PR의 머지)
 
-RSI 과제 선택 권한이 켜진 레포에서 RSI 과제를 병합한 뒤의 릴리스는 아래 2~5를 lead가 사람에게 묻지 않고 한다(주인 결정 2026-12-10, 설계 8.16절). 1과 그 밖의 릴리스는 그대로다.
+RSI 과제 선택 권한이 켜진 레포에서 RSI 과제를 병합한 뒤의 릴리스는 아래 1을 lead가 사람에게 묻지 않고 한다(주인 결정 2026-12-10, 설계 8.16절). 그 밖의 릴리스는 그대로다.
 
-릴리스 커밋은 `.github/workflows/release.yml`이 만들어 PR로 올린다. 손으로 main에 커밋하지 않는다. 워크플로는 main에 바로 push하지 않고, 태그와 GitHub Release는 릴리스 PR이 머지된 뒤 그 머지 커밋에 만든다. 명령까지 적은 정본은 `docs/build.md` '릴리스 워크플로'다.
+릴리스 커밋은 `.github/workflows/release.yml`이 만들어 main에 바로 push한다. 손으로 main에 커밋하지 않는다. 배포본 PR은 열지 않는다(2026-12-10 레포 주인 결정. 사람이 보던 검사를 워크플로가 한다). 명령까지 적은 정본은 `docs/build.md` '릴리스 워크플로'다.
 
-1. **(사람, 한 번만)** 저장소 설정에서 'Allow GitHub Actions to create and approve pull requests'를 켠다.
-2. 버전(`Cargo.toml`과 `package.json`. 패널을 바꿨으면 `panel/orca-plugin.json`도)을 올리고 `crates/fullops/assets/releases/<버전>.md`를 써서 main에 머지한다.
-3. **(사람)** GitHub Actions에서 `release`를 main에서 수동 실행하고 버전을 넣는다. 워크플로가 버전 확인 → 시험(`ci.yml`) → 네 타깃 빌드 → `cargo xtask dist --root . --prebuilt prebuilt --no-validate` → `cargo xtask orca-catalog --root . --commit <그 main 커밋>`(패널, 1.5절 (A)) → 새 브랜치 `release/v<버전>-<실행 번호>`에 `dist/native/fullops`와 카탈로그 셋을 커밋하고 main으로 PR을 연다.
-4. **(사람 승인)** PR 브랜치를 받아 호스트 검증(`claude plugin validate dist/native/fullops` 등), `orca plugin validate orca-catalog.json --json`, 바이너리 모드 100755를 확인하고 머지한다. 머지가 공개 승인이다.
-5. 머지되면 같은 워크플로의 `publish` 잡이 머지 커밋에 태그 `v<버전>`과 GitHub Release(노트는 `crates/fullops/assets/releases/<버전>.md`, 바이너리 자산 없음)를 만든다. 승인은 4의 머지다.
-6. 깨끗한 PC나 임시 HOME에서 `npx --yes github:tourbut/fullops install --dry-run`을 돌리고, 실제 설치 → `install --check` → `doctor` 순서로 확인한다.
+1. **(사람 승인)** 버전(`Cargo.toml`과 `package.json`, `.fullops/fullops.toml`의 `applied_version`. 패널을 바꿨으면 `panel/orca-plugin.json`도)을 올리고 `crates/fullops/assets/releases/<버전>.md`를 쓴 PR을 main에 머지한다. 머지가 공개 승인이다.
+2. 그 main push의 `ci`가 태그 없는 버전을 보고, 시험이 통과하면 `release.yml`을 부른다. 워크플로가 버전 확인 → 네 러너 빌드 → `cargo xtask dist --root . --prebuilt prebuilt --no-validate` → `cargo xtask orca-catalog --root . --commit <그 main 커밋>`(패널, 1.5절 (A)) → `claude plugin validate dist/native/fullops`, `orca plugin validate orca-catalog.json --json`, `SHA256SUMS`, 바이너리 모드 100755, `fullops --version` 확인 → `dist/native/fullops`와 카탈로그 셋을 main에 커밋 → 그 커밋에 태그 `v<버전>`과 GitHub Release(노트는 `crates/fullops/assets/releases/<버전>.md`, 바이너리 자산 없음)를 만든다.
+3. 실패하면 고친 뒤 `release`를 main에서 수동 실행한다.
+4. 깨끗한 PC나 임시 HOME에서 `npx --yes github:tourbut/fullops install --dry-run`을 돌리고, 실제 설치 → `install --check` → `doctor` 순서로 확인한다.
 
 ---
 
@@ -402,7 +400,7 @@ P4 `--retire-python`의 안전장치:
 | D7 (새) | npx 캐시를 `source`로 적는 문제 | P1로 고친다 | 4절 P1 |
 | D8 (새) | 옛 판 정리 시점, `fullops-meter` 처분, 옛 판 원본 저장소 | 모든 레포·워크트리 전환 + 2주 뒤 따로 승인(design.md 13.4). `fullops-meter`와 옛 판 원본 레포(`Fullops-Squad-plugin`)는 당분간 남긴다. `fullops-meter`를 남기므로 Claude Code 마켓플레이스 `fullops-squad`도 남는다 | 3절 2단계, 4절 P4 |
 | D9 (새) | 설계와 코드의 어긋남 | 설계를 코드에 맞췄다. (1) 출처 충돌의 종료 코드: 코드대로 그 호스트만 멈추고 install은 4로 끝난다(`deps.rs`의 `exit: 4`, 실패로 적혀 `CliError::External`). (2) 13.2 표의 되돌리기 칸: `--rollback`은 `py-backup/`·`state.json`·`archive.jsonl`을 남긴다. (3) `migrate`의 깨끗한 작업 트리 검사는 실행한 작업 트리만 본다 | design.md 10.3절 '구현 묶음이 정한 것', 13.2절 |
-| D10 (새) | 릴리스·태그·main 커밋·카탈로그 공개의 승인자와 순서 | 1.8절 순서. 각 단계를 사람이 승인한다. RSI 과제 선택 권한이 켜진 RSI 과제의 릴리스는 lead가 한다 | 1.8절, `docs/build.md` '릴리스 워크플로' |
+| D10 (새) | 릴리스·태그·main 커밋·카탈로그 공개의 승인자와 순서 | 1.8절 순서. 사람은 버전 올림 PR의 머지로 승인하고 나머지는 워크플로가 검사 뒤 한다(2026-12-10 바뀜). RSI 과제 선택 권한이 켜진 RSI 과제의 릴리스는 lead가 한다 | 1.8절, `docs/build.md` '릴리스 워크플로' |
 | D11 (H3 관련) | SmartScreen·macOS 공증이 npx 캐시의 바이너리 실행을 막는지 | 첫 공개 전에 깨끗한 Windows·macOS에서 확인한다 | macOS는 확인했다(아래 'D11 macOS 확인'). Windows는 남음 |
 
 ### D11 macOS 확인(2026-11-16)
