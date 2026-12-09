@@ -1160,3 +1160,12 @@ PR #97. 재검토 기록은 `docs/rsi-review.md`.
 - 종류 `upstream`(fullops 업스트림 제안). `rsi add --kind upstream`, 또는 `--component`가 내장 양식의 레포 사본(`templates/handover.md`)일 때. `handoff`가 거절하고 `observe`의 `upstream`에 따로 보인다.
 - 관찰의 진행 중·제안 줄에 그 과제가 잡은 신호의 14일 사건 수를 붙였다. 레저가 잡은 신호는 후보에서 빠지므로, 과제가 열려 있는 동안 다른 세션의 `observe`에는 그 신호가 보이지 않았다(사용량 기록은 `<git-common-dir>`에 있어 브랜치·워크트리와 무관하다).
 - 내장 지시서 양식의 완료 기준과 검증 절에 `fullops doc stamp`로 증거 문서를 시작하라는 줄을 더했다(lint DOC-003).
+
+## 26. 다음 판: RSI 과제 선택 권한 (2026-12-09)
+
+레포 주인의 요청: RSI가 낸 과제를 고르고 배정하는 판단도 에이전트에게 맡길 수 있게 한다. 판 번호는 릴리스 때 정한다.
+
+- `[rsi] autonomy`(`off` 기본, `agent`). 켜면 RSI 회차와 lead가 RSI 과제를 고르고 배정하고 버리는 판단을 사람 승인 없이 한다. 브레이크, 범위 검사, 병합 게이트, 되돌릴 수 없는 일의 사람 승인은 그대로다(8.16절의 표).
+- 켜는 열쇠는 둘이다: 기본 브랜치에 커밋된 값(못 읽으면 꺼짐)과 사람의 터미널 승인 `rsi resume --autonomy agent`(레저 사건 `grant`). 승인은 그때의 커밋에 묶여, 그 뒤 `autonomy` 줄을 건드린 커밋이 있으면 무효다.
+- 근거 기록: 권한이 켜져 있으면 `rsi handoff`에 `--why`, `rsi set --status dropped|rejected`에 `--note`가 필수다(없으면 종료 1). 레저 줄의 `why`·`autonomy`, `observe --all`의 닫힌 과제 줄, `observe`·`tick` JSON의 `autonomy`.
+- hook 규칙은 더하지 않았다(규칙 수 그대로). 승인 명령이 `resume`이라 T-17이 세션의 호출을 막는다. `fullops.toml` 편집을 막는 규칙은 접었다(이유는 8.16절).
