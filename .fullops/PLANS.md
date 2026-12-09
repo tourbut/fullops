@@ -4,6 +4,10 @@
 
 | 과제 키 | 목표 | 담당 | 상태 | 지시서·원천 링크 |
 |---|---|---|---|---|
+| UP-DROPSIG | dropped로 닫은 RSI 신호는 닫은 뒤 새 사건만 세어 후보에서 뺀다 | dev | 대기 | jevpet RSI-7 (msg_3bdca5341c05) |
+| UP-HELP | fullops 하위 명령이 -h/--help에 사용법을 exit 0으로 낸다 | dev | 대기 | KnowsLink RSI-6 (msg_c66f0d9daa4a) |
+| UP-STAMP | doc stamp가 처음 쓰는 front matter의 owner·summary를 추론한다 | dev | 대기 | KnowsLink RSI-7 (msg_8f02df4ac1eb) |
+| UP-X01WAIT | X-01이 진행 중인 lint 실행을 기다리는 Stop을 막지 않는다 | dev | 대기 선행: UP-X03ASK | KnowsLink RSI-5 (msg_d2a80c3994c5) |
 
 행은 표 구분선 바로 아래부터 이어 적는다. 착수 전 상태 칸은 아래 셋 중 하나로 시작한다.
 - `대기`: 선행 과제가 모두 report 노드 이상이면 배정한다. 선행 과제는 같은 칸에 `선행: <과제 키>, <과제 키>`로 적는다.
