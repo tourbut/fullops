@@ -37,6 +37,10 @@ pub trait Facts {
     /// 세션이 만든 변경(설계 6.6절).
     fn changed(&mut self) -> Known<ChangeSet>;
     fn pass_covers(&mut self, head: &Sha, start: &Sha) -> Known<bool>;
+    /// 이 체크아웃의 `fullops lint`가 지금 실행 중이다(잠금이 잡혀 있다).
+    fn lint_running(&mut self) -> bool {
+        false
+    }
     fn head(&mut self) -> Known<Sha>;
     fn landing(&mut self, sha: &Sha) -> Known<Landing>;
     /// T-09: `scope`가 담는 `tasks/` 아래 항목의 레포 상대 경로.

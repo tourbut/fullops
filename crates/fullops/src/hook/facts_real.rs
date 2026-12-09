@@ -376,6 +376,14 @@ impl Facts for RealFacts {
         let repo = self.repo.clone();
         changes::pass_covers(self.gate(), &repo, head, Some(start)).map(|pass| pass.is_some())
     }
+    fn lint_running(&mut self) -> bool {
+        let lock = self.repo.lint_dir().join("lock");
+        lock.exists()
+            && matches!(
+                fullops_store::lock::acquire(&lock, std::time::Duration::ZERO),
+                Err(fullops_store::StoreError::LockBusy)
+            )
+    }
     fn head(&mut self) -> Known<Sha> {
         if self.head.is_none() {
             let head = match fullops_store::head(&self.repo) {

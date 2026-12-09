@@ -813,7 +813,17 @@ fn lead_stop_rules_follow_state() {
         "{out}"
     );
     assert!(!reason(&out).contains("src/a.py"), "{out}");
-    std::fs::remove_file(h.sb.path("lead").join("src/lead.py")).unwrap();
+    // 실행 중인 lint를 기다리는 Stop은 커밋한 변경이면 막지 않고, lint가 끝나면 다시 막는다
+    let lock = h.repo("lead").lint_dir().join("lock");
+    let held = fullops_store::lock::acquire(&lock, std::time::Duration::ZERO).unwrap();
+    h.sb.git_ok(&h.sb.path("lead"), &["add", "src/lead.py"]);
+    h.sb.git_ok(&h.sb.path("lead"), &["commit", "-qm", "lead 수정"]);
+    let out = h.stop("lead", "owner", &handle);
+    assert!(!reason(&out).contains("X-01"), "{out}");
+    drop(held);
+    let out = h.stop("lead", "owner", &handle);
+    assert!(reason(&out).starts_with("FullOps[X-01]: "), "{out}");
+    h.sb.git_ok(&h.sb.path("lead"), &["reset", "-q", "--hard", "HEAD~1"]);
     h.claude(
         "lead",
         "late",
