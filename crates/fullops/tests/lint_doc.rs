@@ -529,12 +529,12 @@ fn doc_stamp_rewrites_front_matter_in_fixed_order() {
         sb.cli(&lead, &args)
     };
 
-    // 일반 문서: 처음 쓸 때는 owner와 summary가 필요하다. 제목은 본문의 첫 제목이고 본문은 그대로다
+    // 일반 문서: 처음 쓸 때 owner·summary가 빠지면 부른 역할과 제목으로 채운다. 제목은 본문의 첫 제목이고 본문은 그대로다
     let note = base.join("docs/notes/meeting.md");
     sb.write(&note, "# 회의록\n\n내용\n");
     let run = stamp(&["--path", "docs/notes/meeting.md"]);
-    assert_eq!(run.code, Some(1), "{run:?}");
-    assert!(run.stderr.contains("--owner, --summary"));
+    assert_eq!(run.code, Some(0), "{run:?}");
+    assert!(stamped(&note).contains("owner: lead\nsummary: 회의록\n"), "{}", stamped(&note));
     let run = stamp(&[
         "--path",
         "docs/notes/meeting.md",

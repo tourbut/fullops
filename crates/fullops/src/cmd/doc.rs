@@ -20,7 +20,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         Some(Value(sub)) if sub == "check" => check(ctx, args),
         Some(Value(sub)) if sub == "stamp" => stamp(ctx, args),
         _ => Err(CliError::Usage(
-            "사용법: fullops doc check [--id <Dnn>] [--strict] | fullops doc stamp --path <경로> [--owner <담당>] [--summary <요약>] [--task <KEY>] [--status draft|review|approved]".into(),
+            "사용법: fullops doc check [--id <Dnn>] [--strict] | fullops doc stamp --path <경로> [--owner <담당>] [--summary <요약>](처음 쓸 때 빠지면 부른 역할과 제목으로 채운다) [--task <KEY>] [--status draft|review|approved]".into(),
         )),
     }
 }
@@ -351,15 +351,19 @@ fn stamp(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     if !tasks.is_empty() {
         fm.set("tasks", FmValue::List(tasks));
     }
-    let missing: Vec<String> = ["owner", "summary"]
-        .into_iter()
-        .filter(|name| text_of(&fm, name).is_empty())
-        .map(|name| format!("--{name}"))
-        .collect();
-    if !missing.is_empty() {
+    // 처음 쓰는 front matter: owner는 부른 역할, summary는 제목으로 채운다
+    if text_of(&fm, "owner").is_empty()
+        && let Some(role) = caller_role(ctx)
+    {
+        fm.set("owner", FmValue::Text(role));
+    }
+    if text_of(&fm, "summary").is_empty() {
+        let title = text_of(&fm, "title");
+        fm.set("summary", FmValue::Text(title));
+    }
+    if text_of(&fm, "owner").is_empty() {
         return Err(CliError::Usage(format!(
-            "처음 쓰는 front matter에는 {}가 필요합니다.",
-            missing.join(", ")
+            "처음 쓰는 front matter의 담당을 정하지 못했습니다. 다음: `fullops doc stamp --path {relative} --owner <담당>`"
         )));
     }
 
@@ -372,6 +376,23 @@ fn stamp(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     fullops_store::write_atomic(&target, format!("{}{body}", fm.render()).as_bytes())?;
     ctx.print(&repo_path, json!({ "path": repo_path }));
     Ok(EXIT_OK)
+}
+
+/// 부른 세션의 역할. lead는 dev 직접 작업이면 주 역할, 아니면 `lead`다. 정하지 못하면 `None`.
+fn caller_role(ctx: &Ctx) -> Option<String> {
+    use fullops_core::model::Seat;
+    let actor = ctx.caller().ok()?.actor;
+    match actor.seat {
+        Seat::Role { id, .. } => Some(id.to_string()),
+        Seat::Lead if actor.direct_dev => ctx
+            .config()
+            .ok()?
+            .primary_role
+            .as_ref()
+            .map(|r| r.to_string()),
+        Seat::Lead => Some("lead".into()),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
