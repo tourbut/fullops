@@ -119,7 +119,8 @@ const GUIDES: &[&str] = &[
     ".claude/**/*.md",
 ];
 
-/// 레저의 사건 한 줄. `ev`: `cycle`·`add`·`set`·`pause`·`resume`·`check`·`waive`·`dream`·`lesson`·`grant`·`record`.
+/// 레저의 사건 한 줄. `ev`: `cycle`·`add`·`set`·`pause`·`resume`·`check`·`waive`·`dream`·`lesson`·`grant`·`record`·`release`.
+/// `release` 줄은 과제를 병합한 뒤 낸 릴리스다: `metrics`의 `version`(판)·`tag`, 사람 승인 없이 냈으면 `autonomy`.
 /// `record` 줄은 회차 기록을 쓴 표시다: `note`(파일 이름), `metrics`의 `cycle`(그 회차 줄의 `t`).
 /// `grant` 줄은 사람이 터미널에서 적은 과제 선택 권한 승인이다: `status`(`agent`), `metrics`의 `base`(기본 브랜치)·`sha`(그때의 끝 커밋).
 /// `lesson` 줄은 `id`(L-n), `title`(교훈 글), `evidence`, `status`(`active`·`archived`·`retired`)를 쓴다.
@@ -189,6 +190,9 @@ struct Item {
     why: Option<String>,
     /// 과제 선택 권한으로 사람 승인 없이 넘기거나 버린 과제.
     autonomous: bool,
+    /// 이 과제를 병합한 뒤 낸 릴리스(`판 <판>, 태그 <태그>`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    released: Option<String>,
 }
 
 /// 사람이 터미널에서 적은 과제 선택 권한 승인(`grant` 줄).
@@ -318,7 +322,14 @@ impl Ledger {
                     waived: None,
                     why: None,
                     autonomous: false,
+                    released: None,
                 }),
+                "release" => {
+                    if let Some(item) = l.items.iter_mut().find(|i| Some(&i.id) == line.id.as_ref())
+                    {
+                        item.released = released(line);
+                    }
+                }
                 "set" => {
                     let Some(item) = l.items.iter_mut().find(|i| Some(&i.id) == line.id.as_ref())
                     else {
@@ -514,7 +525,7 @@ fn today(now: i64) -> i64 {
 
 /// `[rsi]`는 기본 브랜치에 커밋된 값과 작업 트리 값 가운데 더 조이는 쪽이다.
 /// 작업 트리에서 고친 값으로 브레이크를 풀 수 없고, 끄는 것은 커밋 없이도 바로 듣는다. 커밋된 값을 못 읽으면 작업 트리 값이다.
-/// `autonomy`만은 커밋된 값을 못 읽으면 꺼짐이다(권한은 커밋된 값만 인정한다).
+/// `autonomy`와 `release`만은 커밋된 값을 못 읽으면 꺼짐이다(권한과 릴리스 절차는 커밋된 값만 인정한다).
 fn rsi_config(ctx: &Ctx) -> Result<RsiConfig, CliError> {
     let (repo, config) = (ctx.repo()?, ctx.config()?);
     Ok(tighter(committed(repo, config), &config.rsi))
@@ -566,6 +577,7 @@ fn tighter(committed: Option<RsiConfig>, tree: &RsiConfig) -> RsiConfig {
     let Some(c) = committed else {
         return RsiConfig {
             autonomy: RsiAutonomy::Off,
+            release: None,
             ..tree.clone()
         };
     };
@@ -584,6 +596,8 @@ fn tighter(committed: Option<RsiConfig>, tree: &RsiConfig) -> RsiConfig {
             (RsiAutonomy::Agent, RsiAutonomy::Agent) => RsiAutonomy::Agent,
             _ => RsiAutonomy::Off,
         },
+        // 권한과 같다: 커밋된 절차만 듣고, 작업 트리에서 고치거나 지우면 듣지 않는다
+        release: c.release.filter(|r| tree.release.as_ref() == Some(r)),
     }
 }
 
@@ -1914,7 +1928,7 @@ fn write_lessons(repo: &Repo) {
 
 // ---- 명령 ----
 
-const USAGE: &str = "사용법: fullops rsi gate | tick | observe [--all] | add --kind improve|feature|prune|upstream --title \"…\" --hypothesis \"…\" --done-when \"…\" [--signal <신호>] [--component <구성요소>] | handoff <ID> [--to <주소>|--self] [--why \"…\"] | check <ID> [--decision <결정 ID>] | set <ID> --status <상태> [--note \"…\"] [--evidence \"…\"] | dream | lesson [<L-ID>] [--text \"…\"] [--evidence <ID,ID>] [--status active|retired] [--note \"…\"] | record --summary \"…\" --next \"…\" --end \"…\" | land | pause --minutes <N> [--reason limit|credit] | resume [--autonomy agent]";
+const USAGE: &str = "사용법: fullops rsi gate | tick | observe [--all] | add --kind improve|feature|prune|upstream --title \"…\" --hypothesis \"…\" --done-when \"…\" [--signal <신호>] [--component <구성요소>] | handoff <ID> [--to <주소>|--self] [--why \"…\"] | check <ID> [--decision <결정 ID>] | set <ID> --status <상태> [--note \"…\"] [--evidence \"…\"] | dream | lesson [<L-ID>] [--text \"…\"] [--evidence <ID,ID>] [--status active|retired] [--note \"…\"] | release <ID> --version <판> --tag <태그> | record --summary \"…\" --next \"…\" --end \"…\" | land | pause --minutes <N> [--reason limit|credit] | resume [--autonomy agent]";
 
 pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let (mut verb, mut id) = (None, None);
@@ -1941,6 +1955,8 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             Long("summary") => "summary",
             Long("next") => "next",
             Long("end") => "end",
+            Long("version") => "version",
+            Long("tag") => "tag",
             Long("self") => {
                 myself = true;
                 continue;
@@ -1972,6 +1988,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         Some("handoff") => handoff_cmd(ctx, now, id()?, &opts, myself),
         Some("check") => check_cmd(ctx, now, id()?, &opts),
         Some("set") => set_cmd(ctx, now, id()?, &opts),
+        Some("release") => release_cmd(ctx, now, id()?, &opts),
         Some("dream") => dream_cmd(ctx, now),
         Some("lesson") => lesson_cmd(ctx, now, lesson, &opts),
         Some("record") => record_cmd(ctx, now, &opts),
@@ -2073,6 +2090,16 @@ fn grant_line(t: i64, base: &str, sha: &str) -> Line {
         metrics: Some(json!({ "base": base, "sha": sha })),
         ..Line::default()
     }
+}
+
+/// `release` 줄의 판과 태그.
+fn released(l: &Line) -> Option<String> {
+    let m = l.metrics.as_ref()?;
+    Some(format!(
+        "판 {}, 태그 {}",
+        m["version"].as_str()?,
+        m["tag"].as_str()?
+    ))
 }
 
 /// 사람이 나중에 보는 에이전트 판단의 근거: 넘길 때의 선택 근거와, 권한으로 닫은 과제의 사유.
@@ -2322,11 +2349,15 @@ fn observe_cmd(ctx: &Ctx, now: i64, tick: bool, all: bool) -> Result<u8, CliErro
             .filter(|i| CLOSED.contains(&i.status.as_str()))
         {
             out.push(format!(
-                "- 닫힘 {} [{}] {}{}",
+                "- 닫힘 {} [{}] {}{}{}",
                 i.id,
                 i.status,
                 i.title,
-                judged(i)
+                judged(i),
+                i.released
+                    .as_ref()
+                    .map(|r| format!(" — 릴리스: {r}"))
+                    .unwrap_or_default()
             ));
         }
     }
@@ -2449,7 +2480,7 @@ fn add_cmd(ctx: &Ctx, now: i64, opts: &BTreeMap<&str, String>) -> Result<u8, Cli
     Ok(EXIT_OK)
 }
 
-fn handoff_body(item: &Item, granted: Option<&Grant>) -> String {
+fn handoff_body(item: &Item, granted: Option<&Grant>, release: Option<&str>) -> String {
     let id = &item.id;
     let mut body = vec![
         format!(
@@ -2465,12 +2496,17 @@ fn handoff_body(item: &Item, granted: Option<&Grant>) -> String {
     // 권한이 켜진 프루닝 과제는 삭제도 맡긴 것이다(커밋으로 되돌릴 수 있는 레포 안 파일만)
     let free_prune = item.kind == "prune" && granted.is_some();
     let deletion = if free_prune { "" } else { "파일 삭제, " };
+    // 권한이 켜져 있으면 병합·push와 릴리스는 맡긴 일이다. 사람 승인으로 남는 공개는 채널 게시뿐이다
+    let public = match granted {
+        Some(_) => "외부 공개 채널 게시",
+        None => "외부 공개",
+    };
     body.extend([
         String::new(),
         format!("과제 키는 {id}를 그대로 씁니다. fullops-orca 흐름대로 `fullops route {id} --request \"<위 내용>\"` → `fullops task new` → `fullops dispatch {id}` → 리뷰 → `fullops merge {id}`로 진행합니다. 지금 배정하지 못하면 `fullops plan add {id}`로 대기 행에 둡니다."),
         format!("병합 전에 `fullops rsi check {id}`를 실행합니다. 종료 코드 2(보호 경로·기존 시험 변경, 누출, 지침 줄 순증)면 수정 배정하거나 결정 카드로 올립니다. `fullops merge {id}`도 같은 검사를 하고 위반이면 병합하지 않습니다. 사람이 승인했으면 `fullops rsi check {id} --decision <결정 ID>`로 면제를 적습니다."),
         "규칙: 이 과제 하나만 바꿉니다. 기존 시험·lint 통과와 위 완료 조건이 채택 조건입니다. 시험은 바꾼 부분만 표적으로 돌리고, 새 시험은 더하기만 합니다. 특정 시험·정답·과제 키·이슈 번호에 맞춘 규칙이나 분기는 기각합니다. 새 LLM 리뷰·통합 시험·상시 eval을 더하지 않습니다. 지침·규칙 문서는 늘린 만큼 정리합니다.".into(),
-        format!("사람 승인: 운영 배포, {deletion}기본 동작 변경, 외부 공개, 시험·CI·권한·승인 게이트·`[rsi]` 설정 변경은 `fullops decision add --key {id} --sha <완료 보고 SHA> --question \"…\"`로 결정 카드를 열고 멈춥니다."),
+        format!("사람 승인: 운영 배포, {deletion}기본 동작 변경, {public}, 시험·CI·권한·승인 게이트·`[rsi]` 설정 변경은 `fullops decision add --key {id} --sha <완료 보고 SHA> --question \"…\"`로 결정 카드를 열고 멈춥니다."),
     ]);
     if item.kind == "prune" {
         body.push(
@@ -2486,6 +2522,13 @@ fn handoff_body(item: &Item, granted: Option<&Grant>) -> String {
             "과제 선택 권한: 주인이 RSI 과제를 고르고 배정하고 버리는 판단을 에이전트에게 맡겼습니다(`[rsi] autonomy = \"agent\"`, 사람 승인 유닉스 초 {}). 이 과제를 등록·배정할지 사용자에게 묻지 않고 판단합니다(`fullops rsi observe`의 `autonomy`로 확인합니다). `PLANS.md` 행의 원천에는 RSI 레저 {id}를 적습니다. 받지 않기로 하면 `fullops rsi set {id} --status dropped --note \"<왜>\"`로 닫습니다. 위 '사람 승인' 항목과 범위 검사는 그대로입니다.",
             grant.t
         ));
+        let merge = format!(
+            "병합과 릴리스: 주인이 맡겼습니다. 리뷰와 범위 검사를 통과한 완료 보고는 사용자에게 묻지 않고 `fullops merge {id}`로 병합하고 push합니다."
+        );
+        body.push(match release {
+            Some(how) => format!("{merge} 이어서 이 레포의 릴리스 절차(`[rsi] release`)대로 릴리스까지 사용자에게 묻지 않고 진행합니다(판 올림, 릴리스 노트, 태그, 배포본): {how}\n릴리스를 마치면 `fullops rsi release {id} --version <판> --tag <태그>`로 레저에 적습니다. 운영 배포(서버에 올리는 일)와 외부 공개 채널 게시는 릴리스에 들지 않습니다(위 '사람 승인'). 이 과제가 릴리스 절차 자체(그 문서, 릴리스 스크립트·워크플로)를 바꿨거나 절차가 도중에 실패하면 릴리스하지 않고 결정 카드로 올립니다."),
+            None => format!("{merge} 이 레포에는 릴리스 절차(`fullops.toml`의 `[rsi] release`)가 커밋돼 있지 않아 병합까지만 합니다. 릴리스는 하지 않습니다."),
+        });
     }
     body.push(
         "결과는 RSI 세션이 `fullops rsi tick`으로 state.json에서 읽습니다. 따로 알리지 않아도 됩니다. 등록하기 전에 `fullops rsi land`를 한 번 실행해 쌓인 RSI 회차 기록을 커밋합니다(없으면 아무 일도 하지 않습니다)."
@@ -2597,7 +2640,7 @@ fn handoff_cmd(
             "과제 선택 권한이 켜져 있습니다. 여러 후보 가운데 이 과제를 고른 근거를 `--why \"…\"`로 적습니다(레저에 남아 사람이 나중에 봅니다).".into(),
         ));
     }
-    let body = handoff_body(&item, granted);
+    let body = handoff_body(&item, granted, cfg.release.as_deref());
     let mut sent_to = None;
     if !myself {
         let Some(to) = opt(opts, "to")
@@ -2894,6 +2937,46 @@ fn set_cmd(ctx: &Ctx, now: i64, id: String, opts: &BTreeMap<&str, String>) -> Re
     Ok(EXIT_OK)
 }
 
+/// 과제를 병합한 뒤 낸 릴리스를 레저에 적는다(판, 태그). lead가 부른다. 권한이 켜져 있으면 사람 승인 없이 낸 것으로 남는다.
+fn release_cmd(
+    ctx: &Ctx,
+    now: i64,
+    id: String,
+    opts: &BTreeMap<&str, String>,
+) -> Result<u8, CliError> {
+    let (Some(version), Some(tag)) = (opt(opts, "version"), opt(opts, "tag")) else {
+        return Err(CliError::Usage(
+            "사용법: fullops rsi release <ID> --version <판> --tag <태그>".into(),
+        ));
+    };
+    let (repo, cfg) = (ctx.repo()?, &rsi_config(ctx)?);
+    let _lock = lock(repo)?;
+    let ledger = read_ledger(repo);
+    if let Some(stop) = tampered(&ledger) {
+        return halt(ctx, stop);
+    }
+    if ledger.item(&id).is_none() {
+        return Err(CliError::Usage(format!("레저에 {id}가 없습니다.")));
+    }
+    let granted = autonomy_now(ctx, cfg, &ledger)?.is_ok();
+    append(
+        repo,
+        &Line {
+            t: now,
+            ev: "release".into(),
+            id: Some(id.clone()),
+            metrics: Some(json!({ "version": version, "tag": tag })),
+            autonomy: granted.then(|| "agent".into()),
+            ..Line::default()
+        },
+    )?;
+    ctx.print(
+        &format!("{id}의 릴리스를 레저에 적었습니다(판 {version}, 태그 {tag})."),
+        json!({ "id": id, "version": version, "tag": tag }),
+    );
+    Ok(EXIT_OK)
+}
+
 /// 드리밍의 결정적 부분. 회차 하나를 쓴다(`tick`이 방금 연 회차가 있으면 그 회차에 든다).
 /// 넘친 교훈을 보관으로 내리고, LLM 단계가 쓸 재료(중복·오래된 과제·교훈 후보·근거 없는 교훈)를 낸다. 지침·규칙·코드는 건드리지 않는다.
 fn dream_cmd(ctx: &Ctx, now: i64) -> Result<u8, CliError> {
@@ -3160,6 +3243,7 @@ fn action(l: &Line) -> Option<String> {
                 .map_or(0, Vec::len)
         ),
         ("waive", _) => format!("- 위반 면제 {id}{}", because("결정", l.note.clone())),
+        ("release", _) => format!("- 릴리스 {id}{by}: {}", released(l).unwrap_or_default()),
         ("dream", _) => "- 드리밍(레저와 교훈 정리)".into(),
         ("pause" | "resume" | "grant", _) => format!("- {}", l.ev),
         _ => return None,
@@ -3529,6 +3613,7 @@ mod tests {
             waived: None,
             why: None,
             autonomous: false,
+            released: None,
         }
     }
 
@@ -3859,10 +3944,66 @@ mod tests {
             base: "main".into(),
             sha: "abc123".into(),
         };
-        let (on, off) = (handoff_body(plain, Some(&g)), handoff_body(plain, None));
+        let (on, off) = (
+            handoff_body(plain, Some(&g), None),
+            handoff_body(plain, None, None),
+        );
         assert!(on.contains("과제 선택 권한") && on.contains("묻지 않고"));
         assert!(!off.contains("과제 선택 권한"));
         assert!(on.contains("사람 승인: 운영 배포") && off.contains("사람 승인: 운영 배포"));
+    }
+
+    #[test]
+    fn merge_and_release_are_delegated_only_with_autonomy() {
+        let g = Grant {
+            t: 9,
+            base: "main".into(),
+            sha: "abc123".into(),
+        };
+        let how = "docs/build.md의 릴리스 워크플로";
+        // 권한이 꺼져 있으면 릴리스 절차가 적혀 있어도 맡기지 않는다
+        let off = handoff_body(&item(), None, Some(how));
+        assert!(!off.contains("병합과 릴리스") && off.contains("기본 동작 변경, 외부 공개, 시험"));
+        // 켜져 있고 절차가 있으면 병합·push와 릴리스까지, 절차가 없으면 병합까지다
+        let on = handoff_body(&item(), Some(&g), Some(how));
+        assert!(on.contains("묻지 않고 `fullops merge RSI-1`") && on.contains(how));
+        assert!(on.contains("`fullops rsi release RSI-1 --version <판> --tag <태그>`"));
+        let merge_only = handoff_body(&item(), Some(&g), None);
+        assert!(merge_only.contains("병합까지만") && !merge_only.contains("rsi release"));
+        // 운영 배포, 외부 공개 채널 게시, 범위 검사 위반의 면제는 그대로 사람 승인이다
+        for body in [&on, &merge_only] {
+            assert!(body.contains("사람 승인: 운영 배포") && body.contains("외부 공개 채널 게시"));
+            assert!(body.contains("`fullops rsi check RSI-1 --decision <결정 ID>`"));
+        }
+        // 릴리스 절차는 커밋된 값만 듣는다: 작업 트리에서 고치거나 지운 값, 못 읽은 커밋은 없음이다
+        let with = |release: Option<&str>| RsiConfig {
+            release: release.map(str::to_string),
+            ..agent()
+        };
+        let heard = |c: Option<&str>, t: Option<&str>| tighter(Some(with(c)), &with(t)).release;
+        assert_eq!(heard(Some(how), Some(how)).as_deref(), Some(how));
+        assert_eq!(heard(Some(how), Some("다른 절차")), None);
+        assert_eq!(heard(Some(how), None), None);
+        assert_eq!(heard(None, Some(how)), None);
+        assert_eq!(tighter(None, &with(Some(how))).release, None);
+        // 릴리스는 레저 줄로 남아 과제와 회차 기록에 나온다(판, 태그)
+        let release = Line {
+            t: 3,
+            ev: "release".into(),
+            id: Some("RSI-1".into()),
+            metrics: Some(json!({ "version": "1.2.3", "tag": "v1.2.3" })),
+            autonomy: Some("agent".into()),
+            ..Line::default()
+        };
+        let l = Ledger::fold(&[line(1, "add", "RSI-1", ""), release.clone()]);
+        assert_eq!(
+            l.items[0].released.as_deref(),
+            Some("판 1.2.3, 태그 v1.2.3")
+        );
+        assert_eq!(
+            action(&release).unwrap(),
+            "- 릴리스 RSI-1(에이전트 판단): 판 1.2.3, 태그 v1.2.3"
+        );
     }
 
     #[test]
@@ -3878,17 +4019,17 @@ mod tests {
         };
         let card = "지우기 전에 결정 카드로 사람 승인";
         // 권한이 꺼져 있으면 전처럼 삭제 전에 사람 승인이다
-        let off = handoff_body(&prune, None);
+        let off = handoff_body(&prune, None, None);
         assert!(off.contains(card) && off.contains("운영 배포, 파일 삭제, 기본 동작 변경"));
         // 켜져 있으면 프루닝의 삭제만 맡긴다: 되돌릴 수 있는 레포 안 파일로 좁히고 나머지 사람 승인은 남는다
-        let on = handoff_body(&prune, Some(&g));
+        let on = handoff_body(&prune, Some(&g), None);
         assert!(!on.contains(card) && on.contains("결정 카드 없이 지웁니다"));
         assert!(
             on.contains("git이 추적하는 레포 안 파일뿐") && on.contains("범위 검사가 막습니다")
         );
-        assert!(on.contains("사람 승인: 운영 배포, 기본 동작 변경, 외부 공개"));
+        assert!(on.contains("사람 승인: 운영 배포, 기본 동작 변경, 외부 공개 채널 게시"));
         // 프루닝이 아닌 과제의 파일 삭제는 권한이 켜져도 사람 승인이다
-        let other = handoff_body(&item(), Some(&g));
+        let other = handoff_body(&item(), Some(&g), None);
         assert!(other.contains("운영 배포, 파일 삭제, 기본 동작 변경"));
         // 보호 경로와 기존 시험의 삭제는 어느 쪽이든 범위 검사 위반이다
         let gone = [
