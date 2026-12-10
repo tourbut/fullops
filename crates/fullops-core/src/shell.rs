@@ -158,6 +158,17 @@ fn split(command: &str, dialect: Dialect) -> Option<(Vec<Vec<Token>>, Vec<String
                 }
                 current = current.filter(|t| !t.text.is_empty());
                 next_command!();
+                // `$(…)/fullops/rsi`처럼 닫는 괄호에 붙은 글은 치환 값의 뒷부분이다: 명령 이름이 아니라 모르는 값이다
+                if c == ')'
+                    && at(i + 1).is_some_and(|n| {
+                        !n.is_whitespace() && !matches!(n, ';' | '|' | '&' | '<' | '>' | ')' | '(')
+                    })
+                {
+                    current = Some(Token {
+                        text: String::new(),
+                        var: true,
+                    });
+                }
             }
             '{' if current.is_none() => {
                 next_command!();
@@ -1391,6 +1402,10 @@ mod tests {
             // 기록 폴더로 옮겨 간 뒤의 읽기
             "cd D:/w/jevpet/.git/fullops/rsi/records && cat 2026-12-09-05.md | head -80",
             "cd .git/fullops/rsi && ls records; cat lessons.md | head -20",
+            // KnowsLink에서 막힌 읽기
+            "cd .git/fullops/rsi && ls; grep -c . ledger.jsonl",
+            "d=$(git rev-parse --git-common-dir)/fullops/rsi; ls $d; grep -rl RSI-50 $d",
+            "ls .git/fullops/rsi; grep -rl RSI-50 .git/fullops/rsi",
         ] {
             assert!(!has(command, Bash, Intent::RsiRecord), "{command}");
         }
