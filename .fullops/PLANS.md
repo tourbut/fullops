@@ -55,6 +55,7 @@
 | UP-X03LINT | fullops-work 스킬의 lint·CI 대기 안내를 포그라운드 한 가지로 바로잡는다(Claude Code는 Bash timeout 600000) | dev | 완료(2.9.16) | KnowsLink RSI-76 (msg_3e9526c456f6) |
 | UP-X06WAIT | X-06이 독립 리뷰 배정이 돌거나 결정이 열린 과제의 완료 보고는 대기로 보고 막지 않는다 | dev | 완료(2.9.16) | KnowsLink RSI-77 (msg_6dfdd2259211) |
 | RSI-32 | cargo xtask bump <판>이 판 올림이 고칠 여섯 곳을 맞추고 노트 뼈대를 만든다 | dev | 대기 | RSI 레저 RSI-32 |
+| RSI-31 | cargo xtask verify-release <태그>가 태그 배포본의 VERSION·SHA256SUMS를 한 번에 확인한다 | dev | 대기 | RSI 레저 RSI-31 |
 
 행은 표 구분선 바로 아래부터 이어 적는다. 착수 전 상태 칸은 아래 셋 중 하나로 시작한다.
 - `대기`: 선행 과제가 모두 report 노드 이상이면 배정한다. 선행 과제는 같은 칸에 `선행: <과제 키>, <과제 키>`로 적는다.
