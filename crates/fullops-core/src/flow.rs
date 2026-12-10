@@ -836,7 +836,11 @@ pub fn metrics(turns: &[Turn], state: &State, archive: &[ArchiveLine]) -> Metric
         state
             .completions
             .iter()
-            .filter(|c| c.landed_at.is_some_and(|at| at >= since))
+            // 직접 작업 보고는 통합 확인(landed_at)을 받지 않으므로 성공한 보고 시각으로 센다
+            .filter(|c| {
+                c.landed_at.is_some_and(|at| at >= since)
+                    || (c.direct && c.outcome == WorkOutcome::Succeeded && c.received_at >= since)
+            })
             .filter_map(|c| c.key.as_ref()),
     );
     done.extend(
@@ -1090,6 +1094,36 @@ mod tests {
             text.contains("코드 변경이 없거나 `--no-checks`") && !text.contains("lint 없이 끝낸")
         );
         assert_eq!(notes("failed"), "");
+    }
+
+    /// RSI-43: 성공한 직접 작업 보고는 landed_at 없이도 첫 사람 턴 뒤면 완료 과제다. 실패한 보고와 첫 사람 턴 전 보고는 세지 않는다.
+    #[test]
+    fn metrics_count_succeeded_direct_completions() {
+        let completion = |key: &str, at: i64, outcome: &str| {
+            serde_json::from_value::<Completion>(serde_json::json!({
+                "id": format!("direct:{key}"), "dispatch": null, "key": key, "role": "dev",
+                "branch": null, "sha": null, "sha_source": null, "direct": true,
+                "outcome": outcome, "received_at": at, "hold": null, "released_hold": null,
+                "landed_at": null, "drift": null
+            }))
+            .unwrap()
+        };
+        let state = State {
+            completions: vec![
+                completion("A-1", 20, "succeeded"),
+                completion("B-2", 30, "failed"),
+                completion("C-3", 2, "succeeded"),
+            ],
+            ..State::default()
+        };
+        let turns = [Turn {
+            at: 5,
+            sid: crate::model::SessionId::new("s").unwrap(),
+            kind: TurnKind::Human,
+        }];
+        let m = metrics(&turns, &state, &[]);
+        assert_eq!(m.done_tasks, 1);
+        assert_eq!(m.turns_per_task, Some(1.0));
     }
 
     #[test]
