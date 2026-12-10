@@ -655,7 +655,7 @@ struct Scope<'a> {
 }
 
 /// 읽기만 하는 명령. 출력 방향 바꾸기(`>`)가 없을 때만 그렇게 본다.
-const READS: [&str; 16] = [
+const READS: [&str; 20] = [
     "cat",
     "head",
     "tail",
@@ -672,7 +672,13 @@ const READS: [&str; 16] = [
     "get-content",
     "gc",
     "select-string",
+    "get-childitem",
+    "gci",
+    "get-item",
+    "test-path",
 ];
+/// 작업 폴더를 옮기는 명령. 옮기기만으로는 쓰지 않는다: 옮긴 뒤의 쓰기를 본다(`classify`).
+const MOVES: [&str; 5] = ["cd", "pushd", "set-location", "sl", "push-location"];
 /// 스크립트를 인자로 받는 해석기. 공백이 든 인자도 경로를 품을 수 있다.
 const INTERPRETERS: [&str; 7] = ["python", "python3", "py", "node", "perl", "ruby", "php"];
 
@@ -735,7 +741,25 @@ fn touches_rsi(name: &str, tokens: &[Token]) -> bool {
         let text = outside_subs(&t.text);
         (script || !text.contains(char::is_whitespace)) && rsi_record(&text)
     });
-    named && (redirects || !READS.contains(&name))
+    named && (redirects || !(READS.contains(&name) || MOVES.contains(&name)))
+}
+
+/// 명령의 이름(앞 대입을 뗀 첫 낱말).
+fn head_name(tokens: &[Token]) -> Option<String> {
+    tokens
+        .iter()
+        .find(|t| !is_assignment(t))
+        .map(|t| command_name(&t.text))
+}
+
+/// RSI 기록 폴더로 옮겨 간 뒤의 명령이 쓰는가: 출력 방향 바꾸기나, 읽기·옮기기가 아닌 명령.
+fn writes_after_move(tokens: &[Token]) -> bool {
+    let quiet = ["2>/dev/null", "2>&1", "2>$null"];
+    let redirects = tokens
+        .iter()
+        .any(|t| t.text.contains('>') && !quiet.contains(&t.text.as_str()));
+    let name = head_name(tokens).unwrap_or_default();
+    redirects || !(READS.contains(&name.as_str()) || MOVES.contains(&name.as_str()))
 }
 
 /// 명령 하나를 Intent로 옮긴다. 완벽한 셸 해석이 아니다: 놓치는 꼴은 통과한다.
@@ -864,8 +888,18 @@ fn classify(line: &str, dialect: Dialect, orca_names: &[String], depth: u8) -> V
         depth,
     };
     let mut out = Vec::new();
+    // RSI 기록 폴더로 옮겨 간 뒤에는 상대 경로의 쓰기도 그 자리를 향한다
+    let mut moved = false;
     for tokens in &commands {
         command(tokens, scope, &mut out);
+        if moved && writes_after_move(tokens) {
+            out.push(Intent::RsiRecord);
+        }
+        if head_name(tokens).is_some_and(|n| MOVES.contains(&n.as_str()))
+            && tokens.iter().any(|t| rsi_record(&outside_subs(&t.text)))
+        {
+            moved = true;
+        }
     }
     if depth < DEPTH {
         for sub in &subs {
@@ -1323,8 +1357,30 @@ mod tests {
             // 레포 안 회차 기록 폴더(`.fullops/rsi/cycles`): 레저 자리가 아니다
             "git add .fullops/rsi/cycles/2026-12-09-01.md",
             "rm C:/repo/.fullops/rsi/cycles/2026-12-09-01.md",
+            // 기록 폴더로 옮겨 간 뒤의 읽기
+            "cd D:/w/jevpet/.git/fullops/rsi/records && cat 2026-12-09-05.md | head -80",
+            "cd .git/fullops/rsi && ls records; cat lessons.md | head -20",
         ] {
             assert!(!has(command, Bash, Intent::RsiRecord), "{command}");
+        }
+        for command in [
+            "$g = git rev-parse --git-common-dir; Get-ChildItem \"$g/fullops/rsi\" -ErrorAction SilentlyContinue | Select-Object Name, Length",
+            "Get-Content .git\\fullops\\rsi\\lessons.md",
+        ] {
+            assert!(!has(command, PowerShell, Intent::RsiRecord), "{command}");
+        }
+        for command in [
+            "Set-Content .git\\fullops\\rsi\\lessons.md x",
+            "Get-Content a | Out-File .git\\fullops\\rsi\\lessons.md",
+        ] {
+            assert!(has(command, PowerShell, Intent::RsiRecord), "{command}");
+        }
+        for command in [
+            "cd .git/fullops/rsi && echo x > lessons.md",
+            "cd .git/fullops/rsi && mv lessons.md old.md",
+            "cd .git/fullops/rsi && cat a | tee lessons.md",
+        ] {
+            assert!(has(command, Bash, Intent::RsiRecord), "{command}");
         }
         // 편집 대상 경로 판정도 같은 함수다
         assert!(rsi_record("C:\\repo\\.git\\fullops\\rsi\\ledger.jsonl"));
