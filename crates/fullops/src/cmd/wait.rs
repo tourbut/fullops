@@ -483,6 +483,19 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let state = fullops_store::read_state(repo).yes().unwrap_or_default();
     let left = super::dispatch::leftover(repo, config, &state, &caller.actor);
     let (actionable, next) = report(&state, &run, &received, wakes, &left);
+    // 생존 확인으로 끝난 것을 알아낸 배정은 이번에 정산돼 다음 wait에는 나오지 않는다. 지금 다시 배정하게 명령을 준다
+    let redispatch: Vec<String> = lost
+        .iter()
+        .filter_map(|l| l["key"].as_str())
+        .map(|k| format!("`fullops dispatch {k} --reason lost`"))
+        .collect();
+    let next = match redispatch.is_empty() {
+        true => next,
+        false => format!(
+            "끝난 worker의 과제를 다시 배정한다: {}. 그다음 {next}",
+            redispatch.join(", ")
+        ),
+    };
     let unstarted = unstarted(&state, &run, fullops_store::now(), |t| {
         orca.screen_tail(t, 5).ok()
     });
@@ -525,6 +538,18 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         human.push(format!(
             "{minutes}분 동안 메시지가 없었다. 끝난 worker: {}건",
             lost.len()
+        ));
+    }
+    for l in &lost {
+        let text = |name: &str| l[name].as_str().unwrap_or("-").to_string();
+        human.push(format!(
+            "끝난 worker: 과제 {} | 역할 {} | 배정 {} | 보고 없이 끝났다. 워크트리에 남은 변경은 `fullops task recover --role {} --key {}`로 살리고 `fullops dispatch {} --reason lost`로 다시 배정한다",
+            text("key"),
+            text("role"),
+            text("dispatch"),
+            text("role"),
+            text("key"),
+            text("key")
         ));
     }
     for u in &unstarted {

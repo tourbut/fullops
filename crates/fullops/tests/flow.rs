@@ -862,6 +862,67 @@ fn wait_absorbs_heartbeats_and_only_waits_where_orca_cannot_wake() {
     );
 }
 
+/// RSI-45: 생존 확인으로 끝난 worker는 과제 키·역할과 다시 배정할 명령을 글 출력과 next에 낸다.
+#[test]
+fn wait_names_a_lost_worker_and_the_redispatch_command() {
+    let mut d = Driver::new(&Setup::default());
+    steps(&mut d, DISPATCH);
+    let sb = &d.sb;
+    let lead = sb.path("lead");
+    sb.orca_rule(json!({"when": ["orchestration", "check", "--wait"], "stdout": {"ok": true, "result": {"messages": [], "timedOut": true}}}));
+    sb.orca_rule(json!({"when": ["orchestration", "worker-list"], "stdout": {"ok": true, "result": {"workers": [
+        orca_shapes::worker("run_1", "ctx_1", "task_1", "term_1", false, "exited")]}}}));
+    let run = sb.fullops(
+        &lead,
+        &["wait", "--run", "run_1", "--max-minutes", "0"],
+        &[("ORCA_TERMINAL_HANDLE", "term_other")],
+        b"",
+    );
+    assert!(
+        run.stdout.contains("끝난 worker: 과제 A-1 | 역할 dev")
+            && run.stdout.contains("`fullops dispatch A-1 --reason lost`"),
+        "{}",
+        run.stdout
+    );
+    // 이미 정산됐으니 다음 wait에는 없다(출력은 지금과 같다)
+    let again = out(&sb.fullops(
+        &lead,
+        &["wait", "--run", "run_1", "--max-minutes", "0", "--json"],
+        &[("ORCA_TERMINAL_HANDLE", "term_other")],
+        b"",
+    ));
+    assert_eq!(again["lost"], json!([]));
+    assert!(
+        !again["next"].as_str().unwrap().contains("--reason lost"),
+        "{again}"
+    );
+}
+
+#[test]
+fn wait_puts_the_redispatch_command_in_next_json() {
+    let mut d = Driver::new(&Setup::default());
+    steps(&mut d, DISPATCH);
+    let sb = &d.sb;
+    let lead = sb.path("lead");
+    sb.orca_rule(json!({"when": ["orchestration", "check", "--wait"], "stdout": {"ok": true, "result": {"messages": [], "timedOut": true}}}));
+    sb.orca_rule(json!({"when": ["orchestration", "worker-list"], "stdout": {"ok": true, "result": {"workers": [
+        orca_shapes::worker("run_1", "ctx_1", "task_1", "term_1", false, "exited")]}}}));
+    let got = out(&sb.fullops(
+        &lead,
+        &["wait", "--run", "run_1", "--max-minutes", "0", "--json"],
+        &[("ORCA_TERMINAL_HANDLE", "term_other")],
+        b"",
+    ));
+    assert_eq!(got["lost"][0]["key"], "A-1", "{got}");
+    assert!(
+        got["next"]
+            .as_str()
+            .unwrap()
+            .contains("`fullops dispatch A-1 --reason lost`"),
+        "{got}"
+    );
+}
+
 #[test]
 fn done_without_hooks_reaches_the_lead_with_a_sha() {
     let mut d = Driver::new(&Setup {
