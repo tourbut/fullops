@@ -1161,7 +1161,6 @@ fn a_held_completion_is_closed_without_merging() {
     assert!(c.hold.is_none() && c.released_hold.is_some() && c.landed_at.is_some());
     assert_eq!(c.extra["closed"]["how"], "abandoned");
     assert_eq!(c.extra["closed"]["decision"], "D001");
-    assert!(state.pending().next().is_none());
     let status = out(&w.cli(&["status", "--json"]));
     assert_eq!(status["pending"], json!([]), "{status}");
     // 다시 닫거나 병합하지 않는다
