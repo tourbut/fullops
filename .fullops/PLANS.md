@@ -36,7 +36,7 @@
 | UP-OLDTRIM | 실행본을 교체할 때 옛 실행본은 최근 2개만 남기고 지운다(잠긴 것은 다음에) | dev | 대기 선행: UP-SELFARG | 쿠어 (msg_75b36d0ab50e) |
 | RSI-11 | 배정 뒤 첫 턴을 시작하지 못한 worker(시작 화면 멈춤)를 wait가 알린다 | dev | 대기 선행: UP-OLDTRIM | RSI 레저 RSI-11 (msg_40085e5e3d3b) |
 | RSI-16 | fullops 로컬 MCP 서버(혼합형)의 설계 문서를 쓴다(구현 없음) | dev | 대기 선행: RSI-11 | RSI 레저 RSI-16 (msg_b30bc62b7183) |
-| RSI-51J | rsi check 면제를 같은 과제의 수정 SHA가 위반 경로에서 같으면 이어 받는다 | dev | 대기 선행: RSI-16 | jevpet RSI-51 (msg_67ffd961c825) |
+| RSI-51J | rsi check 면제를 같은 과제의 수정 SHA가 위반 경로에서 같으면 이어 받는다 | dev | 대기(사람: 쿠어 D013 답, 2.9.10 뒤 2.9.11) | jevpet RSI-51 (msg_67ffd961c825) |
 | RSI-20 | 완료 보고가 온 과제가 status·handover에 계속 '재배정 대기'로 보이지 않게 한다 | dev | 대기 선행: RSI-51J | RSI 레저 RSI-20 (msg_f4e36482780b) |
 | UP-ADDONLY | rsi check가 기존 시험 파일에 새 최상위 시험만 더한 것을 기존 시험 변경으로 잡지 않는다 | dev | 대기 선행: RSI-16 | 쿠어 D011 답(msg_689e0a845f00) |
 | UP-SUBGLUE | T-18이 $(…)에 붙은 RSI 기록 경로를 명령으로 잘못 읽어 읽기 명령을 막지 않게 한다 | dev | 대기 선행: RSI-20 | KnowsLink RSI-52 (msg_3aea7685020f) |
