@@ -143,6 +143,53 @@ pub fn bundle<'a>(parts: impl Iterator<Item = &'a str>) -> String {
 
 /// CLI 명령 한 번. `reason`은 종료 코드가 0이 아닐 때의 고정 사유 코드다.
 pub fn cli(repo: &Repo, command: &str, sub: Option<&str>, exit: u8, reason: Option<&str>) {
+    cli_shaped(repo, command, sub, exit, reason, &[]);
+}
+
+/// 인자의 모양: 플래그 이름(값과 `=` 뒤는 버린다, 이름 꼴만)과 하위 명령 뒤 위치 인자 수. 값은 남기지 않는다.
+pub fn shape(rest: &[std::ffi::OsString], sub: Option<&str>) -> (Vec<String>, usize) {
+    let mut flags = Vec::new();
+    let mut positional = 0;
+    for arg in rest.iter().map(|a| a.to_string_lossy()) {
+        if arg == "--" {
+            break;
+        }
+        let name = arg.split('=').next().unwrap_or("");
+        let flag = name.len() <= 24
+            && name.starts_with('-')
+            && name
+                .trim_start_matches('-')
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_lowercase())
+            && name
+                .trim_start_matches('-')
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+        if flag {
+            if !flags.iter().any(|f| f == name) {
+                flags.push(name.to_string());
+            }
+        } else if !arg.starts_with('-') {
+            positional += 1;
+        }
+    }
+    // 하위 명령 낱말은 위치 인자로 세지 않는다
+    (
+        flags,
+        positional - usize::from(sub.is_some() && positional > 0),
+    )
+}
+
+/// `cli`에 플래그 이름을 붙인 줄.
+pub fn cli_shaped(
+    repo: &Repo,
+    command: &str,
+    sub: Option<&str>,
+    exit: u8,
+    reason: Option<&str>,
+    flags: &[String],
+) {
     let mut line = Map::new();
     line.insert("cli".into(), command.into());
     if let Some(sub) = sub {
@@ -151,6 +198,9 @@ pub fn cli(repo: &Repo, command: &str, sub: Option<&str>, exit: u8, reason: Opti
     line.insert("exit".into(), exit.into());
     if let Some(reason) = reason.filter(|_| exit != 0) {
         line.insert("reason".into(), reason.into());
+    }
+    if !flags.is_empty() {
+        line.insert("flags".into(), flags.into());
     }
     append(repo, line);
 }
@@ -308,5 +358,24 @@ mod tests {
         std::fs::write(&today, vec![b'x'; DAY_LIMIT as usize + 1]).unwrap();
         cli(&repo, "status", None, 0, None);
         assert_eq!(std::fs::metadata(&today).unwrap().len(), DAY_LIMIT + 1);
+    }
+
+    #[test]
+    fn shape_keeps_flag_names_and_counts_positionals_without_values() {
+        let args = |v: &[&str]| v.iter().map(std::ffi::OsString::from).collect::<Vec<_>>();
+        let (flags, n) = shape(
+            &args(&["set", "RSI-41", "--role", "tester", "--status=대기"]),
+            Some("set"),
+        );
+        assert_eq!(flags, ["--role", "--status"]);
+        // 값(RSI-41·tester)도 위치 인자로 세지만 글은 남지 않는다
+        assert_eq!(n, 2);
+        assert_eq!(
+            shape(&args(&["set"]), Some("set")),
+            (Vec::<String>::new(), 0)
+        );
+        assert_eq!(shape(&args(&[]), None), (Vec::<String>::new(), 0));
+        // 이름 꼴이 아닌 것은 버린다
+        assert!(shape(&args(&["--Secret=x", "-"]), None).0.is_empty());
     }
 }

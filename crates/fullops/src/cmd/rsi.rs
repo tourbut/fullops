@@ -985,6 +985,8 @@ fn from_usage(repo: &Repo, now: i64, s: &mut Signals) {
             // 종료 4(바깥 도구 실패)는 외부 요인이라 세지 않는다
             if let Some(cmd) = v["cli"].as_str() {
                 match v["exit"].as_u64() {
+                    // 인자 없이 부른 사용법 보기는 마찰이 아니다
+                    Some(1) if v["reason"] == "usage_bare" => {}
                     Some(1) => {
                         s.push(format!("cli:{cmd}"), t, 3, || {
                             format!("`fullops {cmd}`의 오류 종료")

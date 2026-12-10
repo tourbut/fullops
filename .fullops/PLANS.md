@@ -28,6 +28,7 @@
 | UP-DONEINBOX | 인박스 완료 안내를 '완료 보고를 채워 커밋한 뒤 fullops done'으로 고친다 | dev | 대기 선행: UP-T18READ | jevpet RSI-33 (msg_10a83c5ed151) |
 | UP-TICKBUSY | 다른 세션이 연 기록 전 회차가 있으면 rsi tick이 busy로 멈춘다(회차 줄에 세션을 적는다) | dev | 대기 선행: UP-DONEINBOX | jevpet RSI-38 (msg_43179dff83a0) |
 | UP-T18SED | T-18이 sed -n 같은 읽기와 기록 폴더 밖으로 가는 방향 바꾸기를 쓰기로 보지 않는다 | dev | 대기 선행: UP-TICKBUSY | jevpet RSI-39 (msg_43179dff83a0) |
+| UP-USAGESHAPE | 사용량 기록에 플래그 이름을 남기고 인자 없는 호출을 usage_bare로 갈라 RSI 후보에서 빼며 plan set이 --role을 받는다 | dev | 대기 선행: UP-T18SED | jevpet RSI-44 (msg_12590cbe766f) |
 
 행은 표 구분선 바로 아래부터 이어 적는다. 착수 전 상태 칸은 아래 셋 중 하나로 시작한다.
 - `대기`: 선행 과제가 모두 report 노드 이상이면 배정한다. 선행 과제는 같은 칸에 `선행: <과제 키>, <과제 키>`로 적는다.

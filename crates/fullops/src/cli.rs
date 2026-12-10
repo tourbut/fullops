@@ -411,17 +411,22 @@ fn dispatch(name: &str, args: Vec<OsString>, as_json: &mut bool) -> Result<u8, C
     }
     // 사용량 기록(인자 값은 남기지 않는다). 하위 명령은 알려진 낱말일 때만 남긴다
     let sub = crate::usage::sub_of(rest.first().and_then(|a| a.to_str()));
+    let (flags, positional) = crate::usage::shape(&rest, sub);
     let usage_repo = repo.clone();
     let result = run_in(command, json_flag, start, repo, rest);
     let set = crate::usage::take_reason();
     if let Some(repo) = &usage_repo {
         let exit = result.as_ref().map_or_else(CliError::exit, |code| *code);
         // 명령이 정한 사유가 먼저다. 정하지 않은 0 아닌 종료는 `other`다
-        let reason = set.unwrap_or_else(|| match &result {
+        let mut reason = set.unwrap_or_else(|| match &result {
             Err(e) => e.reason(),
             Ok(_) => "other".into(),
         });
-        crate::usage::cli(repo, command.name, sub, exit, Some(&reason));
+        // 인자 없이 부른 사용법 오류는 사용법 보기다(RSI 후보로 세지 않는다)
+        if reason == "usage" && flags.is_empty() && positional == 0 {
+            reason = "usage_bare".into();
+        }
+        crate::usage::cli_shaped(repo, command.name, sub, exit, Some(&reason), &flags);
     }
     result
 }

@@ -1677,6 +1677,49 @@ fn upstream_proposals_close_as_adopted_with_evidence() {
 }
 
 #[test]
+fn plan_set_takes_role_and_usage_keeps_flag_names_only() {
+    let sb = Sandbox::with(&Setup::default());
+    let lead = sb.path("lead");
+    let run = |args: &[&str]| sb.cli(&lead, args);
+    let add = [
+        "plan", "add", "A-1", "--role", "dev", "--goal", "g", "--source", "x",
+    ];
+    assert_eq!(run(&add).code, Some(0));
+    let set = run(&[
+        "plan",
+        "set",
+        "A-1",
+        "--role",
+        "tester",
+        "--status",
+        "대기(qq)",
+    ]);
+    assert_eq!(set.code, Some(0), "{}", set.stderr);
+    let rows = out(&run(&["plan", "list", "--json"]))["rows"].clone();
+    assert_eq!(rows[0]["status"], "대기(qq)");
+    assert_eq!(rows[0]["role"], "tester");
+    // 인자 없이 부른 하위 명령은 사용법 보기로 따로 적는다
+    assert_eq!(run(&["plan", "set"]).code, Some(1));
+    let dir = lead.join(".git/fullops/usage");
+    let text: String = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
+        .collect();
+    let lines: Vec<Value> = text
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let plan: Vec<&Value> = lines
+        .iter()
+        .filter(|v| v["cli"] == "plan" && v["sub"] == "set")
+        .collect();
+    assert_eq!(plan[0]["flags"], json!(["--role", "--status"]), "{plan:?}");
+    assert_eq!(plan[1]["reason"], "usage_bare", "{plan:?}");
+    // 값은 남지 않는다
+    assert!(!text.contains("tester") && !text.contains("qq"), "{text}");
+}
+
+#[test]
 fn plan_set_takes_status_flag() {
     let sb = Sandbox::with(&Setup::default());
     let lead = sb.path("lead");
