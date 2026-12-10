@@ -629,7 +629,8 @@ fn n2_runtime_swap_while_a_hook_is_running() {
             .starts_with('{')
     );
     assert_eq!(record()["version"], "2.0.3");
-    assert_eq!(old_bins(&fixed).len(), 3);
+    // 세 번째 교체에서 가장 오래된 옛 실행본을 지운다(최근 2개만 남긴다)
+    assert_eq!(old_bins(&fixed).len(), 2);
     assert!(fixed.is_file());
 
     // --rollback은 가장 최근 옛 파일로 되돌린다
@@ -651,7 +652,7 @@ fn n2_runtime_swap_while_a_hook_is_running() {
         let refused = sb.fullops(&lead, &args, &[("PATH", "../bin")], b"");
         assert_eq!(refused.code, Some(1), "{args:?}: {}", refused.stderr);
     }
-    assert_eq!(old_bins(&fixed).len(), 3);
+    assert_eq!(old_bins(&fixed).len(), 2);
     assert_eq!(record()["version"], "2.0.2");
 
     // 되돌린 버전은 고정된다: 플러그인(2.0.3)이 더 높아도 다음 SessionStart의 S-04가 다시 올리지 않는다
@@ -664,7 +665,7 @@ fn n2_runtime_swap_while_a_hook_is_running() {
     );
     assert_eq!(after.code, Some(0), "{}", after.stderr);
     assert_eq!(record()["version"], "2.0.2");
-    assert_eq!(old_bins(&fixed).len(), 3);
+    assert_eq!(old_bins(&fixed).len(), 2);
     assert_eq!(std::fs::read(&fixed).unwrap(), before);
     let doctor = sb.fullops(&lead, &["doctor"], &[("PATH", "../bin")], b"");
     assert!(doctor.stdout.contains("고정돼 있다"), "{}", doctor.stdout);
