@@ -63,7 +63,7 @@
 | UP-LOSTDONE | hook 실패·시간 초과로 fullops 기록 없이 읽음 처리된 worker_done을 wait·merge가 Orca에서 되찾아 통합 대기로 적고, M-02 문구가 그 복구를 알린다 | dev | 완료(2.9.18) | jevpet RSI-86 (msg_5629bd118702) |
 | RSI-34 | rsi check의 위반 종료에 사유 violation을 적고 설계된 멈춤으로 보아 refuse:rsi:other 후보에서 뺀다 | dev | 완료(2.9.18) | RSI 레저 RSI-34 |
 | UP-RV00FLAKE | Windows CI에서 review snapshot --sha가 간헐적으로 RV-00(구현자 세션 모름)으로 거절되는 원인을 찾아 고친다(review_reject_reopens_and_the_fix_round_merges) | dev | 보류(재현 안 됨: 다음 Windows CI 발생의 state.json·세션 파일을 받아 원인 확인) | 쿠어 msg_13180d75af28 4번 |
-| RSI-36 | [rsi] release 문구를 cargo xtask bump·verify-release 두 명령으로 바꾼다 | dev | 대기 | RSI 레저 RSI-36 |
+| RSI-36 | [rsi] release 문구를 cargo xtask bump·verify-release 두 명령으로 바꾼다 | dev | 완료(2.9.18) | RSI 레저 RSI-36 |
 | UP-FASTREL | 병합에서 태그까지 5분 안: PR에서 시험한 트리를 병합한 릴리스는 시험 행렬을 건너뛰고, release의 check와 build를 나란히 돌린다 | dev | 완료(2.9.18) | 쿠어 msg_13180d75af28(주인 승인 msg_8f0b28126be4) |
 
 행은 표 구분선 바로 아래부터 이어 적는다. 착수 전 상태 칸은 아래 셋 중 하나로 시작한다.
