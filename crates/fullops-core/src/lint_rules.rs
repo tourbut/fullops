@@ -278,7 +278,8 @@ pub fn skip_reason(
     }
     match command.level {
         Some(min) if min > level => Some(format!("적용 레벨 {level}, 명령의 최소 레벨 {min}")),
-        _ if !code_changed => Some(msg::SKIP_NO_CODE.into()),
+        // `paths`가 맞았으면 그 파일이 코드 확장자 밖(Makefile, 잠금 파일, .sql)이어도 돈다
+        _ if !code_changed && command.paths.is_none() => Some(msg::SKIP_NO_CODE.into()),
         _ => None,
     }
 }
@@ -1433,5 +1434,33 @@ mod tests {
         ] {
             assert!(SKIP.hit(line), "{line}");
         }
+    }
+
+    /// KnowsLink RSI-96: `paths`가 맞은 시험 명령은 코드 확장자 밖 파일만 바뀌어도 돈다. `paths`가 없으면 지금처럼 건너뛴다.
+    #[test]
+    fn matched_paths_run_a_test_without_code_changes() {
+        let command: LintCommand = serde_json::from_str(
+            r#"{"name":"product-test","kind":"test","run":["make","test"],"paths":["Makefile","db/**"]}"#,
+        )
+        .unwrap();
+        let changed = |p: &str| vec![p.to_string()];
+        assert_eq!(
+            skip_reason(&command, TestLevel::Standard, &changed("Makefile"), false),
+            None
+        );
+        assert_eq!(
+            skip_reason(&command, TestLevel::Standard, &changed("db/a.sql"), false),
+            None
+        );
+        assert_eq!(
+            skip_reason(&command, TestLevel::Standard, &changed("README.md"), false).as_deref(),
+            Some(msg::SKIP_PATHS)
+        );
+        let plain: LintCommand =
+            serde_json::from_str(r#"{"name":"test","kind":"test","run":["make","test"]}"#).unwrap();
+        assert_eq!(
+            skip_reason(&plain, TestLevel::Standard, &changed("Makefile"), false).as_deref(),
+            Some(msg::SKIP_NO_CODE)
+        );
     }
 }
