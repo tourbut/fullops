@@ -106,8 +106,10 @@ pub fn rows(state: &State, plan: &Plan, accepted: &dyn Fn(&Completion) -> bool) 
             .tasks
             .get(&key)
             .and_then(|t| t.extra.get("reset_wait"))
+            .filter(|_| report.is_none())
         {
-            // `dispatch --wait-until`이 적은 리셋 대기. 다시 배정하면 지워진다
+            // `dispatch --wait-until`이 적은 리셋 대기. 다시 배정하면 지워진다.
+            // 한도가 풀린 원래 worker가 보고했으면 리뷰·병합 대기다(아래 보고 가지)
             let text = |k: &str| w[k].as_str().unwrap_or("?").to_string();
             let role = state
                 .dispatches
@@ -186,6 +188,37 @@ mod tests {
             "hold": held.then(|| serde_json::json!({"reason": "운영 반영 뒤", "owner": "lead", "resume": "반영", "at": 1})),
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn a_report_outranks_a_reset_wait() {
+        let mut state = State::default();
+        let wait = |state: &mut State, key: &str| {
+            let mut t: fullops_core::model::TaskCounters =
+                serde_json::from_value(serde_json::json!({})).unwrap();
+            t.extra.insert(
+                "reset_wait".into(),
+                serde_json::json!({"reason": "limit", "until": "12:00"}),
+            );
+            state.tasks.insert(TaskKey::new(key).unwrap(), t);
+        };
+        wait(&mut state, "A-1");
+        wait(&mut state, "A-2");
+        wait(&mut state, "A-3");
+        state.completions = vec![completion("A-1", false), completion("A-2", false)];
+        let accepted = |c: &Completion| c.id == MessageId::new("m-A-2").unwrap();
+        let got: Vec<(String, Lane, bool)> = rows(&state, &Plan::default(), &accepted)
+            .into_iter()
+            .map(|r| (r.key.to_string(), r.lane, r.detail.contains("재배정 대기")))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("A-3".to_string(), Lane::Working, true),
+                ("A-1".to_string(), Lane::Review, false),
+                ("A-2".to_string(), Lane::Merge, false),
+            ]
+        );
     }
 
     #[test]
