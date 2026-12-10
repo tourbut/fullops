@@ -2026,7 +2026,13 @@ fn a_direct_rsi_task_lands_when_its_commit_reaches_the_remote_base() {
         // 넘기면 과제가 시작된다(fake-orca가 lead에 보낸다)
         sb.orca_rule(json!({"when": ["orchestration", "send"], "stdout": json!({"ok": true, "result": {}}).to_string()}));
         let started = sb.cli(&lead, &["rsi", "handoff", "RSI-1"]);
-        assert_eq!(started.code, Some(0), "{}{}", started.stdout, started.stderr);
+        assert_eq!(
+            started.code,
+            Some(0),
+            "{}{}",
+            started.stdout,
+            started.stderr
+        );
     }
     steps(
         &mut d,
