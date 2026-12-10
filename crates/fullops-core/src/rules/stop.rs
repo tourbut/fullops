@@ -316,20 +316,20 @@ pub(super) fn x05(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
 pub(super) fn x06(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
     // dev 직접 작업의 완료 기록은 통합을 기다리지 않는다. 기본 브랜치에 들어갔으면 통합 시각만 적는다(RSI가 병합을 안다)
     let state = known!(facts.state());
-    // 그 과제의 독립 리뷰가 돌고 있거나 결정이 열려 있으면 병합하지 않고 기다리는 중이다(M-04 흐름)
-    let waiting = |key: &Option<TaskKey>| {
-        key.as_ref().is_some_and(|key| {
-            state.dispatches.iter().any(|d| {
-                &d.key == key
-                    && d.purpose == Purpose::Review
-                    && d.settled.is_none()
-                    && !d.is_reservation()
-            }) || state
-                .decisions
-                .iter()
-                .any(|d| d.key.as_ref() == Some(key) && d.status == DecisionStatus::Open)
-        })
-    };
+    // 그 과제의 독립 리뷰가 돌고 있거나 결정이 열려 있으면 병합하지 않고 기다리는 중이다(M-04 흐름).
+    // 리뷰는 Orca가 살아 있다고 볼 때만 기다린다: 죽은 배정은 병합 남음으로 알린다
+    let decided: BTreeSet<TaskKey> = state
+        .decisions
+        .iter()
+        .filter(|d| d.status == DecisionStatus::Open)
+        .filter_map(|d| d.key.clone())
+        .collect();
+    let reviews: Vec<(TaskKey, DispatchId)> = state
+        .dispatches
+        .iter()
+        .filter(|d| d.purpose == Purpose::Review && d.settled.is_none() && !d.is_reservation())
+        .map(|d| (d.key.clone(), d.id.clone()))
+        .collect();
     let open: Vec<(MessageId, Option<TaskKey>, Option<Sha>, bool)> = state
         .completions
         .iter()
@@ -339,8 +339,23 @@ pub(super) fn x06(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
                 c.id.clone(),
                 c.key.clone(),
                 c.sha.clone(),
-                c.hold.is_some() || c.direct || waiting(&c.key),
+                c.hold.is_some() || c.direct,
             )
+        })
+        .collect();
+    let mut waiting = |key: &Option<TaskKey>| {
+        key.as_ref().is_some_and(|key| {
+            decided.contains(key)
+                || reviews
+                    .iter()
+                    .any(|(k, id)| k == key && facts.orca_live(id) == Known::Yes(true))
+        })
+    };
+    let open: Vec<(MessageId, Option<TaskKey>, Option<Sha>, bool)> = open
+        .into_iter()
+        .map(|(id, key, sha, held)| {
+            let held = held || waiting(&key);
+            (id, key, sha, held)
         })
         .collect();
     let (mut landed, mut left) = (Vec::new(), Vec::new());
