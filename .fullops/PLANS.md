@@ -53,6 +53,7 @@
 | UP-STARSKIP | 이름을 모르는 스킬 묶음(*)은 의존 목록 지문이 같고 지난 설치가 그 호스트들에서 끝났으면 다시 받지 않는다 | dev | 완료(2.9.15) | 쿠어 msg_f53a99dc340e(2.9.13 설치 4분, skills 재설치) |
 | UP-STARTPROBE | 실행본을 바꿔 넣은 직후 새 실행본이 --version에 시간 안에 답하지 못하면 앞 실행본으로 되돌린다 | dev | 완료(2.9.15) | KnowsLink KL-UP-1210-A·B (msg_a9375b78f769) |
 | UP-X03LINT | fullops-work 스킬의 lint·CI 대기 안내를 포그라운드 한 가지로 바로잡는다(Claude Code는 Bash timeout 600000) | dev | 완료(2.9.16) | KnowsLink RSI-76 (msg_3e9526c456f6) |
+| UP-X06WAIT | X-06이 독립 리뷰 배정이 돌거나 결정이 열린 과제의 완료 보고는 대기로 보고 막지 않는다 | dev | 대기 | KnowsLink RSI-77 (msg_6dfdd2259211) |
 
 행은 표 구분선 바로 아래부터 이어 적는다. 착수 전 상태 칸은 아래 셋 중 하나로 시작한다.
 - `대기`: 선행 과제가 모두 report 노드 이상이면 배정한다. 선행 과제는 같은 칸에 `선행: <과제 키>, <과제 키>`로 적는다.

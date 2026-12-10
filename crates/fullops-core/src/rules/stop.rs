@@ -8,6 +8,7 @@ use crate::model::{
     AckBy, Actor, DispatchId, HookInput, Known, Landing, MessageId, Plan, RoleId, RunId, RunOwner,
     Sha, TaskKey, WorkOutcome, ack_by, orca_wakes,
 };
+use crate::model::{DecisionStatus, Purpose};
 use std::collections::BTreeSet;
 
 /// 하위 작업 남음(설계 6.6절). dispatch가 묶이지 않았거나 `state.json`을 읽지 못하면 거짓이다.
@@ -314,7 +315,22 @@ pub(super) fn x05(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
 /// X-06
 pub(super) fn x06(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
     // dev 직접 작업의 완료 기록은 통합을 기다리지 않는다. 기본 브랜치에 들어갔으면 통합 시각만 적는다(RSI가 병합을 안다)
-    let open: Vec<(MessageId, Option<TaskKey>, Option<Sha>, bool)> = known!(facts.state())
+    let state = known!(facts.state());
+    // 그 과제의 독립 리뷰가 돌고 있거나 결정이 열려 있으면 병합하지 않고 기다리는 중이다(M-04 흐름)
+    let waiting = |key: &Option<TaskKey>| {
+        key.as_ref().is_some_and(|key| {
+            state.dispatches.iter().any(|d| {
+                &d.key == key
+                    && d.purpose == Purpose::Review
+                    && d.settled.is_none()
+                    && !d.is_reservation()
+            }) || state
+                .decisions
+                .iter()
+                .any(|d| d.key.as_ref() == Some(key) && d.status == DecisionStatus::Open)
+        })
+    };
+    let open: Vec<(MessageId, Option<TaskKey>, Option<Sha>, bool)> = state
         .completions
         .iter()
         .filter(|c| c.outcome == WorkOutcome::Succeeded && c.landed_at.is_none())
@@ -323,7 +339,7 @@ pub(super) fn x06(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
                 c.id.clone(),
                 c.key.clone(),
                 c.sha.clone(),
-                c.hold.is_some() || c.direct,
+                c.hold.is_some() || c.direct || waiting(&c.key),
             )
         })
         .collect();

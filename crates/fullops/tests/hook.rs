@@ -917,6 +917,56 @@ fn lead_stop_rules_follow_state() {
     assert_eq!(line["intents"], json!(["OrcaWorkerStart"]));
 }
 
+/// X-06: 완료 보고의 과제에 독립 리뷰가 돌고 있거나 결정이 열려 있으면 병합을 기다리는 중이라 막지 않는다.
+#[test]
+fn x06_waits_for_an_open_review_or_decision_on_the_task() {
+    let h = Hooks::new(&Setup::default());
+    let dev = h.sb.path("dev");
+    let lead = h.sb.path("lead");
+    let sha = h.commit("dev", "src/a.py", "print(1)\n");
+    let done = json!({"how": "done", "outcome": "succeeded", "message": "msg_1", "at": 20});
+    let completion = json!({"id": "msg_1", "dispatch": "ctx_1", "key": "A-1", "role": "dev", "branch": "fullops/dev",
+        "sha": sha, "sha_source": "done", "outcome": "succeeded", "received_at": 20});
+    let state = |review: Value| {
+        json!({"v": 1,
+            "runs": [run_of("run_1", "lead", None)],
+            "dispatches": [
+                dispatch("ctx_1", "run_1", "term_1", &dev, json!({"settled": done})),
+                dispatch("ctx_2", "run_1", "term_2", &dev, review),
+            ],
+            "completions": [completion]})
+    };
+    let x06 = |out: &Value| reason(out).starts_with("FullOps[X-06]: ");
+    // 리뷰 배정이 돌고 있다
+    h.set_state(state(json!({"purpose": "review"})));
+    assert!(!x06(&h.stop("lead", "s1", &[])), "리뷰 중에는 막지 않는다");
+    // 리뷰가 끝났다: 병합이 남았다
+    h.set_state(state(json!({"purpose": "review", "settled": done})));
+    assert!(x06(&h.stop("lead", "s2", &[])));
+    // 그 과제의 결정이 열려 있다
+    let added = h.sb.cli(
+        &lead,
+        &[
+            "decision",
+            "add",
+            "--key",
+            "A-1",
+            "--question",
+            "독립 리뷰를 받을까?",
+        ],
+    );
+    assert!(
+        added.stdout.contains("결정"),
+        "{}{}",
+        added.stdout,
+        added.stderr
+    );
+    assert!(
+        !x06(&h.stop("lead", "s3", &[])),
+        "결정 대기 중에는 막지 않는다"
+    );
+}
+
 #[test]
 fn worker_stop_rules_follow_state() {
     let h = Hooks::new(&Setup::default());
