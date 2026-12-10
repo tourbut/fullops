@@ -504,3 +504,24 @@ fn own_path_as_first_argument_is_skipped() {
     );
     assert!(String::from_utf8_lossy(&out.stdout).starts_with("fullops "));
 }
+
+#[test]
+fn another_fullops_path_as_first_argument_is_skipped() {
+    // 다른 자리의 fullops 실행 파일 경로(고정 위치 실행본)가 첫 인자로 들어와도 명령으로 읽지 않는다
+    let exe = fullops_testkit::bin("fullops");
+    let dir = std::env::temp_dir().join(format!("fullops-arg-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let other = dir.join(exe.file_name().unwrap());
+    std::fs::copy(&exe, &other).unwrap();
+    let out = std::process::Command::new(&exe)
+        .arg(&other)
+        .arg("--version")
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
