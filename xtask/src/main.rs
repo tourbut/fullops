@@ -1,7 +1,8 @@
-//! 개발 작업 실행기(설계 10.1절). `cargo xtask <dist|orca-catalog|bench|compare|baseline>`.
+//! 개발 작업 실행기(설계 10.1절). `cargo xtask <dist|bump|orca-catalog|bench|compare|baseline>`.
 
 mod baseline;
 mod bench;
+mod bump;
 mod compare;
 mod dist;
 mod orca_catalog;
@@ -14,11 +15,12 @@ fn main() -> ExitCode {
     let rest: Vec<String> = args.collect();
     let result = match task.as_str() {
         "dist" => dist::run(&rest),
+        "bump" => bump::run(&rest),
         "bench" => bench::run(&rest),
         "compare" => compare::run(&rest),
         "baseline" => baseline::run(&rest),
         "orca-catalog" => orca_catalog::run(&rest),
-        _ => Err("사용법: cargo xtask <dist|orca-catalog|bench|compare|baseline>".to_string()),
+        _ => Err("사용법: cargo xtask <dist|bump|orca-catalog|bench|compare|baseline>".to_string()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
