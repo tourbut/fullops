@@ -70,7 +70,7 @@
 | UP-REVTESTS | 리뷰 판정에서 줄을 더하기만 한 시험 파일(새 시험)을 코드 줄로 세지 않는다(삭제 줄이 있는 시험 변경은 센다) | dev | 완료(2.9.20) | 쿠어 msg_6fababc798a8(주인 위임) |
 | UP-NEXTEST | Windows CI 시험을 cargo-nextest로 돌리고 cargo test와 시험 수가 같은지 확인한다 | dev | 완료(2.9.20) | 쿠어 msg_6fababc798a8(주인 위임) |
 | UP-LESSONLEN | rsi lesson 200자 상한을 사용법·스킬에 적고 초과 거절을 usage 기록의 case too_long으로 남긴다 | dev | 완료(2.9.20) | KnowsLink RSI-93 (msg_189983f3f201) |
-| UP-LINTREUSE | merge가 병합 트리와 worker 통과 트리의 차이가 .fullops 기록 파일뿐이면 worker lint를 재사용한다 | dev | 대기 | 쿠어 msg_29635b8a3bf7(KnowsLink SAR-FASTSHIP) |
+| UP-LINTREUSE | merge가 병합 트리와 worker 통과 트리의 차이가 .fullops 기록 파일뿐이면 worker lint를 재사용한다 | dev | 완료(2.9.20) | 쿠어 msg_29635b8a3bf7(KnowsLink SAR-FASTSHIP) |
 
 행은 표 구분선 바로 아래부터 이어 적는다. 착수 전 상태 칸은 아래 셋 중 하나로 시작한다.
 - `대기`: 선행 과제가 모두 report 노드 이상이면 배정한다. 선행 과제는 같은 칸에 `선행: <과제 키>, <과제 키>`로 적는다.
