@@ -46,6 +46,18 @@ fn star_bundle_done(step: &Step, done: &[HostId]) -> bool {
     skill_names_of(&step.argv).contains(&"*") && step.hosts.iter().all(|h| done.contains(h))
 }
 
+/// `*` 묶음을 다시 받지 않아도 되는 호스트: 지난 설치가 끝났고(complete) 그것이 이레 안이다.
+/// 이레가 지나면 묶음 원천에 새로 생긴 스킬을 받으려고 다시 부른다(D019 조건).
+fn recently_done(state: Option<&fullops_store::DepsState>, now: i64) -> Vec<HostId> {
+    const STAR_REFRESH_SECS: i64 = 7 * 24 * 3600;
+    state
+        .iter()
+        .flat_map(|s| s.hosts.iter())
+        .filter(|(_, h)| h.complete && now - h.at <= STAR_REFRESH_SECS)
+        .map(|(&host, _)| host)
+        .collect()
+}
+
 fn skill_names_of(argv: &[String]) -> Vec<&str> {
     argv.iter()
         .skip_while(|a| *a != "--skill")
@@ -972,12 +984,7 @@ fn install(ctx: &Ctx, args: &Args) -> Result<u8, CliError> {
             .yes()
             .filter(|s| s.manifest_sha256 == manifest_sha);
         let fresh = previous.is_some();
-        let done: Vec<HostId> = previous
-            .iter()
-            .flat_map(|s| s.hosts.iter())
-            .filter(|(_, h)| h.complete)
-            .map(|(&host, _)| host)
-            .collect();
+        let done = recently_done(previous.as_ref(), fullops_store::now());
         for step in &skills {
             if skills_present(step, fresh) || star_bundle_done(step, &done) {
                 ctx.note(&format!("[skills] 이미 있어 건너뜀: {}", step.what));
@@ -1434,6 +1441,31 @@ mod tests {
             &step(&["a"]),
             &[HostId::Codex, HostId::Grok]
         ));
+    }
+
+    #[test]
+    fn a_star_bundle_is_fetched_again_after_a_week() {
+        use fullops_core::model::HostId;
+        let install = |at: i64, complete: bool| fullops_store::HostInstall {
+            at,
+            self_version: "2.9.15".into(),
+            complete,
+            failed: vec![],
+        };
+        let now = 1_000_000_000;
+        let day = 24 * 3600;
+        let state = fullops_store::DepsState {
+            v: 1,
+            manifest_sha256: "x".into(),
+            hosts: [
+                (HostId::Codex, install(now - 6 * day, true)),
+                (HostId::Grok, install(now - 8 * day, true)),
+                (HostId::Agy, install(now, false)),
+            ]
+            .into(),
+        };
+        assert_eq!(super::recently_done(Some(&state), now), vec![HostId::Codex]);
+        assert!(super::recently_done(None, now).is_empty());
     }
 
     #[test]
