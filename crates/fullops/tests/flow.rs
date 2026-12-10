@@ -1584,6 +1584,51 @@ fn rsi_check_before_the_report_checks_the_branch_head() {
 }
 
 #[test]
+fn a_second_session_does_not_tick_into_an_open_cycle() {
+    let sb = Sandbox::with(&Setup::default());
+    let lead = sb.path("lead");
+    let toml = lead.join(".fullops/fullops.toml");
+    let text = std::fs::read_to_string(&toml).unwrap();
+    std::fs::write(
+        &toml,
+        format!("{text}\n[rsi]\nenabled = true\nlead = \"term_lead\"\n"),
+    )
+    .unwrap();
+    sb.git_ok(&lead, &["commit", "-qam", "rsi 켜기"]);
+    sb.git_ok(&lead, &["push", "-q", "origin", "HEAD"]);
+    let added = sb.cli(
+        &lead,
+        &[
+            "rsi",
+            "add",
+            "--kind",
+            "improve",
+            "--title",
+            "t",
+            "--hypothesis",
+            "h",
+            "--done-when",
+            "d",
+        ],
+    );
+    assert_eq!(added.code, Some(0), "{}", added.stderr);
+    let tick = |who: &str| {
+        let run = sb.fullops(
+            &lead,
+            &["rsi", "tick", "--json"],
+            &[("ORCA_TERMINAL_HANDLE", who)],
+            b"",
+        );
+        let out: Value = serde_json::from_str(&run.stdout).unwrap_or(Value::Null);
+        (run.code, out["stop"].clone())
+    };
+    assert_eq!(tick("term_a").0, Some(0));
+    // 기록 전 회차를 다른 세션이 쥐고 있으면 멈추고, 연 세션은 다시 볼 수 있다
+    assert_eq!(tick("term_b"), (Some(2), json!("busy")));
+    assert_eq!(tick("term_a").0, Some(0));
+}
+
+#[test]
 fn upstream_proposals_close_as_adopted_with_evidence() {
     let sb = Sandbox::with(&Setup::default());
     let lead = sb.path("lead");
