@@ -40,7 +40,7 @@ description: FullOps 활성 레포에서 RSI 모드(개선점·새 기능을 스
    | `phase`가 `failed`이거나 lead가 포기했다 | `fullops rsi set <ID> --status rejected --note "<왜>"` |
    | 가설 자체가 틀렸다 | `fullops rsi set <ID> --status refuted --note "<근거>"`. 같은 가설은 다시 받지 않는다 |
 
-   `pending`은 표본이 모자란 것이다. 건드리지 않는다(`set`이 `adopted`·`no_effect`·`regressed`를 거절한다). 판정 뒤 `next`가 `propose`였으면 4번으로 간다.
+   `pending`은 표본이 모자란 것이다. 건드리지 않는다(`set`이 `adopted`·`no_effect`·`regressed`를 거절한다). 판정 뒤 결과의 `then`이 `propose`면 같은 회차에서 4번으로 간다(`tick`을 다시 부르지 않는다. 다시 부르면 새 회차가 열린다). `stop`이면 7번이다.
 4. 고르기. `proposed`(레저에 이미 적힌 제안)가 있으면 그것부터, 없으면 `candidates`의 맨 앞(가장 많이 반복된 군집)을 고른다. `lessons`에 있는 가설과 같은 뜻이면 건너뛴다. 후보가 없고 새 기능 아이디어가 있으면 그것도 된다. `autonomy`가 `agent`면 이 순서에 묶이지 않는다: 원인·기대 효과·비용을 견주어 고르고, 과제로 만들 가치가 없는 제안은 `fullops rsi set <ID> --status dropped --note "<왜>"`로 버린다.
    - 후보마다 원인을 코드·문서에서 짧게 확인하고 가설을 한 문장으로 쓴다. 완료 조건은 기계로 확인할 수 있어야 한다(예: "`lint:E1` 사건이 병합 뒤 14일 기대치보다 2σ 넘게 줄어든다", "`fullops plan ready`가 X를 낸다").
    - 원인이 이 레포에서 못 바꾸는 것(fullops 실행본에 내장된 지시서 양식·기본 지침·안내 문구, 플러그인 스킬)이면 `--kind upstream`으로 적는다. 레포의 사본(`.fullops/templates/handover.md`)을 고쳐도 `fullops task new`는 내장 양식을 쓴다. 업스트림 제안은 넘기지 않는다(`handoff`가 거절한다). `fullops rsi observe`에 따로 남아 사람이 fullops 쪽에 전한다.

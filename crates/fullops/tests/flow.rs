@@ -1629,6 +1629,46 @@ fn a_second_session_does_not_tick_into_an_open_cycle() {
 }
 
 #[test]
+fn tick_says_what_follows_the_judging_in_the_same_cycle() {
+    let sb = Sandbox::with(&Setup::default());
+    let lead = sb.path("lead");
+    let toml = lead.join(".fullops/fullops.toml");
+    let text = std::fs::read_to_string(&toml).unwrap();
+    std::fs::write(
+        &toml,
+        format!("{text}\n[rsi]\nenabled = true\nlead = \"term_lead\"\n"),
+    )
+    .unwrap();
+    sb.git_ok(&lead, &["commit", "-qam", "rsi 켜기"]);
+    sb.git_ok(&lead, &["push", "-q", "origin", "HEAD"]);
+    let added = sb.cli(
+        &lead,
+        &[
+            "rsi",
+            "add",
+            "--kind",
+            "improve",
+            "--title",
+            "t",
+            "--hypothesis",
+            "h",
+            "--done-when",
+            "d",
+        ],
+    );
+    assert_eq!(added.code, Some(0), "{}", added.stderr);
+    let run = sb.cli(&lead, &["rsi", "tick", "--json"]);
+    let out: Value = serde_json::from_str(&run.stdout).unwrap();
+    // 판정할 것이 없으면 `then`은 `stop`이다(판정이 있을 때만 같은 회차의 후속 단계가 된다)
+    assert_eq!(
+        (out["next"].clone(), out["then"].clone()),
+        (json!("propose"), json!("stop")),
+        "{}",
+        run.stdout
+    );
+}
+
+#[test]
 fn upstream_proposals_close_as_adopted_with_evidence() {
     let sb = Sandbox::with(&Setup::default());
     let lead = sb.path("lead");
