@@ -65,8 +65,8 @@ jobs:
           if [ "$passed" -lt 3 ] && git fetch -q --depth=2 origin "$GITHUB_SHA" && head=$(git rev-parse -q --verify "$GITHUB_SHA^2") \
             && [ "$(git rev-parse "$GITHUB_SHA^{tree}")" = "$(git rev-parse "$head^{tree}")" ]; then
             pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$head/check-runs?per_page=100" \
-              -q '[.check_runs[] | select(.name == "test (windows-latest)" or .name == "test (ubuntu-latest)") | select(.conclusion == "success") | .name] | unique | length')
-            [ "$pr" -ge 2 ] && passed=3
+              -q '[.check_runs[] | select(.name == "test (windows-latest)" or .name == "test (windows-latest 2/2)" or .name == "test (ubuntu-latest)") | select(.conclusion == "success") | .name] | unique | length')
+            [ "$pr" -ge 3 ] && passed=3
           fi
           [ "$passed" -ge 3 ] || { echo "$GITHUB_SHA에서 세 OS의 ci 시험이 통과하지 않았다($passed/3)"; exit 1; }
       - uses: dtolnay/rust-toolchain@stable

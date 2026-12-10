@@ -61,7 +61,7 @@ jobs:
             full:true) os='["windows-latest","macos-latest","ubuntu-latest"]' ;;
             *) os='["windows-latest","ubuntu-latest"]' ;;
           esac
-          # 릴리스 병합 커밋의 트리가 PR head 트리와 같고 그 head에서 Windows·Linux 시험이 통과했으면 같은 내용을 다시 시험하지 않는다.
+          # 릴리스 병합 커밋의 트리가 PR head 트리와 같고 그 head에서 Windows(두 몫)·Linux 시험이 통과했으면 같은 내용을 다시 시험하지 않는다.
           # 릴리스가 아닌 main push는 지금처럼 시험한다(시험 잡이 main 캐시를 저장한다).
           # 트리가 같으면 PR CI가 시험한 병합 트리(head + 그때의 main)도 이 트리다. 하나라도 확인하지 못하면 지금처럼 시험한다
           tested=false
@@ -69,8 +69,8 @@ jobs:
             && head=$(git rev-parse -q --verify "$GITHUB_SHA^2") \
             && [ "$(git rev-parse "$GITHUB_SHA^{tree}")" = "$(git rev-parse "$head^{tree}")" ]; then
             passed=$(gh api "repos/$GITHUB_REPOSITORY/commits/$head/check-runs?per_page=100" \
-              -q '[.check_runs[] | select(.name == "test (windows-latest)" or .name == "test (ubuntu-latest)") | select(.conclusion == "success") | .name] | unique | length' 2>/dev/null) || passed=0
-            [ "${passed:-0}" -ge 2 ] && tested=true
+              -q '[.check_runs[] | select(.name == "test (windows-latest)" or .name == "test (windows-latest 2/2)" or .name == "test (ubuntu-latest)") | select(.conclusion == "success") | .name] | unique | length' 2>/dev/null) || passed=0
+            [ "${passed:-0}" -ge 3 ] && tested=true
           fi
           echo "범위 $scope, OS $os, 릴리스 $release($version), PR에서 시험됨 $tested"
           { echo "scope=$scope"; echo "os=$os"; echo "release=$release"; echo "version=$version"; echo "tested=$tested"; } >> "$GITHUB_OUTPUT"
@@ -78,10 +78,18 @@ jobs:
   test:
     needs: changes
     if: needs.changes.outputs.scope != 'dist' && needs.changes.outputs.tested != 'true'
+    # Windows 시험은 nextest 몫 두 개로 나눠 두 러너에서 돈다. 1번 몫이 체크 이름 `test (windows-latest)`를 잇는다
+    name: test (${{ matrix.os }}${{ matrix.part == 2 && ' 2/2' || '' }})
     strategy:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.changes.outputs.os) }}
+        part: [1, 2]
+        exclude:
+          - os: ubuntu-latest
+            part: 2
+          - os: macos-latest
+            part: 2
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -102,20 +110,28 @@ jobs:
         if: matrix.os == 'windows-latest'
       - name: 시험(nextest)
         if: matrix.os == 'windows-latest'
+        env:
+          PART: ${{ matrix.part }}
         run: |
-          # cargo test와 같은 시험 집합인지 건수로 본다
+          # cargo test와 같은 시험 집합인지, 두 몫을 합치면 그 전부인지 건수로 본다
+          count='let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);console.log(Object.values(j["rust-suites"]).reduce((n,x)=>n+Object.values(x.testcases).filter(t=>t["filter-match"].status==="matches").length,0))})'
           want=$(cargo test --no-fail-fast -q -- --list --format terse 2>/dev/null | grep -c ': test$')
-          got=$(cargo nextest list --message-format json | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const j=JSON.parse(s);console.log(j['test-count']??Object.values(j['rust-suites']).reduce((n,x)=>n+Object.keys(x.testcases).length,0))})")
-          echo "cargo test $want건, nextest $got건"
-          [ "$want" = "$got" ] || { echo "nextest가 도는 시험 수가 cargo test와 다르다"; exit 1; }
-          cargo nextest run --no-fail-fast
+          # cargo test 목록에는 #[ignore] 시험도 있다. 그래서 전체는 --run-ignored all로, 몫은 실제로 도는 것(무시 제외)으로 센다
+          all=$(cargo nextest list --run-ignored all --message-format json | node -e "$count")
+          run=$(cargo nextest list --message-format json | node -e "$count")
+          one=$(cargo nextest list --partition slice:1/2 --message-format json | node -e "$count")
+          two=$(cargo nextest list --partition slice:2/2 --message-format json | node -e "$count")
+          echo "cargo test $want건, nextest $all건(도는 것 $run), 몫 $one+$two건"
+          [ "$want" = "$all" ] && [ $((one + two)) = "$run" ] || { echo "nextest가 도는 시험 수가 cargo test와 다르다"; exit 1; }
+          cargo nextest run --no-fail-fast --partition "slice:$PART/2"
       - name: 교차 검사
-        if: matrix.os == 'windows-latest'
+        if: matrix.os == 'windows-latest' && matrix.part == 1
         run: |
           cargo check --all-targets --target aarch64-apple-darwin
           cargo check --all-targets --target x86_64-unknown-linux-gnu
       - name: npx 실행기 시험
         # 실행기는 OS마다 고르는 바이너리와 실행 비트가 달라 세 OS에서 돈다
+        if: matrix.part == 1
         run: node --test npx/fullops.test.cjs
       - name: 패널 시험
         if: matrix.os == 'ubuntu-latest'

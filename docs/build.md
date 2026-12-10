@@ -105,7 +105,7 @@ cargo xtask dist [--root <폴더>] [--target <타깃>]... [--prebuilt <폴더>] 
 
 - 릴리스 커밋에는 `dist/native/fullops`(바이너리 다섯 포함), 카탈로그 둘(`.claude-plugin/marketplace.json`, `.agents/plugins/marketplace.json`), Orca 패널 카탈로그 `orca-catalog.json`만 싣는다. `dist/directory/`는 싣지 않는다. 개발 커밋은 이것들을 건드리지 않는다.
 - 버전 올림 PR에서 `Cargo.toml`의 workspace 버전, `package.json`의 `version`, `.fullops/fullops.toml`의 `applied_version`을 함께 올리고 `crates/fullops/assets/releases/<버전>.md`를 쓴다. 패널을 바꿨으면 `panel/orca-plugin.json`의 `version`도 올린다. 이 레포의 적용 기록을 따로 PR로 올리지 않는다.
-- 그 PR이 main에 머지되면 `ci.yml`의 main push 실행이 `Cargo.toml`의 버전에 태그가 없는 것을 보고 `release.yml`을 부른다(`release` 잡). 병합 커밋의 트리가 PR head 트리와 같고 그 head에서 `test (windows-latest)`·`test (ubuntu-latest)`가 통과했으면 시험을 다시 돌리지 않고 바로 부른다. 아니면 세 OS 시험이 통과한 뒤 부른다. 수동 실행은 없다.
+- 그 PR이 main에 머지되면 `ci.yml`의 main push 실행이 `Cargo.toml`의 버전에 태그가 없는 것을 보고 `release.yml`을 부른다(`release` 잡). 병합 커밋의 트리가 PR head 트리와 같고 그 head에서 `test (windows-latest)`·`test (windows-latest 2/2)`·`test (ubuntu-latest)`가 통과했으면 시험을 다시 돌리지 않고 바로 부른다. 아니면 세 OS 시험이 통과한 뒤 부른다. 수동 실행은 없다.
 - macOS 시험(바로 부를 때)과 `arm64`는 릴리스를 막지 않고 나란히 돈다. 실패하면 ci 실행이 실패로 끝나고, 그 실패는 다음 패치에서 바로 고친다.
 - 수동 실행(workflow_dispatch, 버전 입력)은 실패한 릴리스를 다시 돌릴 때 쓴다. 시험을 다시 돌리지 않고 그 main 커밋에서 `test (<OS>)` 셋이 통과했는지 본다. `dry_run`을 켜면 main 밖에서도 돌고 검사까지만 한다(커밋·태그·Release 없음).
 
@@ -132,9 +132,9 @@ cargo xtask dist [--root <폴더>] [--target <타깃>]... [--prebuilt <폴더>] 
 | `docs/`·`plugin/skills/`·`.fullops/`·루트의 `*.md`만 | Linux `test` 하나(문서를 읽는 시험이 여러 통합 시험에 흩어져 있어 Linux 전체 시험으로 본다) |
 | 그 밖 | PR은 Linux·Windows `test`. main은 Windows·macOS·Linux `test`와 `arm64` |
 
-- 릴리스가 걸린 main push는 늘 전체 범위다. 다만 PR head와 트리가 같고 그 head의 Windows·Linux 시험이 통과했으면 시험 행렬 대신 macOS `test`와 `arm64`만 릴리스와 나란히 돈다(위 '릴리스 워크플로').
+- 릴리스가 걸린 main push는 늘 전체 범위다. 다만 PR head와 트리가 같고 그 head의 Windows(두 몫)·Linux 시험이 통과했으면 시험 행렬 대신 macOS `test`와 `arm64`만 릴리스와 나란히 돈다(위 '릴리스 워크플로').
 - 시험 잡은 `Swatinem/rust-cache`를 쓴다. 캐시는 main 실행만 저장하고 PR은 읽기만 한다.
-- Windows `test`는 `cargo nextest run`으로 시험 바이너리를 나란히 돌린다. 먼저 `cargo test -- --list`와 `cargo nextest list`의 시험 수가 같은지 보고 다르면 실패한다(doc 시험은 nextest가 돌리지 않는데 지금은 없다). Linux·macOS는 `cargo test`다.
+- Windows `test`는 `cargo nextest run --partition slice:<n>/2`로 두 러너에 나눠 돈다(`test (windows-latest)`와 `test (windows-latest 2/2)`). 먼저 `cargo test -- --list`와 `cargo nextest list --run-ignored all`의 시험 수가 같은지, 두 몫의 합이 도는 시험 전부인지 보고 다르면 실패한다(doc 시험은 nextest가 돌리지 않는데 지금은 없다). 교차 검사·npx 시험은 1번 몫만 한다. Linux·macOS는 `cargo test`다.
 - 필수 상태 검사(branch protection)는 없다. 걸게 되면 잡 이름이 범위에 따라 건너뛰어질 수 있으므로 건너뜀을 통과로 치는 검사(예: `changes`)를 고른다.
 
 ### Orca 패널 카탈로그
