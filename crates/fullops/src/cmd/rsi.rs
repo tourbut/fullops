@@ -1015,9 +1015,18 @@ fn from_usage(repo: &Repo, now: i64, s: &mut Signals) {
                     // 사유가 있으면 사유별로 나눈다. 사유가 없는 옛 줄은 `refuse:<명령>`으로 센다
                     Some(2) if designed_stop(cmd, v["sub"].as_str(), v["reason"].as_str()) => {}
                     Some(2) => match v["reason"].as_str() {
-                        Some(why) => s.push(format!("refuse:{cmd}:{why}"), t, 5, || {
-                            format!("`fullops {cmd}`의 거절(종료 2, 사유 {why})")
-                        }),
+                        Some(why) => {
+                            let signal = format!("refuse:{cmd}:{why}");
+                            // 하위 갈래·위치 인자 수가 적힌 줄은 제목에 갈래별 건수로 붙인다
+                            if let Some(args) = v["args"].as_u64() {
+                                let case = v["case"].as_str().unwrap_or("-");
+                                s.reasons
+                                    .push((signal.clone(), format!("{case}/인자{args}"), t));
+                            }
+                            s.push(signal, t, 5, || {
+                                format!("`fullops {cmd}`의 거절(종료 2, 사유 {why})")
+                            })
+                        }
                         None => s.push(format!("refuse:{cmd}"), t, 5, || {
                             format!("`fullops {cmd}`의 거절(종료 2)")
                         }),
@@ -1228,7 +1237,21 @@ fn candidates(s: &Signals, extra: Vec<Candidate>, ledger: &Ledger, now: i64) -> 
                 let parts: Vec<String> = by.iter().map(|(r, c)| format!("{r} {c}")).collect();
                 (by.values().sum(), format!(" (사유: {})", parts.join(", ")))
             } else {
-                (s.count(signal, from, now + 1), String::new())
+                let n = s.count(signal, from, now + 1);
+                let mut by = BTreeMap::<&str, u32>::new();
+                for (_, case, _) in s
+                    .reasons
+                    .iter()
+                    .filter(|(sg, _, t)| sg == signal && (from..now + 1).contains(t))
+                {
+                    *by.entry(case.as_str()).or_default() += 1;
+                }
+                let parts: Vec<String> = by.iter().map(|(r, c)| format!("{r} {c}")).collect();
+                let why = match parts.is_empty() {
+                    true => String::new(),
+                    false => format!(" (갈래: {})", parts.join(", ")),
+                };
+                (n, why)
             };
             (n >= meta.min).then(|| Candidate {
                 signal: signal.clone(),
@@ -4217,6 +4240,49 @@ mod tests {
             done.title.ends_with("(사유: R-02 1, usage 3)"),
             "{}",
             done.title
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn refusal_candidates_break_down_by_case_and_positional_count() {
+        let dir = std::env::temp_dir().join(format!("fullops-rsi-case-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let repo = Repo {
+            root: dir.clone(),
+            git_dir: dir.join(".git"),
+            common_dir: dir.join(".git"),
+        };
+        let usage = repo.shared().join("usage");
+        std::fs::create_dir_all(&usage).unwrap();
+        let now = 400 * DAY;
+        let t = now - 60;
+        let mut lines = Vec::new();
+        for (case, args) in [("none", 1), ("none", 1), ("many", 1), ("none", 0)] {
+            lines.push(json!({"cli": "merge", "exit": 2, "reason": "M-02", "case": case, "args": args, "t": t}));
+        }
+        // 갈래가 적히기 전의 옛 줄도 건수에는 든다
+        lines.push(json!({"cli": "merge", "exit": 2, "reason": "M-02", "t": t}));
+        let text: Vec<String> = lines.iter().map(Value::to_string).collect();
+        std::fs::write(
+            usage.join(format!("{}.jsonl", super::super::date_of(t))),
+            text.join("\n"),
+        )
+        .unwrap();
+        let mut s = Signals::default();
+        from_usage(&repo, now, &mut s);
+        let found = candidates(&s, Vec::new(), &Ledger::default(), now);
+        let merge = found
+            .iter()
+            .find(|c| c.signal == "refuse:merge:M-02")
+            .unwrap();
+        assert_eq!(merge.count, Some(5));
+        assert!(
+            merge
+                .title
+                .ends_with("(갈래: many/인자1 1, none/인자0 1, none/인자1 2)"),
+            "{}",
+            merge.title
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
