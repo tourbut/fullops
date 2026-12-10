@@ -37,6 +37,7 @@
 | RSI-11 | 배정 뒤 첫 턴을 시작하지 못한 worker(시작 화면 멈춤)를 wait가 알린다 | dev | 대기 선행: UP-OLDTRIM | RSI 레저 RSI-11 (msg_40085e5e3d3b) |
 | RSI-16 | fullops 로컬 MCP 서버(혼합형)의 설계 문서를 쓴다(구현 없음) | dev | 대기 선행: RSI-11 | RSI 레저 RSI-16 (msg_b30bc62b7183) |
 | RSI-51J | rsi check 면제를 같은 과제의 수정 SHA가 위반 경로에서 같으면 이어 받는다 | dev | 대기 선행: RSI-16 | jevpet RSI-51 (msg_67ffd961c825) |
+| RSI-20 | 완료 보고가 온 과제가 status·handover에 계속 '재배정 대기'로 보이지 않게 한다 | dev | 대기 선행: RSI-51J | RSI 레저 RSI-20 (msg_f4e36482780b) |
 
 행은 표 구분선 바로 아래부터 이어 적는다. 착수 전 상태 칸은 아래 셋 중 하나로 시작한다.
 - `대기`: 선행 과제가 모두 report 노드 이상이면 배정한다. 선행 과제는 같은 칸에 `선행: <과제 키>, <과제 키>`로 적는다.
