@@ -1412,9 +1412,9 @@ struct Check {
     guide_net: i64,
     /// 이 SHA의 위반을 사람이 결정 카드로 승인했다.
     waived: bool,
-    /// 앞 SHA의 면제를 이어 받았으면 그 결정 ID.
+    /// 앞 SHA의 면제를 이어 받았으면 원래 결정 ID와 원래(면제한) SHA.
     #[serde(skip_serializing_if = "Option::is_none")]
-    carried: Option<String>,
+    carried: Option<Carried>,
 }
 
 impl Check {
@@ -1692,6 +1692,12 @@ fn inspect(
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize)]
+struct Carried {
+    decision: String,
+    sha: String,
+}
+
 /// 같은 과제의 앞 SHA에 내린 면제를 이 SHA가 이어 받는다: 위반이 모두 그때 면제한 것이고,
 /// 위반에 나오는 경로가 면제한 SHA와 이 SHA 사이에 바뀌지 않았을 때다. 그 경로가 달라졌으면 다시 막는다.
 fn carry_waiver(repo: &Repo, item: &Item, mut c: Check) -> Check {
@@ -1714,7 +1720,10 @@ fn carry_waiver(repo: &Repo, item: &Item, mut c: Check) -> Check {
         .any(|path| c.violations.iter().any(|v| v.contains(path.as_str())));
     if !touched {
         c.waived = true;
-        c.carried = Some(decision.clone());
+        c.carried = Some(Carried {
+            decision: decision.clone(),
+            sha: from.to_string(),
+        });
     }
     c
 }
@@ -1762,7 +1771,7 @@ pub(super) fn merge_gate(
                 ev: "check".into(),
                 id: Some(key.into()),
                 metrics: Some(
-                    json!({ "sha": c.sha, "base": c.base, "violations": c.violations, "waived": c.waived }),
+                    json!({ "sha": c.sha, "base": c.base, "violations": c.violations, "waived": c.waived, "carried": c.carried }),
                 ),
                 ..Line::default()
             },
@@ -3066,8 +3075,11 @@ fn check_cmd(
         &c.sha[..12],
         c.violations.len(),
         match (&c.carried, c.waived) {
-            (Some(d), _) =>
-                format!("(결정 {d}의 면제를 이어 받음: 위반 경로가 면제한 SHA 그대로다)"),
+            (Some(k), _) => format!(
+                "(결정 {}의 면제를 SHA {}에서 이어 받음: 위반 경로가 그대로다)",
+                k.decision,
+                &k.sha[..k.sha.len().min(12)]
+            ),
             (None, true) => "(사람 승인으로 면제)".into(),
             (None, false) => String::new(),
         }
@@ -5075,7 +5087,16 @@ mod tests {
         };
         // 위반 경로가 면제한 SHA 그대로면 이어 받는다
         let got = carry_waiver(&repo, &item, check(&b, vec![v.clone()]));
-        assert_eq!((got.waived, got.carried.as_deref()), (true, Some("D001")));
+        assert_eq!(
+            (got.waived, got.carried),
+            (
+                true,
+                Some(Carried {
+                    decision: "D001".into(),
+                    sha: a.clone()
+                })
+            )
+        );
         // 그 경로를 다시 바꿨거나 면제하지 않은 위반이 있으면 다시 막는다
         let c = commit(&repo.root, "tests/test_a.py", "def test_a():\n    pass\n");
         let got = carry_waiver(&repo, &item, check(&c, vec![v.clone()]));
