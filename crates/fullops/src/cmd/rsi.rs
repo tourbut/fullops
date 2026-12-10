@@ -989,6 +989,7 @@ fn from_usage(repo: &Repo, now: i64, s: &mut Signals) {
                         }
                     }
                     // 사유가 있으면 사유별로 나눈다. 사유가 없는 옛 줄은 `refuse:<명령>`으로 센다
+                    Some(2) if designed_stop(cmd, v["sub"].as_str(), v["reason"].as_str()) => {}
                     Some(2) => match v["reason"].as_str() {
                         Some(why) => s.push(format!("refuse:{cmd}:{why}"), t, 5, || {
                             format!("`fullops {cmd}`의 거절(종료 2, 사유 {why})")
@@ -2186,6 +2187,13 @@ fn judged(i: &Item) -> String {
 }
 
 /// 멈춤을 알리고 종료 코드 2로 끝낸다(상태는 바꾸지 않는다). Orca 자동화의 `--precheck`가 이 코드로 회차를 건너뛴다.
+/// 마찰이 아니라 설계된 안내·멈춤인 종료 2: `rsi gate`의 사전 검사 멈춤과 리뷰를 받으라는 merge 안내.
+fn designed_stop(cmd: &str, sub: Option<&str>, reason: Option<&str>) -> bool {
+    (cmd == "rsi"
+        && (sub == Some("gate") || (sub == Some("check") && reason == Some("not_checked"))))
+        || (cmd == "merge" && matches!(reason, Some("M-04:auto" | "M-04:skip" | "M-04:proceed")))
+}
+
 fn halt(ctx: &Ctx, (stop, mut why, resume_at): Stop) -> Result<u8, CliError> {
     if stop == "disabled" {
         why.push_str(&stale_tree(ctx).unwrap_or_default());
@@ -2607,7 +2615,7 @@ fn handoff_body(item: &Item, granted: Option<&Grant>, release: Option<&str>) -> 
     let deletion = if free_prune { "" } else { "파일 삭제, " };
     // 권한이 켜져 있으면 병합·push와 릴리스는 맡긴 일이다. 사람 승인으로 남는 공개는 채널 게시뿐이다
     let public = match granted {
-        Some(_) => "외부 공개 채널 게시",
+        Some(_) => "외부 공개 채널 게시(마켓플레이스·공지·다른 채널)",
         None => "외부 공개",
     };
     body.extend([
@@ -2635,7 +2643,7 @@ fn handoff_body(item: &Item, granted: Option<&Grant>, release: Option<&str>) -> 
             "병합과 릴리스: 주인이 맡겼습니다. 리뷰와 범위 검사를 통과한 완료 보고는 사용자에게 묻지 않고 `fullops merge {id}`로 병합하고 push합니다."
         );
         body.push(match release {
-            Some(how) => format!("{merge} 이어서 이 레포의 릴리스 절차(`[rsi] release`)대로 릴리스까지 사용자에게 묻지 않고 진행합니다(판 올림, 릴리스 노트, 태그, 배포본): {how}\n릴리스를 마치면 `fullops rsi release {id} --version <판> --tag <태그>`로 레저에 적습니다. 운영 배포(서버에 올리는 일)와 외부 공개 채널 게시는 릴리스에 들지 않습니다(위 '사람 승인'). 이 과제가 릴리스 절차 자체(그 문서, 릴리스 스크립트·워크플로)를 바꿨거나 절차가 도중에 실패하면 릴리스하지 않고 결정 카드로 올립니다."),
+            Some(how) => format!("{merge} 이어서 이 레포의 릴리스 절차(`[rsi] release`)대로 릴리스까지 사용자에게 묻지 않고 진행합니다(판 올림, 릴리스 노트, 태그, 배포본): {how}\n릴리스를 마치면 `fullops rsi release {id} --version <판> --tag <태그>`로 레저에 적습니다. 이 레포의 태그·GitHub 릴리스와 그 자산은 배포본이라 릴리스에 듭니다. 마켓플레이스·공지·다른 채널 게시와 운영 배포(서버에 올리는 일)는 릴리스에 들지 않습니다(위 '사람 승인'). 이 과제가 릴리스 절차 자체(그 문서, 릴리스 스크립트·워크플로)를 바꿨거나 절차가 도중에 실패하면 릴리스하지 않고 결정 카드로 올립니다."),
             None => format!("{merge} 이 레포에는 릴리스 절차(`fullops.toml`의 `[rsi] release`)가 커밋돼 있지 않아 병합까지만 합니다. 릴리스는 하지 않습니다."),
         });
     }
@@ -2821,10 +2829,33 @@ fn check_cmd(
         .ledger
         .item(&id)
         .ok_or_else(|| CliError::Usage(format!("레저에 {id}가 없습니다.")))?;
-    let Some(mut c) = check(&v.repo, &v.config, &v.state, &v.plan_keys, item) else {
-        return Err(CliError::Usage(format!(
-            "{id}의 완료 보고 SHA나 비교 기준을 찾지 못해 검사하지 못했습니다."
-        )));
+    let reported = v
+        .state
+        .completions
+        .iter()
+        .any(|c| c.key.as_ref().is_some_and(|k| k.as_str() == id));
+    // 완료 보고 전(worker의 자기 확인)에는 기본 브랜치와의 갈림점..현재 HEAD를 본다
+    let found = check(&v.repo, &v.config, &v.state, &v.plan_keys, item).or_else(|| {
+        let git = GitCli::cli(v.repo.root.clone());
+        let head = git.rev_parse("HEAD").yes()?.to_string();
+        let base = git
+            .merge_base(&head, &format!("refs/heads/{}", v.config.base))
+            .yes()?
+            .to_string();
+        if reported || base == head {
+            return None;
+        }
+        check_range(&v.repo, &v.state, &v.plan_keys, item, &base, &head)
+    });
+    let Some(mut c) = found else {
+        crate::usage::set_reason("not_checked".into());
+        ctx.print(
+            &format!(
+                "{id}의 완료 보고 SHA나 비교 기준을 찾지 못해 검사하지 못했습니다. 기본 브랜치 위에 이 과제의 커밋이 없으면 완료 보고 뒤 lead가 병합 전에 검사합니다."
+            ),
+            json!({ "check": null, "stop": "not_checked" }),
+        );
+        return Ok(EXIT_REFUSED);
     };
     // 사람 승인: 이 과제와 이 SHA에 묶여 답이 난 결정이 있으면 면제를 레저에 적는다
     if let Some(decision) = opt(opts, "decision") {
@@ -2959,8 +2990,15 @@ fn set_cmd(ctx: &Ctx, now: i64, id: String, opts: &BTreeMap<&str, String>) -> Re
             "과제 선택 권한이 켜져 있습니다. {status}에는 왜 버리는지 `--note`가 필요합니다(레저에 남아 사람이 나중에 봅니다)."
         )));
     }
+    // 업스트림 제안은 이 레포에서 병합되는 것이 없다: 반영된 판을 확인한 근거로 채택한다
+    let upstream_adopted = item.kind == UPSTREAM && status == "adopted";
+    if upstream_adopted && evidence.is_none() {
+        return Err(CliError::Usage(
+            "업스트림 제안의 채택에는 반영된 판과 확인 결과(`--evidence \"<판과 확인>\"`)가 필요합니다.".into(),
+        ));
+    }
     let t = (item.status == "started").then(|| track(item, &v, now));
-    if matches!(status, "adopted" | "no_effect" | "regressed") {
+    if matches!(status, "adopted" | "no_effect" | "regressed") && !upstream_adopted {
         let Some(t) = t.as_ref().filter(|t| t.landed_at.is_some()) else {
             return halt(
                 ctx,
@@ -3761,6 +3799,49 @@ mod tests {
     }
 
     #[test]
+    fn designed_stops_are_not_refusals() {
+        let dir = std::env::temp_dir().join(format!("fullops-rsi-stop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let repo = Repo {
+            root: dir.clone(),
+            git_dir: dir.join(".git"),
+            common_dir: dir.join(".git"),
+        };
+        let usage = repo.shared().join("usage");
+        std::fs::create_dir_all(&usage).unwrap();
+        let now = 400 * DAY;
+        let t = now - 60;
+        let lines = [
+            json!({"cli": "rsi", "sub": "gate", "exit": 2, "reason": "idle", "t": t}),
+            json!({"cli": "rsi", "sub": "tick", "exit": 2, "reason": "paused", "t": t}),
+            json!({"cli": "rsi", "sub": "check", "exit": 2, "reason": "not_checked", "t": t}),
+            json!({"cli": "merge", "exit": 2, "reason": "M-04:auto", "t": t}),
+            json!({"cli": "merge", "exit": 2, "reason": "M-04:proceed", "t": t}),
+            json!({"cli": "merge", "exit": 2, "reason": "M-04", "t": t}),
+        ];
+        let text = lines
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(
+            usage.join(format!("{}.jsonl", super::super::date_of(t))),
+            text,
+        )
+        .unwrap();
+        let mut s = Signals::default();
+        from_usage(&repo, now, &mut s);
+        assert_eq!(s.count("refuse:rsi:idle", 0, now), 0);
+        assert_eq!(s.count("refuse:rsi:paused", 0, now), 1);
+        assert_eq!(s.count("refuse:rsi:not_checked", 0, now), 0);
+        assert_eq!(s.count("refuse:merge:M-04:auto", 0, now), 0);
+        assert_eq!(s.count("refuse:merge:M-04:proceed", 0, now), 0);
+        // 실제 반려는 그대로 센다
+        assert_eq!(s.count("refuse:merge:M-04", 0, now), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn candidates_count_only_failing_lint_codes_and_reasoned_cli_errors() {
         let dir = std::env::temp_dir().join(format!("fullops-rsi-warn-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -4268,11 +4349,14 @@ mod tests {
         let on = handoff_body(&item(), Some(&g), Some(how));
         assert!(on.contains("묻지 않고 `fullops merge RSI-1`") && on.contains(how));
         assert!(on.contains("`fullops rsi release RSI-1 --version <판> --tag <태그>`"));
+        // 레포의 태그·GitHub 릴리스는 배포본이라 릴리스에 든다
+        assert!(on.contains("GitHub 릴리스와 그 자산은 배포본"));
         let merge_only = handoff_body(&item(), Some(&g), None);
         assert!(merge_only.contains("병합까지만") && !merge_only.contains("rsi release"));
         // 운영 배포, 외부 공개 채널 게시, 범위 검사 위반의 면제는 그대로 사람 승인이다
         for body in [&on, &merge_only] {
             assert!(body.contains("사람 승인: 운영 배포") && body.contains("외부 공개 채널 게시"));
+            assert!(body.contains("채널 게시(마켓플레이스·공지·다른 채널)"));
             assert!(body.contains("`fullops rsi check RSI-1 --decision <결정 ID>`"));
         }
         // 릴리스 절차는 커밋된 값만 듣는다: 작업 트리에서 고치거나 지운 값, 못 읽은 커밋은 없음이다

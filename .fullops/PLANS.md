@@ -19,6 +19,13 @@
 | UP-GATEBUSY | rsi gate가 기록 전인 최근 회차가 있으면 busy로 멈춘다 | dev | 완료(2.9.2 PR) | KnowsLink RSI-34 (msg_7bcbb5467749) |
 | UP-BOTESC | fullops의 escalation 알림이 bot 수신자에게 거절되면 status로 다시 보낸다 | dev | 완료(2.9.3) | KnowsLink RSI-41 (msg_48f91e1e48d6) |
 | UP-GATEIDLE | rsi gate가 tick의 next가 stop이면 idle로 멈춘다 | dev | 완료(2.9.4) | KnowsLink RSI-42 (msg_80b97ffcf346) |
+| UP-DESIGNSTOP | 설계된 안내·멈춤(rsi gate 종료 2, merge M-04 안내)을 RSI refuse 후보에서 뺀다 | dev | 대기 | jevpet RSI-18 (msg_026683fe5372), KnowsLink RSI-44 (msg_fffda8f58769) |
+| UP-UPADOPT | 업스트림 제안을 반영된 판의 근거로 adopted 닫기 | dev | 대기 선행: UP-DESIGNSTOP | jevpet RSI-19 (msg_c3523fdeb851) |
+| UP-RELWORD | RSI handoff 릴리스 문구: 레포 태그·GitHub 릴리스와 자산은 배포본, 채널 게시·운영 배포는 사람 승인 | dev | 대기 선행: UP-UPADOPT | KnowsLink RSI (msg_2824fcee967f) |
+| RSI-4 | 역할 규칙이 없는 체크아웃 안내에 완료 보고가 없고 RSI 회차는 rsi record로 끝낸다고 적는다 | dev | 대기 선행: UP-RELWORD | RSI 레저 RSI-4 (msg_c2cd6a112b68) |
+| UP-PRECHECK | 완료 보고 전 rsi check가 갈림점..HEAD를 검사하고, 못 하면 usage가 아닌 전용 사유로 멈춘다 | dev | 대기 선행: RSI-4 | jevpet RSI-31 (msg_35e3379698d1) |
+| UP-T18READ | T-18이 RSI 기록 폴더의 읽기(읽기 cmdlet, cd 뒤 읽기)를 막지 않고 쓰기만 막는다 | dev | 대기 선행: UP-PRECHECK | jevpet RSI-32 (msg_fe2c03b8ff25) |
+| UP-DONEINBOX | 인박스 완료 안내를 '완료 보고를 채워 커밋한 뒤 fullops done'으로 고친다 | dev | 대기 선행: UP-T18READ | jevpet RSI-33 (msg_10a83c5ed151) |
 
 행은 표 구분선 바로 아래부터 이어 적는다. 착수 전 상태 칸은 아래 셋 중 하나로 시작한다.
 - `대기`: 선행 과제가 모두 report 노드 이상이면 배정한다. 선행 과제는 같은 칸에 `선행: <과제 키>, <과제 키>`로 적는다.

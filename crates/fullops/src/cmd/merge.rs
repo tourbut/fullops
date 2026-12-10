@@ -53,6 +53,8 @@ fn review_gate(
         Evidence::None => {}
     }
     if need.action == NeedAction::Review {
+        // 안내 경로(리뷰를 받으라는 첫 거절)는 사유를 갈라 RSI 후보에서 뺀다
+        crate::usage::set_reason("M-04:auto".into());
         return Err(refused("M-04", "auto", &[k, short, &need.reason]));
     }
     let now = fullops_store::now();
@@ -71,6 +73,7 @@ fn review_gate(
         Some(d) if d.status == DecisionStatus::Answered => {
             let skip = d.answer.as_deref().map(str::trim) == Some("생략");
             let case = if skip { "skip" } else { "proceed" };
+            crate::usage::set_reason(format!("M-04:{case}"));
             Err(refused("M-04", case, &[k, short, d.id.as_str()]))
         }
         Some(d) if !decision::expired(d, now) => Err(ask(&d.id)),

@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "key": "RSI-4",
+  "class": "direct",
+  "role": "dev",
+  "deliverables": [],
+  "origin": "user",
+  "decided_by": "manual",
+  "reason": "문구 두 곳과 단위 시험",
+  "request_file": ".fullops/tasks/RSI-4/request.md",
+  "request_sha256": "513649fbf60ed22a1b890a89b5574b8dd8ed16283252ac53958f0b7d80567990",
+  "probabilities": {},
+  "thresholds": {
+    "deliverable": 0.5,
+    "role": 0.6,
+    "scope": 0.8
+  },
+  "tuples": {},
+  "created_at": 1796862940,
+  "history": []
+}

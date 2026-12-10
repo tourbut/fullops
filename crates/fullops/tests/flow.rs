@@ -1536,6 +1536,102 @@ fn rsi_gate_stays_idle_until_there_is_something_to_do() {
 }
 
 #[test]
+fn rsi_check_before_the_report_checks_the_branch_head() {
+    let sb = Sandbox::with(&Setup::default());
+    let lead = sb.path("lead");
+    let toml = lead.join(".fullops/fullops.toml");
+    let text = std::fs::read_to_string(&toml).unwrap();
+    std::fs::write(
+        &toml,
+        format!("{text}\n[rsi]\nenabled = true\nlead = \"term_lead\"\n"),
+    )
+    .unwrap();
+    sb.git_ok(&lead, &["commit", "-qam", "rsi 켜기"]);
+    sb.git_ok(&lead, &["push", "-q", "origin", "HEAD"]);
+    let rsi = |args: &[&str]| {
+        let mut all = vec!["rsi"];
+        all.extend_from_slice(args);
+        sb.cli(&lead, &all)
+    };
+    let added = rsi(&[
+        "add",
+        "--kind",
+        "improve",
+        "--title",
+        "t",
+        "--hypothesis",
+        "h",
+        "--done-when",
+        "d",
+    ]);
+    assert_eq!(added.code, Some(0), "{}", added.stderr);
+    // 기본 브랜치 위에 과제 커밋이 없으면 usage 오류가 아니라 전용 사유로 멈춘다
+    let none = rsi(&["check", "RSI-1"]);
+    assert_eq!(none.code, Some(2), "{}{}", none.stdout, none.stderr);
+    assert!(
+        none.stdout.contains("lead가 병합 전에 검사"),
+        "{}",
+        none.stdout
+    );
+    // 완료 보고 전 worker 브랜치에서는 갈림점..HEAD를 검사한다
+    sb.git_ok(&lead, &["switch", "-qc", "work"]);
+    std::fs::write(lead.join("note.txt"), "x").unwrap();
+    sb.git_ok(&lead, &["add", "note.txt"]);
+    sb.git_ok(&lead, &["commit", "-qm", "work"]);
+    let pre = rsi(&["check", "RSI-1"]);
+    assert_eq!(pre.code, Some(0), "{}{}", pre.stdout, pre.stderr);
+    assert!(pre.stdout.contains("RSI-1 검사("), "{}", pre.stdout);
+}
+
+#[test]
+fn upstream_proposals_close_as_adopted_with_evidence() {
+    let sb = Sandbox::with(&Setup::default());
+    let lead = sb.path("lead");
+    let toml = lead.join(".fullops/fullops.toml");
+    let text = std::fs::read_to_string(&toml).unwrap();
+    std::fs::write(
+        &toml,
+        format!("{text}\n[rsi]\nenabled = true\nlead = \"term_lead\"\n"),
+    )
+    .unwrap();
+    sb.git_ok(&lead, &["commit", "-qam", "rsi 켜기"]);
+    sb.git_ok(&lead, &["push", "-q", "origin", "HEAD"]);
+    let rsi = |args: &[&str]| {
+        let mut all = vec!["rsi"];
+        all.extend_from_slice(args);
+        sb.cli(&lead, &all)
+    };
+    let added = rsi(&[
+        "add",
+        "--kind",
+        "upstream",
+        "--title",
+        "t",
+        "--hypothesis",
+        "h",
+        "--done-when",
+        "d",
+    ]);
+    assert_eq!(added.code, Some(0), "{}", added.stderr);
+    let id = "RSI-1";
+    // 근거 없이는 닫지 않는다
+    assert_ne!(rsi(&["set", id, "--status", "adopted"]).code, Some(0));
+    let set = rsi(&[
+        "set",
+        id,
+        "--status",
+        "adopted",
+        "--evidence",
+        "2.9.2에 반영, tick 후보 사라짐",
+    ]);
+    assert_eq!(set.code, Some(0), "{}{}", set.stdout, set.stderr);
+    let tick = rsi(&["observe", "--all", "--json"]);
+    let out: Value = serde_json::from_str(&tick.stdout).unwrap();
+    assert_eq!(out["upstream"], json!([]), "{}", tick.stdout);
+    assert!(tick.stdout.contains("adopted"), "{}", tick.stdout);
+}
+
+#[test]
 fn plan_set_takes_status_flag() {
     let sb = Sandbox::with(&Setup::default());
     let lead = sb.path("lead");

@@ -201,7 +201,7 @@ pub static RULES: &[Rule] = &[
         [("", "멈춘 이유를 사용자에게 알리고 회차를 끝낸다. 브레이크는 사람이 터미널에서 직접 `fullops rsi resume`으로 푼다")],
         "없음"),
     rule!("T-18", PreToolUse, all, Deny, tool::t18,
-        [("", "`fullops rsi add|set|lesson|dream|pause`로 적는다. 읽기는 `fullops rsi observe`")],
+        [("", "`fullops rsi add|set|lesson|dream|pause`로 적는다. 읽기는 `fullops rsi observe`. 지난 회차 기록(`records/`)과 교훈은 `cat`·`ls`·`Get-Content`로 읽어도 된다")],
         "없음"),
     rule!("T-19", PreToolUse, all, Deny, tool::t19,
         [("", "이 작업이 만든 대상만 이름이나 `--filter label=<프로젝트>`로 지정해 지운다. 지울 경로는 작업 폴더 안에서 적는다. 범위 밖 정리가 꼭 필요하면 사람에게 맡긴다")],

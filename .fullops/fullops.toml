@@ -1,5 +1,5 @@
 schema = 2
-applied_version = "2.9.4"
+applied_version = "2.9.5"
 mode = "dev"
 primary_role = "dev"
 # lead 세션은 원본 체크아웃(D:/workspace/fullops, main)에서 돈다
