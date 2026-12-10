@@ -79,6 +79,7 @@
 | UP-WINSPLIT | Windows CI 시험을 nextest 몫 두 개로 나눠 두 러너에서 돌리고 건수로 시험 집합을 확인한다 | dev | 완료(2.9.21) | 쿠어 msg_27c81c54e8ce(주인 위임) |
 | UP-LINTPATHS | lint: paths가 맞은 시험 명령은 코드 확장자 밖 파일만 바뀌어도 돌고, lint.md가 코드 확장자 밖 파일을 시험하는 법을 적는다 | dev | 완료(2.9.22) | KnowsLink RSI-96 (msg_8b413347856a) |
 | UP-UNMERGEDLAND | rsi tick·observe가 보류·닫힌 보고와 기본 브랜치에 없는 SHA의 보고를 병합(landed)으로 보지 않는다 | dev | 완료(2.9.23) | KnowsLink RSI-100 (msg_9991ca4d2f27) |
+| RSI-45 | wait가 생존 확인으로 끝난 worker의 과제 키·역할과 다시 배정할 명령을 글 출력과 next에 낸다 | dev | 대기 | RSI 레저 RSI-45 |
 
 행은 표 구분선 바로 아래부터 이어 적는다. 착수 전 상태 칸은 아래 셋 중 하나로 시작한다.
 - `대기`: 선행 과제가 모두 report 노드 이상이면 배정한다. 선행 과제는 같은 칸에 `선행: <과제 키>, <과제 키>`로 적는다.
