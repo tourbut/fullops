@@ -385,6 +385,23 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let minutes = max_minutes.unwrap_or(config.wait.check_minutes);
     let (started, limit) = (Instant::now(), Duration::from_secs(minutes * 60));
     let mut received = Received::default();
+    // 기록 없이 읽음 처리된 완료 보고(hook 시간 초과 중의 날것 check 등)를 되찾는다: 아직 정산되지 않은 이 Run 배정의 worker_done만
+    if let Ok(mail) = orca.inbox(&run) {
+        let state = fullops_store::read_state(repo).yes().unwrap_or_default();
+        let open: BTreeSet<&fullops_core::model::DispatchId> = state
+            .dispatches
+            .iter()
+            .filter(|d| d.run == run && d.settled.is_none())
+            .map(|d| &d.id)
+            .collect();
+        let missed: Vec<OrcaMessage> = mail
+            .into_iter()
+            .filter(|m| m.kind == "worker_done")
+            .filter(|m| m.dispatch_id.as_ref().is_some_and(|d| open.contains(d)))
+            .filter(|m| !state.messages.iter().any(|known| known.id == m.id))
+            .collect();
+        record(ctx, &git, &run, &missed, &mut received)?;
+    }
     let (mut idle_timeout, mut expired, mut lost) = (false, false, Vec::new());
     loop {
         // 5·6. 받기: 미리 보기를 기록한 뒤에 소비한다
