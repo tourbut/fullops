@@ -16,6 +16,29 @@ use std::time::Duration;
 
 /// 설치 명령의 제한 시간(설계 9.5절).
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(600);
+/// 스킬 설치 도구(`npx skills add`) 한 번의 제한. 내려받기와 복사뿐이라 짧게 둔다: 매달려도 설치 전체를 오래 붙잡지 않는다.
+const SKILL_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// 이 스킬 묶음이 이미 깔려 있는가: 의존 목록이 그대로이고(설치 기록의 지문이 같다), 이름을 아는 스킬이 대상 호스트마다 있다.
+/// 이름이 `*`인 묶음은 무엇이 깔렸는지 알 수 없어 늘 다시 부른다.
+fn skills_present(step: &Step, fresh: bool) -> bool {
+    let names: Vec<&String> = step
+        .argv
+        .iter()
+        .skip_while(|a| *a != "--skill")
+        .skip(1)
+        .take_while(|a| !a.starts_with("--"))
+        .collect();
+    fresh
+        && !names.is_empty()
+        && names.iter().all(|n| *n != "*")
+        && step.hosts.iter().all(|&host| {
+            let roots = hosts::skill_roots(host);
+            names
+                .iter()
+                .all(|n| roots.iter().any(|r| r.join(n).join("SKILL.md").is_file()))
+        })
+}
 
 fn fullops_home() -> io::Result<PathBuf> {
     fullops_store::fullops_home()
@@ -900,11 +923,17 @@ fn install(ctx: &Ctx, args: &Args) -> Result<u8, CliError> {
             }
         }
     } else {
+        let fresh = fullops_store::read_deps_state()
+            .yes()
+            .is_some_and(|s| s.manifest_sha256 == manifest_sha);
         for step in &skills {
+            if skills_present(step, fresh) {
+                ctx.note(&format!("[skills] 이미 있어 건너뜀: {}", step.what));
+                continue;
+            }
             ctx.note(&format!("[skills] {}", step.what));
             // 백업하지 못한 스킬은 덮어쓰지 않는다(사용자가 고친 스킬을 잃지 않게 한다)
-            let detail = match backup_skills(step).map(|()| hosts::run_step(step, INSTALL_TIMEOUT))
-            {
+            let detail = match backup_skills(step).map(|()| hosts::run_step(step, SKILL_TIMEOUT)) {
                 Ok(out) if out.ok() => continue,
                 Ok(out) => tail3(&out.stderr_text()),
                 Err(e) => format!("있던 스킬을 백업하지 못해 설치하지 않았다: {e}"),
@@ -1274,6 +1303,36 @@ pub fn run(ctx: &Ctx, parser: lexopt::Parser) -> Result<u8, CliError> {
 #[cfg(test)]
 mod tests {
     use super::binary_name;
+
+    #[test]
+    fn skill_bundles_are_skipped_only_when_known_and_fresh() {
+        use fullops_core::deps::{InstallStage, Step, StepKind};
+        let step = |names: &[&str]| {
+            let mut argv: Vec<String> = ["npx", "--yes", "skills@latest", "add", "o/r", "--skill"]
+                .map(String::from)
+                .to_vec();
+            argv.extend(names.iter().map(|n| n.to_string()));
+            argv.extend(["--global", "--agent", "claude-code", "--yes"].map(String::from));
+            Step {
+                stage: InstallStage::Deps,
+                kind: StepKind::SkillInstall,
+                what: argv.join(" "),
+                argv,
+                hosts: vec![fullops_core::model::HostId::Claude],
+            }
+        };
+        // 의존 목록이 바뀌었으면(지문이 다르면) 늘 다시 부른다
+        assert!(!super::skills_present(
+            &step(&["fullops-nonexistent-skill"]),
+            false
+        ));
+        // 이름을 모르는 묶음(`*`)과 깔리지 않은 스킬은 다시 부른다
+        assert!(!super::skills_present(&step(&["*"]), true));
+        assert!(!super::skills_present(
+            &step(&["fullops-nonexistent-skill"]),
+            true
+        ));
+    }
 
     #[test]
     fn binary_name_covers_linux_arm64() {

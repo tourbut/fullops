@@ -29,6 +29,8 @@
 | UP-TICKBUSY | 다른 세션이 연 기록 전 회차가 있으면 rsi tick이 busy로 멈춘다(회차 줄에 세션을 적는다) | dev | 대기 선행: UP-DONEINBOX | jevpet RSI-38 (msg_43179dff83a0) |
 | UP-T18SED | T-18이 sed -n 같은 읽기와 기록 폴더 밖으로 가는 방향 바꾸기를 쓰기로 보지 않는다 | dev | 대기 선행: UP-TICKBUSY | jevpet RSI-39 (msg_43179dff83a0) |
 | UP-USAGESHAPE | 사용량 기록에 플래그 이름을 남기고 인자 없는 호출을 usage_bare로 갈라 RSI 후보에서 빼며 plan set이 --role을 받는다 | dev | 대기 선행: UP-T18SED | jevpet RSI-44 (msg_12590cbe766f) |
+| UP-DIRECTLAND | dev 직접 작업의 RSI 과제는 완료 SHA가 원격 기본 브랜치에 들어가면 병합된 것으로 본다 | dev | 대기 선행: UP-USAGESHAPE | 쿠어 (msg_5368a0390adc) |
+| UP-SKILLSKIP | npx 설치에서 이미 깔린 스킬 묶음은 다시 부르지 않고 스킬 설치 한 번의 제한을 180초로 줄인다 | dev | 대기 선행: UP-DIRECTLAND | 쿠어 (msg_fe77a663edf1) |
 
 행은 표 구분선 바로 아래부터 이어 적는다. 착수 전 상태 칸은 아래 셋 중 하나로 시작한다.
 - `대기`: 선행 과제가 모두 report 노드 이상이면 배정한다. 선행 과제는 같은 칸에 `선행: <과제 키>, <과제 키>`로 적는다.
