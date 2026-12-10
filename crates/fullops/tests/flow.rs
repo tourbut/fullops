@@ -515,6 +515,51 @@ fn wait_takes_messages_that_arrive_between_peek_and_consume() {
     assert_eq!(checks.get(..2), Some(&[true, false][..]));
 }
 
+/// 배정 뒤 첫 턴을 시작하지 못한 worker(한도·크레딧 시작 화면)를 `wait`가 알린다.
+#[test]
+fn wait_names_workers_that_never_started_a_turn() {
+    let mut d = Driver::new(&Setup::default());
+    steps(&mut d, DISPATCH);
+    let sb = &d.sb;
+    let lead = sb.path("lead");
+    let path = lead.join(".git/fullops/state.json");
+    let edit = |f: &dyn Fn(&mut Value)| {
+        let mut st = state(sb);
+        f(&mut st["dispatches"][0]);
+        std::fs::write(&path, st.to_string()).unwrap();
+    };
+    let wait = || sb.cli(&lead, &["wait", "--run", "run_1", "--no-wait", "--json"]);
+    // 막 배정한 것은 아직 기다린다
+    assert_eq!(out(&wait())["unstarted"], json!([]));
+    let started = state(sb)["dispatches"][0]["started_at"].as_i64().unwrap();
+    edit(&|d| d["started_at"] = json!(started - 3600));
+    let got = out(&wait());
+    let u = &got["unstarted"][0];
+    assert_eq!(
+        (u["key"].clone(), u["role"].clone()),
+        (json!("A-1"), json!("dev")),
+        "{got}"
+    );
+    assert!(u.get("terminal").is_some());
+    let human = sb.cli(&lead, &["wait", "--run", "run_1", "--no-wait"]);
+    assert!(
+        human.stdout.contains("시작하지 못한 worker: 과제 A-1")
+            && human
+                .stdout
+                .contains("`fullops dispatch A-1 --reason limit|credit`"),
+        "{}",
+        human.stdout
+    );
+    // 첫 프롬프트 hook이 없는 호스트와 세션이 묶인 배정은 알리지 않는다
+    edit(&|d| d["tuple"]["agent"] = json!("antigravity"));
+    assert_eq!(out(&wait())["unstarted"], json!([]));
+    edit(&|d| {
+        d["tuple"]["agent"] = json!("claude");
+        d["bound_session"] = json!("sid-1");
+    });
+    assert_eq!(out(&wait())["unstarted"], json!([]));
+}
+
 /// worker 질문을 받은 lead가 `wait`의 다음 안내만 따라 답하고 표시까지 닫는다(R6-4). hook은 날것 `reply`를 막지 않는다.
 #[test]
 fn wait_question_next_leads_to_reply_and_ack() {
