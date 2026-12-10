@@ -803,3 +803,48 @@ fn doc_stamp_dates_follow_the_local_time_zone() {
     assert!(is_date(&east) && is_date(&west));
     assert!(east > west, "{east} / {west}");
 }
+
+#[test]
+fn a_failed_lint_run_keeps_its_logs_past_the_next_pass() {
+    let sb = Sandbox::with(&Setup {
+        remote: false,
+        roles: Default::default(),
+        ..Setup::default()
+    });
+    let lead = sb.path("lead");
+    let dir = lint_dir(&sb, &lead);
+    // 추적 중인 flag.txt가 없으면 실패하는 검사
+    let config = r#"{"schema_version": 1, "commands": [{"name": "flag", "run": ["git", "ls-files", "--error-unmatch", "flag.txt"]}]}"#;
+    sb.write(&lead.join(".fullops/config/lint.json"), config);
+    let base = commit(&sb, &lead, "기준");
+    sb.write(&lead.join("notes/a.txt"), "메모\n");
+    commit(&sb, &lead, "변경");
+
+    let run = sb.cli(&lead, &["lint", "--from", &base]);
+    assert_eq!(run.code, Some(2), "{run:?}");
+    let kept = dir.join("last-fail");
+    assert!(run.stdout.contains("실패 기록:"), "{run:?}");
+    assert!(
+        std::fs::read_to_string(kept.join("flag.log"))
+            .unwrap()
+            .contains("flag.txt")
+    );
+    assert_eq!(read_json(&kept.join("result.json"))["passed"], json!(false));
+
+    // 다음 통과 실행이 logs/를 새로 써도 실패 기록은 남는다
+    sb.write(&lead.join("flag.txt"), "있다\n");
+    commit(&sb, &lead, "고침");
+    let run = sb.cli(&lead, &["lint", "--from", &base, "--json"]);
+    assert_eq!(run.code, Some(0), "{run:?}");
+    assert!(stdout_json(&run).get("last_fail").is_none());
+    assert!(
+        std::fs::read_to_string(kept.join("flag.log"))
+            .unwrap()
+            .contains("flag.txt")
+    );
+    assert!(
+        !std::fs::read_to_string(dir.join("logs/flag.log"))
+            .unwrap()
+            .contains("error")
+    );
+}

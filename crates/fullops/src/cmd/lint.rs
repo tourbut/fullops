@@ -573,6 +573,8 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     }
     let result_path = dir.join("result.json");
     fullops_store::write_json(&result_path, &result)?;
+    // 다음 실행이 logs/를 지우므로 실패한 실행은 따로 남긴다(흔들리는 검사를 뒤에 추적한다). 통과 실행은 건드리지 않는다
+    let last_fail = (!result.passed).then(|| keep_failure(&dir, &logs, &result_path));
     if let Some(out) = &out {
         fullops_store::write_json(out, &result)?;
     }
@@ -594,11 +596,29 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             .map_err(|e| CliError::Internal(format!("결과를 JSON으로 쓰지 못했습니다: {e}")))?;
         fields["ok"] = result.passed.into();
         fields["result"] = path_text(&result_path).into();
+        if let Some(kept) = &last_fail {
+            fields["last_fail"] = path_text(kept).into();
+        }
         println!("{fields}");
     } else {
         println!("{}", human(&result));
+        if let Some(kept) = &last_fail {
+            println!("실패 기록: {} (다음 실행이 지우지 않는다)", path_text(kept));
+        }
     }
     Ok(if result.passed { EXIT_OK } else { EXIT_REFUSED })
+}
+
+/// 실패한 실행의 결과와 명령 로그를 `last-fail/`에 옮겨 둔다(앞 실패 기록은 바꾼다). 복사하지 못한 파일은 건너뛴다.
+fn keep_failure(dir: &Path, logs: &Path, result: &Path) -> std::path::PathBuf {
+    let kept = dir.join("last-fail");
+    let _ = std::fs::remove_dir_all(&kept);
+    let _ = std::fs::create_dir_all(&kept);
+    let _ = std::fs::copy(result, kept.join("result.json"));
+    for entry in std::fs::read_dir(logs).into_iter().flatten().flatten() {
+        let _ = std::fs::copy(entry.path(), kept.join(entry.file_name()));
+    }
+    kept
 }
 
 #[cfg(test)]
