@@ -1815,7 +1815,8 @@ fn held(signal: Option<&str>, s: &Signals, now: i64) -> String {
 }
 
 /// 완료 보고가 기본 브랜치에 들어간 시각. dev 직접 작업은 `merge`를 거치지 않아 기록이 비므로,
-/// 완료 SHA가 원격 기본 브랜치(없으면 로컬)의 조상이면 들어간 것으로 보고 보고 시각을 쓴다.
+/// 완료 SHA가 원격 기본 브랜치(없으면 로컬)의 조상이거나, push 전 rebase로 SHA가 바뀌었어도 같은 패치가 그 브랜치에 있으면
+/// 들어간 것으로 보고 보고 시각을 쓴다.
 /// shortcut: 직접 작업의 실제 병합 시각 대신 보고 시각을 쓴다(보통 몇 시간 안이다), 판정 창이 어긋나 보이면 병합 커밋 시각을 찾는다
 fn landed_time(repo: &Repo, base: &str, c: &Completion) -> Option<i64> {
     c.landed_at.or_else(|| {
@@ -1827,10 +1828,9 @@ fn landed_time(repo: &Repo, base: &str, c: &Completion) -> Option<i64> {
             Some(_) => remote,
             None => format!("refs/heads/{base}"),
         };
-        git.is_ancestor(sha, &target)
-            .yes()
-            .unwrap_or(false)
-            .then_some(c.received_at)
+        let landed = git.is_ancestor(sha, &target).yes().unwrap_or(false)
+            || git.has_patch(&target, sha).yes().unwrap_or(false);
+        landed.then_some(c.received_at)
     })
 }
 

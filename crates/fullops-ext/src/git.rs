@@ -53,6 +53,8 @@ pub enum MergeOutcome {
 pub trait Git {
     fn is_ancestor(&self, older: &str, newer: &str) -> Known<bool>;
     fn merge_base(&self, a: &str, b: &str) -> Known<Sha>;
+    /// `commit`과 같은 패치가 `upstream`에 있는가(`cherry upstream commit commit^`, rebase·cherry-pick된 커밋을 찾는다).
+    fn has_patch(&self, upstream: &str, commit: &str) -> Known<bool>;
     /// `rev-parse --verify`. 커밋으로 풀려면 `<rev>^{commit}`을 준다.
     fn rev_parse(&self, rev: &str) -> Known<Sha>;
     /// `diff --name-only`. 이름 변경은 삭제와 추가로 낸다.
@@ -343,6 +345,17 @@ impl Git for GitCli {
             ProcStatus::Exited(0) => Known::Yes(true),
             ProcStatus::Exited(1) => Known::Yes(false),
             _ => Known::Unknown("git"),
+        }
+    }
+
+    fn has_patch(&self, upstream: &str, commit: &str) -> Known<bool> {
+        if !plain(&[upstream, commit]) {
+            return Known::Unknown("git_arg");
+        }
+        let parent = format!("{commit}^");
+        match self.read(&["cherry", upstream, commit, &parent]) {
+            Known::Yes(out) => Known::Yes(text(&out).lines().any(|l| l.starts_with("- "))),
+            Known::Unknown(why) => Known::Unknown(why),
         }
     }
 
