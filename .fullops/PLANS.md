@@ -62,6 +62,7 @@
 | UP-REFUSESUB | 거절·usage 오류 사건에 사유 하위 갈래와 위치 인자 개수를 남기고 rsi tick 후보에 하위 갈래별 건수를 보인다 | dev | 완료(2.9.18) | jevpet RSI-84 (msg_489628f0d548) |
 | UP-LOSTDONE | hook 실패·시간 초과로 fullops 기록 없이 읽음 처리된 worker_done을 wait·merge가 Orca에서 되찾아 통합 대기로 적고, M-02 문구가 그 복구를 알린다 | dev | 완료(2.9.18) | jevpet RSI-86 (msg_5629bd118702) |
 | RSI-34 | rsi check의 위반 종료에 사유 violation을 적고 설계된 멈춤으로 보아 refuse:rsi:other 후보에서 뺀다 | dev | 완료(2.9.18) | RSI 레저 RSI-34 |
+| UP-RV00FLAKE | Windows CI에서 review snapshot --sha가 간헐적으로 RV-00(구현자 세션 모름)으로 거절되는 원인을 찾아 고친다(review_reject_reopens_and_the_fix_round_merges) | dev | 대기 | 쿠어 msg_13180d75af28 4번 |
 
 행은 표 구분선 바로 아래부터 이어 적는다. 착수 전 상태 칸은 아래 셋 중 하나로 시작한다.
 - `대기`: 선행 과제가 모두 report 노드 이상이면 배정한다. 선행 과제는 같은 칸에 `선행: <과제 키>, <과제 키>`로 적는다.
