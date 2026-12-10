@@ -2008,6 +2008,66 @@ fn status_reports_metrics_landing_and_the_first_lines() {
 }
 
 #[test]
+fn dev_direct_done_after_more_commits_moves_the_completion_sha() {
+    let mut d = Driver::new(&Setup {
+        mode: "dev".into(),
+        primary_role: Some("dev".into()),
+        ..Setup::default()
+    });
+    steps(
+        &mut d,
+        &format!(
+            r#"[[step]]
+act = "runs_fullops"
+args = ["task", "new", "--role", "dev", "--key", "A-1", "--goal", "직접 구현"]
+expect = {{ verdict = "pass" }}
+[[step]]
+act = "file"
+path = "src/a.py"
+content = "print(1)\n"
+{}[[step]]
+act = "runs_fullops"
+args = ["done", "--no-checks", "시험"]
+expect = {{ verdict = "pass" }}
+"#,
+            report("lead").replace("to_lead.md", "to_dev.md")
+        ),
+    );
+    let sb = &d.sb;
+    let lead = sb.path("lead");
+    let first = head(sb, "lead");
+    // 완료 기록 뒤에 결정 조건을 반영한 커밋을 보탠다
+    sb.write(&lead.join("src/a.py"), "print(2)\n");
+    sb.git_ok(&lead, &["commit", "-qam", "조건 반영"]);
+    let later = head(sb, "lead");
+    let run = sb.cli(&lead, &["done"]);
+    assert_eq!(
+        run.code,
+        Some(2),
+        "보탠 코드도 lint 통과가 덮어야 한다: {run:?}"
+    );
+    assert!(run.stderr.contains("R-03"), "{run:?}");
+    let run = sb.cli(&lead, &["done", "--no-checks", "시험"]);
+    assert_eq!(run.code, Some(0), "{run:?}");
+    assert!(
+        run.stdout.contains(&format!(
+            "완료 기록 SHA를 옮겼다: A-1 ({} → {later})",
+            &first[..12]
+        )),
+        "{run:?}"
+    );
+    let st = state(sb);
+    let mine: Vec<&Value> = st["completions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["key"] == "A-1")
+        .collect();
+    assert_eq!(mine.len(), 1, "완료 보고는 과제당 하나다");
+    assert_eq!(mine[0]["sha"], json!(later));
+}
+
+#[test]
 fn dev_direct_done_records_a_direct_completion() {
     let mut d = Driver::new(&Setup {
         mode: "dev".into(),

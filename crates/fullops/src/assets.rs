@@ -249,7 +249,8 @@ pub const TEMPLATE_SHA256: &[(&str, &str, &str)] = &[
     ("templates/handover.md", "20859b96a68e1250e4fa2d818a99f5a188c85ad1af516ce825465f6ecb6d57c0", "2.7.0"),
     ("templates/handover.md", "c88c4e019869789ec09d9f300339e7889c10fd6c8b6fa13b11c8f63052322a94", "2.9.1"),
     ("templates/handover.md", "041816b57c31100aa1a9624073b6f89a0edd2eccb59d6ea6da2d75a938629615", "2.9.4"),
-    ("templates/handover.md", "972c7c21fa8d5cda62c72aa59db3385f8b3341bc7a45ae6e5a69365fae639e9b", ""),
+    ("templates/handover.md", "972c7c21fa8d5cda62c72aa59db3385f8b3341bc7a45ae6e5a69365fae639e9b", "2.9.12"),
+    ("templates/handover.md", "80037db9001ae87ba41924fc2d61e5fc0dafbd3eceef3d8b59cc44ce6f912c4f", ""),
     ("templates/review-report.md", "0db6d863e938dd35fcb1dec0fc192a516abc1f21e628d5594e1299dc663f1764", ""),
     ("templates/intent.md", "6fcf4460b27e04391c097bd50f8fa64f1a57dff2f0c895e6d5445025939dc688", ""),
     ("docs/deliverables/README.md", "ef5ac8c0a70a51793cbbdb37849104066d8ee8af6aca528d2bfc0c3146a7b318", "2.0.4"),
@@ -329,6 +330,7 @@ pub const RELEASES: &[(&str, &str)] = &[
     ("2.9.10", include_str!("../assets/releases/2.9.10.md")),
     ("2.9.11", include_str!("../assets/releases/2.9.11.md")),
     ("2.9.12", include_str!("../assets/releases/2.9.12.md")),
+    ("2.9.13", include_str!("../assets/releases/2.9.13.md")),
 ];
 
 #[cfg(test)]
