@@ -1,0 +1,1 @@
+RSI-4(이 레포 RSI 레저, improve, hook): rsi 워크트리 같은 역할 규칙 없는 체크아웃의 세션이 fullops done을 불러 R-01로 거절된다. RoleGuide::Other와 Seat::Other 문구에 완료 보고가 없다는 것과 RSI 회차는 fullops rsi record로 끝낸다는 것을 적고 단위 시험으로 확인한다.

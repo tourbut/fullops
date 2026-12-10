@@ -121,6 +121,9 @@ pub fn notice(key: &str) -> &'static str {
     }
 }
 
+/// 역할 규칙이 없는 체크아웃(rsi 워크트리 같은 분리 HEAD)의 안내. 완료 보고가 없다는 것까지 적는다.
+pub const OTHER_SEAT: &str = "이 체크아웃에는 역할 규칙이 적용되지 않는다. 완료 보고(`fullops done`·`worker_done`)는 없고, RSI 회차는 `fullops rsi record`로 끝낸다";
+
 /// 역할 안내(설계 7.7절의 5종과 좌석 `Other`·`Reviewer`의 한 줄).
 pub enum RoleGuide<'a> {
     DevPrimary,
@@ -170,7 +173,7 @@ pub fn role_guide(guide: &RoleGuide, sub: bool, split: bool) -> String {
             }
         ),
         RoleGuide::Reviewer => "FullOps: 읽기 전용 리뷰 사본이다. 파일을 고치지 않고 리뷰 결과만 남긴다.".to_string(),
-        RoleGuide::Other => "FullOps: 이 체크아웃에는 역할 규칙이 적용되지 않는다.".to_string(),
+        RoleGuide::Other => format!("FullOps: {OTHER_SEAT}."),
     };
     if sub {
         out.push_str(" 하위 worker다. 커밋·lint·`fullops done`은 부모가 한다. 맡은 범위를 끝내면 preamble의 `worker_done`을 보낸다.");
@@ -320,6 +323,16 @@ pub fn session_context(brief: &Brief, skill: Option<&SkillText>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn other_seat_says_there_is_no_completion_report() {
+        let text = role_guide(&RoleGuide::Other, false, false);
+        assert!(
+            text.contains("완료 보고(`fullops done`·`worker_done`)는 없고"),
+            "{text}"
+        );
+        assert!(text.contains("`fullops rsi record`"), "{text}");
+    }
 
     #[test]
     fn role_guides_fit_the_prompt_limit_and_sub_workers_do_not_run_done() {
