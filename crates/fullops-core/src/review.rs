@@ -17,7 +17,13 @@ pub fn review_need(
     head: Sha,
     merge_base: Sha,
 ) -> Need {
-    let changed = numstat.iter().filter(|f| is_code(&f.path, code, exclude));
+    // 줄을 더하기만 한 시험 파일(새 시험)은 세지 않는다. 기존 시험의 기대 값·단언을 바꾸거나 지운 변경(삭제 줄이 있다)은 센다
+    let added_tests =
+        |f: &&FileStat| !f.binary && f.deleted == 0 && crate::lint_rules::is_test(&f.path);
+    let changed = numstat
+        .iter()
+        .filter(|f| is_code(&f.path, code, exclude))
+        .filter(|f| !added_tests(f));
     let (files, lines) = changed.fold((0u32, 0u32), |(files, lines), f| {
         (files + 1, lines + f.added + f.deleted)
     });
@@ -373,6 +379,20 @@ mod tests {
                 &["db/migrations/001.sql".to_string()][..]
             )
         );
+    }
+
+    #[test]
+    fn added_tests_do_not_count_but_changed_tests_do() {
+        let policy = ReviewPolicy::default();
+        // 새 시험 추가만(삭제 줄 없음)은 세지 않는다
+        let added = need(
+            &policy,
+            &[("tests/flow.rs", 900, 0), ("src/a_test.go", 500, 0)],
+        );
+        assert_eq!((added.required, added.code_files), (false, 0));
+        // 기존 시험의 단언을 바꾸거나 지우면(삭제 줄) 추가 줄까지 센다
+        let changed = need(&policy, &[("tests/flow.rs", 399, 1)]);
+        assert_eq!((changed.required, changed.code_lines), (true, 400));
     }
 
     #[test]
