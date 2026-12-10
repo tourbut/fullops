@@ -72,7 +72,7 @@
 | UP-LESSONLEN | rsi lesson 200자 상한을 사용법·스킬에 적고 초과 거절을 usage 기록의 case too_long으로 남긴다 | dev | 완료(2.9.20) | KnowsLink RSI-93 (msg_189983f3f201) |
 | UP-LINTREUSE | merge가 병합 트리와 worker 통과 트리의 차이가 .fullops 기록 파일뿐이면 worker lint를 재사용한다 | dev | 완료(2.9.20) | 쿠어 msg_29635b8a3bf7(KnowsLink SAR-FASTSHIP) |
 | RSI-40 | rsi 판정의 '뒤' 창과 판정 대기를 릴리스 기록 시각부터 센다(없으면 병합 시각) | dev | 완료(2.9.21) | RSI 레저 RSI-40 |
-| RSI-41 | 낡은 실행본 넘김 알림을 세션 핸들·설치 판마다 한 번만 낸다(넘김은 그대로) | dev | 대기 | RSI 레저 RSI-41 |
+| RSI-41 | 낡은 실행본 넘김 알림을 세션 핸들·설치 판마다 한 번만 낸다(넘김은 그대로) | dev | 완료(2.9.21) | RSI 레저 RSI-41 |
 
 행은 표 구분선 바로 아래부터 이어 적는다. 착수 전 상태 칸은 아래 셋 중 하나로 시작한다.
 - `대기`: 선행 과제가 모두 report 노드 이상이면 배정한다. 선행 과제는 같은 칸에 `선행: <과제 키>, <과제 키>`로 적는다.
