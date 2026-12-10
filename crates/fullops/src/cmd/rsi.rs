@@ -989,6 +989,7 @@ fn from_usage(repo: &Repo, now: i64, s: &mut Signals) {
                         }
                     }
                     // 사유가 있으면 사유별로 나눈다. 사유가 없는 옛 줄은 `refuse:<명령>`으로 센다
+                    Some(2) if designed_stop(cmd, v["sub"].as_str(), v["reason"].as_str()) => {}
                     Some(2) => match v["reason"].as_str() {
                         Some(why) => s.push(format!("refuse:{cmd}:{why}"), t, 5, || {
                             format!("`fullops {cmd}`의 거절(종료 2, 사유 {why})")
@@ -2186,6 +2187,12 @@ fn judged(i: &Item) -> String {
 }
 
 /// 멈춤을 알리고 종료 코드 2로 끝낸다(상태는 바꾸지 않는다). Orca 자동화의 `--precheck`가 이 코드로 회차를 건너뛴다.
+/// 마찰이 아니라 설계된 안내·멈춤인 종료 2: `rsi gate`의 사전 검사 멈춤과 리뷰를 받으라는 merge 안내.
+fn designed_stop(cmd: &str, sub: Option<&str>, reason: Option<&str>) -> bool {
+    (cmd == "rsi" && sub == Some("gate"))
+        || (cmd == "merge" && matches!(reason, Some("M-04:auto" | "M-04:skip" | "M-04:proceed")))
+}
+
 fn halt(ctx: &Ctx, (stop, mut why, resume_at): Stop) -> Result<u8, CliError> {
     if stop == "disabled" {
         why.push_str(&stale_tree(ctx).unwrap_or_default());
@@ -3757,6 +3764,47 @@ mod tests {
         // 판정은 옛 신호에 사유별 하위 신호를 이어 센다(`refuse:lint-x` 같은 이웃은 빼고)
         s.push("refuse:lint-x".into(), t, 5, String::new);
         assert_eq!(s.count_family("refuse:lint", 0, now), 4);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn designed_stops_are_not_refusals() {
+        let dir = std::env::temp_dir().join(format!("fullops-rsi-stop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let repo = Repo {
+            root: dir.clone(),
+            git_dir: dir.join(".git"),
+            common_dir: dir.join(".git"),
+        };
+        let usage = repo.shared().join("usage");
+        std::fs::create_dir_all(&usage).unwrap();
+        let now = 400 * DAY;
+        let t = now - 60;
+        let lines = [
+            json!({"cli": "rsi", "sub": "gate", "exit": 2, "reason": "idle", "t": t}),
+            json!({"cli": "rsi", "sub": "tick", "exit": 2, "reason": "paused", "t": t}),
+            json!({"cli": "merge", "exit": 2, "reason": "M-04:auto", "t": t}),
+            json!({"cli": "merge", "exit": 2, "reason": "M-04:proceed", "t": t}),
+            json!({"cli": "merge", "exit": 2, "reason": "M-04", "t": t}),
+        ];
+        let text = lines
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(
+            usage.join(format!("{}.jsonl", super::super::date_of(t))),
+            text,
+        )
+        .unwrap();
+        let mut s = Signals::default();
+        from_usage(&repo, now, &mut s);
+        assert_eq!(s.count("refuse:rsi:idle", 0, now), 0);
+        assert_eq!(s.count("refuse:rsi:paused", 0, now), 1);
+        assert_eq!(s.count("refuse:merge:M-04:auto", 0, now), 0);
+        assert_eq!(s.count("refuse:merge:M-04:proceed", 0, now), 0);
+        // 실제 반려는 그대로 센다
+        assert_eq!(s.count("refuse:merge:M-04", 0, now), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
