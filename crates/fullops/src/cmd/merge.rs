@@ -112,6 +112,21 @@ fn review_gate(
     }
 }
 
+/// lint 결과에 닿지 않는 `.fullops/` 기록 파일인가: `PLANS.md`, 인박스, RSI 기록, 과제 폴더 바로 아래 파일(회차 기록·route·요청).
+/// lint 설정(`config/`)·지침·문서·양식과 과제의 `qa/`·`reviews/`(lint가 검사한다)는 아니다.
+fn record_path(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix(".fullops/") else {
+        return false;
+    };
+    rest == "PLANS.md"
+        || rest.starts_with("inbox/")
+        || rest.starts_with("rsi/")
+        || rest
+            .strip_prefix("tasks/")
+            .and_then(|t| t.split_once('/'))
+            .is_some_and(|(_, file)| !file.contains('/'))
+}
+
 /// M-05: `reported.lint_head`, 없으면 worker 워크트리의 `lint/pass.json`이 SHA를 덮는가.
 /// `mb`는 병합할 변경의 시작(merge-base)이다. `done`이 범위를 확인하지 않은 `pass.json`은 `mb`부터 검사한 것만 받는다.
 fn lint_ok(
@@ -640,8 +655,14 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         (None, true) => None,
     };
     let tree = |rev: &str| base.rev_parse(&format!("{rev}^{{tree}}")).yes();
+    // worker가 통과한 트리와 `.fullops/`의 기록 파일만 다르면 그 lint 결과를 그대로 쓴다. 확인하지 못하면 다시 돈다
+    let records_only = || {
+        base.diff_names(sha.as_str(), "HEAD")
+            .yes()
+            .is_some_and(|names| names.iter().all(|p| record_path(p)))
+    };
     if let Some(pre) = pre
-        && (rejoined.is_some() || tree("HEAD") != tree(sha.as_str()))
+        && (rejoined.is_some() || (tree("HEAD") != tree(sha.as_str()) && !records_only()))
     {
         if let Err(tail) = run_lint(&base_wt, &pre) {
             // 등록 명령이 이 PC에서 시작하지 못했을 뿐이면 코드 실패가 아니다: 병합을 그대로 두고 보류를 권한다
@@ -847,4 +868,34 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         }),
     );
     Ok(EXIT_OK)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::record_path;
+
+    #[test]
+    fn only_record_files_let_the_worker_lint_stand() {
+        for p in [
+            ".fullops/PLANS.md",
+            ".fullops/inbox/to_dev.md",
+            ".fullops/rsi/cycles/2026-12-10.md",
+            ".fullops/tasks/A-1/dev.r0.md",
+            ".fullops/tasks/A-1/route.json",
+        ] {
+            assert!(record_path(p), "{p}");
+        }
+        for p in [
+            ".fullops/config/lint.json",
+            ".fullops/fullops.toml",
+            ".fullops/guide/lint.md",
+            ".fullops/docs/design-docs/a.md",
+            ".fullops/templates/handover.md",
+            ".fullops/tasks/A-1/qa/report.md",
+            ".fullops/tasks/A-1/reviews/0123456789ab/result.json",
+            "src/a.rs",
+        ] {
+            assert!(!record_path(p), "{p}");
+        }
+    }
 }

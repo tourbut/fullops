@@ -1777,6 +1777,25 @@ fn lead_edit_on_merged_file_is_a_lead_change() {
 
 /// 검증 R1-8: push 전에 다른 사람이 원격 기본 브랜치에 먼저 push했으면, 다시 실행한 merge가 통합 기준 ref를 합치고
 /// 합친 결과에 lint를 돌린 뒤 push한다. 합치다 충돌하면 종료 코드 3이고 `--continue`로 잇는다.
+/// UP-LINTREUSE: 기본 브랜치가 `.fullops/` 기록만 더 가졌으면 worker의 lint를 재사용하고, 코드가 더 있으면 다시 돈다.
+#[test]
+fn merge_reuses_the_worker_lint_when_only_records_differ() {
+    let mut w = World::new();
+    let sha = w.work("src/a.py", 3);
+    w.report("A-1", &sha);
+    w.commit("lead", ".fullops/PLANS.md", "# 계획\n");
+    let run = w.cli(&["merge", "A-1", "--no-push", "--json"]);
+    expect(&run, 0, &[]);
+    assert_eq!(out(&run)["lint"], json!("reused"), "{}", run.stdout);
+
+    let next = w.work("src/b.py", 3);
+    w.report("B-2", &next);
+    w.commit("lead", "src/c.py", "print(1)\n");
+    let run = w.cli(&["merge", "B-2", "--no-push", "--json"]);
+    expect(&run, 0, &[]);
+    assert_eq!(out(&run)["lint"], json!("ran"), "{}", run.stdout);
+}
+
 #[test]
 fn merge_rerun_joins_a_remote_that_moved_first() {
     let mut w = World::new();
