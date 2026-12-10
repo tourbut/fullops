@@ -1713,6 +1713,26 @@ fn held(signal: Option<&str>, s: &Signals, now: i64) -> String {
     })
 }
 
+/// 완료 보고가 기본 브랜치에 들어간 시각. dev 직접 작업은 `merge`를 거치지 않아 기록이 비므로,
+/// 완료 SHA가 원격 기본 브랜치(없으면 로컬)의 조상이면 들어간 것으로 보고 보고 시각을 쓴다.
+/// shortcut: 직접 작업의 실제 병합 시각 대신 보고 시각을 쓴다(보통 몇 시간 안이다), 판정 창이 어긋나 보이면 병합 커밋 시각을 찾는다
+fn landed_time(repo: &Repo, base: &str, c: &Completion) -> Option<i64> {
+    c.landed_at.or_else(|| {
+        let sha = c.sha.as_ref().filter(|_| c.direct)?.as_str();
+        let git = GitCli::cli(repo.root.clone());
+        // 원격 기본 브랜치가 있으면 그것만 본다(push하지 않은 로컬 커밋은 아직 들어가지 않았다)
+        let remote = format!("refs/remotes/origin/{base}");
+        let target = match git.rev_parse(&remote).yes() {
+            Some(_) => remote,
+            None => format!("refs/heads/{base}"),
+        };
+        git.is_ancestor(sha, &target)
+            .yes()
+            .unwrap_or(false)
+            .then_some(c.received_at)
+    })
+}
+
 fn track(item: &Item, v: &Seen, now: i64) -> Track {
     let mine = |k: &Option<TaskKey>| k.as_ref().is_some_and(|k| k.as_str() == item.id);
     let completions: Vec<_> = v
@@ -1721,7 +1741,10 @@ fn track(item: &Item, v: &Seen, now: i64) -> Track {
         .iter()
         .filter(|c| mine(&c.key))
         .collect();
-    let landed = completions.iter().filter_map(|c| c.landed_at).max();
+    let landed = completions
+        .iter()
+        .filter_map(|c| landed_time(&v.repo, &v.config.base, c))
+        .max();
     let failed = completions
         .iter()
         .max_by_key(|c| c.received_at)
@@ -2748,11 +2771,12 @@ fn handoff_cmd(
         );
     }
     let state = read_records(repo).0;
+    let base = ctx.config()?.base.clone();
     let landed = |i: &Item| {
-        state
-            .completions
-            .iter()
-            .any(|c| c.key.as_ref().is_some_and(|k| k.as_str() == i.id) && c.landed_at.is_some())
+        state.completions.iter().any(|c| {
+            c.key.as_ref().is_some_and(|k| k.as_str() == i.id)
+                && landed_time(repo, &base, c).is_some()
+        })
     };
     let in_flight = ledger
         .items

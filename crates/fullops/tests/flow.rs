@@ -1989,6 +1989,82 @@ expect = {{ verdict = "pass" }}
 }
 
 #[test]
+fn a_direct_rsi_task_lands_when_its_commit_reaches_the_remote_base() {
+    let mut d = Driver::new(&Setup {
+        mode: "dev".into(),
+        primary_role: Some("dev".into()),
+        ..Setup::default()
+    });
+    {
+        let sb = &d.sb;
+        let lead = sb.path("lead");
+        let toml = lead.join(".fullops/fullops.toml");
+        let text = std::fs::read_to_string(&toml).unwrap();
+        std::fs::write(
+            &toml,
+            format!("{text}\n[rsi]\nenabled = true\nlead = \"term_lead\"\n"),
+        )
+        .unwrap();
+        sb.git_ok(&lead, &["commit", "-qam", "rsi 켜기"]);
+        sb.git_ok(&lead, &["push", "-q", "origin", "HEAD"]);
+        let added = sb.cli(
+            &lead,
+            &[
+                "rsi",
+                "add",
+                "--kind",
+                "improve",
+                "--title",
+                "t",
+                "--hypothesis",
+                "h",
+                "--done-when",
+                "d",
+            ],
+        );
+        assert_eq!(added.code, Some(0), "{}", added.stderr);
+        // 넘기면 과제가 시작된다(fake-orca가 lead에 보낸다)
+        sb.orca_rule(json!({"when": ["orchestration", "send"], "stdout": json!({"ok": true, "result": {}}).to_string()}));
+        let started = sb.cli(&lead, &["rsi", "handoff", "RSI-1"]);
+        assert_eq!(started.code, Some(0), "{}{}", started.stdout, started.stderr);
+    }
+    steps(
+        &mut d,
+        &format!(
+            r#"[[step]]
+act = "runs_fullops"
+args = ["task", "new", "--role", "dev", "--key", "RSI-1", "--goal", "직접 구현"]
+expect = {{ verdict = "pass" }}
+[[step]]
+act = "file"
+path = "src/a.py"
+content = "print(1)\n"
+{}[[step]]
+act = "runs_fullops"
+args = ["done", "--no-checks", "시험", "--json"]
+expect = {{ verdict = "pass" }}
+"#,
+            report("lead").replace("to_lead.md", "to_dev.md")
+        ),
+    );
+    let sb = &d.sb;
+    let lead = sb.path("lead");
+    let phase = || {
+        let run = sb.cli(&lead, &["rsi", "observe", "--json"]);
+        let out: Value = serde_json::from_str(&run.stdout).unwrap_or(Value::Null);
+        out["in_flight"]
+            .as_array()
+            .and_then(|a| a.iter().find(|t| t["id"] == "RSI-1"))
+            .map(|t| t["phase"].clone())
+    };
+    // push하기 전에는 들어가지 않았다
+    assert_ne!(phase(), Some(json!("landed")));
+    sb.git_ok(&lead, &["push", "-q", "origin", "HEAD"]);
+    sb.git_ok(&lead, &["fetch", "-q", "origin"]);
+    assert_eq!(phase(), Some(json!("landed")));
+}
+
+#[test]
 fn dispatch_publishes_from_a_coordinator_branch_and_guards_the_baseline() {
     let roles = [
         ("dev", "worker"),
