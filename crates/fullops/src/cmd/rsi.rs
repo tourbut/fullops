@@ -196,6 +196,9 @@ struct Item {
     /// 이 과제를 병합한 뒤 낸 릴리스(`판 <판>, 태그 <태그>`).
     #[serde(skip_serializing_if = "Option::is_none")]
     released: Option<String>,
+    /// 그 릴리스를 적은 시각. 판정의 '뒤' 창이 여기서 시작한다(병합만으로는 세션에 닿지 않는다).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    released_at: Option<i64>,
 }
 
 /// 사람이 터미널에서 적은 과제 선택 권한 승인(`grant` 줄).
@@ -345,11 +348,13 @@ impl Ledger {
                     why: None,
                     autonomous: false,
                     released: None,
+                    released_at: None,
                 }),
                 "release" => {
                     if let Some(item) = l.items.iter_mut().find(|i| Some(&i.id) == line.id.as_ref())
                     {
                         item.released = released(line);
+                        item.released_at = Some(line.t);
                     }
                 }
                 "set" => {
@@ -1331,6 +1336,9 @@ const COUNTED: &[&str] = &[
 #[derive(Debug, Clone, PartialEq, Serialize)]
 struct Judge {
     verdict: &'static str,
+    /// '뒤' 창과 판정 대기가 시작하는 시각: 릴리스 기록이 있으면 그 시각, 없으면 병합 시각.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    since: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     before: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1352,6 +1360,7 @@ struct Judge {
 fn manual() -> Judge {
     Judge {
         verdict: "manual",
+        since: None,
         before: None,
         after: None,
         expected: None,
@@ -1374,6 +1383,8 @@ fn verdict(s: &Signals, item: &Item, landed: i64, now: i64) -> Judge {
     };
     let start = item.started_at.map_or(landed, |t| t.min(landed));
     let from = start - BASELINE;
+    // 릴리스를 적은 과제는 그때부터 효과가 세션에 닿는다. 병합과 릴리스 사이는 어느 창에도 넣지 않는다
+    let landed = item.released_at.map_or(landed, |r| r.max(landed));
     let before = s.count_family(signal, from, start);
     let after = s.count_family(signal, landed, now + 1);
     let (base, post) = (s.exposure(from, start), s.exposure(landed, now + 1));
@@ -1421,6 +1432,7 @@ fn verdict(s: &Signals, item: &Item, landed: i64, now: i64) -> Judge {
     };
     Judge {
         verdict,
+        since: Some(landed),
         before: Some(before),
         after: Some(after),
         expected: Some(expected),
@@ -4397,6 +4409,7 @@ mod tests {
             why: None,
             autonomous: false,
             released: None,
+            released_at: None,
         }
     }
 
@@ -4404,6 +4417,38 @@ mod tests {
     fn active(mut s: Signals, landed: i64, from: i64, to: i64) -> Signals {
         s.activity = (-from..to).map(|d| landed + d * DAY + 1).collect();
         s
+    }
+
+    /// RSI-40: 릴리스 기록이 있으면 '뒤' 창과 판정 대기가 릴리스 시각에서 시작한다. 병합과 릴리스 사이 사건·활동은 세지 않는다.
+    #[test]
+    fn the_after_window_starts_at_the_release() {
+        let landed = 100 * DAY;
+        let release = landed + 3 * DAY;
+        let mut it = item();
+        it.started_at = Some(landed);
+        let before: Vec<i64> = (0..20).map(|i| landed - DAY * (i + 1)).collect();
+        // 병합과 릴리스 사이 10건(옛 실행본이 낸 사건)과 릴리스 뒤 1건
+        let mut events = before.clone();
+        events.extend((0..10).map(|i| landed + 1 + i * 6 * 3600));
+        events.push(release + DAY);
+        let s = active(signals(&events), landed, 28, 15);
+        let now = landed + 14 * DAY;
+        let merged_only = verdict(&s, &it, landed, now);
+        assert_eq!(merged_only.after, Some(11));
+        assert_eq!(merged_only.since, Some(landed));
+        it.released_at = Some(release);
+        let j = verdict(&s, &it, landed, now);
+        assert_eq!((j.after, j.since), (Some(1), Some(release)), "{j:?}");
+        // 활동량도 릴리스 뒤 11일치만 센다: 기대 20·11/28
+        assert!(
+            (j.expected.unwrap() - 20.0 * 11.0 / 28.0).abs() < 0.5,
+            "{j:?}"
+        );
+        // 판정 대기 7일도 릴리스부터 센다
+        assert_eq!(
+            verdict(&s, &it, landed, release + 6 * DAY).verdict,
+            "pending"
+        );
     }
 
     #[test]
