@@ -2189,7 +2189,8 @@ fn judged(i: &Item) -> String {
 /// 멈춤을 알리고 종료 코드 2로 끝낸다(상태는 바꾸지 않는다). Orca 자동화의 `--precheck`가 이 코드로 회차를 건너뛴다.
 /// 마찰이 아니라 설계된 안내·멈춤인 종료 2: `rsi gate`의 사전 검사 멈춤과 리뷰를 받으라는 merge 안내.
 fn designed_stop(cmd: &str, sub: Option<&str>, reason: Option<&str>) -> bool {
-    (cmd == "rsi" && sub == Some("gate"))
+    (cmd == "rsi"
+        && (sub == Some("gate") || (sub == Some("check") && reason == Some("not_checked"))))
         || (cmd == "merge" && matches!(reason, Some("M-04:auto" | "M-04:skip" | "M-04:proceed")))
 }
 
@@ -2828,10 +2829,33 @@ fn check_cmd(
         .ledger
         .item(&id)
         .ok_or_else(|| CliError::Usage(format!("레저에 {id}가 없습니다.")))?;
-    let Some(mut c) = check(&v.repo, &v.config, &v.state, &v.plan_keys, item) else {
-        return Err(CliError::Usage(format!(
-            "{id}의 완료 보고 SHA나 비교 기준을 찾지 못해 검사하지 못했습니다."
-        )));
+    let reported = v
+        .state
+        .completions
+        .iter()
+        .any(|c| c.key.as_ref().is_some_and(|k| k.as_str() == id));
+    // 완료 보고 전(worker의 자기 확인)에는 기본 브랜치와의 갈림점..현재 HEAD를 본다
+    let found = check(&v.repo, &v.config, &v.state, &v.plan_keys, item).or_else(|| {
+        let git = GitCli::cli(v.repo.root.clone());
+        let head = git.rev_parse("HEAD").yes()?.to_string();
+        let base = git
+            .merge_base(&head, &format!("refs/heads/{}", v.config.base))
+            .yes()?
+            .to_string();
+        if reported || base == head {
+            return None;
+        }
+        check_range(&v.repo, &v.state, &v.plan_keys, item, &base, &head)
+    });
+    let Some(mut c) = found else {
+        crate::usage::set_reason("not_checked".into());
+        ctx.print(
+            &format!(
+                "{id}의 완료 보고 SHA나 비교 기준을 찾지 못해 검사하지 못했습니다. 기본 브랜치 위에 이 과제의 커밋이 없으면 완료 보고 뒤 lead가 병합 전에 검사합니다."
+            ),
+            json!({ "check": null, "stop": "not_checked" }),
+        );
+        return Ok(EXIT_REFUSED);
     };
     // 사람 승인: 이 과제와 이 SHA에 묶여 답이 난 결정이 있으면 면제를 레저에 적는다
     if let Some(decision) = opt(opts, "decision") {
@@ -3790,6 +3814,7 @@ mod tests {
         let lines = [
             json!({"cli": "rsi", "sub": "gate", "exit": 2, "reason": "idle", "t": t}),
             json!({"cli": "rsi", "sub": "tick", "exit": 2, "reason": "paused", "t": t}),
+            json!({"cli": "rsi", "sub": "check", "exit": 2, "reason": "not_checked", "t": t}),
             json!({"cli": "merge", "exit": 2, "reason": "M-04:auto", "t": t}),
             json!({"cli": "merge", "exit": 2, "reason": "M-04:proceed", "t": t}),
             json!({"cli": "merge", "exit": 2, "reason": "M-04", "t": t}),
@@ -3808,6 +3833,7 @@ mod tests {
         from_usage(&repo, now, &mut s);
         assert_eq!(s.count("refuse:rsi:idle", 0, now), 0);
         assert_eq!(s.count("refuse:rsi:paused", 0, now), 1);
+        assert_eq!(s.count("refuse:rsi:not_checked", 0, now), 0);
         assert_eq!(s.count("refuse:merge:M-04:auto", 0, now), 0);
         assert_eq!(s.count("refuse:merge:M-04:proceed", 0, now), 0);
         // 실제 반려는 그대로 센다
