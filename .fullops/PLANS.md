@@ -42,7 +42,7 @@
 | UP-SUBGLUE | T-18이 $(…)에 붙은 RSI 기록 경로를 명령으로 잘못 읽어 읽기 명령을 막지 않게 한다 | dev | 대기 선행: RSI-20 | KnowsLink RSI-52 (msg_3aea7685020f) |
 | UP-SELFARG2 | 첫 인자가 어느 자리의 fullops 실행 파일 경로든 건너뛴다(2.9.9 재현) | dev | 대기 선행: UP-SUBGLUE | 쿠어 (msg_27f1634d5fb3) |
 | UP-REBASELAND | dev 직접 작업의 완료 기록 SHA가 push 전 rebase로 바뀌어도 병합된 것으로 본다(같은 패치를 원격 기본 브랜치에서 찾는다) | dev | 완료(2.9.12) | lead 관찰: 2.9.10 뒤 RSI-11·16·20 unregistered |
-| UP-PURPOSELOG | PLANS 배정 기록 줄에 배정 목적을 적고, 재배정 수는 --reason이 붙은 배정만 센다 | dev | 대기 | jevpet RSI-57 (msg_d812110c5f2f) |
+| UP-PURPOSELOG | PLANS 배정 기록 줄에 배정 목적을 적고, 재배정 수는 --reason이 붙은 배정만 센다 | dev | 완료(2.9.12) | jevpet RSI-57 (msg_d812110c5f2f) |
 
 행은 표 구분선 바로 아래부터 이어 적는다. 착수 전 상태 칸은 아래 셋 중 하나로 시작한다.
 - `대기`: 선행 과제가 모두 report 노드 이상이면 배정한다. 선행 과제는 같은 칸에 `선행: <과제 키>, <과제 키>`로 적는다.
