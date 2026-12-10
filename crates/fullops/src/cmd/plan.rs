@@ -269,19 +269,19 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             );
         }
         "set" => {
-            let form =
-                "사용법: fullops plan set <KEY> \"<상태 칸 글>\" (또는 --status \"<상태 칸 글>\")";
-            // 상태는 위치 인자나 `plan add`와 같은 `--status`로 받는다
-            let (mut key, mut status) = (None, None);
+            let form = "사용법: fullops plan set <KEY> \"<상태 칸 글>\" (또는 --status \"<상태 칸 글>\") [--role <역할>]";
+            // 상태는 위치 인자나 `plan add`와 같은 `--status`로 받는다. 담당은 `--role`이다
+            let (mut key, mut status, mut role) = (None, None, None);
             while let Some(arg) = args.next()? {
                 match arg {
                     Long("status") if status.is_none() => status = Some(args.value()?.string()?),
+                    Long("role") if role.is_none() => role = Some(args.value()?.string()?),
                     Value(v) if key.is_none() => key = Some(v.string()?),
                     Value(v) if status.is_none() => status = Some(v.string()?),
                     _ => return Err(usage(form)),
                 }
             }
-            let (Some(key), Some(status)) = (key, status) else {
+            let Some(key) = key.filter(|_| status.is_some() || role.is_some()) else {
                 return Err(usage(form));
             };
             let Some(row) = plan.rows.iter().find(|r| r.key.as_str() == key) else {
@@ -294,19 +294,43 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                 .into_iter()
                 .find(|(_, last)| at <= *last)
                 .map(|(cols, _)| cols);
-            let range = cols
+            let ranges = cols
                 .zip(lines.get(at))
-                .and_then(|(cols, line)| cell_ranges(line)?.get(cols.status).copied());
-            let (Some((a, b)), Some(line)) = (range, lines.get_mut(at)) else {
+                .and_then(|(cols, line)| Some((cols, cell_ranges(line)?)));
+            let (Some((cols, ranges)), Some(line)) = (ranges, lines.get_mut(at)) else {
                 return Err(CliError::Internal(format!(
-                    "`{key}` 행의 상태 칸을 찾지 못했다."
+                    "`{key}` 행의 칸을 찾지 못했다."
                 )));
             };
-            line.replace_range(a..b, &format!(" {} ", cell_text(&status)));
+            let mut edits = Vec::new();
+            if let Some(status) = &status {
+                edits.push((cols.status, status.as_str(), "상태"));
+            }
+            if let Some(role) = &role {
+                let Some(at) = cols.role else {
+                    return Err(usage("PLANS.md 표에 담당 칸이 없다."));
+                };
+                edits.push((at, role.as_str(), "담당"));
+            }
+            // 뒤 칸부터 바꿔야 앞 칸의 자리가 그대로다
+            edits.sort_by_key(|(at, _, _)| std::cmp::Reverse(*at));
+            for (at, text, what) in &edits {
+                let Some(&(a, b)) = ranges.get(*at) else {
+                    return Err(CliError::Internal(format!(
+                        "`{key}` 행의 {what} 칸을 찾지 못했다."
+                    )));
+                };
+                line.replace_range(a..b, &format!(" {} ", cell_text(text)));
+            }
             write_plan(ctx, &lines)?;
+            let said: Vec<String> = edits
+                .iter()
+                .rev()
+                .map(|(_, t, w)| format!("{w} {t}"))
+                .collect();
             ctx.print(
-                &format!("`{key}`의 상태를 바꿨다: {status}"),
-                json!({"key": key, "status": status}),
+                &format!("`{key}`의 {}로 바꿨다", said.join(", ")),
+                json!({"key": key, "status": status, "role": role}),
             );
         }
         other => return Err(usage(format!("모르는 하위 명령이다: plan {other}"))),
