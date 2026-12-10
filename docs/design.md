@@ -1868,7 +1868,7 @@ fullops lint [--from <ref>] [--level <레벨>] [--out <경로>]
 6. 명령 선택(`commands[]`의 각 항목 `{name, run[], cwd, kind, level, required, paths, timeout_seconds}`):
    - `paths`가 있고 바뀐 파일이 하나도 안 맞으면 skipped(사유 `바뀐 파일이 명령의 paths와 맞지 않음`). `required`보다 우선한다.
    - `kind == "test"`이고 `level`이 있으며 적용 레벨(`--level`과 기준 `test_level` 가운데 높은 쪽)보다 높고 `required`가 아니면 skipped.
-   - `kind == "test"`이고 `required`가 아니며 코드 파일 변경이 없으면 skipped(사유 `코드 파일 변경 없음`).
+   - `kind == "test"`이고 `required`가 아니며 `paths`가 없고 코드 파일 변경이 없으면 skipped(사유 `코드 파일 변경 없음`).
    - 그 밖은 실행한다. `level`이 없는 명령은 항상 실행한다.
 7. 실행 순서: `kind`가 `test`가 아닌 명령을 등록 순서대로 차례로 모두 실행한다. 하나라도 실패하면 test 명령은 skipped(사유 `앞 단계 명령이 실패해 실행하지 않음`). 통과하면 test 명령을 동시에 실행한다. `parallel_tests: false`면 차례로 실행하고 하나가 실패하면 나머지를 건너뛴다.
 8. 실행기: 셸을 거치지 않는 인자 배열, `cwd`는 레포 안이어야 한다. 타임아웃은 명령의 `timeout_seconds`, 없으면 설정의 `timeout_seconds`(기본 600). 넘으면 프로세스 트리를 끝낸다. Windows는 `taskkill /T /F /PID`다(Job Object는 unsafe FFI나 `windows-sys` 크레이트가 있어야 해서 쓰지 않았다. 17절 H17. 한계: 직접 띄운 프로세스가 먼저 끝난 뒤 남은 손자는 찾지 못한다. 그때도 5초만 더 기다리고 `TimedOut`으로 돌아온다). POSIX는 프로세스 그룹이다(`process_group(0)`으로 띄우고 `kill -KILL -- -<pgid>` 명령으로 끝낸다). 이 동작은 `proc::run`의 것이라 `run`으로 띄우는 모든 프로세스(git·orca·curl 포함)에 적용된다. 실행 파일을 못 찾으면 `unrunnable`이다. Windows에서 확장자 없이 적은 명령(`npx`·`npm`처럼 `.cmd`인 도구)은 PATH와 PATHEXT로 찾는다. 찾기는 다른 바깥 호출과 같은 `proc::find_program`이라 PATH의 상대 항목(`.`)은 보지 않는다(레포에 심은 `git.exe`·`node.cmd`를 집지 않는다. 9.3절). 출력 전체는 `lint/logs/<name>.log`에, 끝 40줄은 결과의 `output_tail`에 둔다.
