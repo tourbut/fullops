@@ -2614,7 +2614,7 @@ fn handoff_body(item: &Item, granted: Option<&Grant>, release: Option<&str>) -> 
     let deletion = if free_prune { "" } else { "파일 삭제, " };
     // 권한이 켜져 있으면 병합·push와 릴리스는 맡긴 일이다. 사람 승인으로 남는 공개는 채널 게시뿐이다
     let public = match granted {
-        Some(_) => "외부 공개 채널 게시",
+        Some(_) => "외부 공개 채널 게시(마켓플레이스·공지·다른 채널)",
         None => "외부 공개",
     };
     body.extend([
@@ -2642,7 +2642,7 @@ fn handoff_body(item: &Item, granted: Option<&Grant>, release: Option<&str>) -> 
             "병합과 릴리스: 주인이 맡겼습니다. 리뷰와 범위 검사를 통과한 완료 보고는 사용자에게 묻지 않고 `fullops merge {id}`로 병합하고 push합니다."
         );
         body.push(match release {
-            Some(how) => format!("{merge} 이어서 이 레포의 릴리스 절차(`[rsi] release`)대로 릴리스까지 사용자에게 묻지 않고 진행합니다(판 올림, 릴리스 노트, 태그, 배포본): {how}\n릴리스를 마치면 `fullops rsi release {id} --version <판> --tag <태그>`로 레저에 적습니다. 운영 배포(서버에 올리는 일)와 외부 공개 채널 게시는 릴리스에 들지 않습니다(위 '사람 승인'). 이 과제가 릴리스 절차 자체(그 문서, 릴리스 스크립트·워크플로)를 바꿨거나 절차가 도중에 실패하면 릴리스하지 않고 결정 카드로 올립니다."),
+            Some(how) => format!("{merge} 이어서 이 레포의 릴리스 절차(`[rsi] release`)대로 릴리스까지 사용자에게 묻지 않고 진행합니다(판 올림, 릴리스 노트, 태그, 배포본): {how}\n릴리스를 마치면 `fullops rsi release {id} --version <판> --tag <태그>`로 레저에 적습니다. 이 레포의 태그·GitHub 릴리스와 그 자산은 배포본이라 릴리스에 듭니다. 마켓플레이스·공지·다른 채널 게시와 운영 배포(서버에 올리는 일)는 릴리스에 들지 않습니다(위 '사람 승인'). 이 과제가 릴리스 절차 자체(그 문서, 릴리스 스크립트·워크플로)를 바꿨거나 절차가 도중에 실패하면 릴리스하지 않고 결정 카드로 올립니다."),
             None => format!("{merge} 이 레포에는 릴리스 절차(`fullops.toml`의 `[rsi] release`)가 커밋돼 있지 않아 병합까지만 합니다. 릴리스는 하지 않습니다."),
         });
     }
@@ -4323,11 +4323,14 @@ mod tests {
         let on = handoff_body(&item(), Some(&g), Some(how));
         assert!(on.contains("묻지 않고 `fullops merge RSI-1`") && on.contains(how));
         assert!(on.contains("`fullops rsi release RSI-1 --version <판> --tag <태그>`"));
+        // 레포의 태그·GitHub 릴리스는 배포본이라 릴리스에 든다
+        assert!(on.contains("GitHub 릴리스와 그 자산은 배포본"));
         let merge_only = handoff_body(&item(), Some(&g), None);
         assert!(merge_only.contains("병합까지만") && !merge_only.contains("rsi release"));
         // 운영 배포, 외부 공개 채널 게시, 범위 검사 위반의 면제는 그대로 사람 승인이다
         for body in [&on, &merge_only] {
             assert!(body.contains("사람 승인: 운영 배포") && body.contains("외부 공개 채널 게시"));
+            assert!(body.contains("채널 게시(마켓플레이스·공지·다른 채널)"));
             assert!(body.contains("`fullops rsi check RSI-1 --decision <결정 ID>`"));
         }
         // 릴리스 절차는 커밋된 값만 듣는다: 작업 트리에서 고치거나 지운 값, 못 읽은 커밋은 없음이다
