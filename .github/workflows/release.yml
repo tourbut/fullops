@@ -61,6 +61,13 @@ jobs:
         run: |
           passed=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?per_page=100" \
             -q '[.check_runs[] | select(.name | startswith("test (")) | select(.conclusion == "success") | .name] | unique | length')
+          # ci가 PR head의 시험으로 갈음한 병합 커밋: 트리가 같은 PR head의 Windows·Linux 시험을 본다
+          if [ "$passed" -lt 3 ] && git fetch -q --depth=2 origin "$GITHUB_SHA" && head=$(git rev-parse -q --verify "$GITHUB_SHA^2") \
+            && [ "$(git rev-parse "$GITHUB_SHA^{tree}")" = "$(git rev-parse "$head^{tree}")" ]; then
+            pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$head/check-runs?per_page=100" \
+              -q '[.check_runs[] | select(.name == "test (windows-latest)" or .name == "test (ubuntu-latest)") | select(.conclusion == "success") | .name] | unique | length')
+            [ "$pr" -ge 2 ] && passed=3
+          fi
           [ "$passed" -ge 3 ] || { echo "$GITHUB_SHA에서 세 OS의 ci 시험이 통과하지 않았다($passed/3)"; exit 1; }
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2.9.3
@@ -69,7 +76,8 @@ jobs:
         run: cargo xtask orca-catalog --root . --commit "$GITHUB_SHA"
 
   build:
-    needs: check
+    # 판 확인(check)과 나란히 빌드한다. dist가 둘 다 기다린다
+    if: github.ref == 'refs/heads/main' || inputs.dry_run
     strategy:
       matrix:
         include:
@@ -122,7 +130,7 @@ jobs:
           if-no-files-found: error
 
   dist:
-    needs: build
+    needs: [check, build]
     # POSIX 러너라야 xtask dist가 실행 비트를 준다(docs/build.md '실행 비트')
     runs-on: ubuntu-latest
     env:

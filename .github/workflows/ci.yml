@@ -1,4 +1,4 @@
-# 빌드와 시험(docs/build.md '개발 빌드와 시험'). main push에서 태그가 없는 버전이면 시험 뒤 release.yml을 부른다.
+# 빌드와 시험(docs/build.md '개발 빌드와 시험'). main push에서 태그가 없는 버전이면 시험 뒤(PR에서 같은 트리가 시험됐으면 바로) release.yml을 부른다.
 name: ci
 
 on:
@@ -9,6 +9,8 @@ on:
 
 permissions:
   contents: read
+  # 병합 커밋의 PR head가 시험을 통과했는지 본다
+  checks: read
 
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
@@ -29,12 +31,14 @@ jobs:
       os: ${{ steps.scope.outputs.os }}
       release: ${{ steps.scope.outputs.release }}
       version: ${{ steps.scope.outputs.version }}
+      tested: ${{ steps.scope.outputs.tested }}
     steps:
       - uses: actions/checkout@v4
       - id: scope
         env:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
           MAIN_PUSH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           # 이력은 받지 않는다(배포본 바이너리가 쌓여 크다). 두 트리만 비교한다. 기준을 못 읽으면 전체를 돈다
           files=$(git fetch -q --depth=1 origin "$BASE" && git diff --name-only "$BASE" HEAD) || files=""
@@ -57,12 +61,23 @@ jobs:
             full:true) os='["windows-latest","macos-latest","ubuntu-latest"]' ;;
             *) os='["windows-latest","ubuntu-latest"]' ;;
           esac
-          echo "범위 $scope, OS $os, 릴리스 $release($version)"
-          { echo "scope=$scope"; echo "os=$os"; echo "release=$release"; echo "version=$version"; } >> "$GITHUB_OUTPUT"
+          # 릴리스 병합 커밋의 트리가 PR head 트리와 같고 그 head에서 Windows·Linux 시험이 통과했으면 같은 내용을 다시 시험하지 않는다.
+          # 릴리스가 아닌 main push는 지금처럼 시험한다(시험 잡이 main 캐시를 저장한다).
+          # 트리가 같으면 PR CI가 시험한 병합 트리(head + 그때의 main)도 이 트리다. 하나라도 확인하지 못하면 지금처럼 시험한다
+          tested=false
+          if [ "$release" = true ] && git fetch -q --depth=2 origin "$GITHUB_SHA" 2>/dev/null \
+            && head=$(git rev-parse -q --verify "$GITHUB_SHA^2") \
+            && [ "$(git rev-parse "$GITHUB_SHA^{tree}")" = "$(git rev-parse "$head^{tree}")" ]; then
+            passed=$(gh api "repos/$GITHUB_REPOSITORY/commits/$head/check-runs?per_page=100" \
+              -q '[.check_runs[] | select(.name == "test (windows-latest)" or .name == "test (ubuntu-latest)") | select(.conclusion == "success") | .name] | unique | length' 2>/dev/null) || passed=0
+            [ "${passed:-0}" -ge 2 ] && tested=true
+          fi
+          echo "범위 $scope, OS $os, 릴리스 $release($version), PR에서 시험됨 $tested"
+          { echo "scope=$scope"; echo "os=$os"; echo "release=$release"; echo "version=$version"; echo "tested=$tested"; } >> "$GITHUB_OUTPUT"
 
   test:
     needs: changes
-    if: needs.changes.outputs.scope != 'dist'
+    if: needs.changes.outputs.scope != 'dist' && needs.changes.outputs.tested != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -94,8 +109,22 @@ jobs:
         working-directory: panel
         run: node --test
 
+  macos:
+    # PR에서 시험한 트리를 병합한 main push: macOS 시험(PR CI에 없다)만 릴리스를 막지 않고 나란히 돈다
+    needs: changes
+    if: needs.changes.outputs.tested == 'true'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2.9.3
+      - name: 시험
+        run: cargo test --no-fail-fast
+      - name: npx 실행기 시험
+        run: node --test npx/fullops.test.cjs
+
   arm64:
-    # linux-arm64 실행본을 arm64 러너에서 빌드·실행하고, 설치기가 그 이름을 고르는지 본다. main에서만 돈다
+    # linux-arm64 실행본을 arm64 러너에서 빌드·실행하고, 설치기가 그 이름을 고르는지 본다. main에서만 돌고 릴리스를 막지 않는다
     needs: changes
     if: needs.changes.outputs.scope == 'full' && github.event_name == 'push'
     runs-on: ubuntu-24.04-arm
@@ -133,9 +162,11 @@ jobs:
           for f in .claude-plugin/marketplace.json .agents/plugins/marketplace.json orca-catalog.json; do node -e "JSON.parse(require('fs').readFileSync('$f'))"; done
 
   release:
-    # 버전 올림이 main에 들어오면 시험이 통과한 뒤 바로 릴리스한다
-    needs: [changes, test, arm64]
-    if: needs.changes.outputs.release == 'true'
+    # 버전 올림이 main에 들어오면 시험이 통과한 뒤(PR에서 같은 트리가 시험됐으면 바로) 릴리스한다
+    needs: [changes, test]
+    if: >-
+      !cancelled() && needs.changes.outputs.release == 'true' &&
+      (needs.test.result == 'success' || (needs.test.result == 'skipped' && needs.changes.outputs.tested == 'true'))
     permissions:
       contents: write
       checks: read
