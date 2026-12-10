@@ -2400,6 +2400,11 @@ fn outlook(
         (true, false, true) => "propose",
         (true, false, false) => "stop",
     };
+    // 판정 뒤 같은 회차에서 이어 할 일. 다시 `tick`하면 새 회차가 열리므로 여기서 알린다
+    let then = match (next, can_propose) {
+        ("judge", true) => "propose",
+        _ => "stop",
+    };
     // 교훈: 드리밍이 다듬은 색인(위 LESSON_MAX줄)과, 아직 교훈에 들지 않은 반증·악화·무효 가설.
     // 다음 회차는 이것만 읽고 같은 가설을 다시 내지 않는다
     let lessons: Vec<Value> = v
@@ -2428,11 +2433,16 @@ fn outlook(
         "stalled": v.ledger.stalled(),
     });
     let mut out = vec![format!(
-        "RSI {}: 다음 = {next}. 오늘 남은 과제 {} · 진행 중 {in_flight}/{} · 연속 실패 {}{}",
+        "RSI {}: 다음 = {next}{}. 오늘 남은 과제 {} · 진행 중 {in_flight}/{} · 연속 실패 {}{}",
         if tick {
             "회차"
         } else {
             "관찰(읽기 전용)"
+        },
+        if next == "judge" {
+            format!(", 판정 뒤 같은 회차에서 = {then}")
+        } else {
+            String::new()
         },
         budget["tasks_left_today"],
         cfg.max_in_flight,
@@ -2533,7 +2543,7 @@ fn outlook(
     Ok(Ok((
         out.join("\n"),
         json!({
-            "go": gated.is_ok(), "next": next, "lead": lead, "budget": budget,
+            "go": gated.is_ok(), "next": next, "then": then, "lead": lead, "budget": budget,
             "autonomy": if granted.is_ok() { "agent" } else { "off" },
             "in_flight": tracks, "judge": judge, "proposed": proposed, "upstream": upstream,
             "candidates": candidates, "lessons": lessons, "gains": v.ledger.gains(),

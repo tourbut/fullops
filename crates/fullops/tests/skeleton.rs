@@ -487,3 +487,20 @@ fn cli_follows_common_contract() {
         assert_eq!(sb.cli(&lead, &["why"]).code, Some(0));
     }
 }
+
+#[test]
+fn own_path_as_first_argument_is_skipped() {
+    // 셸이 실행 파일 경로를 첫 인자로 한 번 더 넘겨도 명령으로 읽지 않는다
+    let exe = fullops_testkit::bin("fullops");
+    let out = std::process::Command::new(&exe)
+        .arg(&exe)
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).starts_with("fullops "));
+}
