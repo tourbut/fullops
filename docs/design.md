@@ -2178,7 +2178,7 @@ fullops가 관리하는 세션(lead와 worker)은 나눌 수 있는 일을 서�
 |---|---|---|
 | `rsi gate` | 브레이크를 본다. 넘길 곳(lead 주소, 또는 이 세션이 lead)도 판정할 진행 중 과제도 없으면 `no_lead`로 멈춘다(자동화가 세션을 띄우지 않는다) | 0 진행, 2 멈춤 |
 | `rsi tick` | 브레이크를 보고 회차를 하나 적은 뒤 관찰한다. `next`(`judge`·`dream`·`propose`·`stop`), 예산, 진행 중 과제의 자리·판정·검사, 후보, 교훈, 구성요소별 최대 이득, lead 주소, 업스트림 제안(`upstream`). 넘길 곳이 없으면 `propose`를 내지 않고, 판정할 진행 중 과제도 없으면 회차를 적지 않는다(하루 회차 상한을 쓰지 않는다). 진행 중 과제에는 그 과제가 잡은 신호의 창 안 사건 수(`signal`, `count`)를 붙인다 | 0, 2 멈춤 |
-| `rsi observe [--all]` | `tick`과 같은 관찰. 회차를 적지 않는다. `--all`은 닫힌 과제까지 | 0 |
+| `rsi observe [--all \| <ID>]` | `tick`과 같은 관찰. 회차를 적지 않는다. `--all`은 닫힌 과제까지, `<ID>`는 닫힌 것을 포함해 그 과제와 사건 줄만 | 0 |
 | `rsi add --kind improve\|feature\|prune\|upstream --title --hypothesis --done-when [--signal] [--component]` | 레저에 제안 `RSI-<n>`(그대로 과제 키)을 적는다. 반증·악화·무효로 닫힌 가설과 같은 뜻의 글(글자 2-gram 자카드 0.6 이상), 레저가 잡고 있는 신호는 거절. `upstream`은 fullops 업스트림 제안이다: 원인이 실행본에 내장된 자산(지시서 양식, 기본 지침)이라 이 레포에서 고칠 수 없다. `--component`가 내장 양식의 레포 사본(`templates/handover.md`)이면 종류를 `upstream`으로 바꿔 적는다 | 0, 2 |
 | `rsi handoff <ID> [--to <주소>\|--self] [--why "…"]` | lead 세션(열린 lead Run의 세션 핸들, 없으면 `[rsi] lead`)에 `orchestration send --type handoff`로 과제 본문을 보내고 시작으로 적는다. 보내지 못하면 적지 않는다. 주소가 없으면 `no_lead`, 업스트림 제안이면 `upstream`으로 거절한다. `--why`는 선택 근거이고 과제 선택 권한이 켜져 있으면 필수다(없으면 종료 1) | 0, 1, 2, 4 |
 | `rsi check <ID> [--decision <결정 ID>]` | 그 과제의 최근 완료 보고 SHA를 기준(병합 전은 기본 브랜치와의 merge-base, 뒤는 리뷰 기록의 base, 없으면 `merge`가 레저에 적은 기준. dev 직접 작업은 아래 범위 검사 문단)과 비교해 범위·누출·복잡도 위반을 낸다. `--decision`은 그 과제와 그 SHA에 묶여 답이 난 결정으로 위반 면제를 레저에 적는다 | 0 깨끗·면제, 2 위반 |

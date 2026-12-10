@@ -2263,6 +2263,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     match verb.as_deref() {
         Some("gate") => gate_cmd(ctx, now),
         Some("tick") => observe_cmd(ctx, now, true, all),
+        Some("observe") if lesson.is_some() => item_cmd(ctx, id()?),
         Some("observe") => observe_cmd(ctx, now, false, all),
         Some("add") => add_cmd(ctx, now, &opts),
         Some("handoff") => handoff_cmd(ctx, now, id()?, &opts, myself),
@@ -2458,6 +2459,60 @@ fn gate_cmd(ctx: &Ctx, now: i64) -> Result<u8, CliError> {
     }
     ctx.print("RSI 진행 가능.", json!({ "go": true }));
     Ok(EXIT_OK)
+}
+
+/// `observe <ID>`: 닫힌 것을 포함해 한 항목과 그 사건 줄.
+fn item_cmd(ctx: &Ctx, id: String) -> Result<u8, CliError> {
+    let repo = ctx.repo()?;
+    let item = read_ledger(repo)
+        .item(&id)
+        .ok_or_else(|| CliError::Usage(format!("레저에 {id}가 없습니다.")))?
+        .clone();
+    let events: Vec<Line> = read_lines(repo)
+        .1
+        .into_iter()
+        .filter(|l| l.id.as_deref() == Some(id.as_str()))
+        .collect();
+    ctx.print(
+        &item_text(&item, &events),
+        json!({"item": item, "events": events}),
+    );
+    Ok(EXIT_OK)
+}
+
+fn item_text(item: &Item, events: &[Line]) -> String {
+    let mut text = format!(
+        "{} [{}] {} ({}, {})\n가설: {}\n완료 조건: {}",
+        item.id,
+        item.status,
+        item.title,
+        item.kind,
+        item.component,
+        item.hypothesis,
+        item.done_when
+    );
+    for (name, value) in [
+        ("메모", item.note.as_deref()),
+        ("면제 SHA", item.waived.as_deref()),
+    ] {
+        if let Some(value) = value {
+            text.push_str(&format!("\n{name}: {value}"));
+        }
+    }
+    if let Some(metrics) = &item.metrics {
+        text.push_str(&format!("\n판정: {metrics}"));
+    }
+    text.push_str("\n사건:");
+    for line in events {
+        text.push_str(&format!("\n- {} {}", line.t, line.ev));
+        for value in [line.status.as_deref(), line.note.as_deref()]
+            .into_iter()
+            .flatten()
+        {
+            text.push_str(&format!(" | {value}"));
+        }
+    }
+    text
 }
 
 fn observe_cmd(ctx: &Ctx, now: i64, tick: bool, all: bool) -> Result<u8, CliError> {
@@ -5296,6 +5351,50 @@ mod tests {
                 .is_empty()
         );
         let _ = std::fs::remove_dir_all(&repo.root);
+    }
+
+    #[test]
+    fn item_text_shows_a_closed_item_and_its_events() {
+        let item = Ledger::fold(&[
+            Line {
+                t: 1,
+                ev: "add".into(),
+                id: Some("RSI-9".into()),
+                kind: Some("improve".into()),
+                component: Some("rsi".into()),
+                title: Some("제목".into()),
+                hypothesis: Some("가설".into()),
+                done_when: Some("조건".into()),
+                ..Line::default()
+            },
+            Line {
+                t: 2,
+                ev: "set".into(),
+                id: Some("RSI-9".into()),
+                status: Some("dropped".into()),
+                note: Some("이유".into()),
+                ..Line::default()
+            },
+        ])
+        .item("RSI-9")
+        .cloned()
+        .unwrap();
+        let events = [Line {
+            t: 2,
+            ev: "set".into(),
+            status: Some("dropped".into()),
+            note: Some("이유".into()),
+            ..Line::default()
+        }];
+        let text = item_text(&item, &events);
+        assert!(
+            text.starts_with("RSI-9 [dropped] 제목 (improve, rsi)"),
+            "{text}"
+        );
+        assert!(
+            text.contains("메모: 이유") && text.ends_with("- 2 set | dropped | 이유"),
+            "{text}"
+        );
     }
 
     #[test]

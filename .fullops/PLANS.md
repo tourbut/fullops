@@ -56,6 +56,7 @@
 | UP-X06WAIT | X-06이 독립 리뷰 배정이 돌거나 결정이 열린 과제의 완료 보고는 대기로 보고 막지 않는다 | dev | 완료(2.9.16) | KnowsLink RSI-77 (msg_6dfdd2259211) |
 | RSI-32 | cargo xtask bump <판>이 판 올림이 고칠 여섯 곳을 맞추고 노트 뼈대를 만든다 | dev | 대기 | RSI 레저 RSI-32 |
 | RSI-31 | cargo xtask verify-release <태그>가 태그 배포본의 VERSION·SHA256SUMS를 한 번에 확인한다 | dev | 대기 | RSI 레저 RSI-31 |
+| RSI-33 | fullops rsi observe <ID>가 닫힌 것을 포함해 그 과제와 사건 줄을 한 화면에 보인다 | dev | 대기 | RSI 레저 RSI-33 |
 
 행은 표 구분선 바로 아래부터 이어 적는다. 착수 전 상태 칸은 아래 셋 중 하나로 시작한다.
 - `대기`: 선행 과제가 모두 report 노드 이상이면 배정한다. 선행 과제는 같은 칸에 `선행: <과제 키>, <과제 키>`로 적는다.
