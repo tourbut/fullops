@@ -58,7 +58,7 @@
 | RSI-31 | cargo xtask verify-release <태그>가 태그 배포본의 VERSION·SHA256SUMS를 한 번에 확인한다 | dev | 완료(2.9.17) | RSI 레저 RSI-31 |
 | RSI-33 | fullops rsi observe <ID>가 닫힌 것을 포함해 그 과제와 사건 줄을 한 화면에 보인다 | dev | 완료(2.9.17) | RSI 레저 RSI-33 |
 | UP-SUPERSEDE | rsi set --supersede가 닫힌 판정을 원 사건을 보존한 채 사유·근거와 함께 정정한다 | dev | 완료(2.9.18) | KnowsLink RSI-80 (msg_e3875490a141) |
-| UP-X05GRACE | 리뷰 배정 직후 lead Stop이 X-05·X-06으로 막히는 원인을 확인하고(worker-show 답·세션 깨움), 필요하면 막 띄운 배정을 살아 있는 것으로 본다 | dev | 대기 | jevpet RSI-83 (msg_67fa2f033163) |
+| UP-X05GRACE | 리뷰 배정 직후 lead Stop이 X-05·X-06으로 막히는 원인을 확인하고(worker-show 답·세션 깨움), 필요하면 막 띄운 배정을 살아 있는 것으로 본다 | dev | 보류(jevpet 다음 발생의 차단 문구·worker-show 답 대기) | jevpet RSI-83 (msg_67fa2f033163) |
 | UP-REFUSESUB | 거절·usage 오류 사건에 사유 하위 갈래와 위치 인자 개수를 남기고 rsi tick 후보에 하위 갈래별 건수를 보인다 | dev | 대기 | jevpet RSI-84 (msg_489628f0d548) |
 | UP-LOSTDONE | hook 실패·시간 초과로 fullops 기록 없이 읽음 처리된 worker_done을 wait·merge가 Orca에서 되찾아 통합 대기로 적고, M-02 문구가 그 복구를 알린다 | dev | 대기 | jevpet RSI-86 (msg_5629bd118702) |
 
