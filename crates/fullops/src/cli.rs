@@ -126,6 +126,14 @@ impl From<fullops_ext::ExtError> for CliError {
 }
 
 /// 세션 핸들(설계 4절): `ORCA_AGENT_SESSION_ID`, 없으면 `ORCA_TERMINAL_HANDLE`. hook과 CLI가 함께 쓴다.
+/// 인자가 지금 도는 실행 파일 자신의 경로인가.
+pub fn is_own_exe(arg: &std::ffi::OsStr) -> bool {
+    let arg = std::path::Path::new(arg);
+    arg.is_absolute()
+        && std::env::current_exe()
+            .is_ok_and(|exe| fullops_core::model::same_path(&path_text(&exe), &path_text(arg)))
+}
+
 pub fn session_handle() -> Option<String> {
     ["ORCA_AGENT_SESSION_ID", "ORCA_TERMINAL_HANDLE"]
         .iter()

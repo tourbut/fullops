@@ -13,7 +13,11 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
-    let first = args.next();
+    let mut first = args.next();
+    // shortcut: 셸이 실행 파일 경로를 첫 인자로 한 번 더 넘기는 일이 있다(Windows PowerShell 재현, 원인 미확인), 원인을 찾으면 지운다
+    if first.as_deref().is_some_and(cli::is_own_exe) {
+        first = args.next();
+    }
     // hook은 인자 파서보다 먼저 본다(설계 7.1절)
     if first.as_deref().is_some_and(|a| a == "hook") {
         return hook::run(args.collect());

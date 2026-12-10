@@ -32,6 +32,7 @@
 | UP-DIRECTLAND | dev 직접 작업의 RSI 과제는 완료 SHA가 원격 기본 브랜치에 들어가면 병합된 것으로 본다 | dev | 대기 선행: UP-USAGESHAPE | 쿠어 (msg_5368a0390adc) |
 | UP-SKILLSKIP | npx 설치에서 이미 깔린 스킬 묶음은 다시 부르지 않고 스킬 설치 한 번의 제한을 180초로 줄인다 | dev | 대기 선행: UP-DIRECTLAND | 쿠어 (msg_fe77a663edf1) |
 | UP-TICKTHEN | rsi tick이 판정 뒤 같은 회차의 다음 단계(then)를 알리고 스킬이 tick을 다시 부르지 않게 한다 | dev | 대기 선행: UP-SKILLSKIP | KnowsLink RSI-50 (msg_b1496e4bb6b9) |
+| UP-SELFARG | 첫 인자가 실행 파일 자신의 경로면 건너뛰어 '모르는 명령'으로 끝나지 않게 한다 | dev | 대기 선행: UP-TICKTHEN | 쿠어 (msg_d4533d00d91a) |
 
 행은 표 구분선 바로 아래부터 이어 적는다. 착수 전 상태 칸은 아래 셋 중 하나로 시작한다.
 - `대기`: 선행 과제가 모두 report 노드 이상이면 배정한다. 선행 과제는 같은 칸에 `선행: <과제 키>, <과제 키>`로 적는다.
