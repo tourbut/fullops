@@ -1108,6 +1108,66 @@ fn decision_answer_is_validated() {
     expect(&w.cli(&["decision", "add"]), 1, &[]);
 }
 
+/// KnowsLink RSI-82: 병합하지 않을 보류 보고는 `completion close`로 닫는다. 통합 대기·보류에서 빠지고 기록은 남는다.
+#[test]
+fn a_held_completion_is_closed_without_merging() {
+    let mut w = World::new();
+    let first = w.work("src/a.py", 3);
+    let id = w.report("A-1", &first);
+    let hold = [
+        "hold",
+        "A-1",
+        "--reason",
+        "주인이 중단",
+        "--owner",
+        "lead",
+        "--resume",
+        "없음",
+    ];
+    expect(&w.cli(&hold), 0, &[]);
+    // 사유와 갈래가 없으면 닫지 않는다
+    expect(
+        &w.cli(&["completion", "close", &id, "--as", "abandoned"]),
+        1,
+        &[],
+    );
+    expect(
+        &w.cli(&[
+            "completion",
+            "close",
+            &id,
+            "--as",
+            "dropped",
+            "--reason",
+            "r",
+        ]),
+        1,
+        &[],
+    );
+    let close = [
+        "completion",
+        "close",
+        &id,
+        "--as",
+        "abandoned",
+        "--reason",
+        "주인 결정으로 중단",
+        "--decision",
+        "D001",
+    ];
+    expect(&w.cli(&close), 0, &[]);
+    let state = w.state();
+    let c = &state.completions[0];
+    assert!(c.hold.is_none() && c.released_hold.is_some() && c.landed_at.is_some());
+    assert_eq!(c.extra["closed"]["how"], "abandoned");
+    assert_eq!(c.extra["closed"]["decision"], "D001");
+    let status = out(&w.cli(&["status", "--json"]));
+    assert_eq!(status["pending"], json!([]), "{status}");
+    // 다시 닫거나 병합하지 않는다
+    expect(&w.cli(&close), 2, &["FullOps[HD-02]"]);
+    expect(&w.cli(&["merge", "A-1"]), 2, &[]);
+}
+
 /// J4: 보류는 보고를 처리한 것으로 표시하고 통합 대기에서 뺀다. 보류된 SHA가 날것 병합·push로 원격에 들어가면
 /// `settle`이 닫는다(B의 I4 가운데 `hold` 뒤와 통합 확인 뒤의 처리 표시).
 #[test]

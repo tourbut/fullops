@@ -116,7 +116,9 @@ pub struct RsiConfig {
     pub enabled: bool,
     /// UTC 하루에 여는 회차(`fullops rsi tick`) 수의 상한.
     pub max_cycles_per_day: u32,
-    /// UTC 하루에 lead에게 넘기는(시작하는) 과제 수의 상한.
+    /// RSI 적극성 레벨(1 유지, 2 개선, 3 성장). 범위 밖 값은 가까운 끝으로 본다. 기본 2(레벨 도입 전 동작).
+    pub level: u8,
+    /// UTC 하루에 lead에게 넘기는(시작하는) 과제 수의 상한. 0이면 레벨의 기본값(1·2·6)이다.
     pub max_tasks_per_day: u32,
     /// 넘겼고 아직 병합되지 않은 RSI 과제 수의 상한.
     pub max_in_flight: u32,
@@ -140,7 +142,8 @@ impl Default for RsiConfig {
         Self {
             enabled: false,
             max_cycles_per_day: 6,
-            max_tasks_per_day: 2,
+            level: 2,
+            max_tasks_per_day: 0,
             max_in_flight: 1,
             max_consecutive_failures: 2,
             dream_every_cycles: 12,
@@ -148,6 +151,44 @@ impl Default for RsiConfig {
             autonomy: RsiAutonomy::Off,
             release: None,
         }
+    }
+}
+
+impl RsiConfig {
+    pub fn level(&self) -> u8 {
+        self.level.clamp(1, 3)
+    }
+
+    /// 하루 과제 상한. 적은 값이 없으면(0) 레벨의 기본값이다.
+    pub fn tasks_per_day(&self) -> u32 {
+        match self.max_tasks_per_day {
+            0 => [1, 2, 6][usize::from(self.level()) - 1],
+            n => n,
+        }
+    }
+
+    /// 레벨이 허용하는 과제 갈래(`rsi add --kind`). `upstream`은 레벨과 무관하다.
+    pub fn kinds(&self) -> &'static [&'static str] {
+        match self.level() {
+            1 => &["improve", "prune"],
+            _ => &["improve", "feature", "prune"],
+        }
+    }
+
+    /// 회차가 고를 후보의 범위. 범위 검사·보호 경로·사람 승인은 레벨과 무관하다.
+    pub fn level_guide(&self) -> &'static str {
+        match self.level() {
+            1 => "레벨 1 유지: 버그·시험·문서·내부 흐름만. 새 기능(feature)은 내지 않는다",
+            2 => "레벨 2 개선: 레벨 1에 더해 사용자 흐름·UX·성능과 작은 기능",
+            _ => {
+                "레벨 3 성장: 레벨 2에 더해 디자인 개편·참여 요소·큰 새 기능을 단계 과제로 나눠 낸다. 웹 검색·사이트 탐색 벤치마킹을 쓰고 출처를 회차 기록에 남긴다"
+            }
+        }
+    }
+
+    /// 웹 검색·사이트 탐색을 쓰는가(토큰 비용이 커 레벨 3만).
+    pub fn web_research(&self) -> bool {
+        self.level() == 3
     }
 }
 

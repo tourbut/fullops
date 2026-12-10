@@ -238,7 +238,8 @@ auto_merge_on_accept = false  # 참이면 lead의 `review check`가 수락 기�
 [rsi]                         # 생략 가능. RSI 모드(8.16절)의 브레이크. 생략하면 꺼짐
 enabled = false
 max_cycles_per_day = 6        # UTC 하루 회차(`rsi tick`) 상한
-max_tasks_per_day = 2         # UTC 하루 lead에게 넘기는 과제 상한
+level = 2                     # RSI 적극성(2.9.19). 1 유지(버그·시험·문서·내부 흐름, feature 거절) | 2 개선(+사용자 흐름·UX·성능·작은 기능) | 3 성장(+디자인 개편·참여 요소·큰 기능을 단계 과제로, 웹 검색 벤치마킹과 출처 기록). `rsi tick`·`dream` 출력과 `rsi add`의 갈래, 하루 과제 상한 기본값이 따른다. 범위 검사·보호 경로·사람 승인은 레벨과 무관하다
+# max_tasks_per_day = 2       # UTC 하루 lead에게 넘기는 과제 상한. 적지 않으면 레벨 기본값(1·2·6)
 max_in_flight = 1             # 넘겼고 아직 병합되지 않은 RSI 과제 상한
 max_consecutive_failures = 2  # 끝에서부터 연속 실패(rejected·no_effect·regressed·refuted)가 닿으면 `rsi resume`까지 멈춘다
 # lead = "term_…"             # lead 세션의 고정 Orca 주소. 열린 lead Run이 없을 때 `rsi handoff`가 여기로 넘긴다
@@ -1703,6 +1704,7 @@ fullops hold --all --reason "<사유>" --owner "<담당>" --resume "<재개 조�
 fullops resume --all [--merge]
 fullops settle
 fullops completion set-sha <메시지 ID> <SHA> [--key <KEY>]
+fullops completion close <메시지 ID> --as abandoned|superseded --reason "<사유>" [--decision <ID>]
 fullops sync [--role <R>] [--self]
 ```
 
@@ -1739,7 +1741,7 @@ M-04에서 `need.required`일 때:
 | 그 SHA의 결정 답이 `생략`이다 | 거절. 탈출구: `fullops review waive <KEY> --decision <ID> --reason …` |
 | 그 SHA의 결정 답이 `진행`이다 | 거절. 탈출구: `fullops review snapshot <KEY>` |
 
-`hold`: 통합 대기 completion에 세 값을 모두 받아 쓰고(`--completion <ID>`가 있으면 KEY를 생략할 수 있고 그때는 메시지 ID로만 고른다. 키 없는 보고를 미루는 길이다. R3-1), 그 completion의 메시지에 `acked_at`이 없으면 쓴다(lead가 그 보고를 처리했다는 뜻이다). 보류는 병합 완료가 아니다. `resume`: hold를 `released_hold`로 옮긴다(사유는 지우지 않는다). `settle`: 원격이 있으면 fetch한 뒤 모든 미통합 completion의 `landing()`을 다시 계산해 통합된 것을 닫는다(`landed_at`을 쓰고 그 completion의 메시지에 `acked_at`이 없으면 쓴다. X-06의 효과와 같은 일이다). 건수 상한이 없다. 끝에 `hold`가 남은 snapshot을 다시 정리해 본다(8.9절 cleanup의 '다시 보기'). `completion set-sha`: SHA를 40자로 풀어 쓰고 `sha_source = "manual"`. `sync`: `sync_pending`의 역할마다 M-11과 같은 일을 한다. `--self`는 lead의 브랜치에 기본 브랜치를 반영한다.
+`hold`: 통합 대기 completion에 세 값을 모두 받아 쓰고(`--completion <ID>`가 있으면 KEY를 생략할 수 있고 그때는 메시지 ID로만 고른다. 키 없는 보고를 미루는 길이다. R3-1), 그 completion의 메시지에 `acked_at`이 없으면 쓴다(lead가 그 보고를 처리했다는 뜻이다). 보류는 병합 완료가 아니다. `resume`: hold를 `released_hold`로 옮긴다(사유는 지우지 않는다). `settle`: 원격이 있으면 fetch한 뒤 모든 미통합 completion의 `landing()`을 다시 계산해 통합된 것을 닫는다(`landed_at`을 쓰고 그 completion의 메시지에 `acked_at`이 없으면 쓴다. X-06의 효과와 같은 일이다). 건수 상한이 없다. 끝에 `hold`가 남은 snapshot을 다시 정리해 본다(8.9절 cleanup의 '다시 보기'). `completion set-sha`: SHA를 40자로 풀어 쓰고 `sha_source = "manual"`. `completion close`: 병합하지 않을 통합 전 보고(주인이 중단한 작업 `abandoned`, 다른 SHA로 이미 들어간 보고 `superseded`)를 닫는다. `closed = {how, reason, decision, at}`를 남기고 통합 확인과 같이 `landed_at`·hold 이동·처리 표시를 한다. 닫은 보고가 있는 과제는 archive로 옮기지 않는다(통합이 아니다). `status`는 7일 넘은 보류에 일수와 이 명령을 붙인다. `sync`: `sync_pending`의 역할마다 M-11과 같은 일을 한다. `--self`는 lead의 브랜치에 기본 브랜치를 반영한다.
 
 날것 `git merge`·`git push`로 통합해도 X-06과 `settle`이 조상 관계로 인식한다. 그때 기본 브랜치가 보고 SHA 뒤의 역할 브랜치 커밋(기록 경로만 바꾼 커밋 제외)을 함께 담았으면 `drift`에 수를 쓰고 lead의 다음 Stop·`status`에서 한 번 알린다(1.24.0의 병합 SHA 어긋남 알림).
 

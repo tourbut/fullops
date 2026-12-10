@@ -178,7 +178,8 @@ pub(super) fn archive_done(repo: &Repo, state: &mut State) -> Vec<TaskKey> {
         let Some(last) = succeeded().max_by_key(|c| c.received_at) else {
             continue;
         };
-        if succeeded().any(|c| c.landed_at.is_none())
+        // 병합 없이 닫은 보고(`completion close`)는 통합이 아니라 archive로 옮기지 않고 기록으로 남긴다
+        if succeeded().any(|c| c.landed_at.is_none() || c.extra.contains_key("closed"))
             || state.dispatches.iter().any(|d| working(&d))
         {
             continue;
@@ -519,16 +520,25 @@ fn settle(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
 
 fn completion(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let (mut words, mut key) = (Vec::new(), None);
+    let (mut how, mut reason, mut decision) = (None, String::new(), None);
     while let Some(arg) = args.next()? {
         match arg {
             Long("key") => key = Some(task_key(Some(value(&mut args)?))?),
+            Long("as") => how = Some(value(&mut args)?),
+            Long("reason") => reason = value(&mut args)?,
+            Long("decision") => decision = Some(value(&mut args)?),
             Value(v) => words.push(v.string()?),
             other => return Err(other.unexpected().into()),
         }
     }
+    if let [verb, id] = words.as_slice()
+        && verb == "close"
+    {
+        return close(ctx, id, how, reason, decision);
+    }
     let [verb, id, rev] = words.as_slice() else {
         return Err(CliError::Usage(
-            "사용법: fullops completion set-sha <메시지 ID> <SHA> [--key <KEY>]".into(),
+            "사용법: fullops completion set-sha <메시지 ID> <SHA> [--key <KEY>] | fullops completion close <메시지 ID> --as abandoned|superseded --reason \"<사유>\" [--decision <ID>]".into(),
         ));
     };
     if verb != "set-sha" {
@@ -593,4 +603,41 @@ mod tests {
         // 그 과제의 실패 보고만, 직접 보고는 빼고
         assert_eq!(failed_at(&state, &TaskKey::new("KL-1").unwrap()), [10]);
     }
+}
+
+/// 병합하지 않을 완료 보고를 닫는다(주인이 중단한 작업 `abandoned`, 다른 SHA로 이미 들어간 보고 `superseded`).
+/// 통합 대기·보류에서 빠지고(`landed_at`), 무엇으로 닫았는지는 `closed`에 남는다. archive로 옮기지 않는다.
+fn close(
+    ctx: &Ctx,
+    id: &str,
+    how: Option<String>,
+    reason: String,
+    decision: Option<String>,
+) -> Result<u8, CliError> {
+    let how = how.filter(|h| h == "abandoned" || h == "superseded");
+    let (Some(how), false) = (how, reason.trim().is_empty()) else {
+        return Err(CliError::Usage(
+            "사용법: fullops completion close <메시지 ID> --as abandoned|superseded --reason \"<사유>\" [--decision <ID>]".into(),
+        ));
+    };
+    let found = |c: &Completion| c.id.as_str() == id;
+    match load_state(ctx)?.completions.iter().find(|c| found(c)) {
+        None => return Err(refused("HD-02", "unknown", &[id])),
+        Some(c) if c.landed_at.is_some() => return Err(refused("HD-02", "landed", &[id])),
+        Some(_) => {}
+    }
+    let now = fullops_store::now();
+    let closed = json!({ "how": how, "reason": reason, "decision": decision, "at": now });
+    ctx.update_state(None, |state| {
+        if let Some(c) = state.completions.iter_mut().find(|c| found(c)) {
+            c.extra.insert("closed".into(), closed.clone());
+            let id = c.id.clone();
+            mark_landed(state, &id, None, now);
+        }
+    })?;
+    ctx.print(
+        &format!("완료 보고 {id}를 병합 없이 닫았습니다({how}). 통합 대기와 보류에서 빠지고 기록은 state에 남습니다."),
+        json!({ "completion": id, "closed": closed }),
+    );
+    Ok(EXIT_OK)
 }

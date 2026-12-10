@@ -67,7 +67,7 @@ fullops hold --all --reason \"<사유>\" --owner \"<담당>\" --resume \"<재개
     ("settle", "fullops settle"),
     (
         "completion",
-        "fullops completion set-sha <메시지 ID> <SHA> [--key <KEY>]",
+        "fullops completion set-sha <메시지 ID> <SHA> [--key <KEY>] | completion close <메시지 ID> --as abandoned|superseded --reason <사유> [--decision <ID>]",
     ),
     ("sync", "fullops sync [--role <R>] [--self]"),
     (
