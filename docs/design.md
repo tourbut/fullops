@@ -2392,7 +2392,7 @@ crates/
          init,mode,upgrade,migrate,install,doctor,env,gc}.rs
     assets/                    # include_str!의 원본. assets/repo/는 .fullops/의 내장 템플릿이고 그 밖은 릴리스 노트다. deps.toml의 내장 사본은 파일을 따로 두지 않고 plugin/deps.toml을 include_str!로 읽는다(assets::DEPS_TOML)
   fullops-testkit/             # dev: 임시 레포 빌더, fake-orca, fake-host, fake-curl, 시나리오 실행기
-xtask/                         # dist, orca-catalog, bench, compare, baseline
+xtask/                         # dist, bump, verify-release, orca-catalog, bench, compare, baseline
 plugin/                        # 매니페스트 재료, 스킬(하위 폴더째), bin 런처, deps.toml, INSTALL.md(hook 등록 파일은 두지 않는다. xtask dist가 만든다), hosts/{grok,agy}/의 패키지 재료
 scenarios/                     # 12절
 panel/                         # Orca 패널(빌드 없는 JS와 HTML. trusted-worker 플러그인). 루트의 orca-catalog.json(릴리스 때 생긴다)이 source.path "panel"로 가리킨다
