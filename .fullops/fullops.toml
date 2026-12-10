@@ -37,4 +37,4 @@ max_cycles_per_day = 300
 max_tasks_per_day = 20
 max_in_flight = 3
 # 과제 선택 권한이 켜져 있을 때 lead가 RSI 과제를 병합한 뒤 따르는 릴리스 절차(설계 8.16절)
-release = "패치 판 올림 PR을 연다: Cargo.toml·Cargo.lock·package.json의 판, crates/fullops/assets/releases/<판>.md와 assets.rs 목록, .fullops/fullops.toml applied_version. 병합 전 `gh release list -L 1`로 진행 중인 릴리스가 없는지 본다 → CI 통과 뒤 main에 병합하면 ci가 release를 불러 dist 커밋·태그 v<판>·GitHub Release를 만든다 → 태그의 dist/native/fullops에서 VERSION·SHA256SUMS·fullops --version을 확인한다. 이 PC 설치와 다른 레포 적용은 RSI 세션이 한다"
+release = "`cargo xtask bump <판>`으로 판을 올리고 노트 뼈대(crates/fullops/assets/releases/<판>.md)를 채워 패치 판 올림 PR을 연다. 병합 전 `gh release list -L 1`로 진행 중인 릴리스가 없는지 본다 → CI 통과 뒤 main에 병합하면 ci가 release를 불러 dist 커밋·태그 v<판>·GitHub Release를 만든다 → `cargo xtask verify-release v<판>`으로 배포본의 VERSION·SHA256SUMS를 확인한다. 이 PC 설치와 다른 레포 적용은 RSI 세션이 한다"
