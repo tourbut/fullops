@@ -121,6 +121,24 @@ pub struct Runtime {
     pub version: String,
     /// 실행본을 바꿔 넣었다(이미 고정 위치의 실행본으로 실행했으면 거짓).
     pub copied: bool,
+    /// 이번에 지운 옛 실행본 (개수, 바이트).
+    pub trimmed: (usize, u64),
+}
+
+/// 실행본을 바꿀 때 남겨 두는 옛 실행본 수(`--rollback`은 가장 최근 것을 쓴다).
+const KEEP_OLD_BINS: usize = 2;
+
+/// 가장 최근 `keep`개만 남기고 옛 실행본을 지운다. 실행 중이라 지울 수 없는 것은 건너뛰고 다음 교체 때 다시 시도한다.
+fn trim_old_bins(bin_dir: &Path, keep: usize) -> (usize, u64) {
+    let olds = old_bins(bin_dir);
+    let doomed = olds.len().saturating_sub(keep);
+    olds.into_iter()
+        .take(doomed)
+        .filter_map(|(_, path)| {
+            let size = std::fs::metadata(&path).map_or(0, |m| m.len());
+            std::fs::remove_file(&path).ok().map(|()| size)
+        })
+        .fold((0, 0), |(n, bytes), size| (n + 1, bytes + size))
 }
 
 /// 통합 패키지(`hosts/`가 있는 플러그인 루트)를 보관할 자리 `~/.fullops/package/<버전>/source`. 디렉터리판이면 `None`.
@@ -219,6 +237,10 @@ pub fn runtime_stage(plugin_root: Option<&Path>) -> io::Result<Runtime> {
             let _ = std::fs::remove_file(&new);
         })?;
     }
+    let trimmed = match copied {
+        true => trim_old_bins(fixed.parent().unwrap_or(&home), KEEP_OLD_BINS),
+        false => (0, 0),
+    };
     if let Some(deps) = plugin_root
         .map(|r| r.join("deps.toml"))
         .filter(|p| p.is_file())
@@ -252,6 +274,7 @@ pub fn runtime_stage(plugin_root: Option<&Path>) -> io::Result<Runtime> {
         bin: fixed,
         version,
         copied,
+        trimmed,
     })
 }
 
@@ -797,6 +820,13 @@ fn install(ctx: &Ctx, args: &Args) -> Result<u8, CliError> {
             let done = runtime_stage(root)
                 .map_err(|e| CliError::Internal(format!("실행본을 설치하지 못했습니다: {e}")))?;
             lines.push(format!("실행본: {} ({})", done.bin.display(), done.version));
+            if done.trimmed.0 > 0 {
+                lines.push(format!(
+                    "옛 실행본 {}개({:.1}MB)를 지웠다(최근 {KEEP_OLD_BINS}개는 남긴다)",
+                    done.trimmed.0,
+                    done.trimmed.1 as f64 / 1_048_576.0
+                ));
+            }
             runtime_json = json!({"bin": path_text(&done.bin), "version": done.version, "copied": done.copied});
         }
     }
@@ -1303,6 +1333,26 @@ pub fn run(ctx: &Ctx, parser: lexopt::Parser) -> Result<u8, CliError> {
 #[cfg(test)]
 mod tests {
     use super::binary_name;
+
+    #[test]
+    fn trimming_keeps_the_newest_old_binaries() {
+        let dir = std::env::temp_dir().join(format!("fullops-trim-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for at in [30, 10, 20, 40] {
+            std::fs::write(dir.join(super::old_bin_name(at)), b"1234").unwrap();
+        }
+        std::fs::write(dir.join("fullops.exe"), b"x").unwrap();
+        assert_eq!(super::trim_old_bins(&dir, 2), (2, 8));
+        let left: Vec<i64> = super::old_bins(&dir)
+            .into_iter()
+            .map(|(at, _)| at)
+            .collect();
+        assert_eq!(left, vec![30, 40]);
+        assert!(dir.join("fullops.exe").is_file());
+        assert_eq!(super::trim_old_bins(&dir, 2), (0, 0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn skill_bundles_are_skipped_only_when_known_and_fresh() {

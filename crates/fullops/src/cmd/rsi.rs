@@ -1420,6 +1420,46 @@ fn approver(d: &fullops_core::model::Decision) -> Option<String> {
         .or_else(|| d.via.map(|via| via.to_string()))
 }
 
+/// 기존 시험 파일에 새 최상위 항목(시험 함수·모듈)만 더했는가: 지운 줄이 없고, 더한 덩어리마다
+/// 첫 줄이 들여쓰기 없이 닫는 괄호가 아닌 것으로 시작하며 괄호 짝이 맞는다. 기존 함수 본문에 넣은 줄은
+/// 들여쓰기로 시작하므로 여기서 걸러져 계속 위반이다(단정을 약하게 만들 수 있다).
+/// shortcut: `-U0` diff라 앞뒤 문맥 없이 더한 줄만 본다, 오판이 나오면 문맥 있는 diff로 함수 경계를 본다
+fn adds_top_level_only(diff: &str, path: &str) -> bool {
+    let (mut mine, mut hunks, mut cur) = (false, Vec::<Vec<&str>>::new(), None::<Vec<&str>>);
+    for line in diff.lines() {
+        if let Some(p) = line.strip_prefix("+++ ") {
+            hunks.extend(cur.take());
+            mine = p.strip_prefix("b/") == Some(path);
+            continue;
+        }
+        if !mine || line.starts_with("--- ") {
+            continue;
+        }
+        if line.starts_with("@@") {
+            hunks.extend(cur.replace(Vec::new()));
+        } else if line.starts_with('-') {
+            return false;
+        } else if let Some(added) = line.strip_prefix('+') {
+            cur.get_or_insert_with(Vec::new).push(added);
+        }
+    }
+    hunks.extend(cur);
+    let whole = |lines: &Vec<&str>| {
+        let first = lines.iter().find(|l| !l.trim().is_empty());
+        let depth = |open: char, close: char| {
+            lines.iter().flat_map(|l| l.chars()).fold(0i64, |d, c| {
+                d + i64::from(c == open) - i64::from(c == close)
+            })
+        };
+        first
+            .is_some_and(|f| !f.starts_with(char::is_whitespace) && !f.starts_with(['}', ')', ']']))
+            && depth('{', '}') == 0
+            && depth('(', ')') == 0
+            && depth('[', ']') == 0
+    };
+    !hunks.is_empty() && hunks.iter().all(whole)
+}
+
 /// 바뀐 경로와 지침에 더한 줄을 본다. `keys`는 레포가 아는 과제 키(한 사례에 맞춘 글을 가린다).
 fn violations(
     changes: &[(char, String)],
@@ -1432,7 +1472,10 @@ fn violations(
     for (status, path) in changes {
         if protected.is_match(path) {
             out.push(format!("보호 경로 변경: {path}(사람 승인 필요)"));
-        } else if tests.is_match(path) && *status != 'A' {
+        } else if tests.is_match(path)
+            && *status != 'A'
+            && !(*status == 'M' && adds_top_level_only(diff, path))
+        {
             out.push(format!(
                 "기존 시험 변경({status}): {path}(시험은 더하기만 한다)"
             ));
@@ -4170,6 +4213,26 @@ mod tests {
             found.iter().map(|c| c.signal.as_str()).collect::<Vec<_>>(),
             ["review:src"]
         );
+    }
+
+    #[test]
+    fn new_top_level_tests_in_an_existing_file_are_not_violations() {
+        let keys = BTreeSet::new();
+        let m = [('M', "crates/fullops/tests/flow.rs".to_string())];
+        let head = "--- a/crates/fullops/tests/flow.rs\n+++ b/crates/fullops/tests/flow.rs\n";
+        let added = format!(
+            "{head}@@ -10,0 +11,6 @@\n+#[test]\n+fn new_one() {{\n+    let x = f(1);\n+    assert_eq!(x, 2);\n+}}\n+\n"
+        );
+        assert_eq!(violations(&m, &added, &keys).0, Vec::<String>::new());
+        // 기존 함수 본문에 줄을 넣거나 지우면 계속 위반이다
+        let inside = format!("{head}@@ -12,0 +13,1 @@\n+    if skip {{ return; }}\n");
+        assert_eq!(violations(&m, &inside, &keys).0.len(), 1);
+        let cut =
+            format!("{head}@@ -12,1 +12,1 @@\n-    assert_eq!(x, 2);\n+    assert!(x > 0);\n");
+        assert_eq!(violations(&m, &cut, &keys).0.len(), 1);
+        // 닫는 괄호로 시작하거나 짝이 안 맞는 덩어리(함수 경계를 넘나든다)도 위반이다
+        let shifted = format!("{head}@@ -12,0 +13,3 @@\n+}}\n+\n+fn other() {{\n");
+        assert_eq!(violations(&m, &shifted, &keys).0.len(), 1);
     }
 
     #[test]

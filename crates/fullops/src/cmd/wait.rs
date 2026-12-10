@@ -28,6 +28,27 @@ const WAKE_TYPES: &[&str] = &[
 ];
 /// 한 번의 기다림 호출 상한(미정-M3).
 const WAIT_SLICE: Duration = Duration::from_secs(600);
+/// 배정 뒤 이만큼 지나도 첫 턴이 없으면(세션이 묶이지 않았으면) 시작하지 못한 것으로 본다.
+const UNSTARTED_AFTER: i64 = 10 * 60;
+
+/// 그 Run에서 배정 뒤 첫 턴을 시작하지 못한 worker. 크레딧·한도 시작 화면에서 멈추면 첫 프롬프트 hook이 돌지 않아 세션이 묶이지 않는다.
+/// 첫 프롬프트 hook이 없는 호스트는 늘 묶이지 않으므로 빼고, 끝났거나(정산) 묶인 배정도 뺀다.
+fn unstarted(state: &State, run: &RunId, now: i64) -> Vec<Json> {
+    state
+        .dispatches
+        .iter()
+        .filter(|d| {
+            &d.run == run
+                && !d.is_reservation()
+                && d.settled.is_none()
+                && d.bound_session.is_none()
+                && now - d.started_at >= UNSTARTED_AFTER
+                && fullops_core::model::host_of_agent(&d.tuple.agent)
+                    .is_some_and(|h| fullops_core::model::caps_of(h).prompt_event)
+        })
+        .map(|d| json!({"dispatch": d.id, "key": d.key, "role": d.role, "terminal": d.terminal, "minutes": (now - d.started_at) / 60}))
+        .collect()
+}
 
 /// Orca 호출의 실패 처리(설계 8.6절 10단계): `run-use` 뒤 한 번 다시, 그래도 실패하면 30초 뒤 다시, 세 번이면 종료 코드 4.
 fn retry<T>(
@@ -421,10 +442,11 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let state = fullops_store::read_state(repo).yes().unwrap_or_default();
     let left = super::dispatch::leftover(repo, config, &state, &caller.actor);
     let (actionable, next) = report(&state, &run, &received, wakes, &left);
+    let unstarted = unstarted(&state, &run, fullops_store::now());
     let out = json!({
         "run": run, "idle_timeout": idle_timeout, "check_minutes": minutes, "actionable": actionable,
         "absorbed": {"heartbeats": received.heartbeats.len(), "status": received.status.len()},
-        "lost": lost, "orca_wakes": wakes, "next": next,
+        "lost": lost, "unstarted": unstarted, "orca_wakes": wakes, "next": next,
     });
     let mut human: Vec<String> = actionable
         .iter()
@@ -460,6 +482,17 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         human.push(format!(
             "{minutes}분 동안 메시지가 없었다. 끝난 worker: {}건",
             lost.len()
+        ));
+    }
+    for u in &unstarted {
+        let text = |name: &str| u[name].as_str().unwrap_or("-").to_string();
+        human.push(format!(
+            "시작하지 못한 worker: 과제 {} | 역할 {} | 터미널 {} | 배정 {}분 뒤에도 첫 턴이 없다. 터미널 화면(한도·크레딧 시작 화면)을 확인하고 `fullops dispatch {} --reason limit|credit`로 다시 배정한다",
+            text("key"),
+            text("role"),
+            text("terminal"),
+            u["minutes"],
+            text("key")
         ));
     }
     human.push(format!("다음: {next}"));

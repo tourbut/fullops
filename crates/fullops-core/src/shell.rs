@@ -149,8 +149,18 @@ fn split(command: &str, dialect: Dialect) -> Option<(Vec<Vec<Token>>, Vec<String
                     next_command!();
                 }
             }
+            // 따옴표 밖의 `$(…)`도 따옴표 안처럼 한 낱말의 값으로 두고 안쪽만 따로 본다:
+            // `d=$(…)/fullops/rsi`의 뒷부분이 명령 이름으로 떨어지지 않고, `> $(…)/x`의 대상이 그대로 남는다
+            '(' if current.as_ref().is_some_and(|t| t.text.ends_with('$')) => {
+                let end = closing(&chars, i + 1, dialect)?;
+                subs.push(chars.get(i + 1..end)?.iter().collect());
+                let token = current.as_mut()?;
+                token.var = true;
+                token.text.extend(chars.get(i..=end)?);
+                i = end;
+            }
             '(' | ')' => {
-                // `$(`·`@(`의 머리 글자는 명령의 일부가 아니다
+                // `@(`의 머리 글자는 명령의 일부가 아니다
                 if let Some(token) = &mut current
                     && token.text.ends_with(['$', '@'])
                 {
@@ -1391,6 +1401,10 @@ mod tests {
             // 기록 폴더로 옮겨 간 뒤의 읽기
             "cd D:/w/jevpet/.git/fullops/rsi/records && cat 2026-12-09-05.md | head -80",
             "cd .git/fullops/rsi && ls records; cat lessons.md | head -20",
+            // KnowsLink에서 막힌 읽기
+            "cd .git/fullops/rsi && ls; grep -c . ledger.jsonl",
+            "d=$(git rev-parse --git-common-dir)/fullops/rsi; ls $d; grep -rl RSI-50 $d",
+            "ls .git/fullops/rsi; grep -rl RSI-50 .git/fullops/rsi",
         ] {
             assert!(!has(command, Bash, Intent::RsiRecord), "{command}");
         }
@@ -1413,8 +1427,19 @@ mod tests {
             "sed -i.bak 's/a/b/' .git/fullops/rsi/ledger.jsonl",
             "sed --in-place 's/a/b/' .git/fullops/rsi/ledger.jsonl",
             "grep x a.txt > .git/fullops/rsi/ledger.jsonl",
+            // 명령 치환 뒤에 붙은 기록 경로가 방향 바꾸기의 대상이면 여전히 쓰기다
+            "echo x > $(git rev-parse --git-common-dir)/fullops/rsi/lessons.md",
+            "echo x >> $(git rev-parse --git-common-dir)/fullops/rsi/ledger.jsonl",
+            "d=$(git rev-parse --git-common-dir)/fullops/rsi; echo x > .git/fullops/rsi/lessons.md",
         ] {
             assert!(has(command, Bash, Intent::RsiRecord), "{command}");
+        }
+        for command in [
+            "Get-Content a | Out-File -FilePath \"$(git rev-parse --git-common-dir)/fullops/rsi/lessons.md\"",
+            "Get-Content a | Out-File -FilePath .git\\fullops\\rsi\\lessons.md",
+            "echo x > $(git rev-parse --git-common-dir)/fullops/rsi/lessons.md",
+        ] {
+            assert!(has(command, PowerShell, Intent::RsiRecord), "{command}");
         }
         // 편집 대상 경로 판정도 같은 함수다
         assert!(rsi_record("C:\\repo\\.git\\fullops\\rsi\\ledger.jsonl"));
