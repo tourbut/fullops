@@ -185,6 +185,9 @@ struct Item {
     checked: Option<(String, String)>,
     /// 사람 승인(결정 카드)으로 위반을 면제한 SHA.
     waived: Option<String>,
+    /// 그 면제의 (결정 ID, 면제한 위반). 같은 과제의 수정 SHA가 이어 받는지 가른다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    waiver: Option<(String, Vec<String>)>,
     /// 넘길 때 적은 선택 근거.
     #[serde(skip_serializing_if = "Option::is_none")]
     why: Option<String>,
@@ -305,7 +308,20 @@ impl Ledger {
                     };
                     match (line.ev.as_str(), field("sha"), field("base")) {
                         ("check", Some(sha), Some(base)) => item.checked = Some((sha, base)),
-                        ("waive", sha, _) => item.waived = sha,
+                        ("waive", sha, _) => {
+                            let violations = line
+                                .metrics
+                                .as_ref()
+                                .and_then(|m| m["violations"].as_array())
+                                .map(|a| {
+                                    a.iter()
+                                        .filter_map(|v| v.as_str().map(str::to_string))
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            item.waiver = line.note.clone().map(|d| (d, violations));
+                            item.waived = sha;
+                        }
                         _ => {}
                     }
                 }
@@ -325,6 +341,7 @@ impl Ledger {
                     metrics: None,
                     checked: None,
                     waived: None,
+                    waiver: None,
                     why: None,
                     autonomous: false,
                     released: None,
@@ -1395,6 +1412,9 @@ struct Check {
     guide_net: i64,
     /// 이 SHA의 위반을 사람이 결정 카드로 승인했다.
     waived: bool,
+    /// 앞 SHA의 면제를 이어 받았으면 그 결정 ID.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    carried: Option<String>,
 }
 
 impl Check {
@@ -1562,7 +1582,8 @@ fn check(
         .max_by_key(|c| c.received_at)?;
     let sha = c.sha.as_ref()?.as_str().to_string();
     if c.direct {
-        return direct_check(repo, state, plan_keys, item, c, &sha);
+        return direct_check(repo, state, plan_keys, item, c, &sha)
+            .map(|c| carry_waiver(repo, item, c));
     }
     let base = match c.landed_at {
         Some(_) => review_result(repo, id, &sha).map(|r| r.base).or_else(|| {
@@ -1574,7 +1595,7 @@ fn check(
             .yes()?
             .to_string(),
     };
-    check_range(repo, state, plan_keys, item, &base, &sha)
+    check_range(repo, state, plan_keys, item, &base, &sha).map(|c| carry_waiver(repo, item, c))
 }
 
 /// dev 직접 작업의 범위 검사. 완료 SHA가 기본 브랜치 위에 있어 merge-base는 SHA 자신이고 범위가 빈다.
@@ -1667,7 +1688,35 @@ fn inspect(
         violations,
         guide_net,
         waived: item.waived.as_deref() == Some(sha),
+        carried: None,
     }
+}
+
+/// 같은 과제의 앞 SHA에 내린 면제를 이 SHA가 이어 받는다: 위반이 모두 그때 면제한 것이고,
+/// 위반에 나오는 경로가 면제한 SHA와 이 SHA 사이에 바뀌지 않았을 때다. 그 경로가 달라졌으면 다시 막는다.
+fn carry_waiver(repo: &Repo, item: &Item, mut c: Check) -> Check {
+    let (Some(from), Some((decision, waived))) = (item.waived.as_deref(), item.waiver.as_ref())
+    else {
+        return c;
+    };
+    if c.waived || c.violations.is_empty() || !c.violations.iter().all(|v| waived.contains(v)) {
+        return c;
+    }
+    let Some(changed) = GitCli::cli(repo.root.clone())
+        .name_status(from, &c.sha)
+        .yes()
+    else {
+        return c;
+    };
+    let touched = changed
+        .iter()
+        .flat_map(|n| std::iter::once(&n.path).chain(n.old_path.as_ref()))
+        .any(|path| c.violations.iter().any(|v| v.contains(path.as_str())));
+    if !touched {
+        c.waived = true;
+        c.carried = Some(decision.clone());
+    }
+    c
 }
 
 /// `merge`가 부른다. 레저의 RSI 과제는 범위 검사를 통과하거나 사람 승인(`rsi check --decision`)이 있어야 병합한다.
@@ -3016,10 +3065,11 @@ fn check_cmd(
         &c.base[..c.base.len().min(12)],
         &c.sha[..12],
         c.violations.len(),
-        if c.waived {
-            "(사람 승인으로 면제)"
-        } else {
-            ""
+        match (&c.carried, c.waived) {
+            (Some(d), _) =>
+                format!("(결정 {d}의 면제를 이어 받음: 위반 경로가 면제한 SHA 그대로다)"),
+            (None, true) => "(사람 승인으로 면제)".into(),
+            (None, false) => String::new(),
         }
     )];
     human.extend(c.violations.iter().map(|x| format!("- {x}")));
@@ -4052,6 +4102,7 @@ mod tests {
             metrics: None,
             checked: None,
             waived: None,
+            waiver: None,
             why: None,
             autonomous: false,
             released: None,
@@ -4579,6 +4630,7 @@ mod tests {
             violations: vec!["보호 경로 변경: x".into()],
             guide_net: 0,
             waived: false,
+            carried: None,
         };
         assert!(!c.recorded(Ledger::fold(&lines).item("RSI-1").unwrap()));
         lines.push(Line {
@@ -4998,6 +5050,40 @@ mod tests {
         git(dir, &["add", "-A"]);
         git(dir, &["commit", "-q", "-m", path]);
         git(dir, &["rev-parse", "HEAD"])
+    }
+
+    #[test]
+    fn a_waiver_carries_to_a_fix_round_that_leaves_the_waived_path_alone() {
+        let repo = git_repo("carry");
+        let a = commit(
+            &repo.root,
+            "tests/test_a.py",
+            "def test_a():\n    assert 1\n",
+        );
+        let b = commit(&repo.root, "src/b.py", "x = 1\n");
+        let v = "기존 시험 변경(M): tests/test_a.py(시험은 더하기만 한다)".to_string();
+        let mut item = item();
+        item.waived = Some(a.clone());
+        item.waiver = Some(("D001".into(), vec![v.clone()]));
+        let check = |sha: &str, violations: Vec<String>| Check {
+            sha: sha.into(),
+            base: a.clone(),
+            violations,
+            guide_net: 0,
+            waived: false,
+            carried: None,
+        };
+        // 위반 경로가 면제한 SHA 그대로면 이어 받는다
+        let got = carry_waiver(&repo, &item, check(&b, vec![v.clone()]));
+        assert_eq!((got.waived, got.carried.as_deref()), (true, Some("D001")));
+        // 그 경로를 다시 바꿨거나 면제하지 않은 위반이 있으면 다시 막는다
+        let c = commit(&repo.root, "tests/test_a.py", "def test_a():\n    pass\n");
+        let got = carry_waiver(&repo, &item, check(&c, vec![v.clone()]));
+        assert_eq!((got.waived, got.carried), (false, None));
+        let other = "보호 경로 변경: .github/ci.yml(사람 승인 필요)".to_string();
+        let got = carry_waiver(&repo, &item, check(&b, vec![v, other]));
+        assert!(!got.waived);
+        let _ = std::fs::remove_dir_all(&repo.root);
     }
 
     #[test]
