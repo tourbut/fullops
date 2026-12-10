@@ -63,6 +63,11 @@ fn git_cli_reads_and_writes_a_real_repo() {
         Known::Yes(false)
     );
     assert_eq!(git.is_ancestor("none", "HEAD"), Known::Unknown("git"));
+    // rebase·cherry-pick으로 SHA가 바뀐 같은 패치를 찾는다
+    assert_eq!(git.has_patch("main", commit.as_str()), Known::Yes(false));
+    sb.git_ok(&lead, &["cherry-pick", commit.as_str()]);
+    assert_eq!(git.has_patch("main", commit.as_str()), Known::Yes(true));
+    sb.git_ok(&lead, &["reset", "-q", "--hard", main.as_str()]);
     assert_eq!(
         git.merge_base("main", "fullops/dev"),
         Known::Yes(main.clone())
