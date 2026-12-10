@@ -3,9 +3,10 @@
 //! `fullops_store::update_state`로 적어 준비한다. C의 명령으로 시작하는 전체 흐름은 `scenarios/`의 파일에 있다.
 
 use fullops_core::model::{
-    Completion, Dispatch, DispatchId, Followup, LintPass, LintResult, Message, MessageId,
-    ModelTuple, Purpose, Reported, RoleId, Run, RunId, RunOwner, SessionId, SessionMode, Settled,
-    SettledHow, Sha, ShaSource, SnapshotState, State, TaskKey, TestLevel, WorkOutcome, path_text,
+    Completion, Dispatch, DispatchId, DispatchReason, Followup, LintPass, LintResult, Message,
+    MessageId, ModelTuple, Purpose, Reported, RoleId, Run, RunId, RunOwner, SessionId, SessionMode,
+    Settled, SettledHow, Sha, ShaSource, SnapshotState, State, TaskKey, TestLevel, WorkOutcome,
+    path_text,
 };
 use fullops_store::{CLI_WAIT, Repo};
 use fullops_testkit::{Sandbox, Setup, orca_shapes, run_scenario, scenario};
@@ -321,6 +322,25 @@ fn merge_fast_forwards_records_and_acks() {
         question.id = MessageId::new("msg_q").unwrap();
         question.kind = "question".into();
         state.messages.push(question);
+        // 리뷰 배정은 구현 뒤에 왔고, 끊김으로 다시 배정한 구현이 하나 있다(그것만 재배정으로 센다)
+        let a1 = |d: &Dispatch| d.key.as_str() == "A-1";
+        let build = state
+            .dispatches
+            .iter()
+            .position(|d| a1(d) && d.purpose == Purpose::Build)
+            .unwrap();
+        let mut again = state.dispatches[build].clone();
+        again.id = DispatchId::new("ctx_again").unwrap();
+        again.reason = Some(DispatchReason::Lost);
+        again.started_at += 30;
+        state.dispatches.push(again);
+        for d in state
+            .dispatches
+            .iter_mut()
+            .filter(|d| a1(d) && d.purpose == Purpose::Review)
+        {
+            d.started_at += 60;
+        }
     });
     assert_eq!(w.state().messages.len(), 4);
 
@@ -351,7 +371,9 @@ fn merge_fast_forwards_records_and_acks() {
             sha.short(7)
         ),
         "## 배정 기록".into(),
-        "A-1 → dev | claude/test-model/medium | fresh | run run_1 | 재배정 0 | -".into(),
+        "A-1 → dev | build | claude/test-model/medium | fresh | run run_1 | 재배정 0 | -".into(),
+        "A-1 → dev | build | claude/test-model/medium | fresh | run run_1 | 재배정 1 | lost".into(),
+        "A-1 → dev | review | claude/test-model/medium | fresh | run run_1 | 재배정 1 | -".into(),
         "## 완료 보고 후속 요청".into(),
         "- [ ] tester: 독립 QA (A-1)".into(),
     ] {
@@ -386,7 +408,8 @@ fn merge_fast_forwards_records_and_acks() {
     assert_eq!(archived[0]["key"], "A-1");
     assert!(
         archived[0]["landed_at"].is_i64()
-            && archived[0]["dispatches"].as_array().unwrap().len() == 2
+            && archived[0]["dispatches"].as_array().unwrap().len() == 3,
+        "구현·끊김 뒤 다시 배정한 구현·리뷰"
     );
     // M-11: 깨끗한 역할 워크트리는 기본 브랜치를 받았다. M-13: 준비된 행과 지표가 status.json에 있다
     assert_eq!(

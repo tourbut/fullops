@@ -293,9 +293,10 @@ fn record(
     let assigned: Vec<String> = ours
         .iter()
         .map(|d| {
+            // 리뷰·수정 배정은 정상 흐름이다: `--reason`이 붙은 다시 배정(한도·끊김 등)만 센다
             let again = ours
                 .iter()
-                .filter(|o| o.role == d.role && o.started_at < d.started_at)
+                .filter(|o| o.role == d.role && o.reason.is_some() && o.started_at <= d.started_at)
                 .count();
             let why = route.as_ref().and_then(|r| r.tuples.get(d.role.as_str()));
             let why = match (d.reason, d.is_sub(), why) {
@@ -305,9 +306,10 @@ fn record(
                 _ => "-".to_string(),
             };
             format!(
-                "- {} {key} → {} | {}/{}/{} | {} | run {} | 재배정 {again} | {why}",
+                "- {} {key} → {} | {} | {}/{}/{} | {} | run {} | 재배정 {again} | {why}",
                 stamp(d.started_at + offset),
                 d.role,
+                d.purpose,
                 d.tuple.agent,
                 d.tuple.model,
                 d.tuple.effort,
