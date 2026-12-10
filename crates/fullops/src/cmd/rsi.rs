@@ -1618,21 +1618,10 @@ fn direct_check(
     let base = fm
         .get("base")
         .filter(|b| !b.is_empty() && b.chars().all(|c| c.is_ascii_hexdigit()))?;
-    let argv = [
-        "git",
-        "rev-list",
-        "--first-parent",
-        "--no-merges",
-        "--reverse",
-        &format!("{base}..{sha}"),
-    ]
-    .map(str::to_string);
-    let out = fullops_ext::run(&argv, &repo.root, Duration::from_secs(30), &[], None);
-    if !out.ok() {
-        return None;
-    }
+    let commits = first_parent(repo, &format!("{base}..{sha}"))?;
+    let others = other_tasks(repo, &git, c.key.as_ref()?.as_str(), base, sha)?;
     let (mut changes, mut diff) = (Vec::<(char, String)>::new(), String::new());
-    for commit in out.stdout_text().lines() {
+    for commit in commits.iter().filter(|c| !others.contains(*c)) {
         let (now, text) = range_changes(&git, &format!("{commit}^"), commit)?;
         // 이 과제가 앞 커밋에서 더한 파일을 뒤 커밋이 고친 것은 더한 것이다(새 시험을 다듬은 것)
         let added: BTreeSet<String> = changes
@@ -1644,6 +1633,87 @@ fn direct_check(
         diff.push_str(&text);
     }
     Some(inspect(state, plan_keys, item, base, sha, &changes, &diff))
+}
+
+/// `--first-parent --no-merges`로 본 범위의 커밋(오래된 것부터).
+fn first_parent(repo: &Repo, range: &str) -> Option<Vec<String>> {
+    let argv = [
+        "git",
+        "rev-list",
+        "--first-parent",
+        "--no-merges",
+        "--reverse",
+        range,
+    ]
+    .map(str::to_string);
+    let out = fullops_ext::run(&argv, &repo.root, Duration::from_secs(30), &[], None);
+    out.ok()
+        .then(|| out.stdout_text().lines().map(str::to_string).collect())
+}
+
+/// 범위 안에 완료 기록 커밋(`fullops: 완료 기록 <KEY> (<역할>)`)이 있는 다른 과제의 커밋: 그 과제 지시서의 `base`부터 그 완료 기록까지다.
+/// dev 직접 작업은 여러 과제를 한 브랜치에 잇달아 올리므로, 그 사이에 끼어든 다른 과제의 변경을 이 과제의 변경으로 세지 않는다.
+/// shortcut: 완료 기록 커밋 제목과 지시서로만 가른다(완료 기록 없이 끼어든 커밋은 이 과제로 센다), 그런 누락이 보이면 커밋 제목의 과제 키로 더 가른다
+fn other_tasks(
+    repo: &Repo,
+    git: &GitCli,
+    key: &str,
+    base: &str,
+    sha: &str,
+) -> Option<BTreeSet<String>> {
+    let argv = [
+        "git",
+        "log",
+        "--first-parent",
+        "--no-merges",
+        "--format=%H%x09%s",
+        &format!("{base}..{sha}"),
+    ]
+    .map(str::to_string);
+    let out = fullops_ext::run(&argv, &repo.root, Duration::from_secs(30), &[], None);
+    if !out.ok() {
+        return None;
+    }
+    let mut others = BTreeSet::new();
+    for line in out.stdout_text().lines() {
+        let Some((commit, subject)) = line.split_once('\t') else {
+            continue;
+        };
+        let Some((other, role)) = subject
+            .strip_prefix("fullops: 완료 기록 ")
+            .and_then(|rest| rest.split_once(" ("))
+        else {
+            continue;
+        };
+        let (Ok(other), Some(Ok(role))) = (
+            TaskKey::new(other),
+            role.strip_suffix(')').map(fullops_core::model::RoleId::new),
+        ) else {
+            continue;
+        };
+        if other.as_str() == key {
+            continue;
+        }
+        let log = fullops_core::layout::handover_log(&other, &role, 0);
+        let Some(Some(text)) = git
+            .show_blobs(&[(commit.to_string(), log)])
+            .yes()
+            .and_then(|mut b| b.pop())
+        else {
+            continue;
+        };
+        let Ok((fm, _)) = parse_front_matter(&String::from_utf8_lossy(&text)) else {
+            continue;
+        };
+        let Some(from) = fm
+            .get("base")
+            .filter(|b| !b.is_empty() && b.chars().all(|c| c.is_ascii_hexdigit()))
+        else {
+            continue;
+        };
+        others.extend(first_parent(repo, &format!("{from}..{commit}"))?);
+    }
+    Some(others)
 }
 
 /// 두 커밋 사이에 바뀐 경로와 `-U0` diff.
@@ -5104,6 +5174,40 @@ mod tests {
         let other = "보호 경로 변경: .github/ci.yml(사람 승인 필요)".to_string();
         let got = carry_waiver(&repo, &item, check(&b, vec![v, other]));
         assert!(!got.waived);
+        let _ = std::fs::remove_dir_all(&repo.root);
+    }
+
+    #[test]
+    fn a_direct_check_skips_commits_of_another_task_finished_in_between() {
+        let repo = git_repo("others");
+        let base = git(&repo.root, &["rev-parse", "HEAD"]);
+        let at = |msg: &str, path: &str, text: &str| {
+            commit(&repo.root, path, text);
+            git(&repo.root, &["commit", "-q", "--amend", "-m", msg]);
+            git(&repo.root, &["rev-parse", "HEAD"])
+        };
+        // 그 사이 다른 과제가 시작부터 완료 기록까지 끝났다
+        let other = at(
+            "install: 옛 실행본 정리 (UP-X)",
+            "tests/test_b.py",
+            "def test_b():\n    pass\n",
+        );
+        let log = format!("---\nkey: UP-X\nbase: {base}\n---\n# UP-X\n");
+        let record = at(
+            "fullops: 완료 기록 UP-X (dev)",
+            ".fullops/tasks/UP-X/dev.r0.md",
+            &log,
+        );
+        let mine = at("wait: 알림 (RSI-1)", "src/w.py", "x = 1\n");
+        let git_cli = GitCli::cli(repo.root.clone());
+        let others = other_tasks(&repo, &git_cli, "RSI-1", &base, &mine).unwrap();
+        assert_eq!(others, BTreeSet::from([other, record]));
+        // 자기 완료 기록은 빼지 않는다
+        assert!(
+            other_tasks(&repo, &git_cli, "UP-X", &base, &mine)
+                .unwrap()
+                .is_empty()
+        );
         let _ = std::fs::remove_dir_all(&repo.root);
     }
 
