@@ -2431,7 +2431,7 @@ fn judged(i: &Item) -> String {
 fn designed_stop(cmd: &str, sub: Option<&str>, reason: Option<&str>) -> bool {
     (cmd == "rsi"
         && (sub == Some("gate")
-            || (sub == Some("check") && reason == Some("not_checked"))
+            || (sub == Some("check") && matches!(reason, Some("not_checked" | "violation")))
             || (sub == Some("tick") && reason == Some("busy"))))
         || (cmd == "merge" && matches!(reason, Some("M-04:auto" | "M-04:skip" | "M-04:proceed")))
 }
@@ -3251,7 +3251,11 @@ fn check_cmd(
     ctx.print(&human.join("\n"), json!({ "check": c }));
     Ok(match c.blocking() {
         0 => EXIT_OK,
-        _ => EXIT_REFUSED,
+        _ => {
+            // 위반은 사람 승인을 부르는 설계된 멈춤이다(마찰 후보로 세지 않는다)
+            crate::usage::set_reason("violation".into());
+            EXIT_REFUSED
+        }
     })
 }
 
@@ -4143,6 +4147,13 @@ mod tests {
         s.push("refuse:lint-x".into(), t, 5, String::new);
         assert_eq!(s.count_family("refuse:lint", 0, now), 4);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_scope_violation_stop_is_not_a_refusal_candidate() {
+        assert!(designed_stop("rsi", Some("check"), Some("violation")));
+        // 사유 없이 적힌 옛 줄(other)은 그대로 거절로 센다
+        assert!(!designed_stop("rsi", Some("check"), Some("other")));
     }
 
     #[test]
