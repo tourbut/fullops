@@ -40,6 +40,21 @@ fn skills_present(step: &Step, fresh: bool) -> bool {
         })
 }
 
+/// 이름을 모르는 묶음(`*`): 의존 목록 지문이 같고 지난 설치가 그 호스트들에서 모두 끝났으면 이미 깔린 것으로 본다.
+/// shortcut: 묶음 원천에 새 스킬이 생겨도 의존 목록이 바뀔 때까지 받지 않는다, 필요해지면 묶음별 설치 기록을 남긴다
+fn star_bundle_done(step: &Step, done: &[HostId]) -> bool {
+    skill_names_of(&step.argv).contains(&"*") && step.hosts.iter().all(|h| done.contains(h))
+}
+
+fn skill_names_of(argv: &[String]) -> Vec<&str> {
+    argv.iter()
+        .skip_while(|a| *a != "--skill")
+        .skip(1)
+        .take_while(|a| !a.starts_with("--"))
+        .map(String::as_str)
+        .collect()
+}
+
 fn fullops_home() -> io::Result<PathBuf> {
     fullops_store::fullops_home()
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "사용자 홈을 찾지 못했습니다"))
@@ -953,11 +968,18 @@ fn install(ctx: &Ctx, args: &Args) -> Result<u8, CliError> {
             }
         }
     } else {
-        let fresh = fullops_store::read_deps_state()
+        let previous = fullops_store::read_deps_state()
             .yes()
-            .is_some_and(|s| s.manifest_sha256 == manifest_sha);
+            .filter(|s| s.manifest_sha256 == manifest_sha);
+        let fresh = previous.is_some();
+        let done: Vec<HostId> = previous
+            .iter()
+            .flat_map(|s| s.hosts.iter())
+            .filter(|(_, h)| h.complete)
+            .map(|(&host, _)| host)
+            .collect();
         for step in &skills {
-            if skills_present(step, fresh) {
+            if skills_present(step, fresh) || star_bundle_done(step, &done) {
                 ctx.note(&format!("[skills] 이미 있어 건너뜀: {}", step.what));
                 continue;
             }
@@ -1381,6 +1403,36 @@ mod tests {
         assert!(!super::skills_present(
             &step(&["fullops-nonexistent-skill"]),
             true
+        ));
+    }
+
+    #[test]
+    fn a_star_bundle_is_skipped_once_its_hosts_finished_installing() {
+        use fullops_core::deps::{InstallStage, Step, StepKind};
+        use fullops_core::model::HostId;
+        let step = |names: &[&str]| Step {
+            stage: InstallStage::Deps,
+            kind: StepKind::SkillInstall,
+            what: String::new(),
+            argv: ["npx", "skills@latest", "add", "o/r", "--skill"]
+                .iter()
+                .chain(names)
+                .chain(&["--global"])
+                .map(|s| s.to_string())
+                .collect(),
+            hosts: vec![HostId::Codex, HostId::Grok],
+        };
+        assert!(super::star_bundle_done(
+            &step(&["*"]),
+            &[HostId::Codex, HostId::Grok, HostId::Agy]
+        ));
+        // 한 호스트라도 지난 설치가 끝나지 않았거나 지문이 달라 기록이 없으면 다시 부른다
+        assert!(!super::star_bundle_done(&step(&["*"]), &[HostId::Codex]));
+        assert!(!super::star_bundle_done(&step(&["*"]), &[]));
+        // 이름이 있는 묶음은 이 판정을 쓰지 않는다(스킬 폴더로 본다)
+        assert!(!super::star_bundle_done(
+            &step(&["a"]),
+            &[HostId::Codex, HostId::Grok]
         ));
     }
 

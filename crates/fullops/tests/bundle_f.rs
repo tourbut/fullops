@@ -177,10 +177,11 @@ fn q2_installs_four_hosts_and_reruns() {
     let (driver, _) = play("q2-install");
     let home = &driver.sb.home;
     let calls = host_lines(&driver);
-    // 스킬 명령은 묶음마다 한 번이고 --agent에 대상 호스트가 모여 있다(두 번 실행했다)
+    // 스킬 명령은 묶음마다 한 번이고 --agent에 대상 호스트가 모여 있다(두 번 실행했다).
+    // 둘째 실행은 이름을 모르는 묶음(`*`, 둘)을 지난 설치가 끝났으므로 건너뛴다
     assert_eq!(
         count(&calls, "npx --yes skills@latest add "),
-        SKILL_BUNDLES * 2
+        SKILL_BUNDLES * 2 - 2
     );
     assert_eq!(
         count(
