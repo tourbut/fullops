@@ -227,6 +227,8 @@ struct Ledger {
     grant: Option<Grant>,
     /// 기록(`record` 줄)이 있는 회차의 시각.
     recorded: BTreeSet<i64>,
+    /// 마지막 회차를 연 세션(`cycle` 줄의 `note`). 옛 줄과 세션 핸들 없는 실행은 없다.
+    cycle_owner: Option<String>,
 }
 
 impl Ledger {
@@ -234,7 +236,10 @@ impl Ledger {
         let mut l = Ledger::default();
         for line in lines {
             match line.ev.as_str() {
-                "cycle" => l.cycles.push(line.t),
+                "cycle" => {
+                    l.cycles.push(line.t);
+                    l.cycle_owner = line.note.clone();
+                }
                 // 대기는 늘리기만 한다(짧은 `pause`로 덮어써 풀 수 없다). 푸는 것은 `resume`뿐이다
                 "pause" => l.paused_until = l.paused_until.max(line.until),
                 "resume" => {
@@ -2190,7 +2195,9 @@ fn judged(i: &Item) -> String {
 /// 마찰이 아니라 설계된 안내·멈춤인 종료 2: `rsi gate`의 사전 검사 멈춤과 리뷰를 받으라는 merge 안내.
 fn designed_stop(cmd: &str, sub: Option<&str>, reason: Option<&str>) -> bool {
     (cmd == "rsi"
-        && (sub == Some("gate") || (sub == Some("check") && reason == Some("not_checked"))))
+        && (sub == Some("gate")
+            || (sub == Some("check") && reason == Some("not_checked"))
+            || (sub == Some("tick") && reason == Some("busy"))))
         || (cmd == "merge" && matches!(reason, Some("M-04:auto" | "M-04:skip" | "M-04:proceed")))
 }
 
@@ -2276,12 +2283,26 @@ fn outlook(
             if let Err(stop) = gated {
                 return Ok(Err(stop));
             }
+            let me = crate::cli::session_handle();
+            // 다른 세션이 연 회차가 기록 전이면 같은 회차를 겹쳐 돌지 않는다(둘 다 세션을 알 때만 가린다)
+            if let Some(t) = busy(&ledger, now)
+                && me.is_some()
+                && ledger.cycle_owner.is_some()
+                && ledger.cycle_owner != me
+            {
+                let why = format!(
+                    "다른 RSI 세션이 회차(유닉스 초 {t})를 돌고 있습니다. 기록하거나 {}분이 지나면 다시 봅니다.",
+                    BUSY_WINDOW / 60
+                );
+                return Ok(Err(("busy", why, Some(t + BUSY_WINDOW))));
+            }
             if opened {
                 append(
                     repo,
                     &Line {
                         t: now,
                         ev: "cycle".into(),
+                        note: me,
                         ..Line::default()
                     },
                 )?;
@@ -3815,6 +3836,7 @@ mod tests {
             json!({"cli": "rsi", "sub": "gate", "exit": 2, "reason": "idle", "t": t}),
             json!({"cli": "rsi", "sub": "tick", "exit": 2, "reason": "paused", "t": t}),
             json!({"cli": "rsi", "sub": "check", "exit": 2, "reason": "not_checked", "t": t}),
+            json!({"cli": "rsi", "sub": "tick", "exit": 2, "reason": "busy", "t": t}),
             json!({"cli": "merge", "exit": 2, "reason": "M-04:auto", "t": t}),
             json!({"cli": "merge", "exit": 2, "reason": "M-04:proceed", "t": t}),
             json!({"cli": "merge", "exit": 2, "reason": "M-04", "t": t}),
@@ -3834,6 +3856,7 @@ mod tests {
         assert_eq!(s.count("refuse:rsi:idle", 0, now), 0);
         assert_eq!(s.count("refuse:rsi:paused", 0, now), 1);
         assert_eq!(s.count("refuse:rsi:not_checked", 0, now), 0);
+        assert_eq!(s.count("refuse:rsi:busy", 0, now), 0);
         assert_eq!(s.count("refuse:merge:M-04:auto", 0, now), 0);
         assert_eq!(s.count("refuse:merge:M-04:proceed", 0, now), 0);
         // 실제 반려는 그대로 센다

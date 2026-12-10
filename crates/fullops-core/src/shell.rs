@@ -732,16 +732,43 @@ fn outside_subs(text: &str) -> String {
 /// 이 명령이 RSI 기록 폴더를 건드릴 수 있는가. 공백이 든 인자(커밋 메시지 같은 글)는 해석기의 스크립트일 때만 본다.
 fn touches_rsi(name: &str, tokens: &[Token]) -> bool {
     let script = INTERPRETERS.contains(&name);
-    // 오류 출력만 버리거나 합치는 꼴은 쓰기가 아니다
-    let quiet = ["2>/dev/null", "2>&1", "2>$null"];
-    let redirects = tokens
-        .iter()
-        .any(|t| t.text.contains('>') && !quiet.contains(&t.text.as_str()));
     let named = tokens.iter().any(|t| {
         let text = outside_subs(&t.text);
         (script || !text.contains(char::is_whitespace)) && rsi_record(&text)
     });
-    named && (redirects || !(READS.contains(&name) || MOVES.contains(&name)))
+    // 쓰기는 대상이 기록 폴더인 방향 바꾸기와, 기록 폴더를 가리킨 읽기·옮기기가 아닌 명령이다
+    redirect_targets(tokens)
+        .iter()
+        .any(|t| rsi_record(&outside_subs(t)))
+        || (named && !reads(name, tokens))
+}
+
+/// 출력 방향 바꾸기의 대상(`>x`·`> x`·`1>>x`). 오류 출력만 버리거나 합치는 꼴은 뺀다.
+fn redirect_targets(tokens: &[Token]) -> Vec<String> {
+    let quiet = ["2>/dev/null", "2>&1", "2>$null"];
+    let mut out = Vec::new();
+    for (at, t) in tokens.iter().enumerate() {
+        if !t.text.contains('>') || quiet.contains(&t.text.as_str()) {
+            continue;
+        }
+        let rest = t.text.rsplit('>').next().unwrap_or("");
+        match rest {
+            "" => out.extend(tokens.get(at + 1).map(|n| n.text.clone())),
+            _ => out.push(rest.to_string()),
+        }
+    }
+    out
+}
+
+/// 읽기만 하는 명령인가: 읽기·옮기기 목록, 또는 제자리 고치기(`-i`·`--in-place`)가 없는 `sed`.
+fn reads(name: &str, tokens: &[Token]) -> bool {
+    let in_place = |t: &Token| {
+        t.text.starts_with("--in-place")
+            || (t.text.starts_with('-') && !t.text.starts_with("--") && t.text.contains('i'))
+    };
+    READS.contains(&name)
+        || MOVES.contains(&name)
+        || (name == "sed" && !tokens.iter().any(in_place))
 }
 
 /// 명령의 이름(앞 대입을 뗀 첫 낱말).
@@ -759,7 +786,7 @@ fn writes_after_move(tokens: &[Token]) -> bool {
         .iter()
         .any(|t| t.text.contains('>') && !quiet.contains(&t.text.as_str()));
     let name = head_name(tokens).unwrap_or_default();
-    redirects || !(READS.contains(&name.as_str()) || MOVES.contains(&name.as_str()))
+    redirects || !reads(&name, tokens)
 }
 
 /// 명령 하나를 Intent로 옮긴다. 완벽한 셸 해석이 아니다: 놓치는 꼴은 통과한다.
@@ -1357,6 +1384,10 @@ mod tests {
             // 레포 안 회차 기록 폴더(`.fullops/rsi/cycles`): 레저 자리가 아니다
             "git add .fullops/rsi/cycles/2026-12-09-01.md",
             "rm C:/repo/.fullops/rsi/cycles/2026-12-09-01.md",
+            // 읽기만 하는 sed, 기록 폴더 밖으로 가는 방향 바꾸기
+            "sed -n '294,298p' .git/fullops/rsi/ledger.jsonl | cut -c1-200",
+            "grep x .git/fullops/rsi/ledger.jsonl > /tmp/scratch/out.txt",
+            "{ grep x .git/fullops/rsi/ledger.jsonl; head -3 .git/fullops/rsi/lessons.md; } > C:/tmp/out.txt",
             // 기록 폴더로 옮겨 간 뒤의 읽기
             "cd D:/w/jevpet/.git/fullops/rsi/records && cat 2026-12-09-05.md | head -80",
             "cd .git/fullops/rsi && ls records; cat lessons.md | head -20",
@@ -1379,6 +1410,9 @@ mod tests {
             "cd .git/fullops/rsi && echo x > lessons.md",
             "cd .git/fullops/rsi && mv lessons.md old.md",
             "cd .git/fullops/rsi && cat a | tee lessons.md",
+            "sed -i.bak 's/a/b/' .git/fullops/rsi/ledger.jsonl",
+            "sed --in-place 's/a/b/' .git/fullops/rsi/ledger.jsonl",
+            "grep x a.txt > .git/fullops/rsi/ledger.jsonl",
         ] {
             assert!(has(command, Bash, Intent::RsiRecord), "{command}");
         }
