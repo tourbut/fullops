@@ -612,7 +612,13 @@ fn tighter(committed: Option<RsiConfig>, tree: &RsiConfig) -> RsiConfig {
     RsiConfig {
         enabled: c.enabled && tree.enabled,
         max_cycles_per_day: c.max_cycles_per_day.min(tree.max_cycles_per_day),
-        max_tasks_per_day: c.max_tasks_per_day.min(tree.max_tasks_per_day),
+        // 작업 트리 편집으로 레벨·상한을 올리지 못한다
+        level: c.level().min(tree.level()),
+        // 둘 다 적지 않았으면 그대로 0(낮은 쪽 레벨의 기본값)
+        max_tasks_per_day: match (c.max_tasks_per_day, tree.max_tasks_per_day) {
+            (0, 0) => 0,
+            _ => c.tasks_per_day().min(tree.tasks_per_day()),
+        },
         max_in_flight: c.max_in_flight.min(tree.max_in_flight),
         max_consecutive_failures: c
             .max_consecutive_failures
@@ -2655,7 +2661,7 @@ fn outlook(
     // 넘길 곳이 없으면 제안하지 않는다(같은 제안을 회차마다 다시 넘기려다 상한을 쓰지 않게)
     let can_propose = gated.is_ok()
         && reachable
-        && started_today < cfg.max_tasks_per_day
+        && started_today < cfg.tasks_per_day()
         && in_flight < cfg.max_in_flight
         && (!candidates.is_empty() || !proposed.is_empty());
     let next = match (judge.is_empty(), dream_due, can_propose) {
@@ -2689,7 +2695,7 @@ fn outlook(
         )
         .collect();
     let budget = json!({
-        "tasks_left_today": cfg.max_tasks_per_day.saturating_sub(started_today),
+        "tasks_left_today": cfg.tasks_per_day().saturating_sub(started_today),
         "cycles_left_today": cfg.max_cycles_per_day.saturating_sub(v.ledger.cycles_since(today(now))),
         "in_flight": in_flight,
         "max_in_flight": cfg.max_in_flight,
@@ -2713,6 +2719,7 @@ fn outlook(
         budget["failure_streak"],
         if v.ledger.stalled() { " · 정체" } else { "" },
     )];
+    out.push(cfg.level_guide().to_string());
     if let Err((stop, why, _)) = &gated {
         out.push(format!("브레이크[{stop}]: {why}"));
     }
@@ -2808,6 +2815,7 @@ fn outlook(
         out.join("\n"),
         json!({
             "go": gated.is_ok(), "next": next, "then": then, "lead": lead, "budget": budget,
+            "level": { "n": cfg.level(), "kinds": cfg.kinds(), "web": cfg.web_research(), "guide": cfg.level_guide() },
             "autonomy": if granted.is_ok() { "agent" } else { "off" },
             "in_flight": tracks, "judge": judge, "proposed": proposed, "upstream": upstream,
             "candidates": candidates, "lessons": lessons, "gains": v.ledger.gains(),
@@ -2837,6 +2845,14 @@ fn add_cmd(ctx: &Ctx, now: i64, opts: &BTreeMap<&str, String>) -> Result<u8, Cli
     if !KINDS.contains(&kind) && kind != UPSTREAM {
         return Err(CliError::Usage(format!(
             "--kind는 improve·feature·prune·upstream 가운데 하나입니다: {kind}"
+        )));
+    }
+    let level = rsi_config(ctx)?;
+    if kind != UPSTREAM && !level.kinds().contains(&kind) {
+        return Err(CliError::Usage(format!(
+            "{}. 이 레벨의 갈래는 {}입니다(`[rsi] level`)",
+            level.level_guide(),
+            level.kinds().join("·")
         )));
     }
     let signal = opt(opts, "signal");
@@ -3015,15 +3031,12 @@ fn handoff_cmd(
         Err(stop) if stop.0 != "daily_cycles" => return halt(ctx, stop),
         _ => {}
     }
-    if ledger.started_since(today(now)) >= cfg.max_tasks_per_day {
+    if ledger.started_since(today(now)) >= cfg.tasks_per_day() {
         return halt(
             ctx,
             (
                 "daily_tasks",
-                format!(
-                    "오늘(UTC) 과제 상한 {}에 닿았습니다.",
-                    cfg.max_tasks_per_day
-                ),
+                format!("오늘(UTC) 과제 상한 {}에 닿았습니다.", cfg.tasks_per_day()),
                 Some(today(now) + DAY),
             ),
         );
@@ -3562,6 +3575,7 @@ fn dream_cmd(ctx: &Ctx, now: i64) -> Result<u8, CliError> {
         overflow.len(),
         lessons.len()
     )];
+    out.push(cfg.level_guide().to_string());
     for (k, label) in [
         ("duplicates", "중복"),
         ("stale", "오래됨"),
@@ -3579,6 +3593,7 @@ fn dream_cmd(ctx: &Ctx, now: i64) -> Result<u8, CliError> {
     ctx.print(
         &out.join("\n"),
         json!({
+            "level": cfg.level(),
             "duplicates": work["duplicates"], "stale": work["stale"], "promote": work["promote"],
             "unfounded": work["unfounded"], "archived": overflow, "lessons": lessons,
         }),
@@ -4147,6 +4162,29 @@ mod tests {
         s.push("refuse:lint-x".into(), t, 5, String::new);
         assert_eq!(s.count_family("refuse:lint", 0, now), 4);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_level_sets_kinds_default_task_cap_and_web_research() {
+        let at = |level: u8, max: u32| RsiConfig {
+            level,
+            max_tasks_per_day: max,
+            ..RsiConfig::default()
+        };
+        // 기본은 레벨 2: 레벨 도입 전과 같은 갈래·상한
+        let base = RsiConfig::default();
+        assert_eq!((base.level(), base.tasks_per_day()), (2, 2));
+        assert!(base.kinds().contains(&"feature") && !base.web_research());
+        assert_eq!((at(1, 0).tasks_per_day(), at(3, 0).tasks_per_day()), (1, 6));
+        assert!(!at(1, 0).kinds().contains(&"feature") && at(3, 0).web_research());
+        // 적은 상한이 레벨 기본값보다 먼저, 범위 밖 레벨은 끝으로
+        assert_eq!(
+            (at(3, 4).tasks_per_day(), at(9, 0).level(), at(0, 0).level()),
+            (4, 3, 1)
+        );
+        // 작업 트리에서 레벨을 올려도 커밋된 쪽이 남는다
+        let kept = tighter(Some(at(2, 0)), &at(3, 0));
+        assert_eq!((kept.level, kept.tasks_per_day()), (2, 2));
     }
 
     #[test]

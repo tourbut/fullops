@@ -238,7 +238,8 @@ auto_merge_on_accept = false  # 참이면 lead의 `review check`가 수락 기�
 [rsi]                         # 생략 가능. RSI 모드(8.16절)의 브레이크. 생략하면 꺼짐
 enabled = false
 max_cycles_per_day = 6        # UTC 하루 회차(`rsi tick`) 상한
-max_tasks_per_day = 2         # UTC 하루 lead에게 넘기는 과제 상한
+level = 2                     # RSI 적극성(2.9.19). 1 유지(버그·시험·문서·내부 흐름, feature 거절) | 2 개선(+사용자 흐름·UX·성능·작은 기능) | 3 성장(+디자인 개편·참여 요소·큰 기능을 단계 과제로, 웹 검색 벤치마킹과 출처 기록). `rsi tick`·`dream` 출력과 `rsi add`의 갈래, 하루 과제 상한 기본값이 따른다. 범위 검사·보호 경로·사람 승인은 레벨과 무관하다
+# max_tasks_per_day = 2       # UTC 하루 lead에게 넘기는 과제 상한. 적지 않으면 레벨 기본값(1·2·6)
 max_in_flight = 1             # 넘겼고 아직 병합되지 않은 RSI 과제 상한
 max_consecutive_failures = 2  # 끝에서부터 연속 실패(rejected·no_effect·regressed·refuted)가 닿으면 `rsi resume`까지 멈춘다
 # lead = "term_…"             # lead 세션의 고정 Orca 주소. 열린 lead Run이 없을 때 `rsi handoff`가 여기로 넘긴다
