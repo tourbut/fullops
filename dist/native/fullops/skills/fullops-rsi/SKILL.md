@@ -50,7 +50,7 @@ description: FullOps 활성 레포에서 RSI 모드(개선점·새 기능을 스
 6. 드리밍(`next = dream`일 때만. 이 회차는 드리밍만 한다). `fullops rsi dream --json`의 재료만 보고 레저와 교훈만 고친다. 세션 로그를 다시 읽지 않고 지침·규칙·코드는 건드리지 않는다.
    - `duplicates`, `stale`: 닫을 것은 `fullops rsi set <ID> --status dropped --note "<왜>"`.
    - `unfounded`(근거가 원본 기록과 맞지 않는 교훈): 근거를 바로잡아 `fullops rsi lesson <L-ID> --text "…" --evidence <ID,ID>`로 고치거나 `fullops rsi lesson <L-ID> --status retired --note "<왜>"`로 내린다.
-   - `promote`: 묶음의 가설과 사유가 같은 것을 가리킬 때만 한 줄 교훈으로 올린다: `fullops rsi lesson --text "…" --evidence <ID,ID>`. 같은 뜻의 교훈이 있으면 그 교훈의 글과 근거를 고쳐 합친다. 한 번의 결과는 올리지 않는다(`lesson`이 근거 2건 미만을 거절한다).
+   - `promote`: 묶음의 가설과 사유가 같은 것을 가리킬 때만 한 줄 교훈(200자까지)으로 올린다: `fullops rsi lesson --text "…" --evidence <ID,ID>`. 같은 뜻의 교훈이 있으면 그 교훈의 글과 근거를 고쳐 합친다. 한 번의 결과는 올리지 않는다(`lesson`이 근거 2건 미만을 거절한다).
 7. 기록(필수). `tick`이 종료 코드 0이었으면 회차를 어떻게 끝내든(넘김, 판정만, 드리밍, `stop`, `handoff` 거절) 끝내기 전에 한 번 실행한다: `fullops rsi record --summary "<이번 회차에 한 일>" --next "<다음 회차에 볼 것>" --end "<끝난 이유: tick의 next나 멈춘 이유>"`. 서술 셋은 각각 한 줄로 짧게 쓴다. 회차·시각·실행본 판·gate·관찰·레저 사건(ID와 근거)·권한 상태는 명령이 내장 양식으로 채운다. 기록 파일을 손으로 만들거나 고치지 않는다(회차마다 한 번이다). `tick`이 종료 코드 2로 멈췄거나 결과의 `records.cycle`이 `null`이면(적지 않은 빈 회차) 기록하지 않는다. 기록이 빠진 회차는 다음 `tick`·`observe`의 알림에 나온다.
 8. 다음 회차: `/loop`가 자기 간격으로 다시 부르면 1번부터 한다. 할 일이 없으면(`next = stop`) 루프를 끝낸다.
 
