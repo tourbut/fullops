@@ -259,9 +259,19 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             )
         })
         .collect();
+    // 보류의 나이: 오래 묵은 보류가 다른 보류와 섞여 보이지 않게 일수를 붙인다(병합하지 않을 보고는 `completion close`)
+    let now = fullops_store::now();
+    let held_days = |id: &MessageId| {
+        let c = state.completions.iter().find(|c| &c.id == id)?;
+        Some((now - c.hold.as_ref()?.at).max(0) / 86_400)
+    };
     for p in &status.pending {
+        let age = held_days(&p.id)
+            .filter(|d| *d >= 7)
+            .map(|d| format!(" ({d}일째, 병합하지 않으면 `fullops completion close {} --as abandoned|superseded --reason \"…\"`)", p.id))
+            .unwrap_or_default();
         out.push(format!(
-            "통합 대기 {} | {} | {} | {}{}",
+            "통합 대기 {} | {} | {} | {}{}{age}",
             p.id,
             p.key.as_ref().map_or("키 없음", TaskKey::as_str),
             p.sha.as_deref().unwrap_or("SHA 없음"),
