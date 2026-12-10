@@ -101,6 +101,13 @@ pub fn also_line(id: &str) -> &'static str {
 }
 
 /// 한 번 막은 뒤 같은 턴에 같은 상태로 다시 끝낼 때의 경고.
+/// 세션이 시작할 때의 플러그인 판으로 돌고 있는데 더 새 판이 깔렸다.
+pub fn stale_plugin(this: &str, newer: &str) -> String {
+    format!(
+        "FullOps 알림: 이 세션은 플러그인 {this}로 돈다. {newer}가 깔려 있다. 새 판의 hook·스킬은 세션을 다시 열거나 플러그인을 다시 읽어야 적용된다"
+    )
+}
+
 pub fn passed_once(rule: &str, reason: &str) -> String {
     format!("[{rule}] 이미 한 번 막았으므로 이번에는 통과시킨다: {reason}")
 }

@@ -295,6 +295,24 @@ fn watch(pass: &'static str, started: Instant) {
 }
 
 /// `a.b.c` 꼴의 버전. 읽지 못하면 `None`이다.
+/// 플러그인 루트(`<캐시>/<판>`)의 형제 폴더 가운데 이 판보다 높은 가장 높은 판. 이 판은 루트의 `VERSION`(없으면 이 실행본의 판)이다.
+fn newer_plugin(root: &Path) -> Option<(String, String)> {
+    let this = fullops_store::read_text(&root.join("VERSION"))
+        .yes()
+        .flatten()
+        .map(|t| t.trim().to_string())
+        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+    let own = version(&this)?;
+    let newest = std::fs::read_dir(root.parent()?)
+        .ok()?
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter_map(|name| Some((version(&name)?, name)))
+        .filter(|(v, _)| *v > own)
+        .max()?;
+    Some((this, newest.1))
+}
+
 pub(crate) fn version(text: &str) -> Option<(u64, u64, u64)> {
     let core = text.trim().split(['-', '+']).next()?;
     let mut parts = core.split('.').map(|p| p.parse::<u64>().ok());
@@ -454,6 +472,14 @@ fn handle(args: &HookArgs, started: Instant) -> Result<(), &'static str> {
 
     let root = plugin_root(args);
     let scene = scene(args, &repo, input.event, root.as_deref());
+    // 세션은 시작할 때의 플러그인 폴더를 끝까지 쓴다: 더 새 판이 깔렸으면 세션당 한 번 다시 열라고 알린다
+    let newer = (input.event == EventKind::UserPromptSubmit)
+        .then(|| newer_plugin(root.as_deref()?))
+        .flatten()
+        .filter(|_| {
+            let mark = repo.seen_path(&input.sid, "StalePlugin");
+            !mark.exists() && std::fs::File::create(&mark).is_ok()
+        });
     // S-04는 배포본·실행본을 복사하고 해시를 잰다. 등록 타임아웃(SessionStart 10초) 안에서 기한을 늘린다
     if scene.self_install {
         DEADLINE_MS.store(SELF_INSTALL_DEADLINE_MS, Ordering::Relaxed);
@@ -464,6 +490,16 @@ fn handle(args: &HookArgs, started: Instant) -> Result<(), &'static str> {
         effects,
         trace,
     } = decide_in(&scene, &input, &mut facts);
+    let verdict = match (newer, verdict) {
+        (Some((this, new)), Verdict::Pass) => {
+            Verdict::Context(messages::hook::stale_plugin(&this, &new))
+        }
+        (Some((this, new)), Verdict::Context(t)) => Verdict::Context(format!(
+            "{t}\n\n{}",
+            messages::hook::stale_plugin(&this, &new)
+        )),
+        (_, other) => other,
+    };
     let trace_all = std::env::var("FULLOPS_TRACE").is_ok_and(|v| v == "1");
     if verdict == Verdict::Pass && effects.is_empty() && !facts.must_bind() && !trace_all {
         // 통과를 먼저 내고 사용량만 남긴다

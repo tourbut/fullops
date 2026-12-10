@@ -2162,3 +2162,36 @@ fn rsi_brakes_and_records_are_out_of_reach() {
     );
     assert!(!h.repo("lead").shared().join("rsi/ledger.jsonl").exists());
 }
+
+/// 세션이 시작할 때의 플러그인 판보다 새 판이 캐시에 깔렸으면 UserPromptSubmit이 세션당 한 번 알린다.
+#[test]
+fn a_prompt_notes_a_newer_plugin_once_per_session() {
+    let h = Hooks::new(&Setup::default());
+    let cache = h.sb.root.join("plugin-cache");
+    for v in ["2.0.0", "1.9.0"] {
+        h.sb.write(&cache.join(v).join("VERSION"), &format!("{v}\n"));
+    }
+    let prompt = |sid: &str, root: &Path| {
+        let input = json!({"hook_event_name": "UserPromptSubmit", "session_id": sid,
+            "cwd": h.sb.path("lead"), "prompt": "안녕"});
+        let out = h.call(
+            &["claude", "--plugin-root", &root.to_string_lossy()],
+            &[],
+            &input,
+        );
+        out["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    };
+    // 같거나 낮은 판뿐이면 알리지 않는다
+    assert!(!prompt("a", &cache.join("2.0.0")).contains("FullOps 알림"));
+    h.sb.write(&cache.join("2.1.0").join("VERSION"), "2.1.0\n");
+    let note = prompt("b", &cache.join("2.0.0"));
+    assert!(
+        note.contains("플러그인 2.0.0") && note.contains("2.1.0가 깔려 있다"),
+        "{note}"
+    );
+    // 같은 세션에는 한 번만
+    assert!(!prompt("b", &cache.join("2.0.0")).contains("FullOps 알림"));
+}
