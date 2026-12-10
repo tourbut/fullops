@@ -1873,6 +1873,43 @@ fn init_mode_and_upgrade() {
     );
 }
 
+/// RSI-41: 넘김 알림은 세션 핸들과 설치 판마다 한 번이다. 넘김은 매번 하고, 핸들이 없으면 매번 알린다.
+#[test]
+fn stale_forward_notice_is_once_per_session_and_version() {
+    let sb = fullops_testkit::Sandbox::empty();
+    let cwd = sb.path("work");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let fixed = sb
+        .home
+        .join(".fullops/bin")
+        .join(format!("fullops{}", std::env::consts::EXE_SUFFIX));
+    std::fs::create_dir_all(fixed.parent().unwrap()).unwrap();
+    std::fs::copy(fullops_testkit::bin("fullops"), &fixed).unwrap();
+    let install = |v: &str| {
+        std::fs::write(
+            sb.home.join(".fullops/install.json"),
+            format!(r#"{{"version":"{v}"}}"#),
+        )
+        .unwrap()
+    };
+    install("99.0.0");
+    let session = [("ORCA_AGENT_SESSION_ID", "s-1")];
+    let noticed = |env: &[(&str, &str)]| {
+        let run = sb.fullops(&cwd, &["why"], env, b"");
+        // 넘겨받은 고정 위치 실행본이 답했다(낡은 실행본이 직접 답하지 않았다)
+        assert!(run.code.is_some(), "{}", run.stderr);
+        run.stderr.contains("보다 낮아")
+    };
+    assert!(noticed(&session));
+    assert!(!noticed(&session));
+    assert!(noticed(&[("ORCA_AGENT_SESSION_ID", "s-2")]));
+    install("99.0.1");
+    assert!(noticed(&session));
+    assert!(!noticed(&session));
+    // 세션 핸들이 없으면 매번
+    assert!(noticed(&[]) && noticed(&[]));
+}
+
 /// 이슈 #84: 세션 PATH의 실행본이 설치본보다 낮으면 CLI는 경고하고 고정 위치 실행본으로 넘기고, doctor는 불일치를 알린다.
 #[test]
 fn stale_path_binary_forwards_to_fixed_and_doctor_reports() {

@@ -168,17 +168,44 @@ pub fn stale_against_fixed() -> Option<(PathBuf, String)> {
 /// 낡은 실행본이면 경고하고 같은 인자로 고정 위치 실행본을 부른다. 부르지 못하면 `None`(이 실행본이 그대로 돈다).
 fn forward_to_fixed(name: &str, rest: &[OsString]) -> Option<ExitCode> {
     let (fixed, installed) = stale_against_fixed()?;
-    eprintln!(
-        "fullops: 이 실행본({})이 설치본({installed})보다 낮아 {}로 넘긴다. 세션 PATH가 이전 플러그인 bin을 가리킨다. `/reload-plugins`나 세션 재시작으로 고친다.",
-        env!("CARGO_PKG_VERSION"),
-        fixed.display()
-    );
+    if !stale_noticed(&installed) {
+        eprintln!(
+            "fullops: 이 실행본({})이 설치본({installed})보다 낮아 {}로 넘긴다. 세션 PATH가 이전 플러그인 bin을 가리킨다. `/reload-plugins`나 세션 재시작으로 고친다.",
+            env!("CARGO_PKG_VERSION"),
+            fixed.display()
+        );
+    }
     let status = std::process::Command::new(&fixed)
         .arg(name)
         .args(rest)
         .status()
         .ok()?;
     Some(ExitCode::from(status.code().map_or(1, |c| c as u8)))
+}
+
+/// 이 세션에 이 설치 판의 넘김 알림을 이미 냈는가. 처음이면 표시를 남기고 `false`다.
+/// 세션 핸들이 없거나 표시를 쓰지 못하면 늘 `false`(매번 알린다).
+fn stale_noticed(installed: &str) -> bool {
+    let (Some(handle), Some(home)) = (session_handle(), fullops_store::fullops_home()) else {
+        return false;
+    };
+    let name: String = handle
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let mark = home.join("seen").join(format!("stale-{name}"));
+    if std::fs::read_to_string(&mark).is_ok_and(|v| v == installed) {
+        return true;
+    }
+    let _ =
+        std::fs::create_dir_all(home.join("seen")).and_then(|()| std::fs::write(&mark, installed));
+    false
 }
 
 /// CLI의 플러그인 루트(설계 8.1절). `install`·`doctor`·`upgrade`가 쓴다.

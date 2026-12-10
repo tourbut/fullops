@@ -219,7 +219,33 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         }
     }
 
-    for t in &status.tasks {
+    // PLANS 행이 완료이고 마지막 보고가 성공한 직접 작업인 과제는 할 일이 없다: 글 출력에서 건수로만 접는다(--json·status.json은 그대로)
+    let finished = |t: &&fullops_core::model::StatusTask| {
+        let done_row = plan.rows.iter().any(|r| {
+            r.key == t.key
+                && matches!(&r.status, fullops_core::model::PlanStatus::Other(s) if s.starts_with("완료"))
+        });
+        let last = state
+            .completions
+            .iter()
+            .filter(|c| c.key.as_ref() == Some(&t.key))
+            .max_by_key(|c| c.received_at);
+        done_row
+            && !t.held
+            && t.stage == fullops_core::model::Stage::Reported
+            && last.is_some_and(|c| {
+                c.direct
+                    && c.outcome == fullops_core::model::WorkOutcome::Succeeded
+                    && c.hold.is_none()
+            })
+    };
+    let folded = status.tasks.iter().filter(finished).count();
+    if folded > 0 {
+        out.push(format!(
+            "끝난 직접 작업 과제 {folded}건은 접었다(`fullops status --json`의 tasks에 있다)"
+        ));
+    }
+    for t in status.tasks.iter().filter(|t| !finished(t)) {
         out.push(format!(
             "과제 {} | {} | {} | 재작업 {}/{}{}{}",
             t.key,

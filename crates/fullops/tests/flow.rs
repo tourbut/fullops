@@ -2312,6 +2312,76 @@ expect = {{ verdict = "pass" }}
     assert_eq!(idle.code, Some(0), "{}", idle.stderr);
 }
 
+/// RSI-42: PLANS 행이 완료이고 마지막 보고가 성공한 직접 작업인 과제는 status 글 출력에서 건수 한 줄로 접힌다. --json은 그대로다.
+#[test]
+fn status_folds_finished_direct_tasks_in_text_only() {
+    let mut d = Driver::new(&Setup {
+        mode: "dev".into(),
+        primary_role: Some("dev".into()),
+        ..Setup::default()
+    });
+    let direct = |key: &str| {
+        format!(
+            r#"[[step]]
+act = "runs_fullops"
+args = ["task", "new", "--role", "dev", "--key", "{key}", "--goal", "직접 구현"]
+expect = {{ verdict = "pass" }}
+[[step]]
+act = "file"
+path = "src/{key}.py"
+content = "print(1)\n"
+{}[[step]]
+act = "runs_fullops"
+args = ["done", "--no-checks", "시험"]
+expect = {{ verdict = "pass" }}
+"#,
+            report("lead").replace("to_lead.md", "to_dev.md")
+        )
+    };
+    steps(
+        &mut d,
+        &format!("{}{}{}", direct("A-1"), direct("A-2"), direct("B-3")),
+    );
+    let sb = &d.sb;
+    let lead = sb.path("lead");
+    for key in ["A-1", "A-2", "B-3"] {
+        let add = sb.cli(
+            &lead,
+            &[
+                "plan", "add", key, "--role", "dev", "--goal", "g", "--source", "x",
+            ],
+        );
+        assert_eq!(add.code, Some(0), "{}", add.stderr);
+    }
+    for key in ["A-1", "A-2"] {
+        assert_eq!(
+            sb.cli(&lead, &["plan", "set", key, "완료(1.0.0)"]).code,
+            Some(0)
+        );
+    }
+    // B-3은 보고했지만 PLANS 행이 완료가 아니다(아직 할 일이 있다)
+
+    let text = sb.cli(&lead, &["status"]);
+    assert!(
+        text.stdout.contains("끝난 직접 작업 과제 2건은 접었다"),
+        "{}",
+        text.stdout
+    );
+    assert!(
+        !text.stdout.contains("과제 A-1 ") && !text.stdout.contains("과제 A-2 "),
+        "{}",
+        text.stdout
+    );
+    assert!(text.stdout.contains("과제 B-3 "), "{}", text.stdout);
+    let keys: Vec<Value> = out(&sb.cli(&lead, &["status", "--json"]))["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["key"].clone())
+        .collect();
+    assert_eq!(keys.len(), 3, "{keys:?}");
+}
+
 #[test]
 fn a_direct_rsi_task_lands_when_its_commit_reaches_the_remote_base() {
     let mut d = Driver::new(&Setup {

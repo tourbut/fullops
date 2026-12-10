@@ -611,9 +611,11 @@ static CASE: LazyLock<Pat> = LazyLock::new(|| {
 });
 static SKIP: LazyLock<Pat> = LazyLock::new(|| {
     Pat::new(concat!(
-        r"\.(?:skip|todo|only)\s*\(|\b[xf](?:it|test|describe)\s*\(|@pytest\.mark\.(?:skip|xfail)|",
+        // skip·todo·only는 시험 API 뒤에 붙은 것만 본다(반복자 `.skip(n)` 같은 평범한 호출은 아니다)
+        r"\b(?:it|test|describe|context|suite|this)(?:\.\w+)*\.(?:skip|todo|only)\s*\(|",
+        r"\b[xf](?:it|test|describe)\s*\(|@pytest\.mark\.(?:skip|xfail)|",
         r"\bpytest\.(?:skip|xfail)\(|@unittest\.skip|\bt\.Skip(?:f|Now)?\(|#\[ignore\]|@Ignore\b|",
-        r"@Disabled\b|XCTSkip|\bpending\s*\("
+        r"@Disabled\b|XCTSkip|(?<![\w.$])pending\s*\("
     ))
 });
 static EVAL: LazyLock<Pat> = LazyLock::new(|| Pat::new(r"(?<![\w.$])(?:eval|exec)\s*\("));
@@ -1407,5 +1409,29 @@ mod tests {
         let required =
             command(r#"{"name":"t","kind":"test","run":["x"],"paths":["a/**"],"required":true}"#);
         assert!(slow_finding(&required, 500.0, "lint.json").is_some());
+    }
+
+    /// RSI-44: ANTI-004는 시험 API의 skip·only·todo와 앞에 단어·점이 없는 pending(만 잡는다.
+    #[test]
+    fn skip_marks_only_test_apis() {
+        for line in [
+            "    assert!(state.pending().next().is_none());",
+            "    for l in text.lines().skip(1) {",
+            "    let rest = items.iter().skip(2);",
+        ] {
+            assert!(!SKIP.hit(line), "{line}");
+        }
+        for line in [
+            "it.skip('a', () => {})",
+            "test.describe.only('a', () => {})",
+            "    this.skip();",
+            "describe.skip('a')",
+            "it.todo('later')",
+            "pending('not yet')",
+            "xit('a')",
+            "#[ignore]",
+        ] {
+            assert!(SKIP.hit(line), "{line}");
+        }
     }
 }
