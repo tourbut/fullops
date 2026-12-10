@@ -1889,7 +1889,14 @@ fn a_closed_rsi_verdict_is_corrected_by_an_appended_supersede() {
         seen["item"]["note"]
             .as_str()
             .unwrap()
-            .starts_with("정정(rejected→dropped): 잘못 잼")
+            .starts_with("정정(rejected→dropped, 터미널, 사람): 잘못 잼"),
+        "{seen}"
+    );
+    // observe <ID> 글에 원 사건과 정정 사건이 둘 다 보인다
+    let text = rsi(&["observe", "RSI-1"]).stdout;
+    assert!(
+        text.contains("set | rejected") && text.contains("set | dropped | 정정("),
+        "{text}"
     );
 }
 

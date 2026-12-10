@@ -3380,8 +3380,18 @@ fn set_cmd(ctx: &Ctx, now: i64, id: String, opts: &BTreeMap<&str, String>) -> Re
         (Some(n), Some(e)) => Some(format!("{n} | 증거: {e}")),
         (n, e) => n.map(str::to_string).or(e.map(|e| format!("증거: {e}"))),
     };
+    // 정정은 누가 했는지 남긴다: 세션 핸들(없으면 터미널)과, 과제 선택 권한이 켜져 있으면 에이전트 판단
+    let agent_fix = superseding && autonomy_now(ctx, &rsi_config(ctx)?, &v.ledger)?.is_ok();
     let note = match superseding {
-        true => note.map(|n| format!("정정({}→{status}): {n}", item.status)),
+        true => note.map(|n| {
+            let by = crate::cli::session_handle().unwrap_or_else(|| "터미널".into());
+            let actor = if agent_fix {
+                "에이전트(과제 선택 권한)"
+            } else {
+                "사람"
+            };
+            format!("정정({}→{status}, {by}, {actor}): {n}", item.status)
+        }),
         false => note,
     };
     append(
@@ -3393,7 +3403,7 @@ fn set_cmd(ctx: &Ctx, now: i64, id: String, opts: &BTreeMap<&str, String>) -> Re
             status: Some(status.into()),
             note,
             metrics,
-            autonomy: discarding.then(|| "agent".into()),
+            autonomy: (discarding || agent_fix).then(|| "agent".into()),
             ..Line::default()
         },
     )?;
