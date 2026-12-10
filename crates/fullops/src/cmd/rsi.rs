@@ -2237,7 +2237,7 @@ fn write_lessons(repo: &Repo) {
 
 // ---- 명령 ----
 
-const USAGE: &str = "사용법: fullops rsi gate | tick | observe [--all] | add --kind improve|feature|prune|upstream --title \"…\" --hypothesis \"…\" --done-when \"…\" [--signal <신호>] [--component <구성요소>] | handoff <ID> [--to <주소>|--self] [--why \"…\"] | check <ID> [--decision <결정 ID>] | set <ID> --status <상태> [--note \"…\"] [--evidence \"…\"] | dream | lesson [<L-ID>] [--text \"…\"] [--evidence <ID,ID>] [--status active|retired] [--note \"…\"] | release <ID> --version <판> --tag <태그> | record --summary \"…\" --next \"…\" --end \"…\" | land | pause --minutes <N> [--reason limit|credit] | resume [--autonomy agent]";
+const USAGE: &str = "사용법: fullops rsi gate | tick | observe [--all] | add --kind improve|feature|prune|upstream --title \"…\" --hypothesis \"…\" --done-when \"…\" [--signal <신호>] [--component <구성요소>] | handoff <ID> [--to <주소>|--self] [--why \"…\"] | check <ID> [--decision <결정 ID>] | set <ID> --status <상태> [--note \"…\"] [--evidence \"…\"] | dream | lesson [<L-ID>] [--text \"<한 줄, 200자까지>\"] [--evidence <ID,ID>] [--status active|retired] [--note \"…\"] | release <ID> --version <판> --tag <태그> | record --summary \"…\" --next \"…\" --end \"…\" | land | pause --minutes <N> [--reason limit|credit] | resume [--autonomy agent]";
 
 pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let (mut verb, mut id) = (None, None);
@@ -3647,6 +3647,8 @@ fn lesson_cmd(
         return usage("교훈을 내릴 때는 왜 내리는지 --note가 필요합니다.");
     }
     if text.is_some_and(|t| t.contains('\n') || t.chars().count() > LESSON_CHARS) {
+        // 길이 거절은 다른 사용법 오류와 갈라 usage 기록에 남긴다(관찰 후보에서 원인을 가린다)
+        crate::usage::set_case("too_long");
         return usage(&format!("교훈은 한 줄, {LESSON_CHARS}자까지입니다."));
     }
     // 근거: 판정이 끝난 과제 2건 이상(한 번의 결과는 교훈으로 올리지 않는다)
