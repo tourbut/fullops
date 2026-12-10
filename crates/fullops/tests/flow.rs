@@ -744,6 +744,46 @@ fn wait_killed_before_consuming_keeps_one_record() {
     );
 }
 
+/// jevpet RSI-86: 기록 없이 읽음 처리된 worker_done(hook 시간 초과 중의 날것 check)을 wait가 Orca 메일함에서 되찾는다.
+#[test]
+fn wait_recovers_a_worker_done_read_outside_fullops() {
+    let mut d = Driver::new(&Setup::default());
+    steps(
+        &mut d,
+        &format!("{DISPATCH}[[step]]\nact = \"worker_works\"\nrole = \"dev\"\nkey = \"A-1\"\n"),
+    );
+    let sb = &d.sb;
+    let lead = sb.path("lead");
+    let done = orca_shapes::message(
+        "msg_l",
+        "worker_done",
+        "ctx_1",
+        "task_1",
+        "끝",
+        "A-1 끝",
+        Some("succeeded"),
+    );
+    // check에는 더 오지 않고(이미 읽음), 메일함에만 있다. 이미 정산된 배정의 보고는 되찾지 않는다
+    let other = orca_shapes::message(
+        "msg_x",
+        "worker_done",
+        "ctx_9",
+        "task_9",
+        "끝",
+        "B-1 끝",
+        Some("succeeded"),
+    );
+    sb.orca_rule(json!({"when": ["orchestration", "inbox"], "stdout": {"ok": true, "result": {"messages": [done, other]}}}));
+    let got = out(&sb.cli(&lead, &["wait", "--run", "run_1", "--no-wait", "--json"]));
+    assert_eq!(got["actionable"][0]["ack_by"], "merge", "{got}");
+    let st = state(sb);
+    assert_eq!(st["messages"].as_array().map(Vec::len), Some(1), "{st}");
+    assert_eq!(st["completions"][0]["sha"], head(sb, "dev"));
+    // 다시 불러도 겹쳐 적지 않는다
+    sb.cli(&lead, &["wait", "--run", "run_1", "--no-wait", "--json"]);
+    assert_eq!(state(sb)["messages"].as_array().map(Vec::len), Some(1));
+}
+
 #[test]
 fn wait_absorbs_heartbeats_and_only_waits_where_orca_cannot_wake() {
     let mut d = Driver::new(&Setup::default());
@@ -1816,6 +1856,88 @@ fn upstream_proposals_close_as_adopted_with_evidence() {
     let out: Value = serde_json::from_str(&tick.stdout).unwrap();
     assert_eq!(out["upstream"], json!([]), "{}", tick.stdout);
     assert!(tick.stdout.contains("adopted"), "{}", tick.stdout);
+}
+
+/// RSI-80: 닫힌 판정은 지우지 않고 사유·근거를 갖춘 정정 사건으로만 바꾼다.
+#[test]
+fn a_closed_rsi_verdict_is_corrected_by_an_appended_supersede() {
+    let sb = Sandbox::with(&Setup::default());
+    let lead = sb.path("lead");
+    let toml = lead.join(".fullops/fullops.toml");
+    let text = std::fs::read_to_string(&toml).unwrap();
+    std::fs::write(
+        &toml,
+        format!("{text}\n[rsi]\nenabled = true\nlead = \"term_lead\"\n"),
+    )
+    .unwrap();
+    sb.git_ok(&lead, &["commit", "-qam", "rsi 켜기"]);
+    let rsi = |args: &[&str]| {
+        let mut all = vec!["rsi"];
+        all.extend_from_slice(args);
+        sb.cli(&lead, &all)
+    };
+    let added = rsi(&[
+        "add",
+        "--kind",
+        "improve",
+        "--title",
+        "t",
+        "--hypothesis",
+        "h",
+        "--done-when",
+        "d",
+    ]);
+    assert_eq!(added.code, Some(0), "{}", added.stderr);
+    assert_eq!(rsi(&["set", "RSI-1", "--status", "rejected"]).code, Some(0));
+    // 닫힌 과제는 그냥은 바꾸지 않고, 정정도 사유와 근거가 없으면 거절한다
+    assert_eq!(rsi(&["set", "RSI-1", "--status", "dropped"]).code, Some(2));
+    assert_eq!(
+        rsi(&[
+            "set",
+            "RSI-1",
+            "--status",
+            "dropped",
+            "--supersede",
+            "--note",
+            "잘못 잼"
+        ])
+        .code,
+        Some(1)
+    );
+    let fixed = rsi(&[
+        "set",
+        "RSI-1",
+        "--status",
+        "dropped",
+        "--supersede",
+        "--note",
+        "잘못 잼",
+        "--evidence",
+        "다시 잼",
+    ]);
+    assert_eq!(fixed.code, Some(0), "{}{}", fixed.stdout, fixed.stderr);
+    let seen: Value = serde_json::from_str(&rsi(&["observe", "RSI-1", "--json"]).stdout).unwrap();
+    assert_eq!(seen["item"]["status"], "dropped");
+    let events: Vec<&str> = seen["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["status"].as_str())
+        .collect();
+    assert_eq!(events, ["rejected", "dropped"], "원 사건이 남는다");
+    assert!(
+        seen["item"]["note"]
+            .as_str()
+            .unwrap()
+            .starts_with("정정(rejected→dropped, 터미널, 사람): 잘못 잼"),
+        "{seen}"
+    );
+    // observe <ID> 글에 원 사건과 정정 사건이 둘 다 보인다
+    let text = rsi(&["observe", "RSI-1"]).stdout;
+    assert!(
+        text.contains("set | rejected") && text.contains("set | dropped | 정정("),
+        "{text}"
+    );
 }
 
 #[test]

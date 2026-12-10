@@ -105,12 +105,13 @@ cargo xtask dist [--root <폴더>] [--target <타깃>]... [--prebuilt <폴더>] 
 
 - 릴리스 커밋에는 `dist/native/fullops`(바이너리 다섯 포함), 카탈로그 둘(`.claude-plugin/marketplace.json`, `.agents/plugins/marketplace.json`), Orca 패널 카탈로그 `orca-catalog.json`만 싣는다. `dist/directory/`는 싣지 않는다. 개발 커밋은 이것들을 건드리지 않는다.
 - 버전 올림 PR에서 `Cargo.toml`의 workspace 버전, `package.json`의 `version`, `.fullops/fullops.toml`의 `applied_version`을 함께 올리고 `crates/fullops/assets/releases/<버전>.md`를 쓴다. 패널을 바꿨으면 `panel/orca-plugin.json`의 `version`도 올린다. 이 레포의 적용 기록을 따로 PR로 올리지 않는다.
-- 그 PR이 main에 머지되면 `ci.yml`의 main push 실행이 `Cargo.toml`의 버전에 태그가 없는 것을 보고, 세 OS와 arm64 시험이 통과한 뒤 `release.yml`을 부른다(`release` 잡). 수동 실행은 없다.
+- 그 PR이 main에 머지되면 `ci.yml`의 main push 실행이 `Cargo.toml`의 버전에 태그가 없는 것을 보고 `release.yml`을 부른다(`release` 잡). 병합 커밋의 트리가 PR head 트리와 같고 그 head에서 `test (windows-latest)`·`test (ubuntu-latest)`가 통과했으면 시험을 다시 돌리지 않고 바로 부른다. 아니면 세 OS 시험이 통과한 뒤 부른다. 수동 실행은 없다.
+- macOS 시험(바로 부를 때)과 `arm64`는 릴리스를 막지 않고 나란히 돈다. 실패하면 ci 실행이 실패로 끝나고, 그 실패는 다음 패치에서 바로 고친다.
 - 수동 실행(workflow_dispatch, 버전 입력)은 실패한 릴리스를 다시 돌릴 때 쓴다. 시험을 다시 돌리지 않고 그 main 커밋에서 `test (<OS>)` 셋이 통과했는지 본다. `dry_run`을 켜면 main 밖에서도 돌고 검사까지만 한다(커밋·태그·Release 없음).
 
 | 잡 | 하는 일 |
 |---|---|
-| `check` | main에서 돌았는지, 버전이 `Cargo.toml`·`package.json`·`applied_version`과 같은지, 릴리스 노트가 있는지 본다. 수동 실행이면 그 커밋의 ci 시험 통과를 본다. `cargo xtask orca-catalog --root .`로 패널 버전이 겹치지 않는지도 빌드 전에 미리 본다 |
+| `check` | `build`와 나란히 돈다. main에서 돌았는지, 버전이 `Cargo.toml`·`package.json`·`applied_version`과 같은지, 릴리스 노트가 있는지 본다. 수동 실행이면 그 커밋의 ci 시험 통과를 본다. `cargo xtask orca-catalog --root .`로 패널 버전이 겹치지 않는지도 빌드 전에 미리 본다 |
 | `build` | 타깃마다 `cargo build --release -p fullops --target <타깃>`. Windows 러너가 `x86_64-pc-windows-msvc`, macOS 러너가 `aarch64-apple-darwin`과 `x86_64-apple-darwin`, Linux 러너가 `x86_64-unknown-linux-gnu`, arm64 Linux 러너(`ubuntu-24.04-arm`)가 `aarch64-unknown-linux-gnu`를 빌드하고 `file`로 리눅스 실행본의 아키텍처가 이름과 맞는지 본 뒤 패키지 안의 이름으로 아티팩트에 올린다. `Swatinem/rust-cache`로 의존 크레이트 빌드를 캐시한다 |
 | `dist` | Linux 러너에서 바이너리 다섯을 모으고 검사용 호스트 CLI(판 고정한 `@anthropic-ai/claude-code`, Orca 서버판 묶음의 `orca-ide`)를 받는다. `cargo xtask dist --root . --prebuilt prebuilt --no-validate`, `cargo xtask orca-catalog --root . --commit <이 실행의 main 커밋>`. 이어 `claude plugin validate dist/native/fullops`, `orca plugin validate orca-catalog.json --json`, `SHA256SUMS`, 바이너리 모드 100755, 배포본 `VERSION`과 `fullops-linux-x64 --version`이 버전과 같은지 본다. 통과하면 main 끝 위에 배포본만 커밋해 push하고(main이 움직였으면 다시 얹는다, 세 번까지) 그 커밋에 `gh release create v<버전> --title "fullops <버전>" --notes-file crates/fullops/assets/releases/<버전>.md` |
 
@@ -131,7 +132,7 @@ cargo xtask dist [--root <폴더>] [--target <타깃>]... [--prebuilt <폴더>] 
 | `docs/`·`plugin/skills/`·`.fullops/`·루트의 `*.md`만 | Linux `test` 하나(문서를 읽는 시험이 여러 통합 시험에 흩어져 있어 Linux 전체 시험으로 본다) |
 | 그 밖 | PR은 Linux·Windows `test`. main은 Windows·macOS·Linux `test`와 `arm64` |
 
-- 릴리스가 걸린 main push는 늘 전체를 돈다.
+- 릴리스가 걸린 main push는 늘 전체 범위다. 다만 PR head와 트리가 같고 그 head의 Windows·Linux 시험이 통과했으면 시험 행렬 대신 macOS `test`와 `arm64`만 릴리스와 나란히 돈다(위 '릴리스 워크플로').
 - 시험 잡은 `Swatinem/rust-cache`를 쓴다. 캐시는 main 실행만 저장하고 PR은 읽기만 한다.
 - 필수 상태 검사(branch protection)는 없다. 걸게 되면 잡 이름이 범위에 따라 건너뛰어질 수 있으므로 건너뜀을 통과로 치는 검사(예: `changes`)를 고른다.
 

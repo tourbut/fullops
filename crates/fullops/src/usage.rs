@@ -123,6 +123,17 @@ pub fn sub_of(first: Option<&str>) -> Option<&'static str> {
 
 thread_local! {
     static REASON: RefCell<Option<String>> = const { RefCell::new(None) };
+    static CASE: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// 이번 CLI 줄의 거절 하위 갈래(같은 규칙 안의 문구 종류, 예: M-02의 `none`·`many`). 고정 낱말만 넘긴다.
+pub fn set_case(case: &str) {
+    CASE.with(|c| *c.borrow_mut() = Some(case.to_string()));
+}
+
+/// 정한 하위 갈래를 꺼낸다(한 번 꺼내면 비운다).
+pub fn take_case() -> Option<String> {
+    CASE.with(|c| c.borrow_mut().take())
 }
 
 /// 이번 CLI 줄의 사유 코드를 정한다. 고정 낱말이나 규칙 ID만 넘긴다(문구·경로 금지).
@@ -143,7 +154,7 @@ pub fn bundle<'a>(parts: impl Iterator<Item = &'a str>) -> String {
 
 /// CLI 명령 한 번. `reason`은 종료 코드가 0이 아닐 때의 고정 사유 코드다.
 pub fn cli(repo: &Repo, command: &str, sub: Option<&str>, exit: u8, reason: Option<&str>) {
-    cli_shaped(repo, command, sub, exit, reason, &[]);
+    cli_shaped(repo, command, sub, exit, reason, &[], (None, 0));
 }
 
 /// 인자의 모양: 플래그 이름(값과 `=` 뒤는 버린다, 이름 꼴만)과 하위 명령 뒤 위치 인자 수. 값은 남기지 않는다.
@@ -181,7 +192,7 @@ pub fn shape(rest: &[std::ffi::OsString], sub: Option<&str>) -> (Vec<String>, us
     )
 }
 
-/// `cli`에 플래그 이름을 붙인 줄.
+/// `cli`에 플래그 이름을 붙인 줄. 오류·거절 줄에는 (하위 갈래, 위치 인자 수)도 붙인다.
 pub fn cli_shaped(
     repo: &Repo,
     command: &str,
@@ -189,6 +200,7 @@ pub fn cli_shaped(
     exit: u8,
     reason: Option<&str>,
     flags: &[String],
+    (case, positional): (Option<&str>, usize),
 ) {
     let mut line = Map::new();
     line.insert("cli".into(), command.into());
@@ -198,6 +210,11 @@ pub fn cli_shaped(
     line.insert("exit".into(), exit.into());
     if let Some(reason) = reason.filter(|_| exit != 0) {
         line.insert("reason".into(), reason.into());
+        // 오류·거절 줄은 하위 갈래와 위치 인자 수(값 없이)를 함께 남긴다: 같은 사유 안의 원인을 가른다
+        if let Some(case) = case.filter(|c| !c.is_empty()) {
+            line.insert("case".into(), case.into());
+        }
+        line.insert("args".into(), positional.into());
     }
     if !flags.is_empty() {
         line.insert("flags".into(), flags.into());
@@ -321,6 +338,37 @@ mod tests {
         for raw in ["secret-fingerprint", "reason text", "TASK-1", "my rule"] {
             assert!(!text.contains(raw), "{raw}");
         }
+    }
+
+    #[test]
+    fn refusals_keep_their_case_and_positional_count() {
+        let repo = repo("case");
+        set_case("many");
+        cli_shaped(
+            &repo,
+            "merge",
+            None,
+            2,
+            Some("M-02"),
+            &[],
+            (take_case().as_deref(), 1),
+        );
+        assert_eq!(take_case(), None);
+        cli_shaped(
+            &repo,
+            "merge",
+            None,
+            0,
+            Some("ignored"),
+            &[],
+            (Some("many"), 1),
+        );
+        let got = lines(&repo);
+        assert_eq!(
+            (&got[0]["case"], &got[0]["args"]),
+            (&json!("many"), &json!(1))
+        );
+        assert!(got[1].get("case").is_none() && got[1].get("args").is_none());
     }
 
     #[test]

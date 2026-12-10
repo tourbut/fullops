@@ -29,6 +29,7 @@ pub(super) fn task_key(text: Option<String>) -> Result<TaskKey, CliError> {
 }
 
 pub(super) fn refused(rule: &'static str, case: &str, args: &[&str]) -> CliError {
+    crate::usage::set_case(case);
     CliError::Refused(vec![msg::refusal(rule, case, args)])
 }
 

@@ -425,6 +425,7 @@ fn dispatch(name: &str, args: Vec<OsString>, as_json: &mut bool) -> Result<u8, C
     let usage_repo = repo.clone();
     let result = run_in(command, json_flag, start, repo, rest);
     let set = crate::usage::take_reason();
+    let case = crate::usage::take_case();
     if let Some(repo) = &usage_repo {
         let exit = result.as_ref().map_or_else(CliError::exit, |code| *code);
         // 명령이 정한 사유가 먼저다. 정하지 않은 0 아닌 종료는 `other`다
@@ -436,7 +437,15 @@ fn dispatch(name: &str, args: Vec<OsString>, as_json: &mut bool) -> Result<u8, C
         if reason == "usage" && flags.is_empty() && positional == 0 {
             reason = "usage_bare".into();
         }
-        crate::usage::cli_shaped(repo, command.name, sub, exit, Some(&reason), &flags);
+        crate::usage::cli_shaped(
+            repo,
+            command.name,
+            sub,
+            exit,
+            Some(&reason),
+            &flags,
+            (case.as_deref(), positional),
+        );
     }
     result
 }

@@ -1015,9 +1015,18 @@ fn from_usage(repo: &Repo, now: i64, s: &mut Signals) {
                     // 사유가 있으면 사유별로 나눈다. 사유가 없는 옛 줄은 `refuse:<명령>`으로 센다
                     Some(2) if designed_stop(cmd, v["sub"].as_str(), v["reason"].as_str()) => {}
                     Some(2) => match v["reason"].as_str() {
-                        Some(why) => s.push(format!("refuse:{cmd}:{why}"), t, 5, || {
-                            format!("`fullops {cmd}`의 거절(종료 2, 사유 {why})")
-                        }),
+                        Some(why) => {
+                            let signal = format!("refuse:{cmd}:{why}");
+                            // 하위 갈래·위치 인자 수가 적힌 줄은 제목에 갈래별 건수로 붙인다
+                            if let Some(args) = v["args"].as_u64() {
+                                let case = v["case"].as_str().unwrap_or("-");
+                                s.reasons
+                                    .push((signal.clone(), format!("{case}/인자{args}"), t));
+                            }
+                            s.push(signal, t, 5, || {
+                                format!("`fullops {cmd}`의 거절(종료 2, 사유 {why})")
+                            })
+                        }
                         None => s.push(format!("refuse:{cmd}"), t, 5, || {
                             format!("`fullops {cmd}`의 거절(종료 2)")
                         }),
@@ -1228,7 +1237,21 @@ fn candidates(s: &Signals, extra: Vec<Candidate>, ledger: &Ledger, now: i64) -> 
                 let parts: Vec<String> = by.iter().map(|(r, c)| format!("{r} {c}")).collect();
                 (by.values().sum(), format!(" (사유: {})", parts.join(", ")))
             } else {
-                (s.count(signal, from, now + 1), String::new())
+                let n = s.count(signal, from, now + 1);
+                let mut by = BTreeMap::<&str, u32>::new();
+                for (_, case, _) in s
+                    .reasons
+                    .iter()
+                    .filter(|(sg, _, t)| sg == signal && (from..now + 1).contains(t))
+                {
+                    *by.entry(case.as_str()).or_default() += 1;
+                }
+                let parts: Vec<String> = by.iter().map(|(r, c)| format!("{r} {c}")).collect();
+                let why = match parts.is_empty() {
+                    true => String::new(),
+                    false => format!(" (갈래: {})", parts.join(", ")),
+                };
+                (n, why)
             };
             (n >= meta.min).then(|| Candidate {
                 signal: signal.clone(),
@@ -2245,6 +2268,10 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                 all = true;
                 continue;
             }
+            Long("supersede") => {
+                opts.insert("supersede", String::new());
+                continue;
+            }
             Value(v) if verb.is_none() => {
                 verb = Some(v.string()?);
                 continue;
@@ -2404,7 +2431,7 @@ fn judged(i: &Item) -> String {
 fn designed_stop(cmd: &str, sub: Option<&str>, reason: Option<&str>) -> bool {
     (cmd == "rsi"
         && (sub == Some("gate")
-            || (sub == Some("check") && reason == Some("not_checked"))
+            || (sub == Some("check") && matches!(reason, Some("not_checked" | "violation")))
             || (sub == Some("tick") && reason == Some("busy"))))
         || (cmd == "merge" && matches!(reason, Some("M-04:auto" | "M-04:skip" | "M-04:proceed")))
 }
@@ -3224,7 +3251,11 @@ fn check_cmd(
     ctx.print(&human.join("\n"), json!({ "check": c }));
     Ok(match c.blocking() {
         0 => EXIT_OK,
-        _ => EXIT_REFUSED,
+        _ => {
+            // 위반은 사람 승인을 부르는 설계된 멈춤이다(마찰 후보로 세지 않는다)
+            crate::usage::set_reason("violation".into());
+            EXIT_REFUSED
+        }
     })
 }
 
@@ -3270,7 +3301,15 @@ fn set_cmd(ctx: &Ctx, now: i64, id: String, opts: &BTreeMap<&str, String>) -> Re
         .ok_or_else(|| CliError::Usage(format!("레저에 {id}가 없습니다.")))?;
     let reverting = status == "reverted"
         && matches!(item.status.as_str(), "no_effect" | "regressed" | "adopted");
-    if item.closed_at.is_some() && !reverting {
+    // 정정: 닫힌 판정을 지우지 않고 새 판정 사건을 덧붙인다. 사유와 근거가 모두 있어야 하고 판정 검사는 그대로 받는다
+    let superseding = opts.contains_key("supersede") && item.closed_at.is_some();
+    if superseding && (note.is_none() || evidence.is_none() || item.status == status) {
+        return Err(CliError::Usage(format!(
+            "정정(`--supersede`)에는 지금({})과 다른 상태, 정정 사유 `--note`, 근거 `--evidence`가 모두 필요합니다.",
+            item.status
+        )));
+    }
+    if item.closed_at.is_some() && !reverting && !superseding {
         return halt(
             ctx,
             (
@@ -3295,7 +3334,7 @@ fn set_cmd(ctx: &Ctx, now: i64, id: String, opts: &BTreeMap<&str, String>) -> Re
             "업스트림 제안의 채택에는 반영된 판과 확인 결과(`--evidence \"<판과 확인>\"`)가 필요합니다.".into(),
         ));
     }
-    let t = (item.status == "started").then(|| track(item, &v, now));
+    let t = (item.status == "started" || superseding).then(|| track(item, &v, now));
     if matches!(status, "adopted" | "no_effect" | "regressed") && !upstream_adopted {
         let Some(t) = t.as_ref().filter(|t| t.landed_at.is_some()) else {
             return halt(
@@ -3368,6 +3407,20 @@ fn set_cmd(ctx: &Ctx, now: i64, id: String, opts: &BTreeMap<&str, String>) -> Re
         (Some(n), Some(e)) => Some(format!("{n} | 증거: {e}")),
         (n, e) => n.map(str::to_string).or(e.map(|e| format!("증거: {e}"))),
     };
+    // 정정은 누가 했는지 남긴다: 세션 핸들(없으면 터미널)과, 과제 선택 권한이 켜져 있으면 에이전트 판단
+    let agent_fix = superseding && autonomy_now(ctx, &rsi_config(ctx)?, &v.ledger)?.is_ok();
+    let note = match superseding {
+        true => note.map(|n| {
+            let by = crate::cli::session_handle().unwrap_or_else(|| "터미널".into());
+            let actor = if agent_fix {
+                "에이전트(과제 선택 권한)"
+            } else {
+                "사람"
+            };
+            format!("정정({}→{status}, {by}, {actor}): {n}", item.status)
+        }),
+        false => note,
+    };
     append(
         repo,
         &Line {
@@ -3377,7 +3430,7 @@ fn set_cmd(ctx: &Ctx, now: i64, id: String, opts: &BTreeMap<&str, String>) -> Re
             status: Some(status.into()),
             note,
             metrics,
-            autonomy: discarding.then(|| "agent".into()),
+            autonomy: (discarding || agent_fix).then(|| "agent".into()),
             ..Line::default()
         },
     )?;
@@ -4097,6 +4150,13 @@ mod tests {
     }
 
     #[test]
+    fn a_scope_violation_stop_is_not_a_refusal_candidate() {
+        assert!(designed_stop("rsi", Some("check"), Some("violation")));
+        // 사유 없이 적힌 옛 줄(other)은 그대로 거절로 센다
+        assert!(!designed_stop("rsi", Some("check"), Some("other")));
+    }
+
+    #[test]
     fn designed_stops_are_not_refusals() {
         let dir = std::env::temp_dir().join(format!("fullops-rsi-stop-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -4191,6 +4251,49 @@ mod tests {
             done.title.ends_with("(사유: R-02 1, usage 3)"),
             "{}",
             done.title
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn refusal_candidates_break_down_by_case_and_positional_count() {
+        let dir = std::env::temp_dir().join(format!("fullops-rsi-case-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let repo = Repo {
+            root: dir.clone(),
+            git_dir: dir.join(".git"),
+            common_dir: dir.join(".git"),
+        };
+        let usage = repo.shared().join("usage");
+        std::fs::create_dir_all(&usage).unwrap();
+        let now = 400 * DAY;
+        let t = now - 60;
+        let mut lines = Vec::new();
+        for (case, args) in [("none", 1), ("none", 1), ("many", 1), ("none", 0)] {
+            lines.push(json!({"cli": "merge", "exit": 2, "reason": "M-02", "case": case, "args": args, "t": t}));
+        }
+        // 갈래가 적히기 전의 옛 줄도 건수에는 든다
+        lines.push(json!({"cli": "merge", "exit": 2, "reason": "M-02", "t": t}));
+        let text: Vec<String> = lines.iter().map(Value::to_string).collect();
+        std::fs::write(
+            usage.join(format!("{}.jsonl", super::super::date_of(t))),
+            text.join("\n"),
+        )
+        .unwrap();
+        let mut s = Signals::default();
+        from_usage(&repo, now, &mut s);
+        let found = candidates(&s, Vec::new(), &Ledger::default(), now);
+        let merge = found
+            .iter()
+            .find(|c| c.signal == "refuse:merge:M-02")
+            .unwrap();
+        assert_eq!(merge.count, Some(5));
+        assert!(
+            merge
+                .title
+                .ends_with("(갈래: many/인자1 1, none/인자0 1, none/인자1 2)"),
+            "{}",
+            merge.title
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

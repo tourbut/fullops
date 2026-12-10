@@ -127,6 +127,8 @@ pub trait Orca {
     fn check(&self, run: Option<&RunId>, mode: CheckMode) -> Result<CheckResult, ExtError>;
     fn worker_show(&self, dispatch: &DispatchId) -> Result<WorkerView, ExtError>;
     fn worker_list(&self, run: &RunId) -> Result<Vec<WorkerView>, ExtError>;
+    /// 그 Run의 메일 전부(읽음 처리된 것 포함). `check`를 거치지 않고 읽힌 보고를 되찾는다.
+    fn inbox(&self, run: &RunId) -> Result<Vec<OrcaMessage>, ExtError>;
     fn send_escalation(
         &self,
         dispatch: &DispatchId,
@@ -447,6 +449,22 @@ impl Orca for OrcaCli {
             delivery_id: text(&result, "deliveryId"),
             timed_out: result["timedOut"] == true,
         })
+    }
+
+    fn inbox(&self, run: &RunId) -> Result<Vec<OrcaMessage>, ExtError> {
+        plain(&[run.as_str()])?;
+        let result = self.ask(&[
+            "orchestration",
+            "inbox",
+            "--run",
+            run.as_str(),
+            "--limit",
+            "500",
+        ])?;
+        result["messages"]
+            .as_array()
+            .map(|items| items.iter().map(message).collect())
+            .unwrap_or(Ok(Vec::new()))
     }
 
     fn worker_show(&self, dispatch: &DispatchId) -> Result<WorkerView, ExtError> {
