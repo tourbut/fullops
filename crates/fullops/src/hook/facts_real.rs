@@ -451,6 +451,15 @@ impl Facts for RealFacts {
             Err(_) => Known::Unknown("orca"),
         }
     }
+    fn orca_live(&mut self, id: &DispatchId) -> Known<bool> {
+        let Some(orca) = self.orca(Duration::from_secs(3)) else {
+            return Known::Unknown("orca_cap");
+        };
+        match orca.worker_show(id) {
+            Ok(view) => Known::Yes(!view.settled() && view.liveness != "exited"),
+            Err(_) => Known::Unknown("orca"),
+        }
+    }
     fn waiter_alive(&mut self, run: &RunId) -> Known<bool> {
         let waiter = know!(fullops_store::read_json::<Waiter>(
             &self.repo.waiter_path(run)
