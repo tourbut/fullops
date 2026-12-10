@@ -30,16 +30,18 @@ fn report_lines(text: &str) -> Vec<&str> {
 }
 
 /// `HEAD` 커밋의 제목이 `fullops: 완료 기록 <KEY> (<R>)`이면 그 키와 역할.
-fn logged(repo: &Repo) -> Option<(TaskKey, RoleId)> {
-    let argv = ["git", "log", "-1", "--format=%s"].map(String::from);
+/// 최근 `depth`개 커밋 가운데 가장 새 완료 기록 커밋의 과제와 역할.
+fn logged(repo: &Repo, depth: u32) -> Option<(TaskKey, RoleId)> {
+    let argv = ["git", "log", &format!("-{depth}"), "--format=%s"].map(String::from);
     let out = fullops_ext::run(&argv, &repo.root, Duration::from_secs(30), &[], None);
-    let subject = out.stdout_text();
-    let rest = subject.trim().strip_prefix("fullops: 완료 기록 ")?;
-    let (key, role) = rest.split_once(" (")?;
-    Some((
-        TaskKey::new(key).ok()?,
-        RoleId::new(role.strip_suffix(')')?).ok()?,
-    ))
+    out.stdout_text().lines().find_map(|subject| {
+        let rest = subject.trim().strip_prefix("fullops: 완료 기록 ")?;
+        let (key, role) = rest.split_once(" (")?;
+        Some((
+            TaskKey::new(key).ok()?,
+            RoleId::new(role.strip_suffix(')')?).ok()?,
+        ))
+    })
 }
 
 /// R-08의 둘째 길: 이 워크트리에서 그 과제를 하는, 정산되지 않은 Build·Fix dispatch가 정확히 하나일 때 그것.
@@ -130,7 +132,24 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             )]));
         }
     };
-    let record = logged(repo).filter(|(_, r)| r == &role).map(|(key, _)| key);
+    // dev 직접 작업은 완료 기록 뒤에 커밋을 보탤 수 있다: 아직 병합되지 않은 그 과제의 완료 기록이 있으면 이어 받는다
+    let open_direct = |key: &TaskKey| {
+        state
+            .completions
+            .iter()
+            .any(|c| c.direct && c.landed_at.is_none() && c.key.as_ref() == Some(key))
+    };
+    let at_head = logged(repo, 1)
+        .filter(|(_, r)| r == &role)
+        .map(|(key, _)| key);
+    let later = at_head.is_none() && inbox.is_none() && direct;
+    let record = at_head.or_else(|| {
+        later
+            .then(|| logged(repo, 50))
+            .flatten()
+            .filter(|(key, r)| r == &role && open_direct(key))
+            .map(|(key, _)| key)
+    });
     let bound = actor.dispatch.as_ref().and_then(|id| state.dispatch(id));
     let key = bound
         .map(|d| d.key.clone())
@@ -143,7 +162,8 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     // 대상 dispatch는 한 번 정하고 R-11과 R-08이 같은 값을 쓴다
     let target = bound.or_else(|| dispatch_here(&state, repo, &key)).cloned();
     // 인박스가 이미 옮겨졌으면 R-06까지는 끝난 것이다
-    let already = inbox.is_none() && record.as_ref() == Some(&key);
+    // 완료 기록 뒤에 커밋을 보탰으면 그 변경도 R-03을 다시 본다
+    let already = inbox.is_none() && record.as_ref() == Some(&key) && !later;
     let head = |git: &GitCli| {
         git.rev_parse("HEAD")
             .yes()
@@ -299,8 +319,23 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         at: fullops_store::now(),
         extra: Extra::new(),
     };
+    let mut moved = None;
     let wrote = ctx.update_state(None, |s| {
-        if direct && failed.is_none() {
+        // 아직 병합되지 않은 같은 과제의 직접 완료 기록은 새 HEAD로 옮긴다(완료 보고는 과제당 하나다)
+        let open = s.completions.iter_mut().rev().find(|c| {
+            direct
+                && failed.is_none()
+                && c.direct
+                && c.landed_at.is_none()
+                && c.key.as_ref() == Some(&key)
+        });
+        if let Some(c) = open {
+            if c.sha.as_ref() != Some(&sha) {
+                moved = c.sha.replace(sha.clone());
+                c.sha_source = Some(ShaSource::Done);
+                c.received_at = fullops_store::now();
+            }
+        } else if direct && failed.is_none() {
             let id = MessageId::new(format!("direct:{}", sha.short(12)));
             if let Ok(id) = id
                 && !s.completions.iter().any(|c| c.id == id)
@@ -371,10 +406,10 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             body
         }
     };
-    let human = if direct {
-        format!("완료를 기록했다: {key} ({sha})")
-    } else {
-        body.clone()
+    let human = match (&moved, direct) {
+        (Some(old), _) => format!("완료 기록 SHA를 옮겼다: {key} ({} → {sha})", old.short(12)),
+        (None, true) => format!("완료를 기록했다: {key} ({sha})"),
+        (None, false) => body.clone(),
     };
     if failed.is_some() {
         ctx.note("preamble의 `worker_done` 명령에 `--outcome failed`를 쓴다.");
