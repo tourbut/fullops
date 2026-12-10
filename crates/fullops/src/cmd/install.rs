@@ -143,6 +143,32 @@ fn swap_in(new: &Path, place: &Path, old: &Path) -> io::Result<()> {
     })
 }
 
+/// 바꿔 넣은 실행본이 `--version`에 답해야 하는 시간.
+const START_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// `command`가 `limit` 안에 성공으로 끝나는가. 끝나지 않으면 끝내 보되 기다리지 않는다(시작 전에 붙잡힌 프로세스는 끝나지도 않는다).
+fn starts(command: &mut std::process::Command, limit: std::time::Duration) -> bool {
+    use std::process::Stdio;
+    let Ok(mut child) = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    let end = std::time::Instant::now() + limit;
+    while std::time::Instant::now() < end {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(20)),
+            Err(_) => return false,
+        }
+    }
+    let _ = child.kill();
+    false
+}
+
 pub struct Runtime {
     pub bin: PathBuf,
     pub version: String,
@@ -263,6 +289,21 @@ pub fn runtime_stage(plugin_root: Option<&Path>) -> io::Result<Runtime> {
         swap_in(&new, &fixed, &old).inspect_err(|_| {
             let _ = std::fs::remove_file(&new);
         })?;
+        // 바꿔 넣은 실행본이 시작하지 못하면(이 PC의 백신이 새 미서명 실행본을 붙잡는 등) 모든 세션이 그것으로 넘겨져 멈춘다
+        let mut probe = std::process::Command::new(&fixed);
+        probe.arg("--version");
+        if !starts(&mut probe, START_LIMIT) {
+            let hung = bin_dir.join(format!("fullops.hang-{}.exe", fullops_store::now()));
+            std::fs::rename(&fixed, &hung)?;
+            if old.exists() {
+                std::fs::rename(&old, &fixed)?;
+            }
+            return Err(io::Error::other(format!(
+                "새 실행본이 {}초 안에 `--version`에 답하지 못해 앞 실행본으로 되돌렸다. 멈춘 파일: {}",
+                START_LIMIT.as_secs(),
+                hung.display()
+            )));
+        }
     }
     let trimmed = match copied {
         true => trim_old_bins(fixed.parent().unwrap_or(&home), KEEP_OLD_BINS),
@@ -1466,6 +1507,26 @@ mod tests {
         };
         assert_eq!(super::recently_done(Some(&state), now), vec![HostId::Codex]);
         assert!(super::recently_done(None, now).is_empty());
+    }
+
+    #[test]
+    fn a_binary_that_does_not_answer_in_time_does_not_start() {
+        let git = fullops_ext::proc::find_program("git").expect("git");
+        let mut ok = std::process::Command::new(&git);
+        ok.arg("--version");
+        assert!(super::starts(&mut ok, std::time::Duration::from_secs(20)));
+        // 표준 입력을 닫지 않으므로 끝나지 않는다
+        let mut stuck = std::process::Command::new(&git);
+        stuck.args(["hash-object", "--stdin"]);
+        assert!(!super::starts(
+            &mut stuck,
+            std::time::Duration::from_millis(500)
+        ));
+        let mut missing = std::process::Command::new("fullops-no-such-program");
+        assert!(!super::starts(
+            &mut missing,
+            std::time::Duration::from_secs(1)
+        ));
     }
 
     #[test]
