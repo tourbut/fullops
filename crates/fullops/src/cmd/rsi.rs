@@ -2966,8 +2966,15 @@ fn set_cmd(ctx: &Ctx, now: i64, id: String, opts: &BTreeMap<&str, String>) -> Re
             "과제 선택 권한이 켜져 있습니다. {status}에는 왜 버리는지 `--note`가 필요합니다(레저에 남아 사람이 나중에 봅니다)."
         )));
     }
+    // 업스트림 제안은 이 레포에서 병합되는 것이 없다: 반영된 판을 확인한 근거로 채택한다
+    let upstream_adopted = item.kind == UPSTREAM && status == "adopted";
+    if upstream_adopted && evidence.is_none() {
+        return Err(CliError::Usage(
+            "업스트림 제안의 채택에는 반영된 판과 확인 결과(`--evidence \"<판과 확인>\"`)가 필요합니다.".into(),
+        ));
+    }
     let t = (item.status == "started").then(|| track(item, &v, now));
-    if matches!(status, "adopted" | "no_effect" | "regressed") {
+    if matches!(status, "adopted" | "no_effect" | "regressed") && !upstream_adopted {
         let Some(t) = t.as_ref().filter(|t| t.landed_at.is_some()) else {
             return halt(
                 ctx,
