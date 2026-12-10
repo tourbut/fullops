@@ -515,6 +515,63 @@ fn wait_takes_messages_that_arrive_between_peek_and_consume() {
     assert_eq!(checks.get(..2), Some(&[true, false][..]));
 }
 
+/// 시작하지 못한 worker 알림에 터미널 화면 끝 줄과 그 화면에서 읽은 원인(limit·credit)이 붙는다.
+#[test]
+fn wait_attaches_the_screen_and_cause_to_unstarted_workers() {
+    let mut d = Driver::new(&Setup::default());
+    steps(&mut d, DISPATCH);
+    let sb = &d.sb;
+    let lead = sb.path("lead");
+    let path = lead.join(".git/fullops/state.json");
+    let mut st = state(sb);
+    let started = st["dispatches"][0]["started_at"].as_i64().unwrap();
+    st["dispatches"][0]["started_at"] = json!(started - 3600);
+    std::fs::write(&path, st.to_string()).unwrap();
+    let screen = |lines: &[&str]| {
+        sb.orca_rule(json!({"when": ["terminal", "read", "--screen"], "times": 1,
+            "stdout": {"ok": true, "result": {"terminal": {"handle": "term_1", "status": "running", "tail": lines, "truncated": false}}}}));
+    };
+    let wait = || out(&sb.cli(&lead, &["wait", "--run", "run_1", "--no-wait", "--json"]));
+    screen(&["> ", "You've hit your usage limit · resets 6pm", "", ""]);
+    let u = wait()["unstarted"][0].clone();
+    assert_eq!(u["cause"], json!("limit"), "{u}");
+    assert_eq!(
+        u["screen"].as_array().and_then(|s| s.last()).cloned(),
+        Some(json!("You've hit your usage limit · resets 6pm")),
+        "{u}"
+    );
+    screen(&["Credit balance is too low"]);
+    assert_eq!(wait()["unstarted"][0]["cause"], json!("credit"));
+    screen(&["Welcome", "> "]);
+    let u = wait()["unstarted"][0].clone();
+    assert_eq!(
+        (u["cause"].clone(), u["screen"][0].clone()),
+        (json!(null), json!("Welcome")),
+        "{u}"
+    );
+    // 사람용 줄에 원인과 화면이 나오고 재배정 원인이 채워진다
+    screen(&["API Error: usage limit reached"]);
+    let human = sb.cli(&lead, &["wait", "--run", "run_1", "--no-wait"]);
+    assert!(
+        human.stdout.contains("| 원인 limit")
+            && human
+                .stdout
+                .contains("화면: API Error: usage limit reached")
+            && human
+                .stdout
+                .contains("`fullops dispatch A-1 --reason limit`"),
+        "{}",
+        human.stdout
+    );
+    // 화면을 읽지 못해도 알림은 그대로다(각본이 다 쓰였다)
+    let u = wait()["unstarted"][0].clone();
+    assert_eq!(
+        (u["key"].clone(), u["screen"].clone(), u["cause"].clone()),
+        (json!("A-1"), json!(null), json!(null)),
+        "{u}"
+    );
+}
+
 /// 배정 뒤 첫 턴을 시작하지 못한 worker(한도·크레딧 시작 화면)를 `wait`가 알린다.
 #[test]
 fn wait_names_workers_that_never_started_a_turn() {

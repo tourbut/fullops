@@ -276,6 +276,22 @@ impl OrcaCli {
     fn ask(&self, args: &[&str]) -> Result<Value, ExtError> {
         result(&self.call(args, self.timeout, None))
     }
+
+    /// 터미널이 지금 그리는 화면(`terminal read --screen`)의 끝 `rows`줄. 빈 끝 줄은 뺀다.
+    pub fn screen_tail(&self, handle: &str, rows: usize) -> Result<Vec<String>, ExtError> {
+        plain(&[handle])?;
+        let result = self.ask(&["terminal", "read", "--terminal", handle, "--screen"])?;
+        let mut lines: Vec<String> = result["terminal"]["tail"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|l| l.as_str().map(str::trim_end).map(String::from))
+            .collect();
+        while lines.last().is_some_and(String::is_empty) {
+            lines.pop();
+        }
+        Ok(lines.split_off(lines.len().saturating_sub(rows)))
+    }
 }
 
 impl Orca for OrcaCli {

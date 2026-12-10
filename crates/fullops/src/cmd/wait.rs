@@ -33,7 +33,26 @@ const UNSTARTED_AFTER: i64 = 10 * 60;
 
 /// 그 Run에서 배정 뒤 첫 턴을 시작하지 못한 worker. 크레딧·한도 시작 화면에서 멈추면 첫 프롬프트 hook이 돌지 않아 세션이 묶이지 않는다.
 /// 첫 프롬프트 hook이 없는 호스트는 늘 묶이지 않으므로 빼고, 끝났거나(정산) 묶인 배정도 뺀다.
-fn unstarted(state: &State, run: &RunId, now: i64) -> Vec<Json> {
+/// 시작 화면에서 읽은 원인: 크레딧이 모자라면 `credit`, 사용 한도면 `limit`, 그 밖은 없음.
+/// shortcut: 영어 문구의 낱말로만 가른다, 호스트가 다른 말로 알리면 그 문구를 더한다
+fn cause_of(screen: &[String]) -> Option<&'static str> {
+    let text = screen.join("\n").to_lowercase();
+    if text.contains("credit") {
+        Some("credit")
+    } else if text.contains("limit") {
+        Some("limit")
+    } else {
+        None
+    }
+}
+
+/// 배정 뒤 첫 턴이 없는 worker. `screen`은 터미널 화면 끝 줄을 읽는다(읽지 못하면 `None`, 알림은 그대로 낸다).
+fn unstarted(
+    state: &State,
+    run: &RunId,
+    now: i64,
+    screen: impl Fn(&str) -> Option<Vec<String>>,
+) -> Vec<Json> {
     state
         .dispatches
         .iter()
@@ -46,7 +65,12 @@ fn unstarted(state: &State, run: &RunId, now: i64) -> Vec<Json> {
                 && fullops_core::model::host_of_agent(&d.tuple.agent)
                     .is_some_and(|h| fullops_core::model::caps_of(h).prompt_event)
         })
-        .map(|d| json!({"dispatch": d.id, "key": d.key, "role": d.role, "terminal": d.terminal, "minutes": (now - d.started_at) / 60}))
+        .map(|d| {
+            let tail = d.terminal.as_deref().and_then(&screen);
+            let cause = tail.as_deref().and_then(cause_of);
+            json!({"dispatch": d.id, "key": d.key, "role": d.role, "terminal": d.terminal,
+                   "minutes": (now - d.started_at) / 60, "screen": tail, "cause": cause})
+        })
         .collect()
 }
 
@@ -442,7 +466,9 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let state = fullops_store::read_state(repo).yes().unwrap_or_default();
     let left = super::dispatch::leftover(repo, config, &state, &caller.actor);
     let (actionable, next) = report(&state, &run, &received, wakes, &left);
-    let unstarted = unstarted(&state, &run, fullops_store::now());
+    let unstarted = unstarted(&state, &run, fullops_store::now(), |t| {
+        orca.screen_tail(t, 5).ok()
+    });
     let out = json!({
         "run": run, "idle_timeout": idle_timeout, "check_minutes": minutes, "actionable": actionable,
         "absorbed": {"heartbeats": received.heartbeats.len(), "status": received.status.len()},
@@ -486,14 +512,28 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     }
     for u in &unstarted {
         let text = |name: &str| u[name].as_str().unwrap_or("-").to_string();
-        human.push(format!(
-            "시작하지 못한 worker: 과제 {} | 역할 {} | 터미널 {} | 배정 {}분 뒤에도 첫 턴이 없다. 터미널 화면(한도·크레딧 시작 화면)을 확인하고 `fullops dispatch {} --reason limit|credit`로 다시 배정한다",
+        let reason = u["cause"].as_str().unwrap_or("limit|credit");
+        let mut line = format!(
+            "시작하지 못한 worker: 과제 {} | 역할 {} | 터미널 {} | 배정 {}분 뒤에도 첫 턴이 없다{}. 터미널 화면(한도·크레딧 시작 화면)을 확인하고 `fullops dispatch {} --reason {reason}`로 다시 배정한다",
             text("key"),
             text("role"),
             text("terminal"),
             u["minutes"],
+            u["cause"]
+                .as_str()
+                .map(|c| format!(" | 원인 {c}"))
+                .unwrap_or_default(),
             text("key")
-        ));
+        );
+        for l in u["screen"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Json::as_str)
+        {
+            line.push_str(&format!("\n  화면: {l}"));
+        }
+        human.push(line);
     }
     human.push(format!("다음: {next}"));
     ctx.print(&human.join("\n"), out);
