@@ -57,6 +57,7 @@
 | RSI-32 | cargo xtask bump <판>이 판 올림이 고칠 여섯 곳을 맞추고 노트 뼈대를 만든다 | dev | 완료(2.9.17) | RSI 레저 RSI-32 |
 | RSI-31 | cargo xtask verify-release <태그>가 태그 배포본의 VERSION·SHA256SUMS를 한 번에 확인한다 | dev | 완료(2.9.17) | RSI 레저 RSI-31 |
 | RSI-33 | fullops rsi observe <ID>가 닫힌 것을 포함해 그 과제와 사건 줄을 한 화면에 보인다 | dev | 완료(2.9.17) | RSI 레저 RSI-33 |
+| UP-SUPERSEDE | rsi set --supersede가 닫힌 판정을 원 사건을 보존한 채 사유·근거와 함께 정정한다 | dev | 대기 | KnowsLink RSI-80 (msg_e3875490a141) |
 
 행은 표 구분선 바로 아래부터 이어 적는다. 착수 전 상태 칸은 아래 셋 중 하나로 시작한다.
 - `대기`: 선행 과제가 모두 report 노드 이상이면 배정한다. 선행 과제는 같은 칸에 `선행: <과제 키>, <과제 키>`로 적는다.

@@ -104,7 +104,7 @@ fullops doc stamp --path <경로> [--owner <담당>] [--summary \"<요약>\"] [-
         "fullops rsi gate|tick|observe|add|set|record|release|land|pause|resume|handoff|check|dream|lesson [<ID>] [옵션]
 옵션(하위 명령마다 받는 것이 다르다): --kind --component --title --hypothesis --done-when --signal --status
         --note --evidence --text --decision --to --minutes --reason --why --autonomy --summary --next --end --version --tag
-        (모두 값을 받는다) --self --all",
+        (모두 값을 받는다) --self --all --supersede",
     ),
     ("status", "fullops status [--fetch] [--summary]"),
     (

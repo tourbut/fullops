@@ -2245,6 +2245,10 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                 all = true;
                 continue;
             }
+            Long("supersede") => {
+                opts.insert("supersede", String::new());
+                continue;
+            }
             Value(v) if verb.is_none() => {
                 verb = Some(v.string()?);
                 continue;
@@ -3270,7 +3274,15 @@ fn set_cmd(ctx: &Ctx, now: i64, id: String, opts: &BTreeMap<&str, String>) -> Re
         .ok_or_else(|| CliError::Usage(format!("레저에 {id}가 없습니다.")))?;
     let reverting = status == "reverted"
         && matches!(item.status.as_str(), "no_effect" | "regressed" | "adopted");
-    if item.closed_at.is_some() && !reverting {
+    // 정정: 닫힌 판정을 지우지 않고 새 판정 사건을 덧붙인다. 사유와 근거가 모두 있어야 하고 판정 검사는 그대로 받는다
+    let superseding = opts.contains_key("supersede") && item.closed_at.is_some();
+    if superseding && (note.is_none() || evidence.is_none() || item.status == status) {
+        return Err(CliError::Usage(format!(
+            "정정(`--supersede`)에는 지금({})과 다른 상태, 정정 사유 `--note`, 근거 `--evidence`가 모두 필요합니다.",
+            item.status
+        )));
+    }
+    if item.closed_at.is_some() && !reverting && !superseding {
         return halt(
             ctx,
             (
@@ -3295,7 +3307,7 @@ fn set_cmd(ctx: &Ctx, now: i64, id: String, opts: &BTreeMap<&str, String>) -> Re
             "업스트림 제안의 채택에는 반영된 판과 확인 결과(`--evidence \"<판과 확인>\"`)가 필요합니다.".into(),
         ));
     }
-    let t = (item.status == "started").then(|| track(item, &v, now));
+    let t = (item.status == "started" || superseding).then(|| track(item, &v, now));
     if matches!(status, "adopted" | "no_effect" | "regressed") && !upstream_adopted {
         let Some(t) = t.as_ref().filter(|t| t.landed_at.is_some()) else {
             return halt(
@@ -3367,6 +3379,10 @@ fn set_cmd(ctx: &Ctx, now: i64, id: String, opts: &BTreeMap<&str, String>) -> Re
     let note = match (note, evidence) {
         (Some(n), Some(e)) => Some(format!("{n} | 증거: {e}")),
         (n, e) => n.map(str::to_string).or(e.map(|e| format!("증거: {e}"))),
+    };
+    let note = match superseding {
+        true => note.map(|n| format!("정정({}→{status}): {n}", item.status)),
+        false => note,
     };
     append(
         repo,
