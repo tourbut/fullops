@@ -47,7 +47,7 @@
 | RSI-23 | T-18이 이름이 rsi인 워크트리 경로를 RSI 기록 폴더로 오인하지 않게 한다 | dev | 버림: 2.7.3에서 이미 고쳐짐, 낡은 플러그인 hook | RSI 레저 RSI-23 (msg_6a2d8e0df153) |
 | RSI-25 | dev 직접 작업에서 커밋을 보탠 뒤 fullops done이 완료 SHA를 새 HEAD로 옮긴다 | dev | 완료(2.9.13) | RSI 레저 RSI-25 (msg_54eb314dfbbd) |
 | RSI-27 | 플러그인 캐시에 더 새 판이 있으면 UserPromptSubmit에서 세션당 한 번 다시 열라고 알린다 | dev | 완료(2.9.13) | RSI 레저 RSI-27 (msg_482e21b54e89) |
-| UP-QASTATUS | fullops done이 qa/report.md front matter status를 review로 맞추거나 허용값이 아니면 안내한다 | dev | 대기 | KnowsLink RSI-65 (msg_4d794c35a754) |
+| UP-QASTATUS | fullops done이 qa/report.md front matter status를 review로 맞추거나 허용값이 아니면 안내한다 | dev | 완료(2.9.13) | KnowsLink RSI-65 (msg_4d794c35a754) |
 
 행은 표 구분선 바로 아래부터 이어 적는다. 착수 전 상태 칸은 아래 셋 중 하나로 시작한다.
 - `대기`: 선행 과제가 모두 report 노드 이상이면 배정한다. 선행 과제는 같은 칸에 `선행: <과제 키>, <과제 키>`로 적는다.
