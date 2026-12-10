@@ -134,6 +134,7 @@ cargo xtask dist [--root <폴더>] [--target <타깃>]... [--prebuilt <폴더>] 
 
 - 릴리스가 걸린 main push는 늘 전체 범위다. 다만 PR head와 트리가 같고 그 head의 Windows·Linux 시험이 통과했으면 시험 행렬 대신 macOS `test`와 `arm64`만 릴리스와 나란히 돈다(위 '릴리스 워크플로').
 - 시험 잡은 `Swatinem/rust-cache`를 쓴다. 캐시는 main 실행만 저장하고 PR은 읽기만 한다.
+- Windows `test`는 `cargo nextest run`으로 시험 바이너리를 나란히 돌린다. 먼저 `cargo test -- --list`와 `cargo nextest list`의 시험 수가 같은지 보고 다르면 실패한다(doc 시험은 nextest가 돌리지 않는데 지금은 없다). Linux·macOS는 `cargo test`다.
 - 필수 상태 검사(branch protection)는 없다. 걸게 되면 잡 이름이 범위에 따라 건너뛰어질 수 있으므로 건너뜀을 통과로 치는 검사(예: `changes`)를 고른다.
 
 ### Orca 패널 카탈로그

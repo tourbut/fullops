@@ -95,7 +95,20 @@ jobs:
       - name: 빌드
         run: cargo build --all-targets
       - name: 시험
+        if: matrix.os != 'windows-latest'
         run: cargo test --no-fail-fast
+      # Windows는 시험 바이너리를 나란히 돌리는 nextest로 돈다(cargo test 9분 남짓). doc 시험은 없다
+      - uses: taiki-e/install-action@nextest
+        if: matrix.os == 'windows-latest'
+      - name: 시험(nextest)
+        if: matrix.os == 'windows-latest'
+        run: |
+          # cargo test와 같은 시험 집합인지 건수로 본다
+          want=$(cargo test --no-fail-fast -q -- --list --format terse 2>/dev/null | grep -c ': test$')
+          got=$(cargo nextest list --message-format json | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const j=JSON.parse(s);console.log(j['test-count']??Object.values(j['rust-suites']).reduce((n,x)=>n+Object.keys(x.testcases).length,0))})")
+          echo "cargo test $want건, nextest $got건"
+          [ "$want" = "$got" ] || { echo "nextest가 도는 시험 수가 cargo test와 다르다"; exit 1; }
+          cargo nextest run --no-fail-fast
       - name: 교차 검사
         if: matrix.os == 'windows-latest'
         run: |
