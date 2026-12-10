@@ -50,6 +50,8 @@
 | UP-QASTATUS | fullops done이 qa/report.md front matter status를 review로 맞추거나 허용값이 아니면 안내한다 | dev | 완료(2.9.13) | KnowsLink RSI-65 (msg_4d794c35a754) |
 | RSI-21 | rsi check(직접 작업)가 범위에 끼어든 다른 과제의 커밋을 이 과제 변경으로 세지 않는다 | dev | 대기 | RSI 레저 RSI-21 (msg_bff931962fff) |
 | RSI-29 | wait의 시작하지 못한 worker 알림에 터미널 화면 끝 줄과 원인(limit·credit)을 붙인다 | dev | 대기 선행: RSI-21 | RSI 레저 RSI-29 (msg_90fcf54a92bf) |
+| UP-STARSKIP | 이름을 모르는 스킬 묶음(*)은 의존 목록 지문이 같고 지난 설치가 그 호스트들에서 끝났으면 다시 받지 않는다 | dev | 완료(2.9.15) | 쿠어 msg_f53a99dc340e(2.9.13 설치 4분, skills 재설치) |
+| UP-STARTPROBE | 실행본을 바꿔 넣은 직후 새 실행본이 --version에 시간 안에 답하지 못하면 앞 실행본으로 되돌린다 | dev | 완료(2.9.15) | KnowsLink KL-UP-1210-A·B (msg_a9375b78f769) |
 
 행은 표 구분선 바로 아래부터 이어 적는다. 착수 전 상태 칸은 아래 셋 중 하나로 시작한다.
 - `대기`: 선행 과제가 모두 report 노드 이상이면 배정한다. 선행 과제는 같은 칸에 `선행: <과제 키>, <과제 키>`로 적는다.

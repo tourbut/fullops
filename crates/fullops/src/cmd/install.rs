@@ -40,6 +40,33 @@ fn skills_present(step: &Step, fresh: bool) -> bool {
         })
 }
 
+/// 이름을 모르는 묶음(`*`): 의존 목록 지문이 같고 지난 설치가 그 호스트들에서 모두 끝났으면 이미 깔린 것으로 본다.
+/// shortcut: 묶음 원천에 새 스킬이 생겨도 의존 목록이 바뀔 때까지 받지 않는다, 필요해지면 묶음별 설치 기록을 남긴다
+fn star_bundle_done(step: &Step, done: &[HostId]) -> bool {
+    skill_names_of(&step.argv).contains(&"*") && step.hosts.iter().all(|h| done.contains(h))
+}
+
+/// `*` 묶음을 다시 받지 않아도 되는 호스트: 지난 설치가 끝났고(complete) 그것이 이레 안이다.
+/// 이레가 지나면 묶음 원천에 새로 생긴 스킬을 받으려고 다시 부른다(D019 조건).
+fn recently_done(state: Option<&fullops_store::DepsState>, now: i64) -> Vec<HostId> {
+    const STAR_REFRESH_SECS: i64 = 7 * 24 * 3600;
+    state
+        .iter()
+        .flat_map(|s| s.hosts.iter())
+        .filter(|(_, h)| h.complete && now - h.at <= STAR_REFRESH_SECS)
+        .map(|(&host, _)| host)
+        .collect()
+}
+
+fn skill_names_of(argv: &[String]) -> Vec<&str> {
+    argv.iter()
+        .skip_while(|a| *a != "--skill")
+        .skip(1)
+        .take_while(|a| !a.starts_with("--"))
+        .map(String::as_str)
+        .collect()
+}
+
 fn fullops_home() -> io::Result<PathBuf> {
     fullops_store::fullops_home()
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "사용자 홈을 찾지 못했습니다"))
@@ -114,6 +141,32 @@ fn swap_in(new: &Path, place: &Path, old: &Path) -> io::Result<()> {
             let _ = std::fs::rename(old, place);
         }
     })
+}
+
+/// 바꿔 넣은 실행본이 `--version`에 답해야 하는 시간.
+const START_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// `command`가 `limit` 안에 성공으로 끝나는가. 끝나지 않으면 끝내 보되 기다리지 않는다(시작 전에 붙잡힌 프로세스는 끝나지도 않는다).
+fn starts(command: &mut std::process::Command, limit: std::time::Duration) -> bool {
+    use std::process::Stdio;
+    let Ok(mut child) = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    let end = std::time::Instant::now() + limit;
+    while std::time::Instant::now() < end {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(20)),
+            Err(_) => return false,
+        }
+    }
+    let _ = child.kill();
+    false
 }
 
 pub struct Runtime {
@@ -236,6 +289,21 @@ pub fn runtime_stage(plugin_root: Option<&Path>) -> io::Result<Runtime> {
         swap_in(&new, &fixed, &old).inspect_err(|_| {
             let _ = std::fs::remove_file(&new);
         })?;
+        // 바꿔 넣은 실행본이 시작하지 못하면(이 PC의 백신이 새 미서명 실행본을 붙잡는 등) 모든 세션이 그것으로 넘겨져 멈춘다
+        let mut probe = std::process::Command::new(&fixed);
+        probe.arg("--version");
+        if !starts(&mut probe, START_LIMIT) {
+            let hung = bin_dir.join(format!("fullops.hang-{}.exe", fullops_store::now()));
+            std::fs::rename(&fixed, &hung)?;
+            if old.exists() {
+                std::fs::rename(&old, &fixed)?;
+            }
+            return Err(io::Error::other(format!(
+                "새 실행본이 {}초 안에 `--version`에 답하지 못해 앞 실행본으로 되돌렸다. 멈춘 파일: {}",
+                START_LIMIT.as_secs(),
+                hung.display()
+            )));
+        }
     }
     let trimmed = match copied {
         true => trim_old_bins(fixed.parent().unwrap_or(&home), KEEP_OLD_BINS),
@@ -953,11 +1021,13 @@ fn install(ctx: &Ctx, args: &Args) -> Result<u8, CliError> {
             }
         }
     } else {
-        let fresh = fullops_store::read_deps_state()
+        let previous = fullops_store::read_deps_state()
             .yes()
-            .is_some_and(|s| s.manifest_sha256 == manifest_sha);
+            .filter(|s| s.manifest_sha256 == manifest_sha);
+        let fresh = previous.is_some();
+        let done = recently_done(previous.as_ref(), fullops_store::now());
         for step in &skills {
-            if skills_present(step, fresh) {
+            if skills_present(step, fresh) || star_bundle_done(step, &done) {
                 ctx.note(&format!("[skills] 이미 있어 건너뜀: {}", step.what));
                 continue;
             }
@@ -1381,6 +1451,81 @@ mod tests {
         assert!(!super::skills_present(
             &step(&["fullops-nonexistent-skill"]),
             true
+        ));
+    }
+
+    #[test]
+    fn a_star_bundle_is_skipped_once_its_hosts_finished_installing() {
+        use fullops_core::deps::{InstallStage, Step, StepKind};
+        use fullops_core::model::HostId;
+        let step = |names: &[&str]| Step {
+            stage: InstallStage::Deps,
+            kind: StepKind::SkillInstall,
+            what: String::new(),
+            argv: ["npx", "skills@latest", "add", "o/r", "--skill"]
+                .iter()
+                .chain(names)
+                .chain(&["--global"])
+                .map(|s| s.to_string())
+                .collect(),
+            hosts: vec![HostId::Codex, HostId::Grok],
+        };
+        assert!(super::star_bundle_done(
+            &step(&["*"]),
+            &[HostId::Codex, HostId::Grok, HostId::Agy]
+        ));
+        // 한 호스트라도 지난 설치가 끝나지 않았거나 지문이 달라 기록이 없으면 다시 부른다
+        assert!(!super::star_bundle_done(&step(&["*"]), &[HostId::Codex]));
+        assert!(!super::star_bundle_done(&step(&["*"]), &[]));
+        // 이름이 있는 묶음은 이 판정을 쓰지 않는다(스킬 폴더로 본다)
+        assert!(!super::star_bundle_done(
+            &step(&["a"]),
+            &[HostId::Codex, HostId::Grok]
+        ));
+    }
+
+    #[test]
+    fn a_star_bundle_is_fetched_again_after_a_week() {
+        use fullops_core::model::HostId;
+        let install = |at: i64, complete: bool| fullops_store::HostInstall {
+            at,
+            self_version: "2.9.15".into(),
+            complete,
+            failed: vec![],
+        };
+        let now = 1_000_000_000;
+        let day = 24 * 3600;
+        let state = fullops_store::DepsState {
+            v: 1,
+            manifest_sha256: "x".into(),
+            hosts: [
+                (HostId::Codex, install(now - 6 * day, true)),
+                (HostId::Grok, install(now - 8 * day, true)),
+                (HostId::Agy, install(now, false)),
+            ]
+            .into(),
+        };
+        assert_eq!(super::recently_done(Some(&state), now), vec![HostId::Codex]);
+        assert!(super::recently_done(None, now).is_empty());
+    }
+
+    #[test]
+    fn a_binary_that_does_not_answer_in_time_does_not_start() {
+        let git = fullops_ext::proc::find_program("git").expect("git");
+        let mut ok = std::process::Command::new(&git);
+        ok.arg("--version");
+        assert!(super::starts(&mut ok, std::time::Duration::from_secs(20)));
+        // 표준 입력을 닫지 않으므로 끝나지 않는다
+        let mut stuck = std::process::Command::new(&git);
+        stuck.args(["hash-object", "--stdin"]);
+        assert!(!super::starts(
+            &mut stuck,
+            std::time::Duration::from_millis(500)
+        ));
+        let mut missing = std::process::Command::new("fullops-no-such-program");
+        assert!(!super::starts(
+            &mut missing,
+            std::time::Duration::from_secs(1)
         ));
     }
 
