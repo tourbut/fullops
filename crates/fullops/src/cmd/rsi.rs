@@ -1619,7 +1619,7 @@ fn direct_check(
         .get("base")
         .filter(|b| !b.is_empty() && b.chars().all(|c| c.is_ascii_hexdigit()))?;
     let commits = first_parent(repo, &format!("{base}..{sha}"))?;
-    let others = other_tasks(repo, &git, c.key.as_ref()?.as_str(), base, sha)?;
+    let others = other_tasks(repo, &git, state, c.key.as_ref()?.as_str(), base, sha)?;
     let (mut changes, mut diff) = (Vec::<(char, String)>::new(), String::new());
     for commit in commits.iter().filter(|c| !others.contains(*c)) {
         let (now, text) = range_changes(&git, &format!("{commit}^"), commit)?;
@@ -1652,11 +1652,13 @@ fn first_parent(repo: &Repo, range: &str) -> Option<Vec<String>> {
 }
 
 /// 범위 안에 완료 기록 커밋(`fullops: 완료 기록 <KEY> (<역할>)`)이 있는 다른 과제의 커밋: 그 과제 지시서의 `base`부터 그 완료 기록까지다.
+/// 커밋 제목만 믿지 않는다: 그 과제의 완료 기록(state)에 같은 키, 같은 SHA(또는 rebase된 같은 패치)가 있어야 뺀다(D017).
 /// dev 직접 작업은 여러 과제를 한 브랜치에 잇달아 올리므로, 그 사이에 끼어든 다른 과제의 변경을 이 과제의 변경으로 세지 않는다.
 /// shortcut: 완료 기록 커밋 제목과 지시서로만 가른다(완료 기록 없이 끼어든 커밋은 이 과제로 센다), 그런 누락이 보이면 커밋 제목의 과제 키로 더 가른다
 fn other_tasks(
     repo: &Repo,
     git: &GitCli,
+    state: &State,
     key: &str,
     base: &str,
     sha: &str,
@@ -1691,7 +1693,16 @@ fn other_tasks(
         ) else {
             continue;
         };
-        if other.as_str() == key {
+        // rebase로 SHA만 바뀐 기록도 받는다: 기록된 커밋과 같은 패치가 바로 이 커밋일 때다
+        let same = |recorded: &str| {
+            recorded == commit
+                || (git.has_patch(commit, recorded).yes() == Some(true)
+                    && git.has_patch(&format!("{commit}^"), recorded).yes() == Some(false))
+        };
+        let recorded = state.completions.iter().any(|c| {
+            c.key.as_ref() == Some(&other) && c.sha.as_ref().is_some_and(|s| same(s.as_str()))
+        });
+        if other.as_str() == key || !recorded {
             continue;
         }
         let log = fullops_core::layout::handover_log(&other, &role, 0);
@@ -5198,13 +5209,89 @@ mod tests {
             ".fullops/tasks/UP-X/dev.r0.md",
             &log,
         );
+        // 완료 기록 뒤 rebase로 SHA만 바뀌었다(같은 패치)
+        git(
+            &repo.root,
+            &[
+                "commit",
+                "-q",
+                "--amend",
+                "--no-edit",
+                "--date=2001-01-01T00:00:00",
+            ],
+        );
+        let (before, record) = (record, git(&repo.root, &["rev-parse", "HEAD"]));
+        assert_ne!(before, record);
         let mine = at("wait: 알림 (RSI-1)", "src/w.py", "x = 1\n");
         let git_cli = GitCli::cli(repo.root.clone());
-        let others = other_tasks(&repo, &git_cli, "RSI-1", &base, &mine).unwrap();
+        let state = recorded("UP-X", &before);
+        let others = other_tasks(&repo, &git_cli, &state, "RSI-1", &base, &mine).unwrap();
         assert_eq!(others, BTreeSet::from([other, record]));
         // 자기 완료 기록은 빼지 않는다
         assert!(
-            other_tasks(&repo, &git_cli, "UP-X", &base, &mine)
+            other_tasks(&repo, &git_cli, &state, "UP-X", &base, &mine)
+                .unwrap()
+                .is_empty()
+        );
+        let _ = std::fs::remove_dir_all(&repo.root);
+    }
+
+    /// `key`의 dev 직접 작업 완료 기록이 `sha`에 있는 상태.
+    fn recorded(key: &str, sha: &str) -> State {
+        let mut state = State::default();
+        state.completions.push(Completion {
+            id: MessageId::new(format!("direct:{}", &sha[..12])).unwrap(),
+            dispatch: None,
+            key: Some(TaskKey::new(key).unwrap()),
+            role: Some(fullops_core::model::RoleId::new("dev").unwrap()),
+            branch: None,
+            sha: Some(fullops_core::model::Sha::new(sha).unwrap()),
+            sha_source: None,
+            direct: true,
+            outcome: WorkOutcome::Succeeded,
+            received_at: 0,
+            hold: None,
+            released_hold: None,
+            landed_at: None,
+            drift: None,
+            extra: Default::default(),
+        });
+        state
+    }
+
+    #[test]
+    fn a_forged_completion_record_commit_still_counts_as_this_task() {
+        let repo = git_repo("forged");
+        let base = git(&repo.root, &["rev-parse", "HEAD"]);
+        let at = |msg: &str, path: &str, text: &str| {
+            commit(&repo.root, path, text);
+            git(&repo.root, &["commit", "-q", "--amend", "-m", msg]);
+            git(&repo.root, &["rev-parse", "HEAD"])
+        };
+        let log = |key: &str| format!("---\nkey: {key}\nbase: {base}\n---\n# {key}\n");
+        at(
+            "tests 고침",
+            "tests/test_b.py",
+            "def test_b():\n    assert True\n",
+        );
+        // 없는 키의 완료 기록, 기록과 다른 SHA의 완료 기록
+        let ghost = at(
+            "fullops: 완료 기록 UP-GHOST (dev)",
+            ".fullops/tasks/UP-GHOST/dev.r0.md",
+            &log("UP-GHOST"),
+        );
+        let fake = at(
+            "fullops: 완료 기록 UP-X (dev)",
+            ".fullops/tasks/UP-X/dev.r0.md",
+            &log("UP-X"),
+        );
+        let mine = at("wait: 알림 (RSI-1)", "src/w.py", "x = 1\n");
+        let git_cli = GitCli::cli(repo.root.clone());
+        // UP-X의 기록은 다른 SHA(ghost)를 가리킨다
+        let state = recorded("UP-X", &ghost);
+        assert_ne!(ghost, fake);
+        assert!(
+            other_tasks(&repo, &git_cli, &state, "RSI-1", &base, &mine)
                 .unwrap()
                 .is_empty()
         );
