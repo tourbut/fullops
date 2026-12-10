@@ -1941,8 +1941,11 @@ fn held(signal: Option<&str>, s: &Signals, now: i64) -> String {
 /// 들어간 것으로 보고 보고 시각을 쓴다.
 /// shortcut: 직접 작업의 실제 병합 시각 대신 보고 시각을 쓴다(보통 몇 시간 안이다), 판정 창이 어긋나 보이면 병합 커밋 시각을 찾는다
 fn landed_time(repo: &Repo, base: &str, c: &Completion) -> Option<i64> {
-    c.landed_at.or_else(|| {
-        let sha = c.sha.as_ref().filter(|_| c.direct)?.as_str();
+    // 보류 중이거나 병합하지 않고 닫은 보고(`completion close`)는 병합이 아니다
+    if c.hold.is_some() || c.extra.contains_key("closed") {
+        return None;
+    }
+    let in_base = |sha: &str| {
         let git = GitCli::cli(repo.root.clone());
         // 원격 기본 브랜치가 있으면 그것만 본다(push하지 않은 로컬 커밋은 아직 들어가지 않았다)
         let remote = format!("refs/remotes/origin/{base}");
@@ -1950,10 +1953,24 @@ fn landed_time(repo: &Repo, base: &str, c: &Completion) -> Option<i64> {
             Some(_) => remote,
             None => format!("refs/heads/{base}"),
         };
-        let landed = git.is_ancestor(sha, &target).yes().unwrap_or(false)
-            || git.has_patch(&target, sha).yes().unwrap_or(false);
-        landed.then_some(c.received_at)
-    })
+        match (
+            git.is_ancestor(sha, &target).yes(),
+            git.has_patch(&target, sha).yes(),
+        ) {
+            (Some(true), _) | (_, Some(true)) => Some(true),
+            (Some(false), Some(false)) => Some(false),
+            _ => None,
+        }
+    };
+    match (c.landed_at, c.sha.as_ref()) {
+        // 통합 기록이 있어도 그 SHA가 기본 브랜치에 없으면(재오픈 전 보고를 닫은 것 등) 병합이 아니다. 확인하지 못하면 기록을 믿는다
+        (Some(at), Some(sha)) => (in_base(sha.as_str()) != Some(false)).then_some(at),
+        (Some(at), None) => Some(at),
+        (None, Some(sha)) if c.direct => {
+            (in_base(sha.as_str()) == Some(true)).then_some(c.received_at)
+        }
+        (None, _) => None,
+    }
 }
 
 fn track(item: &Item, v: &Seen, now: i64) -> Track {
