@@ -1881,7 +1881,7 @@ fullops lint [--from <ref>] [--level <레벨>] [--out <경로>]
    | DEP-001 | WARNING | `package.json`, `pyproject.toml`, `requirements*.txt`, `go.mod`, `build.gradle*`의 변경·삭제·이름 변경 |
    | ANTI-002 | ERROR | 추가된 줄의 `eval(`·`exec(`(Python·JS 계열, 앞 글자가 단어·`.`·`$`가 아닐 때) |
    | ANTI-003 | ERROR | 추가된 줄의 범위 없는 억제: `# type: ignore`(뒤에 `[` 없음), `# pyright: ignore`(뒤에 `[` 없음), `# noqa`(뒤에 `:` 없음), `@ts-ignore`, `@ts-nocheck`, 규칙 이름 없는 `eslint-disable` |
-   | ANTI-004 | ERROR | 테스트 파일의 추가된 줄에 skip·only 표식(`.skip(`, `.only(`, `.todo(`, `xit(`·`fit(` 계열, `@pytest.mark.skip`·`xfail`, `pytest.skip(`, `@unittest.skip`, `t.Skip(`, `#[ignore]`, `@Ignore`, `@Disabled`, `XCTSkip`, `pending(`) |
+   | ANTI-004 | ERROR | 테스트 파일의 추가된 줄에 skip·only 표식(시험 API(`it`·`test`·`describe`·`context`·`suite`·`this`) 뒤의 `.skip(`·`.only(`·`.todo(`, `xit(`·`fit(` 계열, `@pytest.mark.skip`·`xfail`, `pytest.skip(`, `@unittest.skip`, `t.Skip(`, `#[ignore]`, `@Ignore`, `@Disabled`, `XCTSkip`, 앞에 단어·점이 없는 `pending(`). 반복자 `.skip(n)`·`state.pending()` 같은 평범한 호출은 아니다 |
    | ANTI-005 | WARNING | 테스트 케이스 수 감소 또는 테스트 파일 삭제 |
    | SEC-001 | ERROR(테스트 파일·`.md`는 WARNING) | 추가된 줄에 `password`·`api_key`·`secret`·`token` 계열 이름에 따옴표 리터럴 대입. 값이 `test`·`example`·`dummy`·`placeholder`·`changeme`·`xxx`·`your_`·`<`로 시작하거나 환경 변수 참조면 예외 |
    | DOC-001 | WARNING | 새 코드 파일 맨 위에 헤더 설명(주석·docstring 1~3줄)이 없다 |
