@@ -862,6 +862,67 @@ fn wait_absorbs_heartbeats_and_only_waits_where_orca_cannot_wake() {
     );
 }
 
+/// RSI-45: 생존 확인으로 끝난 worker는 과제 키·역할과 다시 배정할 명령을 글 출력과 next에 낸다.
+#[test]
+fn wait_names_a_lost_worker_and_the_redispatch_command() {
+    let mut d = Driver::new(&Setup::default());
+    steps(&mut d, DISPATCH);
+    let sb = &d.sb;
+    let lead = sb.path("lead");
+    sb.orca_rule(json!({"when": ["orchestration", "check", "--wait"], "stdout": {"ok": true, "result": {"messages": [], "timedOut": true}}}));
+    sb.orca_rule(json!({"when": ["orchestration", "worker-list"], "stdout": {"ok": true, "result": {"workers": [
+        orca_shapes::worker("run_1", "ctx_1", "task_1", "term_1", false, "exited")]}}}));
+    let run = sb.fullops(
+        &lead,
+        &["wait", "--run", "run_1", "--max-minutes", "0"],
+        &[("ORCA_TERMINAL_HANDLE", "term_other")],
+        b"",
+    );
+    assert!(
+        run.stdout.contains("끝난 worker: 과제 A-1 | 역할 dev")
+            && run.stdout.contains("`fullops dispatch A-1 --reason lost`"),
+        "{}",
+        run.stdout
+    );
+    // 이미 정산됐으니 다음 wait에는 없다(출력은 지금과 같다)
+    let again = out(&sb.fullops(
+        &lead,
+        &["wait", "--run", "run_1", "--max-minutes", "0", "--json"],
+        &[("ORCA_TERMINAL_HANDLE", "term_other")],
+        b"",
+    ));
+    assert_eq!(again["lost"], json!([]));
+    assert!(
+        !again["next"].as_str().unwrap().contains("--reason lost"),
+        "{again}"
+    );
+}
+
+#[test]
+fn wait_puts_the_redispatch_command_in_next_json() {
+    let mut d = Driver::new(&Setup::default());
+    steps(&mut d, DISPATCH);
+    let sb = &d.sb;
+    let lead = sb.path("lead");
+    sb.orca_rule(json!({"when": ["orchestration", "check", "--wait"], "stdout": {"ok": true, "result": {"messages": [], "timedOut": true}}}));
+    sb.orca_rule(json!({"when": ["orchestration", "worker-list"], "stdout": {"ok": true, "result": {"workers": [
+        orca_shapes::worker("run_1", "ctx_1", "task_1", "term_1", false, "exited")]}}}));
+    let got = out(&sb.fullops(
+        &lead,
+        &["wait", "--run", "run_1", "--max-minutes", "0", "--json"],
+        &[("ORCA_TERMINAL_HANDLE", "term_other")],
+        b"",
+    ));
+    assert_eq!(got["lost"][0]["key"], "A-1", "{got}");
+    assert!(
+        got["next"]
+            .as_str()
+            .unwrap()
+            .contains("`fullops dispatch A-1 --reason lost`"),
+        "{got}"
+    );
+}
+
 #[test]
 fn done_without_hooks_reaches_the_lead_with_a_sha() {
     let mut d = Driver::new(&Setup {
@@ -2380,6 +2441,101 @@ expect = {{ verdict = "pass" }}
         .map(|t| t["key"].clone())
         .collect();
     assert_eq!(keys.len(), 3, "{keys:?}");
+}
+
+/// KnowsLink RSI-100: 통합 기록(landed_at)이 있어도 그 SHA가 기본 브랜치에 없거나 보고가 보류 중이면 rsi는 병합으로 보지 않는다.
+#[test]
+fn rsi_does_not_take_an_unmerged_or_held_report_as_landed() {
+    let mut d = Driver::new(&Setup {
+        mode: "dev".into(),
+        primary_role: Some("dev".into()),
+        ..Setup::default()
+    });
+    {
+        let sb = &d.sb;
+        let lead = sb.path("lead");
+        let toml = lead.join(".fullops/fullops.toml");
+        let text = std::fs::read_to_string(&toml).unwrap();
+        std::fs::write(
+            &toml,
+            format!("{text}\n[rsi]\nenabled = true\nlead = \"term_lead\"\n"),
+        )
+        .unwrap();
+        sb.git_ok(&lead, &["commit", "-qam", "rsi 켜기"]);
+        sb.git_ok(&lead, &["push", "-q", "origin", "HEAD"]);
+        let added = sb.cli(
+            &lead,
+            &[
+                "rsi",
+                "add",
+                "--kind",
+                "improve",
+                "--title",
+                "t",
+                "--hypothesis",
+                "h",
+                "--done-when",
+                "d",
+            ],
+        );
+        assert_eq!(added.code, Some(0), "{}", added.stderr);
+        // 넘기면 과제가 시작된다(fake-orca가 lead에 보낸다)
+        sb.orca_rule(json!({"when": ["orchestration", "send"], "stdout": json!({"ok": true, "result": {}}).to_string()}));
+        let started = sb.cli(&lead, &["rsi", "handoff", "RSI-1"]);
+        assert_eq!(
+            started.code,
+            Some(0),
+            "{}{}",
+            started.stdout,
+            started.stderr
+        );
+    }
+    steps(
+        &mut d,
+        &format!(
+            r#"[[step]]
+act = "runs_fullops"
+args = ["task", "new", "--role", "dev", "--key", "RSI-1", "--goal", "직접 구현"]
+expect = {{ verdict = "pass" }}
+[[step]]
+act = "file"
+path = "src/a.py"
+content = "print(1)\n"
+{}[[step]]
+act = "runs_fullops"
+args = ["done", "--no-checks", "시험", "--json"]
+expect = {{ verdict = "pass" }}
+"#,
+            report("lead").replace("to_lead.md", "to_dev.md")
+        ),
+    );
+    let sb = &d.sb;
+    let lead = sb.path("lead");
+    let phase = || {
+        let run = sb.cli(&lead, &["rsi", "observe", "--json"]);
+        let out: Value = serde_json::from_str(&run.stdout).unwrap_or(Value::Null);
+        out["in_flight"]
+            .as_array()
+            .and_then(|a| a.iter().find(|t| t["id"] == "RSI-1"))
+            .map(|t| (t["phase"].clone(), t["judge"].is_null()))
+    };
+    let path = lead.join(".git/fullops/state.json");
+    let edit = |f: &dyn Fn(&mut Value)| {
+        let mut st: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        f(&mut st["completions"][0]);
+        std::fs::write(&path, st.to_string()).unwrap();
+    };
+    // 재오픈 전 보고처럼 통합 기록만 붙고 SHA는 기본 브랜치에 없다
+    edit(&|c| c["landed_at"] = json!(1));
+    let (unmerged, no_judge) = phase().unwrap();
+    assert_ne!(unmerged, json!("landed"));
+    assert!(no_judge);
+    sb.git_ok(&lead, &["push", "-q", "origin", "HEAD"]);
+    sb.git_ok(&lead, &["fetch", "-q", "origin"]);
+    assert_eq!(phase().unwrap().0, json!("landed"));
+    // 보류 중인 보고는 병합이 아니다
+    edit(&|c| c["hold"] = json!({"reason": "r", "owner": "o", "resume": "x", "at": 1}));
+    assert_ne!(phase().unwrap().0, json!("landed"));
 }
 
 #[test]

@@ -159,6 +159,20 @@ fn split(command: &str, dialect: Dialect) -> Option<(Vec<Vec<Token>>, Vec<String
                 token.text.extend(chars.get(i..=end)?);
                 i = end;
             }
+            // PowerShell 인자 자리의 괄호 하위 식(`Get-ChildItem (Join-Path (git …) 'x')`)도 한 낱말의 값으로 두고 안쪽만 따로 본다.
+            // 끊으면 닫는 괄호 뒤의 인자가 이름 없는 명령으로 떨어진다
+            '(' if dialect == Dialect::PowerShell
+                && current.is_none()
+                && commands.last().is_some_and(|c| !c.is_empty()) =>
+            {
+                let end = closing(&chars, i + 1, dialect)?;
+                subs.push(chars.get(i + 1..end)?.iter().collect());
+                current = Some(Token {
+                    text: chars.get(i..=end)?.iter().collect(),
+                    var: true,
+                });
+                i = end;
+            }
             '(' | ')' => {
                 // `@(`의 머리 글자는 명령의 일부가 아니다
                 if let Some(token) = &mut current
@@ -665,7 +679,7 @@ struct Scope<'a> {
 }
 
 /// 읽기만 하는 명령. 출력 방향 바꾸기(`>`)가 없을 때만 그렇게 본다.
-const READS: [&str; 20] = [
+const READS: [&str; 23] = [
     "cat",
     "head",
     "tail",
@@ -686,6 +700,10 @@ const READS: [&str; 20] = [
     "gci",
     "get-item",
     "test-path",
+    // 경로를 셈하기만 한다(PowerShell 괄호 하위 식 `(Join-Path (git rev-parse …) '…')`)
+    "join-path",
+    "split-path",
+    "resolve-path",
 ];
 /// 작업 폴더를 옮기는 명령. 옮기기만으로는 쓰지 않는다: 옮긴 뒤의 쓰기를 본다(`classify`).
 const MOVES: [&str; 5] = ["cd", "pushd", "set-location", "sl", "push-location"];
@@ -744,7 +762,9 @@ fn touches_rsi(name: &str, tokens: &[Token]) -> bool {
     let script = INTERPRETERS.contains(&name);
     let named = tokens.iter().any(|t| {
         let text = outside_subs(&t.text);
-        (script || !text.contains(char::is_whitespace)) && rsi_record(&text)
+        // 괄호 하위 식 값(PowerShell)은 공백이 있어도 경로다
+        (script || !text.contains(char::is_whitespace) || (t.var && text.starts_with('(')))
+            && rsi_record(&text)
     });
     // 쓰기는 대상이 기록 폴더인 방향 바꾸기와, 기록 폴더를 가리킨 읽기·옮기기가 아닌 명령이다
     redirect_targets(tokens)
@@ -1510,6 +1530,25 @@ mod tests {
         ];
         for (command, dialect, expected) in cases {
             assert_eq!(of(command, dialect), expected, "{command}");
+        }
+    }
+
+    /// KnowsLink RSI-101: PowerShell에서 git으로 계산한 경로(괄호 하위 식)의 회차 기록을 읽는 명령은 쓰기가 아니다. 같은 경로로 쓰면 여전히 쓰기다.
+    #[test]
+    fn powershell_reads_a_computed_rsi_path() {
+        let has = |command: &str, dialect, intent: Intent| of(command, dialect).contains(&intent);
+        for command in [
+            "Get-ChildItem (Join-Path (git rev-parse --git-common-dir) 'fullops/rsi/records') | Select-Object -Last 2 -ExpandProperty Name",
+            "Get-Content (Join-Path (git rev-parse --git-common-dir) 'fullops/rsi/lessons.md') -TotalCount 20",
+        ] {
+            assert!(!has(command, PowerShell, Intent::RsiRecord), "{command}");
+        }
+        for command in [
+            "Set-Content (Join-Path (git rev-parse --git-common-dir) 'fullops/rsi/lessons.md') x",
+            "Get-Content a | Out-File (Join-Path (git rev-parse --git-common-dir) 'fullops/rsi/lessons.md')",
+            "Remove-Item (Join-Path (git rev-parse --git-common-dir) 'fullops/rsi/records')",
+        ] {
+            assert!(has(command, PowerShell, Intent::RsiRecord), "{command}");
         }
     }
 }
