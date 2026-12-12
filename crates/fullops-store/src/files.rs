@@ -2,6 +2,7 @@
 
 use crate::repo::Repo;
 use fullops_core::config::{PolicyError, PolicyKind, RawConfig, validate};
+use fullops_core::deps::CLAUDE_BUILTIN_MARKET;
 use fullops_core::frontmatter::{inbox_of, parse_front_matter};
 use fullops_core::model::{
     ArchiveLine, Baseline, Config, Current, Deps, DepsState, HostId, Inbox, Known, LintPass, Plan,
@@ -276,7 +277,10 @@ pub fn parse_deps(text: &str) -> Result<Deps, DepsError> {
     for plugin in &deps.plugins {
         let known = plugin.id.split_once('@').is_some_and(|(name, market)| {
             !name.is_empty()
-                && (deps.marketplaces.contains_key(market) || market == deps.own.marketplace)
+                && (deps.marketplaces.contains_key(market)
+                    || market == deps.own.marketplace
+                    || (market == CLAUDE_BUILTIN_MARKET
+                        && plugin.hosts.iter().all(|h| *h == HostId::Claude)))
         });
         if !known {
             return invalid(format!(

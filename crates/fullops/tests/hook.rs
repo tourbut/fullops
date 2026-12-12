@@ -339,9 +339,7 @@ fn sample_inputs_follow_the_output_table() {
     let text = out["hookSpecificOutput"]["additionalContext"]
         .as_str()
         .unwrap();
-    assert!(
-        text.contains("worker `dev`") && text.contains("/pstack:*") && !text.contains("caveman")
-    );
+    assert!(text.contains("worker `dev`") && !text.contains("pstack") && !text.contains("caveman"));
     assert!(text.chars().count() <= 9000);
     assert_eq!(out["hookSpecificOutput"]["hookEventName"], "SessionStart");
     same_shape(

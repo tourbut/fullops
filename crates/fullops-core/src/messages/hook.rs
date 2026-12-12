@@ -10,7 +10,6 @@ const SKILL_BODY: usize = 3000;
 /// `context_at_start`가 거짓인 호스트(grok)에서 S-01이 사용자에게 내는 한 줄.
 pub const NO_CONTEXT_AT_START: &str = "이 호스트는 세션 시작 안내를 모델에게 전하지 못한다. 에이전트가 `fullops status`를 먼저 실행하게 한다(`AGENTS.md`의 FullOps 블록이 그렇게 지시한다)";
 
-const PSTACK: &str = "`/pstack:*` 스킬의 '사람을 기다리지 않는다'와 '도구 오류 뒤 다른 모델로 재시도' 규칙은 이 레포에 적용하지 않는다. 사용자 결정, 리뷰 면제, 보류, 한도 재배정은 FullOps 규칙이 우선한다.";
 const SKILL_HEAD: &str = "설치된 caveman 스킬을 이 새 세션에 full 강도로 적용한다. 사용자가 강도를 바꾸거나 끄라고 하면 따른다. 안전과 소통에 관한 상위 지시가 우선한다.";
 
 fn arg(args: &[String], i: usize) -> &str {
@@ -236,8 +235,6 @@ pub struct Brief {
     pub decisions: Vec<String>,
     /// 건수·예약·버전·도구 누락 같은 끝 항목. 줄이지 않는다.
     pub tail: Vec<String>,
-    /// 호스트가 `claude`다(pstack 문장).
-    pub pstack: bool,
 }
 
 fn clip(text: &str, n: usize) -> String {
@@ -263,9 +260,6 @@ fn skill_text(skill: &SkillText, with_body: bool) -> String {
 /// 줄이기 단계 `cut`(0~5)을 적용한 글.
 fn render(brief: &Brief, skill: Option<&SkillText>, cut: u8) -> String {
     let mut parts = brief.head.clone();
-    if brief.pstack {
-        parts.push(PSTACK.into());
-    }
     if !brief.ready.is_empty() {
         let shown = match cut {
             0 | 1 => 10,
