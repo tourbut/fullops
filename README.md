@@ -109,6 +109,27 @@ Orca 패널은 따로 설치합니다: `orca plugin catalog add tourbut/fullops`
 
 배포본(`dist/native/fullops`, 바이너리 다섯 포함)과 카탈로그는 **릴리스 커밋에서만** main에 올립니다. 릴리스 커밋은 버전 올림 PR이 머지되면 릴리스 워크플로(`.github/workflows/release.yml`)가 검사한 뒤 main에 바로 올리고 태그를 겁니다. 개발 커밋은 `dist/`를 건드리지 않습니다. 지금 main에는 아직 릴리스 커밋이 없어 npx 설치가 "배포본이 없다"고 알리고 멈춥니다. 빌드와 릴리스 절차는 [docs/build.md](docs/build.md), 옛 판(fullops-squad 1.24.0)을 쓰던 레포를 옮기는 순서는 [docs/migrate-from-python.md](docs/migrate-from-python.md), PC 쪽 정리의 세부는 [docs/install-and-retire.md](docs/install-and-retire.md)에 있습니다.
 
+## Claude 계정 플러그인 정리·재설정
+
+Claude 계정(설정 폴더)이 여러 개이고 계정마다 플러그인이 어긋났을 때, 모두 비우고 fullops 종속성(fullops, ponytail, eli5, skill-creator)만 같게 다시 설치합니다. 스크립트는 [scripts/plugin-align/](scripts/plugin-align/)이고 Windows·Linux 모두 PowerShell 7(`pwsh`)에서 돕니다. Linux는 먼저 `pwsh`를 설치합니다.
+
+- 대상 계정은 자동으로 찾습니다: `~/.claude`, 지금의 `CLAUDE_CONFIG_DIR`, Orca 프로필 `<Orca 폴더>/claude-profiles/*/home`. Orca 폴더는 Windows `%APPDATA%\orca`, Linux `${XDG_CONFIG_HOME:-~/.config}/orca`입니다. 다르면 `-OrcaDir`, 직접 고르려면 `-ConfigDir <폴더>,<폴더>`를 줍니다.
+- project·local 범위 플러그인은 `-ProjectDir <레포>,...`(기본 홈)에서 지웁니다.
+- claude.ai가 내려주는 `@synced`·내장 플러그인은 조직 설정 몫이라 건드리지 않습니다.
+
+순서(먼저 모든 Claude 세션·Orca 터미널·Claude 앱을 닫습니다. 떠 있으면 스크립트가 멈춥니다):
+
+| 단계 | Windows (`cd scripts\plugin-align`) | Linux (`cd scripts/plugin-align`) |
+|---|---|---|
+| 1. 미리 보기 | `pwsh -File reset-plugins.ps1 -WhatIf` | `pwsh -File reset-plugins.ps1 -WhatIf` |
+| 2. 백업·초기화 | `pwsh -File reset-plugins.ps1` | `pwsh -File reset-plugins.ps1` |
+| 3. 설치 미리 보기 | `pwsh -File install-plugins.ps1 -WhatIf` | `pwsh -File install-plugins.ps1 -WhatIf` |
+| 4. fullops 종속성 설치 | `pwsh -File install-plugins.ps1` | `pwsh -File install-plugins.ps1` |
+| 5. 확인 | 4의 표가 모두 `OK`, 새 세션에서 `claude plugin list` | 같음 |
+| 되돌리기 | `pwsh -File restore-plugins.ps1 -WhatIf` 뒤 `-WhatIf` 없이 | 같음 |
+
+2는 `~/fullops-plugin-align/backup-reset-<시각>`에 settings 파일과 계정별 `plugin list`를 백업하고(`-BackupRoot`로 바꿈), 설정의 `enabledPlugins`·`extraKnownMarketplaces`만 비우고, 실제 `plugins` 폴더는 지우지 않고 `plugins.bak-<시각>`으로 이름만 바꿉니다(링크는 그대로). 되돌리기는 가장 최근 백업을 쓰고, 다른 것은 `-BackupDir`로 줍니다. 확인이 끝나면 `plugins.bak-*`은 손으로 지워도 됩니다.
+
 ## 관련 저장소
 
 | 저장소 | 역할 |
