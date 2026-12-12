@@ -200,6 +200,7 @@ mod tests {
             relay: Vec::new(),
             auto_merge_on_accept: false,
             rsi: Default::default(),
+            wiki: Default::default(),
             roles: [RoleKind::Worker, RoleKind::Design, RoleKind::Coordinator]
                 .map(|kind| (RoleId::new(kind.as_str()).unwrap(), role(kind)))
                 .into(),
