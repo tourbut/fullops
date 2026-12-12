@@ -135,6 +135,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             host,
             BriefAt::Session,
         ));
+        out.extend(config.wiki.brief());
     } else if let Err(e) = ctx.config() {
         out.push(format!("설정을 쓸 수 없다: {e:?}"));
     }

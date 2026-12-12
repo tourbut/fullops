@@ -4,6 +4,7 @@ use crate::model::{
     Baseline, CodeDef, Config, Mode, ModeTuple, ModelCandidate, Parallel, REVIEWER_SLOT,
     ReviewPolicy, Role, RoleId, RoleKind, Routing, TestLevel, WaitConfig, host_of_agent,
 };
+pub use crate::wiki::WikiConfig;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -90,6 +91,8 @@ pub struct RawConfig {
     pub integration: RawIntegration,
     #[serde(default)]
     pub rsi: RsiConfig,
+    #[serde(default, skip_serializing_if = "WikiConfig::is_off")]
+    pub wiki: WikiConfig,
 }
 
 /// `[rsi] autonomy`: RSI 과제를 고르고 배정하고 버리는 판단을 누가 하는가(설계 8.16절 "과제 선택 권한").
@@ -400,6 +403,7 @@ pub fn validate(raw: RawConfig) -> Result<Config, PolicyError> {
             }
         }
     }
+    raw.wiki.check().map_err(invalid)?;
     Ok(Config {
         schema: raw.schema,
         applied_version: raw.applied_version,
@@ -416,6 +420,7 @@ pub fn validate(raw: RawConfig) -> Result<Config, PolicyError> {
         relay: raw.decision.relay,
         auto_merge_on_accept: raw.integration.auto_merge_on_accept,
         rsi: raw.rsi,
+        wiki: raw.wiki,
         roles: raw.roles,
         review: raw.review,
         code: raw.code,
@@ -488,6 +493,25 @@ pub fn is_code(path: &str, code: &CodeDef, exclude: &globset::GlobSet) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wiki_config_is_checked() {
+        let with = |wiki: serde_json::Value| {
+            let raw = serde_json::json!({
+                "schema": SCHEMA, "applied_version": "2.9.0", "mode": "coor", "routing": "legacy",
+                "test_level": "lite", "parallel": "read", "git": { "base": "main" }, "wiki": wiki,
+            });
+            validate(serde_json::from_value(raw).unwrap())
+        };
+        let ok =
+            with(serde_json::json!({ "servers": ["myknows"], "search": "wiki_search" })).unwrap();
+        assert_eq!(ok.wiki.servers, ["myknows"]);
+        assert!(with(serde_json::json!({})).unwrap().wiki.is_off());
+        // search가 없거나, servers 없이 도구만 적었거나, 안내에 찍힐 이름에 다른 글자가 섞이면 거절한다
+        assert!(with(serde_json::json!({ "servers": ["myknows"] })).is_err());
+        assert!(with(serde_json::json!({ "search": "wiki_search" })).is_err());
+        assert!(with(serde_json::json!({ "servers": ["my wiki"], "search": "s" })).is_err());
+    }
 
     #[test]
     fn patch_difference_within_minor_is_not_lag() {

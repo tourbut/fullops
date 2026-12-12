@@ -305,6 +305,8 @@ pub struct Config {
     pub auto_merge_on_accept: bool,
     /// `[rsi]`. 기본은 꺼짐이다(설계 8.16절).
     pub rsi: crate::config::RsiConfig,
+    /// `[wiki]`. 기본은 꺼짐이다.
+    pub wiki: crate::config::WikiConfig,
     pub roles: BTreeMap<RoleId, Role>,
     pub review: ReviewPolicy,
     pub code: CodeDef,

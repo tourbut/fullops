@@ -2851,6 +2851,7 @@ fn outlook(
             "dream": { "due": dream_due, "cycles_since": since_dream, "work": work_count(&work, &overflow) },
             "records": { "cycle": current, "missing": missing, "waiting": waiting },
             "notes": v.signals.notes, "items": items,
+            "wiki": ctx.config()?.wiki.brief(),
         }),
     )))
 }
