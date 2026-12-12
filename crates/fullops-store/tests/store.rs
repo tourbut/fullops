@@ -132,7 +132,7 @@ fn design_examples_round_trip_through_the_types() {
             deps.mcp.len(),
             deps.optional.len()
         ),
-        (3, 9, 1, 4)
+        (4, 8, 1, 4)
     );
     assert_eq!(deps.own.hosts, HostId::ALL);
     assert_eq!(parse_deps(&toml::to_string(&deps).unwrap()), Ok(deps));
@@ -857,7 +857,14 @@ fn deps_toml_is_found_in_order_and_validated() {
     let invalid = [
         (
             "모르는 마켓플레이스",
-            example.replace("pstack@cursor-plugins", "pstack@nowhere"),
+            example.replace("eli5@claude-community", "eli5@nowhere"),
+        ),
+        (
+            "내장 마켓 플러그인에 codex",
+            example.replace(
+                "id = \"skill-creator@anthropic-plugin-directory\"\nhosts = [\"claude\"]",
+                "id = \"skill-creator@anthropic-plugin-directory\"\nhosts = [\"claude\", \"codex\"]",
+            ),
         ),
         (
             "플러그인에 agy",

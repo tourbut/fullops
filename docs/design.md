@@ -2947,21 +2947,26 @@ hosts = ["claude", "codex", "grok", "agy"]        # grok과 agy는 마켓플레�
 
 [marketplaces]                                    # 이름 = 출처
 ponytail = "DietrichGebert/ponytail"
-claude-plugins-official = "anthropics/claude-plugins-official"
 cursor-plugins = "cursor/plugins"
+claude-community = "anthropics/claude-plugins-community"
+# anthropic-plugin-directory는 Claude Code 내장 마켓이라 등록 명령 없이 쓴다
 
 [[plugins]]                                       # 호스트 플러그인. id = <이름>@<마켓플레이스>
 id = "ponytail@ponytail"
 hosts = ["claude", "codex"]
 
 [[plugins]]
-id = "mattpocock-skills@claude-plugins-official"
-hosts = ["claude"]
-
-[[plugins]]
 id = "pstack@cursor-plugins"
 hosts = ["claude"]                                # 공식 패키지가 Claude Code용뿐이다. 비공식 포트는 쓰지 않는다
 notice = "pstack"                                 # 설치 뒤와 S-01에 내는 주의 문구의 이름(코드의 고정 문구)
+
+[[plugins]]
+id = "eli5@claude-community"
+hosts = ["claude"]
+
+[[plugins]]
+id = "skill-creator@anthropic-plugin-directory"
+hosts = ["claude"]
 
 [[skills]]                                        # 사용자 스킬. hosts를 생략하면 네 호스트 전부
 source = "JuliusBrussee/caveman"
@@ -2996,11 +3001,6 @@ names = ["web-design-guidelines"]
 license = "미확인"                                # 복사하지 않고 설치만 한다. 패키지에 원문을 싣지 않는다
 
 [[skills]]                                        # 플러그인이 없는 호스트에는 같은 것을 스킬로 넣는다
-source = "mattpocock/skills"
-names = ["*"]
-hosts = ["codex", "grok", "agy"]
-
-[[skills]]
 source = "DietrichGebert/ponytail"
 names = ["*"]
 hosts = ["grok", "agy"]
@@ -3793,7 +3793,7 @@ Python 플러그인 제거는 2주 문제없이 쓴 뒤 따로 승인받는다.
 | H7 | 나중으로 미루는 기능 | 섀도 판정, 긴 출력 줄이기, `lint_tune`. (탐색은 미루지 않는다. v1에 넣었다) | **확정** | 전환 뒤 다시 만들 때까지 없다 |
 | H8 | 전환 자체와 지표의 단절 | 13.4절의 순서. 사람 턴 기록은 옮기지 않는다 | 열림 | 전환 전후의 지표를 직접 비교하려면 Python판 백업을 따로 집계해야 한다 |
 | H9 | 이슈와 fullops-spec 정리 | #1·#2는 이 문서로 대체해 닫는다. #3~#13은 18.2절의 묶음으로 다시 묶는다. #9의 caveman은 "S-06으로 구현"으로 고친다. #17의 전환 조건은 "12.4절의 합격"으로 바꾼다. fullops-spec은 README에 이 레포를 가리키는 한 줄만 남기고 보관한다 | 열림 | 이슈를 닫고 고치는 일은 사람이 한다 |
-| H10 | 의존 목록 | 10.7절의 `deps.toml`. 플러그인: ponytail(Claude Code·Codex), mattpocock-skills(Claude Code는 플러그인, 그 밖은 스킬), pstack(Claude Code만). 사용자 스킬: caveman, typesafe-ai, diagram-design, frontend-design, ui-ux-pro-max, impeccable, web-design-guidelines. MCP: Context7 원격 HTTP. 선택형은 안내만. `ocr`과 그 delegate 스킬은 뺀다 | **확정** | 되돌리기는 쉽다(선언 파일만 바뀐다). 여기 적는 이유는 `fullops install`이 사용자 홈의 스킬 폴더와 호스트의 플러그인 목록을 바꾸기 때문이다 |
+| H10 | 의존 목록 | 10.7절의 `deps.toml`. 플러그인: ponytail(Claude Code·Codex), pstack·eli5·skill-creator(Claude Code만. skill-creator의 마켓 anthropic-plugin-directory는 내장이라 등록하지 않는다). 사용자 스킬: caveman, typesafe-ai, diagram-design, frontend-design, ui-ux-pro-max, impeccable, web-design-guidelines. MCP: Context7 원격 HTTP. 선택형은 안내만. `ocr`과 그 delegate 스킬은 뺀다 | **확정** | 되돌리기는 쉽다(선언 파일만 바뀐다). 여기 적는 이유는 `fullops install`이 사용자 홈의 스킬 폴더와 호스트의 플러그인 목록을 바꾸기 때문이다 |
 | H11 | grok과 agy에서 hook이 어디까지 도는가 | 네 호스트 모두 hook을 등록한다(7.2절). grok은 전역 등록 파일로, agy는 패키지의 `hooks.json`으로 넣는다. 남은 조건은 하나다: agy에서 hook 실패가 도구 호출을 막는 것으로 확인되면(미정-M11, 실환경 점검 13번) agy에는 hook 없이 설치한다(G2가 먼저다) | **확정**(2026-11-14, 묶음 0b의 결과) | grok의 lead 세션은 세션 시작 안내가 모델에게 닿지 않고, agy의 IDE·데스크톱 앱에서는 hook이 돌지 않는다. 그런 세션을 lead로 쓰는 레포는 게이트가 줄어든다. 전환한 뒤에 알게 되면 되돌리기가 번거롭다 |
 | H12 | 병렬 진행의 기본값과 이행 | `parallel`의 기본은 `read`다(2026-11-21에 `on`에서 낮췄다. `docs/decisions/single-agent-loop.md`). `migrate`는 1.24.0의 `lite`를 `read`로, `standard`·`full`을 `on`으로, `off`를 `off`로 옮긴다. 키가 없던 레포(1.24.0에서 실제로는 `off`로 돌았다)는 `read`로 옮기고 보고서에 그 사실을 낸다. `ultra`(Claude Code worker를 울트라코드로 띄운다)는 사람이 `fullops.toml`에 직접 적을 때만 켜진다. worker의 울트라코드는 spec의 키워드가 아니라 실행 인자로 켠다(8.15절) | 방향은 **확정**(레포 주인, 2026-11-14). 기본값 `read`는 레포 주인 지시(2026-11-21). `ultra`의 방식은 열림 | 설정 값은 한 줄로 되돌린다. 이미 `on`으로 setup한 레포는 바뀌지 않는다(`fullops.toml`의 값을 그대로 쓴다). `read`에서는 큰 과제의 완료 시간이 늘 수 있고, 그때는 사람이 `on`을 고른다. `ultra`는 worker가 auto 모드나 bypass로 뜨지 않으면 Workflow 승인 창에서 멈춘다(8.15절) |
 | H13 | `install`이 grok의 전역 hook 폴더에 fullops 전용 등록 파일을 쓰는 것 | 쓴다(`<GROK_HOME 또는 ~/.grok>/hooks/fullops.json`). 계획과 결과에 경로를 보여 주고 `install --remove-hooks`가 지운다. 있는 설정 파일은 고치지 않는다 | 열림 | 지우기는 쉽다. 여기 적는 이유는 "호스트 설정을 대신 바꾸지 않는다"(2.3절)의 하나뿐인 예외이고, 플러그인을 지워도 이 파일이 남아 hook이 계속 돌기 때문이다 |

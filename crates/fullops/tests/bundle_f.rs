@@ -108,7 +108,7 @@ fn fixed_bin(driver: &Driver) -> PathBuf {
 }
 
 /// 스킬 묶음의 수(내장 `deps.toml`).
-const SKILL_BUNDLES: usize = 9;
+const SKILL_BUNDLES: usize = 8;
 
 #[test]
 fn q1_dry_run_plans_four_hosts_without_touching_anything() {
@@ -119,8 +119,10 @@ fn q1_dry_run_plans_four_hosts_without_touching_anything() {
         "[claude] claude plugin install fullops@fullops",
         "[claude] claude plugin update fullops@fullops --scope user",
         "[claude] claude plugin install ponytail@ponytail",
-        "[claude] claude plugin install mattpocock-skills@claude-plugins-official",
         "[claude] claude plugin install pstack@cursor-plugins",
+        "[claude] claude plugin marketplace add anthropics/claude-plugins-community",
+        "[claude] claude plugin install eli5@claude-community",
+        "[claude] claude plugin install skill-creator@anthropic-plugin-directory",
         "[codex] codex plugin marketplace add tourbut/fullops",
         "[codex] codex plugin add fullops@fullops",
         "[codex] codex plugin add ponytail@ponytail",
@@ -135,17 +137,18 @@ fn q1_dry_run_plans_four_hosts_without_touching_anything() {
         "[agy] 조립: ",
         "[agy] agy plugin install ",
         "[skills] npx --yes skills@latest add JuliusBrussee/caveman --skill caveman --global --agent claude-code codex grok antigravity-cli --yes",
-        "[skills] npx --yes skills@latest add mattpocock/skills --skill * --global --agent codex grok antigravity-cli --yes",
         "[skills] npx --yes skills@latest add DietrichGebert/ponytail --skill * --global --agent grok antigravity-cli --yes",
     ] {
         assert!(out.contains(line), "계획에 없다: {line}\n{out}");
     }
-    // pstack은 Claude Code에만, ponytail 플러그인은 grok·agy에 없다
+    // pstack·eli5·skill-creator는 Claude Code에만, 내장 마켓은 등록하지 않는다. ponytail 플러그인은 grok·agy에 없다
     assert!(
         out.lines()
-            .filter(|l| l.contains("pstack"))
+            .filter(|l| l.contains("pstack") || l.contains("eli5") || l.contains("skill-creator"))
             .all(|l| l.starts_with("[claude] "))
     );
+    assert!(!out.contains("marketplace add anthropic-plugin-directory"));
+    assert!(!out.contains("mattpocock"));
     assert!(
         !out.contains("grok plugin install ponytail")
             && !out.contains("agy plugin install ponytail")
@@ -178,10 +181,10 @@ fn q2_installs_four_hosts_and_reruns() {
     let home = &driver.sb.home;
     let calls = host_lines(&driver);
     // 스킬 명령은 묶음마다 한 번이고 --agent에 대상 호스트가 모여 있다(두 번 실행했다).
-    // 둘째 실행은 이름을 모르는 묶음(`*`, 둘)을 지난 설치가 끝났으므로 건너뛴다
+    // 둘째 실행은 이름을 모르는 묶음(`*`, 하나)을 지난 설치가 끝났으므로 건너뛴다
     assert_eq!(
         count(&calls, "npx --yes skills@latest add "),
-        SKILL_BUNDLES * 2 - 2
+        SKILL_BUNDLES * 2 - 1
     );
     assert_eq!(
         count(
@@ -361,12 +364,14 @@ fn q5_no_trust_no_npx_and_single_backup() {
     let kept = std::fs::read_to_string(copies[0].path().join("SKILL.md")).unwrap();
     assert!(kept.contains("사용자가 고친 스킬"));
     assert_eq!(copies[0].file_name().to_string_lossy().len(), 12);
-    // `*` 묶음의 대상 호스트(Codex)는 스킬 폴더에 있던 스킬을 모두 한 번씩 남긴다. 반쯤 복사한 폴더는 남지 않는다
-    let own = driver.sb.home.join(".fullops/skill-backups/codex/my-own");
-    let copies: Vec<_> = std::fs::read_dir(&own).unwrap().flatten().collect();
-    assert_eq!(copies.len(), 1, "{copies:?}");
-    let kept = std::fs::read_to_string(copies[0].path().join("SKILL.md")).unwrap();
-    assert!(kept.contains("사용자가 만든 스킬"));
+    // Codex에는 `*` 묶음이 없다(2.9.24에서 mattpocock/skills를 뺐다). 이름이 정해진 묶음과 겹치지 않는 스킬은 남기지 않는다
+    assert!(
+        !driver
+            .sb
+            .home
+            .join(".fullops/skill-backups/codex/my-own")
+            .exists()
+    );
 }
 
 #[test]
@@ -378,12 +383,12 @@ fn q6_check_and_doctor_report_missing_skill_and_stale_record() {
         .find(|r| r.output.contains("claude: plugin "))
         .map(|r| r.output.as_str())
         .unwrap_or_default();
-    assert!(listed.contains("claude: plugin pstack@cursor-plugins"));
+    assert!(listed.contains("claude: plugin skill-creator@anthropic-plugin-directory"));
     assert!(!listed.contains("plugin fullops@fullops") && !listed.contains("plugin ponytail@"));
     // --check와 doctor는 설치 명령을 부르지 않는다
     let calls = host_lines(&driver);
     assert_eq!(count(&calls, "claude plugin install fullops@fullops"), 1);
-    assert_eq!(count(&calls, "npx "), SKILL_BUNDLES - 2);
+    assert_eq!(count(&calls, "npx "), SKILL_BUNDLES - 1);
 }
 
 #[test]
@@ -757,8 +762,9 @@ fn q9_dist_builds_native_and_directory_packages() {
     );
     let wanted = serde_json::json!([
         {"name": "ponytail", "marketplace": "ponytail"},
-        {"name": "mattpocock-skills", "marketplace": "claude-plugins-official"},
         {"name": "pstack", "marketplace": "cursor-plugins"},
+        {"name": "eli5", "marketplace": "claude-community"},
+        {"name": "skill-creator", "marketplace": "anthropic-plugin-directory"},
     ]);
     assert_eq!(claude["dependencies"], wanted);
     let codex = json(&native.join(".codex-plugin/plugin.json"));
@@ -1494,8 +1500,8 @@ fn migrate_skips_symlinked_entry_doc() {
     assert!(claude.contains("<!-- fullops-squad:start -->") && !claude.contains("fullops:start"));
 }
 
-/// 1.24.0의 `docs/agents/triage-labels.md` 그대로(LF).
-const TRIAGE_1_24: &str = "# Triage labels\n\n로컬 역할 분류는 `fullops.json`의 `roles` 키를 그대로 쓴다.\n외부 트래커 라벨은 아직 설정하지 않았다. 연결 시 실제 라벨을 조회하고 역할별 대응표를 기록한다. 원본 레포의 라벨을 존재한다고 가정하지 않는다.\n";
+/// 1.24.0의 `docs/agents/document-writing.md` 그대로(LF).
+const DOC_WRITING_1_24: &str = "# 문서 작성 규칙\n\nFullOps가 작성하는 Markdown 문서에 적용한다. 기획·설계·실행 계획·핸드오버·컨텍스트·QA·리뷰·조립 문서를 포함한다.\n기존 문서는 다음 수정 때 적용한다. 빈 인박스와 원본 외부 문서·도구 로그는 그대로 보존한다. 플러그인 스킬의 front matter는 호스트의 스킬 스키마를 따른다.\n\n## Front matter\n\n문서 맨 위에 `title`, `status`, `updated`, `owner`, `summary`를 등록한다. 과제 문서는 `tasks`에 과제 키를 연결한다.\n`status`는 문서 승인 상태(`draft`, `review`, `approved`)다. 작업 진행 상태는 본문에 쓴다. `approved`에는 승인 근거가 필요하다.\n`updated`는 마지막 수정 날짜다. `owner`는 담당 역할이다. `summary`는 목적과 핵심 내용을 설명하는 한 줄이다. 검색은 `title`과 `summary`를 사용하므로 파일명 반복으로 채우지 않는다.\n\n`python3 <deliverables.py> --repo <레포 루트> --stamp --path <.fullops-squad 기준 경로> --owner <역할> --summary <한 줄 요약> --task <과제 키>`로 쓴다.\nD01–D13 원천 문서는 같은 명령에 `--id DNN`을 추가한다. 이때 `id`와 인덱스 상태도 관리한다. 기존 front matter와 본문은 보존된다.\n`work.py new`는 핸드오버의 front matter를 생성한다. 본문 첫 줄은 `# <과제 키> — <목표>`로 유지한다.\n코드 위치는 `jev_find.py find --scope code`로 찾는다. 문서는 `--scope documents`로 별도 탐색한다. 두 지도를 분리해 문서 후보가 코드 후보를 밀어내는 것을 방지한다. 커밋된 HEAD만 검색한다. 메타데이터가 없는 기존 문서는 본문 제목을 사용한다.\n\n## 한국어 STE 작성 원칙\n\n[ASD-STE100](https://www.asd-ste100.org/about_STE.html)의 명확한 기술 문장 원칙을 한국어에 적용한다. 영어 사전과 문법을 검증한 ASD-STE100 준수 문서로 표시하지 않는다.\n\n- 한 문장에 한 가지 사실이나 동작을 쓴다. 긴 문장은 나눈다.\n- 주체와 대상을 명시한다. 동작은 능동형으로 쓴다. 절차는 실행 순서대로 번호를 붙인다.\n- 한 단계에는 한 동작을 쓴다. 조건을 동작 앞에 쓴다. 동작 뒤에 확인 가능한 결과를 쓴다.\n- 같은 개념에는 같은 용어를 쓴다. 프로젝트 정본의 용어를 사용하고 새 약어는 처음에 설명한다.\n- 수치·단위·경로·버전·완료 조건을 명시한다. 추측은 미확정으로 표시하고 필요한 근거를 적는다.\n- 경고는 관련 동작 앞에 쓴다. 위험과 피하는 방법을 명시한다.\n- 코드·식별자·명령·인용문은 원문을 유지한다. 한국어 문장에 영어 단어 수 제한을 기계적으로 적용하지 않는다.\n\n작성자와 검토자는 front matter, 용어 일관성, 문장별 단일 의미, 절차 순서, 확인 가능한 결과를 확인한다. 자동 메타데이터 검사는 문장의 의미나 STE 준수를 보증하지 않는다.\n";
 
 /// 1.24.0 기본 글 그대로인 템플릿 문서는 새 템플릿으로 바꾸고(setup이 찍은 front matter는 남긴다),
 /// 사람이 고친 문서는 두고 남은 Python판 명령을 파일과 줄로 알린다. 되돌리면 옛 글이 그대로 돌아온다.
@@ -1504,9 +1510,9 @@ fn migrate_replaces_stock_templates_and_reports_python_commands() {
     let (driver, lead) = python_repo();
     let sb = &driver.sb;
     let (squad, fresh) = (lead.join(".fullops-squad"), lead.join(".fullops"));
-    let front = "---\ntitle: Triage labels\nstatus: draft\nupdated: 2026-11-01\nowner: coordinator\nsummary: Triage labels\n---\n";
-    let triage = squad.join("docs/agents/triage-labels.md");
-    sb.write(&triage, &format!("{front}\n{TRIAGE_1_24}"));
+    let front = "---\ntitle: 문서 작성 규칙\nstatus: draft\nupdated: 2026-11-01\nowner: coordinator\nsummary: 문서 작성 규칙\n---\n";
+    let triage = squad.join("docs/agents/document-writing.md");
+    sb.write(&triage, &format!("{front}\n{DOC_WRITING_1_24}"));
     let edited = "# Lint 게이트\n\n우리 팀은 `python3 scripts/lint.py --repo .`로 돌린다.\n파이썬 이야기가 없는 줄.\n끝나면 work.py finish를 부른다.\n";
     sb.write(&squad.join("lint/README.md"), edited);
     sb.write(&squad.join(".gitignore"), "*.log");
@@ -1524,7 +1530,7 @@ fn migrate_replaces_stock_templates_and_reports_python_commands() {
             .find(|l| l.contains("새 템플릿으로 바꾸는 파일"))
             .unwrap_or_else(|| panic!("{}", run.stdout));
         assert!(
-            replaced.contains(".fullops-squad/docs/agents/triage-labels.md"),
+            replaced.contains(".fullops-squad/docs/agents/document-writing.md"),
             "{replaced}"
         );
         assert!(!replaced.contains("lint/README.md"), "{replaced}");
@@ -1536,13 +1542,13 @@ fn migrate_replaces_stock_templates_and_reports_python_commands() {
         );
     }
     let template = std::fs::read_to_string(
-        repo_root().join("crates/fullops/assets/repo/guide/agents/triage-labels.md"),
+        repo_root().join("crates/fullops/assets/repo/guide/agents/document-writing.md"),
     )
     .unwrap()
     .replace("\r\n", "\n");
     // 바꾼 글은 새 자리에 있다
     assert_eq!(
-        std::fs::read_to_string(fresh.join("guide/agents/triage-labels.md")).unwrap(),
+        std::fs::read_to_string(fresh.join("guide/agents/document-writing.md")).unwrap(),
         format!("{front}\n{template}")
     );
     assert_eq!(
@@ -1559,7 +1565,7 @@ fn migrate_replaces_stock_templates_and_reports_python_commands() {
     assert_eq!(sb.cli(&lead, &["migrate", "--rollback"]).code, Some(0));
     assert_eq!(
         std::fs::read_to_string(&triage).unwrap(),
-        format!("{front}\n{TRIAGE_1_24}")
+        format!("{front}\n{DOC_WRITING_1_24}")
     );
     assert_eq!(
         std::fs::read_to_string(squad.join(".gitignore")).unwrap(),
