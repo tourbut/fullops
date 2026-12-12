@@ -9,18 +9,12 @@ hosts = ["claude", "codex", "grok", "agy"]        # grok과 agy는 마켓플레�
 
 [marketplaces]                                    # 이름 = 출처
 ponytail = "DietrichGebert/ponytail"
-cursor-plugins = "cursor/plugins"
 claude-community = "anthropics/claude-plugins-community"
 # anthropic-plugin-directory는 Claude Code 내장 마켓이라 등록 명령 없이 쓴다
 
 [[plugins]]                                       # 호스트 플러그인. id = <이름>@<마켓플레이스>
 id = "ponytail@ponytail"
 hosts = ["claude", "codex"]
-
-[[plugins]]
-id = "pstack@cursor-plugins"
-hosts = ["claude"]                                # 공식 패키지가 Claude Code용뿐이다. 비공식 포트는 쓰지 않는다
-notice = "pstack"                                 # 설치 뒤와 S-01에 내는 주의 문구의 이름(코드의 고정 문구)
 
 [[plugins]]
 id = "eli5@claude-community"

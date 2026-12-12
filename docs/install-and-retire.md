@@ -170,7 +170,7 @@ $fx = "$out\dist\native\fullops\bin\fullops.exe"
 
 | 호스트 | `fullops install`이 부르는 명령(design.md 9.5 표) | 설치 뒤 사람이 할 일(INSTALL.md) | 상태 |
 |---|---|---|---|
-| Claude Code | `claude plugin marketplace add tourbut/fullops` → `claude plugin install fullops@fullops` → `claude plugin update fullops@fullops --scope user`. 의존 ponytail·pstack·eli5·skill-creator도 같은 꼴(skill-creator의 마켓 anthropic-plugin-directory는 내장이라 등록하지 않는다) | `/reload-plugins` 또는 새 세션 | 마켓플레이스 설치는 실환경 미확인(`--plugin-dir`로 hook 동작만 확인) |
+| Claude Code | `claude plugin marketplace add tourbut/fullops` → `claude plugin install fullops@fullops` → `claude plugin update fullops@fullops --scope user`. 의존 ponytail·eli5·skill-creator도 같은 꼴(skill-creator의 마켓 anthropic-plugin-directory는 내장이라 등록하지 않는다) | `/reload-plugins` 또는 새 세션 | 마켓플레이스 설치는 실환경 미확인(`--plugin-dir`로 hook 동작만 확인) |
 | Codex | `codex plugin marketplace add tourbut/fullops` → `codex plugin add fullops@fullops`. 의존 ponytail | 세션에서 `/hooks`로 fullops hook을 신뢰한다. 등록 문자열이 바뀐 갱신 뒤에도 다시 신뢰한다 | 실환경 미확인(Codex hook 전체) |
 | grok | `~/.fullops/package/2.0.0/grok` 조립 → `grok plugin install <그 경로>`(`--trust` 없음. 첫 설치는 grok이 신뢰를 물으며 멈추고, 사람이 `--trust`로 설치한 뒤 다시 실행하면 같은 출처는 건너뛴다) → `~/.grok/hooks/fullops.json` 쓰기 | 원본 레포 폴더 신뢰(`/hooks-trust`), Context7을 쓰려면 플러그인 신뢰. 세션 시작 뒤 `fullops status` | 전역 hook 파일 방식은 실환경 미확인(점검은 레포 `.grok/hooks`로 했다) |
 | agy | `~/.fullops/package/2.0.0/agy` 조립 → `agy plugin install <그 경로>` | agy 다시 시작. hook은 CLI에서만 돈다. **agy 하위 명령에 `--help`를 붙이지 않는다**(`agy plugin uninstall --help`가 실제로 제거를 실행했다 [확인: `dev/docs/contracts/agy.md:30`]) | `fullops install`을 거친 설치는 실환경 미확인(점검은 레포 `.agents/hooks.json`으로 했다) |
@@ -230,7 +230,7 @@ RSI 과제 선택 권한이 켜진 레포에서 RSI 과제를 병합한 뒤의 �
 | npm 전역 `@alibaba-group/open-code-review`(`ocr`), `~/.opencodereview` | `%APPDATA%/npm/…` | 옛 `deps.py` | 아니다(H6에서 버림) | 모든 레포를 옮긴 뒤 |
 | 스킬 `open-code-review-delegate` | `~/.agents/skills/…`, `~/.claude/skills`·`~/.grok/skills`의 링크, `.skill-lock.json` | 옛 `deps.py` | 아니다 | 모든 레포를 옮긴 뒤. skills CLI로 지워야 lock과 링크가 함께 정리된다 [추정] |
 | **공용**: 공통 스킬 7종(caveman, typesafe-ai, diagram-design, frontend-design, ui-ux-pro-max, impeccable, web-design-guidelines), grok의 ponytail 스킬, `~/.agents/.skill-lock.json` | `~/.agents/skills`, `~/.claude/skills`, `~/.grok/skills` | 옛 `deps.py`(사람 것과 섞여 있다) | **쓴다**(`plugin/deps.toml [[skills]]`) | **지우지 않는다** |
-| **공용**: 플러그인 ponytail·pstack·eli5·skill-creator와 마켓플레이스 ponytail·cursor-plugins·claude-community | `~/.claude/plugins`, `~/.codex` | 옛 `deps.py`(사람이 먼저 깔았을 수 있다) | **쓴다**. 출처가 `deps.toml`과 같아 충돌하지 않는다 [추정] | **지우지 않는다** |
+| **공용**: 플러그인 ponytail·eli5·skill-creator와 마켓플레이스 ponytail·claude-community | `~/.claude/plugins`, `~/.codex` | 옛 `deps.py`(사람이 먼저 깔았을 수 있다) | **쓴다**. 출처가 `deps.toml`과 같아 충돌하지 않는다 [추정] | **지우지 않는다** |
 | **공용**: grok 폴더 신뢰 5개 | `~/.grok/trusted_folders.toml` | 옛 `grok_trust.py` 또는 grok 화면(가릴 수 없다) | **쓴다** | **지우지 않는다** |
 | agy | (없음) | - | - | 옛 판은 agy에 아무것도 남기지 않았다 [확인: `agy plugin list --json`, `~/.agy` 없음] |
 
@@ -260,7 +260,7 @@ RSI 과제 선택 권한이 켜진 레포에서 RSI 과제를 병합한 뒤의 �
 ### 0단계: 공존(지금)
 
 - 옛 판은 여러 레포(0절 4번 목록)에서 계속 쓴다. 새 판은 이 PC에 아직 없다(`~/.fullops` 없음 [확인]).
-- 두 판은 간섭하지 않는다. 근거는 셋이다. 플러그인과 마켓플레이스 이름이 다르다(`fullops` / `fullops-squad`, design.md 13.1). 각 hook은 자기 표식만 보고, 표식이 없는 레포에서는 빈 판정을 낸다(`fullops.toml` / `fullops.json`, design.md 13.1). 새 판의 출처 충돌 검사는 `deps.toml`의 이름(fullops, ponytail, cursor-plugins, claude-community)만 본다(`deps.rs:219-243`).
+- 두 판은 간섭하지 않는다. 근거는 셋이다. 플러그인과 마켓플레이스 이름이 다르다(`fullops` / `fullops-squad`, design.md 13.1). 각 hook은 자기 표식만 보고, 표식이 없는 레포에서는 빈 판정을 낸다(`fullops.toml` / `fullops.json`, design.md 13.1). 새 판의 출처 충돌 검사는 `deps.toml`의 이름(fullops, ponytail, claude-community)만 본다(`deps.rs:219-243`).
 - 남는 겹침: 공용 스킬을 새 판이 다시 설치하면 덮어쓴다. 새 판은 덮어쓰기 전에 `~/.fullops/skill-backups/`에 백업한다(INSTALL.md). 그리고 두 판의 hook이 같은 세션에서 함께 돈다(표식이 없는 쪽은 빈 판정을 낸다). caveman 안내가 두 번 붙을 수 있다 [추정].
 - 이 단계에서 할 일: 1.6~1.7절로 새 판을 설치하고 `fullops doctor`를 본다. 옛 판은 건드리지 않는다.
 
@@ -281,7 +281,7 @@ RSI 과제 선택 권한이 켜진 레포에서 RSI 과제를 병합한 뒤의 �
 4. 확인: 프로필마다(`~/.claude`와 Orca 프로필 4개) `CLAUDE_CONFIG_DIR`를 바꿔 `claude plugin list --json`을 보고 `fullops@fullops`가 하나도 없는지 본다. Codex 두 홈, `grok plugin list --json`, `agy plugin list --json`도 본다. 새 판 세션을 모두 닫는다.
 5. 4에서 어디에도 없다고 확인한 뒤에만 `~/.fullops`를 지운다. 플러그인이 없으면 `~/.fullops`는 아무것도 하지 않으므로 지우지 않고 두어도 된다.
 
-되돌릴 수 없는 것: `fullops install`이 함께 설치·갱신한 의존 플러그인(ponytail, pstack, eli5, skill-creator. Claude Code는 `plugin update --scope user`로 올린다)과 그 마켓플레이스는 설치 전 버전으로 되돌리지 못한다. 공용 스킬도 1에서 보존한 백업을 손으로 복사하지 않으면 다시 설치된 최신판이 그대로 남는다. 4절 P9로 `fullops install --restore-skills`를 더했다. 기본은 계획만 내고 `--apply`를 줄 때 백업을 원래 경로로 되돌린다(`~/.fullops`를 지우기 전, 1과 2 사이에 한다).
+되돌릴 수 없는 것: `fullops install`이 함께 설치·갱신한 의존 플러그인(ponytail, eli5, skill-creator. Claude Code는 `plugin update --scope user`로 올린다)과 그 마켓플레이스는 설치 전 버전으로 되돌리지 못한다. 공용 스킬도 1에서 보존한 백업을 손으로 복사하지 않으면 다시 설치된 최신판이 그대로 남는다. 4절 P9로 `fullops install --restore-skills`를 더했다. 기본은 계획만 내고 `--apply`를 줄 때 백업을 원래 경로로 되돌린다(`~/.fullops`를 지우기 전, 1과 2 사이에 한다).
 
 ### 1단계: 레포 전환(레포마다, 사람 승인 뒤)
 
@@ -342,7 +342,7 @@ claude plugin list --json; claude plugin marketplace list --json
 codex plugin list --json; grok plugin list --json; agy plugin list --json
 ```
 - 어느 호스트·범위·프로필·홈에도 `fullops-squad@fullops-squad`(grok은 `fullops-squad`)가 없어야 한다. `fullops-meter`를 남기기로 했다면 Claude Code의 `fullops-meter@fullops-squad`와 마켓플레이스 `fullops-squad`는 남아 있는 것이 맞다.
-- `fullops@fullops`, ponytail, pstack, eli5, skill-creator는 남아 있어야 한다.
+- `fullops@fullops`, ponytail, eli5, skill-creator는 남아 있어야 한다.
 - 이어서 `fullops install --check`와 `fullops doctor`가 통과해야 한다. 공용 의존이 그대로인지 확인하는 것이다.
 
 **2-4. 홈에 남은 것 정리.** 아래 순서로 한다. runtime은 반드시 2-3에서 옛 플러그인이 어디에도 없다고 확인한 뒤에 다룬다.
@@ -352,7 +352,7 @@ codex plugin list --json; grok plugin list --json; agy plugin list --json
 4. `open-code-review-delegate` 스킬. skills CLI의 제거 명령으로 지운다(꼴은 확인하지 않았다).
 5. 옮겨 둔 `fullops-skill-backups`. 되살릴 스킬이 없다고 확인한 뒤 지운다.
 
-**지우지 않는 것**: 공통 스킬 7종, ponytail 스킬, `~/.agents/.skill-lock.json`, ponytail·pstack·eli5·skill-creator 플러그인과 그 마켓플레이스 셋(내장 anthropic-plugin-directory 밖), grok 폴더 신뢰, `~/.config/context7` 같은 사람 설정. `fullops-meter`를 남기기로 했다면 그것과 마켓플레이스 `fullops-squad`.
+**지우지 않는 것**: 공통 스킬 7종, ponytail 스킬, `~/.agents/.skill-lock.json`, ponytail·eli5·skill-creator 플러그인과 그 마켓플레이스 둘(내장 anthropic-plugin-directory 밖), grok 폴더 신뢰, `~/.config/context7` 같은 사람 설정. `fullops-meter`를 남기기로 했다면 그것과 마켓플레이스 `fullops-squad`.
 
 ---
 

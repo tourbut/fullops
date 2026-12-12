@@ -119,7 +119,6 @@ fn q1_dry_run_plans_four_hosts_without_touching_anything() {
         "[claude] claude plugin install fullops@fullops",
         "[claude] claude plugin update fullops@fullops --scope user",
         "[claude] claude plugin install ponytail@ponytail",
-        "[claude] claude plugin install pstack@cursor-plugins",
         "[claude] claude plugin marketplace add anthropics/claude-plugins-community",
         "[claude] claude plugin install eli5@claude-community",
         "[claude] claude plugin install skill-creator@anthropic-plugin-directory",
@@ -141,14 +140,14 @@ fn q1_dry_run_plans_four_hosts_without_touching_anything() {
     ] {
         assert!(out.contains(line), "계획에 없다: {line}\n{out}");
     }
-    // pstack·eli5·skill-creator는 Claude Code에만, 내장 마켓은 등록하지 않는다. ponytail 플러그인은 grok·agy에 없다
+    // eli5·skill-creator는 Claude Code에만, 내장 마켓은 등록하지 않는다. ponytail 플러그인은 grok·agy에 없다
     assert!(
         out.lines()
-            .filter(|l| l.contains("pstack") || l.contains("eli5") || l.contains("skill-creator"))
+            .filter(|l| l.contains("eli5") || l.contains("skill-creator"))
             .all(|l| l.starts_with("[claude] "))
     );
     assert!(!out.contains("marketplace add anthropic-plugin-directory"));
-    assert!(!out.contains("mattpocock"));
+    assert!(!out.contains("mattpocock") && !out.contains("pstack"));
     assert!(
         !out.contains("grok plugin install ponytail")
             && !out.contains("agy plugin install ponytail")
@@ -762,7 +761,6 @@ fn q9_dist_builds_native_and_directory_packages() {
     );
     let wanted = serde_json::json!([
         {"name": "ponytail", "marketplace": "ponytail"},
-        {"name": "pstack", "marketplace": "cursor-plugins"},
         {"name": "eli5", "marketplace": "claude-community"},
         {"name": "skill-creator", "marketplace": "anthropic-plugin-directory"},
     ]);

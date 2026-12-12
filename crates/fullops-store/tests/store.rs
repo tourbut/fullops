@@ -132,7 +132,7 @@ fn design_examples_round_trip_through_the_types() {
             deps.mcp.len(),
             deps.optional.len()
         ),
-        (4, 8, 1, 4)
+        (3, 8, 1, 4)
     );
     assert_eq!(deps.own.hosts, HostId::ALL);
     assert_eq!(parse_deps(&toml::to_string(&deps).unwrap()), Ok(deps));

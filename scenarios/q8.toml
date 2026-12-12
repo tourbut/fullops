@@ -1,11 +1,11 @@
-name = "pstack 우선 문장은 Claude Code에만 낸다"
+name = "Claude Code의 SessionStart 안내"
 origin = "설계 12.2절 Q8"
 
 [[step]]
 act = "session_starts"
-expect = { verdict = "context", flow = "continues", escape = "/pstack:*" }
+expect = { verdict = "context", flow = "continues", escape = "FullOps 역할" }
 
 [[step]]
 act = "session_starts"
 who = "dev"
-expect = { verdict = "context", flow = "continues", escape = "/pstack:*" }
+expect = { verdict = "context", flow = "continues", escape = "worker `dev`" }

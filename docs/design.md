@@ -1276,7 +1276,6 @@ F-01의 `<오류 글>`은 `HookInput.error`(종류 이름)와 `HookInput.error_d
 | 전부 | 현재 인박스가 있으면 그 경로와 과제 키 |
 | lead | 완료 보고마다 `fullops merge`로 리뷰 판정·병합·push·동기화를 바로 처리한다 |
 | lead | 대기: worker가 실행 중이면 턴을 끝낸다. Orca가 메일이 올 때 깨운다. 깨어나면 `fullops wait --run <R>`(또는 Orca 알림의 `orca orchestration check --run <R>`)로 받는다. Orca가 깨우는 세션에서는 이 명령이 기다리지 않고 받은 것만 돌려준다. Orca가 깨울 수 없는 세션은 턴을 끝내기 전에 이 명령을 백그라운드로 한 번 걸어 둔다(백그라운드 명령이 세션을 깨우지 않는 호스트는 포그라운드로 기다린다, 8.6절) |
-| 전부, 호스트가 `claude`(`facts.host() == HostId::Claude`) | "`/pstack:*` 스킬의 '사람을 기다리지 않는다'와 '도구 오류 뒤 다른 모델로 재시도' 규칙은 이 레포에 적용하지 않는다. 사용자 결정, 리뷰 면제, 보류, 한도 재배정은 FullOps 규칙이 우선한다" 한 문장. pstack은 Claude Code에만 설치하므로 다른 호스트에는 내지 않는다. 설치 여부는 확인하지 않는다(프로세스와 파일 읽기를 늘리지 않는다) |
 | lead | 항상 사람 승인인 네 가지(운영 배포, 운영 부하 테스트, backfill, 운영 데이터 정리). 되돌릴 수 있는 선택과 버그 수정 여부는 사용자에게 올리지 않는다 |
 | lead | 준비된 행 최대 10개(키와 목표 앞 60자)와 "계속할지 묻지 않고 배정한다". 병렬 방침이 `off`가 아니면 "담당 역할이 서로 다른 행은 한 턴에 함께 배정한다"를 붙인다(역할 단위 배정은 워크트리가 갈라지는 병렬이라 기본값 `read`에서도 유지한다) |
 | lead | `## 위임 범위`의 사용자 원문 |
@@ -2429,7 +2428,7 @@ dist/native/fullops/           # 릴리스 커밋만 바꾸는 통합 패키지.
 // fullops-core::facts — hook 규칙과 CLI 검사가 바깥을 보는 유일한 통로
 pub trait Facts {
     fn now(&self) -> i64;
-    fn host(&self) -> HostId;                                        // hook 인자로 고른 어댑터의 ID(7.2절 host_for). S-01의 pstack 문장과 S-06이 쓴다
+    fn host(&self) -> HostId;                                        // hook 인자로 고른 어댑터의 ID(7.2절 host_for). S-06이 쓴다
     fn caps(&self) -> Caps;
     fn config(&mut self) -> Result<&Config, PolicyError>;
     fn policy_error(&mut self) -> Option<PolicyError>;         // 설정 오류 또는 세션 중 모드 변경
@@ -2756,7 +2755,6 @@ fullops install --retire-python --restore <시각> [--apply]
 - `FULLOPS_OFFLINE=1`이면 `plugin`·`deps` 단계를 건너뛰고 "폐쇄망 설정이라 플러그인 등록과 의존 설치를 건너뛰었다. 망이 열린 곳에서 `fullops install`을 다시 실행한다"를 알린다. `runtime` 단계는 한다. 종료 코드 0이다.
 - 신뢰와 권한: 호스트 CLI에 `--trust`나 그에 해당하는 인자를 넘기지 않는다. grok의 폴더 신뢰와 Codex의 hook 신뢰는 사람이 한다. 끝에 한 번 알린다: Codex를 설치했으면 "Codex 세션에서 `/hooks`로 fullops hook을 한 번 신뢰해야 hook이 돈다(등록 문자열이 바뀐 갱신 뒤에도)", grok을 설치했으면 "grok의 hook과 worker는 원본 레포의 폴더 신뢰가 필요하다(`/hooks-trust`). fullops 플러그인을 신뢰해야 Context7 MCP가 켜진다", agy를 설치했으면 "agy를 다시 시작해야 플러그인이 보인다. agy의 hook은 CLI에서만 돈다".
 - fullops가 호스트 쪽에 쓰는 것을 계획과 결과에 보여 준다: 조립한 패키지의 경로, grok의 hook 등록 파일의 경로와 그 안에 적은 실행본 경로. `--dry-run`도 같은 줄을 낸다. 있는 호스트 설정 파일은 고치지 않는다(2.3절).
-- pstack을 설치했으면 알린다: "pstack의 '사람을 기다리지 않는다'·'다른 모델로 재시도' 규칙은 FullOps 규칙과 다르다. FullOps를 적용한 레포에서는 FullOps 규칙이 우선한다".
 - 스킬을 다시 설치하기 전에, 그 스킬 폴더가 대상 호스트의 스킬 폴더에 이미 있으면 폴더 내용의 sha256을 구해 `~/.fullops/skill-backups/<호스트>/<이름>/<앞 12자>/`에 복사한다(같은 해시가 있으면 복사하지 않는다). 사용자가 고친 스킬을 잃지 않게 한다.
 - 설치 기록 `~/.fullops/deps-state.json`: `{"v":1,"manifest_sha256":"<deps.toml의 sha256>","hosts":{"claude":{"at":1794500000,"self_version":"2.0.0","complete":true,"failed":[]}}}`. 호스트의 호스트별 명령과 그 호스트가 대상인 스킬 명령이 모두 성공하면 `complete`가 참이다. `failed`에는 실패한 명령의 `what`을 넣는다(스킬 명령의 실패는 대상 호스트마다 넣는다).
 - `--check`: 아무것도 설치하지 않는다. 호스트마다 (1) fullops 플러그인이 설치 목록에 있는가 (2) 의존 플러그인이 있는가 (3) 사용자 스킬의 `SKILL.md`가 그 호스트의 스킬 폴더에 있는가 (4) 설치 기록의 `manifest_sha256`이 지금 `deps.toml`과 같고 `complete`인가 (5) grok이면 hook 등록 파일이 있고 그 `command`가 가리키는 실행본이 있는가를 본다. (5)가 빠지면 `grok: hook 등록` 줄을 낸다. 빠진 것을 `<호스트>: plugin <id>`·`<호스트>: skill <이름>`·`<호스트>: 설치 기록이 낡았다` 줄로 내고, 하나라도 있으면 종료 코드 2다. 이름이 `*`인 스킬 묶음은 개별 이름을 알 수 없으므로 설치 기록으로만 확인한다. 선택형 항목(`[[optional]]`)은 "선택(설치하지 않음)" 줄로만 낸다.
@@ -2947,18 +2945,12 @@ hosts = ["claude", "codex", "grok", "agy"]        # grok과 agy는 마켓플레�
 
 [marketplaces]                                    # 이름 = 출처
 ponytail = "DietrichGebert/ponytail"
-cursor-plugins = "cursor/plugins"
 claude-community = "anthropics/claude-plugins-community"
 # anthropic-plugin-directory는 Claude Code 내장 마켓이라 등록 명령 없이 쓴다
 
 [[plugins]]                                       # 호스트 플러그인. id = <이름>@<마켓플레이스>
 id = "ponytail@ponytail"
 hosts = ["claude", "codex"]
-
-[[plugins]]
-id = "pstack@cursor-plugins"
-hosts = ["claude"]                                # 공식 패키지가 Claude Code용뿐이다. 비공식 포트는 쓰지 않는다
-notice = "pstack"                                 # 설치 뒤와 S-01에 내는 주의 문구의 이름(코드의 고정 문구)
 
 [[plugins]]
 id = "eli5@claude-community"
@@ -3180,7 +3172,6 @@ grok과 agy에 ponytail을 스킬로 넣는 줄은 1.24.0의 `portable_skills`�
 | `frontend.json`, 외부 스킬 설정 문서 3종, Unity 패키지 | - | 버림 |
 | 엔트리 문서 블록(AGENTS·CLAUDE·GEMINI.md) | 셋 다 같은 글이다. grok과 hook이 돌지 않는 세션에서 S-01을 대신한다(10.6절) | v1 |
 | 설치 대상 호스트 넷(Claude Code·Codex·grok은 마켓플레이스, agy는 폴더 경로), 공통 사용자 스킬(agy는 스킬 폴더가 달라 따로), 호스트 전용 플러그인 | `fullops install`(10.3절). Claude Code·Codex는 마켓플레이스로, grok·agy는 조립한 패키지의 폴더 경로로 설치한다. 9.5절의 호스트 표, `deps.toml` | v1 |
-| pstack 주의(FullOps 규칙이 우선한다) | `install`의 알림, S-01의 `claude` 호스트 문장, `INSTALL.md` | v1 |
 | 역할 컨텍스트 `contexts/<역할>.md`의 150줄·10KB 한도 | 스킬 문서의 규약으로 유지. 기계 검사는 없다 | v1(문서) |
 
 **구현 묶음이 정한 것**(2026-11-14. 건별 근거는 `docs/design-changes.md` 7절).
@@ -3377,7 +3368,7 @@ expect = { verdict = "pass", flow = "continues" }
 | Q5 | `install`: grok에 넘긴 인자 / `npx`가 PATH에 없음 / 있는 스킬 폴더를 다시 설치 | `--trust` 없음 / 실패 / 백업 | `--trust` 없음 / 스킬 단계 건너뜀과 알림 / `skill-backups`에 한 번만 복사 | - |
 | Q6 | `install --check`와 `doctor`: 스킬 하나의 `SKILL.md`를 지움 / `deps.toml`을 바꿈 | 빠진 것 보고 | `<호스트>: skill <이름>`, `install --check`는 종료 코드 2(`doctor`는 같은 줄을 내고 종료 코드 0) / "설치 기록이 낡았다" | - |
 | Q7 | SessionStart: caveman 스킬 있음 / 없음 / 본문이 3,000자를 넘음 / 전체 안내가 9,000자를 넘음 | 주입 / 경고 / 전문 주입 / - | S-06 안내 포함 / 아무 말 없음(DF-12) / 3,000자와 경로 / 7.7절의 순서로 줄임. 프로세스 1개 | - |
-| Q8 | SessionStart: 호스트 `claude` / `codex` / `agy` / `grok` | - | pstack 우선 문장 있음 / 없음 / 없음 / `Context` 자체가 없음(`Warn` 한 줄) | - |
+| Q8 | SessionStart: 호스트 `claude` / `codex` / `agy` / `grok` | - | 역할 안내 있음 / 있음 / 있음 / `Context` 자체가 없음(`Warn` 한 줄) | - |
 | Q9 | `xtask dist`: 통합 패키지와 디렉터리판 | - | 네 매니페스트, hook 등록 파일 셋(`hooks/hooks.json`·`hooks/codex.json`·`hosts/agy/hooks.json`), MCP 파일 셋이 `deps.toml`·10.4절과 맞음. 디렉터리판에 Codex 파일·`hosts/`·의존 선언이 없음. `skills/fullops-motion/`이 하위 폴더째 있고 배포본의 `.mjs`가 `render.mjs` 하나뿐임(G4) | - |
 | Q10 | `install --remove-hooks` / grok의 hook 등록 파일을 지운 뒤 `install --check`와 `doctor` | - | `<GROK_HOME>/hooks/fullops.json`만 지우고 경로를 냄. `fake-host` 호출 0건 / `grok: hook 등록`, `install --check`는 종료 코드 2(`doctor`는 종료 코드 0) | fullops가 쓴 것만 지운다 |
 | R1 | SessionStart와 `fullops status`의 병렬 안내: 방침 `off` / `on` / `ultra`(호스트 `claude`) / `on`(호스트 `codex`) / `on`(호스트 `grok`) | 레벨 요약(제한) | "쓰지 않고 직접 처리한다" / "병렬 진행을 요청한다"와 `Agent` / 그 뒤에 울트라코드 문장 / 도구 이름이 `spawn_agent`이고 울트라코드 문장이 없다 / SessionStart에 `Context`가 없고 `status`의 첫머리에 같은 문장이 있다 | 방침이 닿는 자리마다 같은 문장이 나온다(DF-22) |
@@ -3629,7 +3620,7 @@ Python 플러그인 제거는 2주 문제없이 쓴 뒤 따로 승인받는다.
 | `fullops install`의 사용자 스킬 설치 | Node(`npx skills@latest`) | 외부 스킬의 설치는 그 생태계의 도구(skills CLI)가 호스트별 경로를 안다. 설치할 때만 쓰고 hook과 흐름 명령은 쓰지 않는다. `npx`가 없으면 스킬 단계만 건너뛴다 | 호스트 CLI가 스킬 설치 명령을 주면 그것으로 바꾼다(`deps.toml`의 `skill_cli`만 바뀐다) |
 | npx 실행기 `npx/fullops.cjs`(저장소 루트, `package.json`의 `bin`) | Node 20.18.1 이상(내장 모듈만. npm 의존 없음) | `npx --yes github:tourbut/fullops install\|update\|check`의 진입점이다(10.3절 '처음 설치하는 길' (3)). 바이너리를 골라 검증하고 `fullops install`에 넘기기만 하며 설치할 때만 돈다. 배포 폴더에 들어가지 않아 G4 검사 밖이다. 다른 길((1)·(2))은 Node 없이 설치한다 | 없애지 않는다(레포 주인의 결정, 2026-11-15) |
 | `fullops install`의 플러그인 등록 | 호스트 CLI(`claude`·`codex`·`grok`·`agy`) 프로세스 | 플러그인 등록은 호스트의 일이다 | - |
-| 의존 플러그인·스킬 자체(ponytail, pstack, caveman 등) | 그 플러그인의 소관 | fullops가 싣지 않고 설치만 한다 | - |
+| 의존 플러그인·스킬 자체(ponytail, eli5, caveman 등) | 그 플러그인의 소관 | fullops가 싣지 않고 설치만 한다 | - |
 | 프로젝트가 `lint.json`에 등록한 명령(npm, ruff 등) | 프로젝트 소관 | 프로젝트의 도구다 | - |
 | Context7 MCP | 원격 HTTP | 로컬 Node 프로세스가 없다 | - |
 | 웹·Unity 조작 테스트, 프런트 도구(playwright-cli, impeccable 엔진, shadcn) 설치 | Node·브라우저·Unity | 플러그인에 싣지 않고 설치하지도 않는다. `deps.toml`의 `[[optional]]`로 안내만 한다. 쓰는 레포는 그 도구를 직접 부른다 | 범위 밖 |
@@ -3793,7 +3784,7 @@ Python 플러그인 제거는 2주 문제없이 쓴 뒤 따로 승인받는다.
 | H7 | 나중으로 미루는 기능 | 섀도 판정, 긴 출력 줄이기, `lint_tune`. (탐색은 미루지 않는다. v1에 넣었다) | **확정** | 전환 뒤 다시 만들 때까지 없다 |
 | H8 | 전환 자체와 지표의 단절 | 13.4절의 순서. 사람 턴 기록은 옮기지 않는다 | 열림 | 전환 전후의 지표를 직접 비교하려면 Python판 백업을 따로 집계해야 한다 |
 | H9 | 이슈와 fullops-spec 정리 | #1·#2는 이 문서로 대체해 닫는다. #3~#13은 18.2절의 묶음으로 다시 묶는다. #9의 caveman은 "S-06으로 구현"으로 고친다. #17의 전환 조건은 "12.4절의 합격"으로 바꾼다. fullops-spec은 README에 이 레포를 가리키는 한 줄만 남기고 보관한다 | 열림 | 이슈를 닫고 고치는 일은 사람이 한다 |
-| H10 | 의존 목록 | 10.7절의 `deps.toml`. 플러그인: ponytail(Claude Code·Codex), pstack·eli5·skill-creator(Claude Code만. skill-creator의 마켓 anthropic-plugin-directory는 내장이라 등록하지 않는다). 사용자 스킬: caveman, typesafe-ai, diagram-design, frontend-design, ui-ux-pro-max, impeccable, web-design-guidelines. MCP: Context7 원격 HTTP. 선택형은 안내만. `ocr`과 그 delegate 스킬은 뺀다 | **확정** | 되돌리기는 쉽다(선언 파일만 바뀐다). 여기 적는 이유는 `fullops install`이 사용자 홈의 스킬 폴더와 호스트의 플러그인 목록을 바꾸기 때문이다 |
+| H10 | 의존 목록 | 10.7절의 `deps.toml`. 플러그인: ponytail(Claude Code·Codex), eli5·skill-creator(Claude Code만. skill-creator의 마켓 anthropic-plugin-directory는 내장이라 등록하지 않는다). 사용자 스킬: caveman, typesafe-ai, diagram-design, frontend-design, ui-ux-pro-max, impeccable, web-design-guidelines. MCP: Context7 원격 HTTP. 선택형은 안내만. `ocr`과 그 delegate 스킬은 뺀다 | **확정** | 되돌리기는 쉽다(선언 파일만 바뀐다). 여기 적는 이유는 `fullops install`이 사용자 홈의 스킬 폴더와 호스트의 플러그인 목록을 바꾸기 때문이다 |
 | H11 | grok과 agy에서 hook이 어디까지 도는가 | 네 호스트 모두 hook을 등록한다(7.2절). grok은 전역 등록 파일로, agy는 패키지의 `hooks.json`으로 넣는다. 남은 조건은 하나다: agy에서 hook 실패가 도구 호출을 막는 것으로 확인되면(미정-M11, 실환경 점검 13번) agy에는 hook 없이 설치한다(G2가 먼저다) | **확정**(2026-11-14, 묶음 0b의 결과) | grok의 lead 세션은 세션 시작 안내가 모델에게 닿지 않고, agy의 IDE·데스크톱 앱에서는 hook이 돌지 않는다. 그런 세션을 lead로 쓰는 레포는 게이트가 줄어든다. 전환한 뒤에 알게 되면 되돌리기가 번거롭다 |
 | H12 | 병렬 진행의 기본값과 이행 | `parallel`의 기본은 `read`다(2026-11-21에 `on`에서 낮췄다. `docs/decisions/single-agent-loop.md`). `migrate`는 1.24.0의 `lite`를 `read`로, `standard`·`full`을 `on`으로, `off`를 `off`로 옮긴다. 키가 없던 레포(1.24.0에서 실제로는 `off`로 돌았다)는 `read`로 옮기고 보고서에 그 사실을 낸다. `ultra`(Claude Code worker를 울트라코드로 띄운다)는 사람이 `fullops.toml`에 직접 적을 때만 켜진다. worker의 울트라코드는 spec의 키워드가 아니라 실행 인자로 켠다(8.15절) | 방향은 **확정**(레포 주인, 2026-11-14). 기본값 `read`는 레포 주인 지시(2026-11-21). `ultra`의 방식은 열림 | 설정 값은 한 줄로 되돌린다. 이미 `on`으로 setup한 레포는 바뀌지 않는다(`fullops.toml`의 값을 그대로 쓴다). `read`에서는 큰 과제의 완료 시간이 늘 수 있고, 그때는 사람이 `on`을 고른다. `ultra`는 worker가 auto 모드나 bypass로 뜨지 않으면 Workflow 승인 창에서 멈춘다(8.15절) |
 | H13 | `install`이 grok의 전역 hook 폴더에 fullops 전용 등록 파일을 쓰는 것 | 쓴다(`<GROK_HOME 또는 ~/.grok>/hooks/fullops.json`). 계획과 결과에 경로를 보여 주고 `install --remove-hooks`가 지운다. 있는 설정 파일은 고치지 않는다 | 열림 | 지우기는 쉽다. 여기 적는 이유는 "호스트 설정을 대신 바꾸지 않는다"(2.3절)의 하나뿐인 예외이고, 플러그인을 지워도 이 파일이 남아 hook이 계속 돌기 때문이다 |

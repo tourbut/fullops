@@ -78,14 +78,11 @@ fullops install --retire-python --restore <시각> [--apply]
 | 종류 | 이름 | 호스트 |
 |---|---|---|
 | 플러그인 | ponytail | Claude Code, Codex |
-| 플러그인 | pstack | Claude Code만 |
 | 플러그인 | eli5 | Claude Code만 |
 | 플러그인 | skill-creator(내장 마켓 anthropic-plugin-directory) | Claude Code만 |
 | 사용자 스킬 | caveman, typesafe-ai, diagram-design, frontend-design, ui-ux-pro-max, impeccable, web-design-guidelines | 네 호스트 |
 | MCP | Context7(원격 HTTP) | 네 호스트 |
 | 선택형 | playwright-cli, impeccable 엔진, shadcn, cuawright-web | 설치하지 않는다. 안내만 하고 쓰는 레포가 직접 설치한다 |
-
-pstack 주의: pstack의 "사람을 기다리지 않는다"와 "다른 모델로 재시도" 규칙은 FullOps 규칙과 다르다. FullOps를 적용한 레포에서는 FullOps 규칙이 우선한다.
 
 ## Orca 패널
 
