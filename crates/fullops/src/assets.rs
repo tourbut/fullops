@@ -38,10 +38,6 @@ pub const STOCK_1_24: &[(&str, &str)] = &[
         "253ae1ba3f18973f1a8d51d84ad8dd5e262b138a0fe939f0fd9088a20cb40c73",
     ),
     (
-        "docs/agents/triage-labels.md",
-        "4bf6ff243adbc70889aa23fadcc5bca2aaff08b790a99b28a11df5f3f84cebf2",
-    ),
-    (
         "docs/deliverables/README.md",
         "98ff905f13c17220c150b8602ee7d8722d3123630fddd557adb5f9d4338c7224",
     ),
@@ -135,9 +131,6 @@ pub const LEGACY_FILES: &[&str] = &[
     "rules/common/ECC-LICENSE.txt",
     "docs/deliverables/README.md",
     "docs/agents/document-writing.md",
-    "docs/agents/domain.md",
-    "docs/agents/issue-tracker.md",
-    "docs/agents/triage-labels.md",
     "docs/planning/intents/_TEMPLATE.md",
 ];
 
@@ -188,18 +181,6 @@ pub const REPO_FILES: &[(&str, &str)] = &[
         "guide/agents/document-writing.md",
         include_str!("../assets/repo/guide/agents/document-writing.md"),
     ),
-    (
-        "guide/agents/domain.md",
-        include_str!("../assets/repo/guide/agents/domain.md"),
-    ),
-    (
-        "guide/agents/issue-tracker.md",
-        include_str!("../assets/repo/guide/agents/issue-tracker.md"),
-    ),
-    (
-        "guide/agents/triage-labels.md",
-        include_str!("../assets/repo/guide/agents/triage-labels.md"),
-    ),
     ("templates/handover.md", HANDOVER_TEMPLATE),
     (
         "templates/review-report.md",
@@ -226,9 +207,11 @@ pub const TEMPLATE_SHA256: &[(&str, &str, &str)] = &[
     ("config/review.json", "70f0df96517bc993e393e51d838e983a486695e633be92b57f86deacd267a940", ""),
     ("guide/FULLOPS.md", "b3b92dfd4e71a98418a5e850c060ae3518fb16649ae0d28d4fbde4ddbe62986f", "2.1.1"),
     ("guide/FULLOPS.md", "8efa239bbdc6214de3e85e0df4c3dfc4ec856298703408e4d3d45d9f68086c5e", "2.2.4"),
-    ("guide/FULLOPS.md", "6846a4d759f9d5dfe0cd42a25ff4586fb19566e215fa59bd74201d0a8387396f", ""),
+    ("guide/FULLOPS.md", "6846a4d759f9d5dfe0cd42a25ff4586fb19566e215fa59bd74201d0a8387396f", "2.9.23"),
+    ("guide/FULLOPS.md", "4d46eca4a0072135f1f2743ca887e0b1662661b99aea2f66ce700c94572aea84", ""),
     ("guide/project.md", "5a122abc5927e1a9367d953fd1b837b696c66fabf75e1a09a2195932b6e9d275", "2.2.4"),
-    ("guide/project.md", "f519222b201582e06afcf2e2d12c86407d3f935d49cc853b85d6995f7bf3079b", ""),
+    ("guide/project.md", "f519222b201582e06afcf2e2d12c86407d3f935d49cc853b85d6995f7bf3079b", "2.9.23"),
+    ("guide/project.md", "cc0bdae97dc7acd75324791bd6b7859ec859ddb32dca26aa303052c1683912b8", ""),
     ("guide/lint.md", "41c2d64f0fcbc9bff869f1be8b237696caf03bcc3b6e63a9d68bddbdd5ad20d5", "2.2.3"),
     ("guide/lint.md", "837f8b589ee1e5ad0e1d0eb277aaae3c59d20305115ba821938695bed1b4b634", "2.3.3"),
     ("guide/lint.md", "0e8fc8b0d581d03e9618751be8796a0564481e46b6e5b08cbb49f41eb846e67a", "2.9.21"),
@@ -242,9 +225,9 @@ pub const TEMPLATE_SHA256: &[(&str, &str, &str)] = &[
     ("guide/rules/common/testing.md", "4bcef2204b99a63b52427cdb1c84e79d7c46096fd5c7c259bb058cb2a3f689d2", ""),
     ("guide/rules/common/ECC-LICENSE.txt", "326146379f01bb137c0a5d3c54770c1aa31076705c8b88a7f6b26a460f6221b2", ""),
     ("guide/agents/document-writing.md", "c567b0811576f1ef42a6b61c22c52c272387c5a1e3f0bc9d7265f32e9cc02b60", ""),
-    ("guide/agents/domain.md", "2b177e6574a555b36b8227f04a0a6fe9966ad3a4f05c8652543bd9bcc5123786", ""),
-    ("guide/agents/issue-tracker.md", "250087dd31186f586f9f1dfb86652a4321bc229a5d5a17c2627037f35bd07833", ""),
-    ("guide/agents/triage-labels.md", "4d655e3509e9f32a9643f0031a3b27a0a7be35de00bca5bc31a9e7a9e9c5a772", ""),
+    ("guide/agents/domain.md", "2b177e6574a555b36b8227f04a0a6fe9966ad3a4f05c8652543bd9bcc5123786", "2.9.23"),
+    ("guide/agents/issue-tracker.md", "250087dd31186f586f9f1dfb86652a4321bc229a5d5a17c2627037f35bd07833", "2.9.23"),
+    ("guide/agents/triage-labels.md", "4d655e3509e9f32a9643f0031a3b27a0a7be35de00bca5bc31a9e7a9e9c5a772", "2.9.23"),
     ("templates/handover.md", "02b8f7bd71b791c7c9658b4629e518c0079798192eedc67a9d8d1c06be7aa06d", "2.2.4"),
     ("templates/handover.md", "ee783851afdb65cb0a081298bbf92f30313f68dd9071d71190d0ec5998009d54", "2.3.3"),
     ("templates/handover.md", "20859b96a68e1250e4fa2d818a99f5a188c85ad1af516ce825465f6ecb6d57c0", "2.7.0"),
@@ -342,6 +325,7 @@ pub const RELEASES: &[(&str, &str)] = &[
     ("2.9.21", include_str!("../assets/releases/2.9.21.md")),
     ("2.9.22", include_str!("../assets/releases/2.9.22.md")),
     ("2.9.23", include_str!("../assets/releases/2.9.23.md")),
+    ("2.9.24", include_str!("../assets/releases/2.9.24.md")),
 ];
 
 #[cfg(test)]
@@ -400,15 +384,15 @@ mod tests {
 
     #[test]
     fn stock_1_24_ignores_what_setup_stamps() {
-        // 1.24.0의 docs/agents/triage-labels.md 그대로
-        let stock = "# Triage labels\n\n로컬 역할 분류는 `fullops.json`의 `roles` 키를 그대로 쓴다.\n외부 트래커 라벨은 아직 설정하지 않았다. 연결 시 실제 라벨을 조회하고 역할별 대응표를 기록한다. 원본 레포의 라벨을 존재한다고 가정하지 않는다.\n";
-        let rel = "docs/agents/triage-labels.md";
+        // 1.24.0의 docs/agents/document-writing.md 그대로
+        let stock = "# 문서 작성 규칙\n\nFullOps가 작성하는 Markdown 문서에 적용한다. 기획·설계·실행 계획·핸드오버·컨텍스트·QA·리뷰·조립 문서를 포함한다.\n기존 문서는 다음 수정 때 적용한다. 빈 인박스와 원본 외부 문서·도구 로그는 그대로 보존한다. 플러그인 스킬의 front matter는 호스트의 스킬 스키마를 따른다.\n\n## Front matter\n\n문서 맨 위에 `title`, `status`, `updated`, `owner`, `summary`를 등록한다. 과제 문서는 `tasks`에 과제 키를 연결한다.\n`status`는 문서 승인 상태(`draft`, `review`, `approved`)다. 작업 진행 상태는 본문에 쓴다. `approved`에는 승인 근거가 필요하다.\n`updated`는 마지막 수정 날짜다. `owner`는 담당 역할이다. `summary`는 목적과 핵심 내용을 설명하는 한 줄이다. 검색은 `title`과 `summary`를 사용하므로 파일명 반복으로 채우지 않는다.\n\n`python3 <deliverables.py> --repo <레포 루트> --stamp --path <.fullops-squad 기준 경로> --owner <역할> --summary <한 줄 요약> --task <과제 키>`로 쓴다.\nD01–D13 원천 문서는 같은 명령에 `--id DNN`을 추가한다. 이때 `id`와 인덱스 상태도 관리한다. 기존 front matter와 본문은 보존된다.\n`work.py new`는 핸드오버의 front matter를 생성한다. 본문 첫 줄은 `# <과제 키> — <목표>`로 유지한다.\n코드 위치는 `jev_find.py find --scope code`로 찾는다. 문서는 `--scope documents`로 별도 탐색한다. 두 지도를 분리해 문서 후보가 코드 후보를 밀어내는 것을 방지한다. 커밋된 HEAD만 검색한다. 메타데이터가 없는 기존 문서는 본문 제목을 사용한다.\n\n## 한국어 STE 작성 원칙\n\n[ASD-STE100](https://www.asd-ste100.org/about_STE.html)의 명확한 기술 문장 원칙을 한국어에 적용한다. 영어 사전과 문법을 검증한 ASD-STE100 준수 문서로 표시하지 않는다.\n\n- 한 문장에 한 가지 사실이나 동작을 쓴다. 긴 문장은 나눈다.\n- 주체와 대상을 명시한다. 동작은 능동형으로 쓴다. 절차는 실행 순서대로 번호를 붙인다.\n- 한 단계에는 한 동작을 쓴다. 조건을 동작 앞에 쓴다. 동작 뒤에 확인 가능한 결과를 쓴다.\n- 같은 개념에는 같은 용어를 쓴다. 프로젝트 정본의 용어를 사용하고 새 약어는 처음에 설명한다.\n- 수치·단위·경로·버전·완료 조건을 명시한다. 추측은 미확정으로 표시하고 필요한 근거를 적는다.\n- 경고는 관련 동작 앞에 쓴다. 위험과 피하는 방법을 명시한다.\n- 코드·식별자·명령·인용문은 원문을 유지한다. 한국어 문장에 영어 단어 수 제한을 기계적으로 적용하지 않는다.\n\n작성자와 검토자는 front matter, 용어 일관성, 문장별 단일 의미, 절차 순서, 확인 가능한 결과를 확인한다. 자동 메타데이터 검사는 문장의 의미나 STE 준수를 보증하지 않는다.\n";
+        let rel = "docs/agents/document-writing.md";
         assert!(is_stock_1_24(rel, stock));
         // setup이 찍는 front matter와 운영 모드 블록, Windows 체크아웃의 CRLF는 견주지 않는다
-        let stamped = format!("---\ntitle: Triage labels\nupdated: 2026-11-01\n---\n\n{stock}");
+        let stamped = format!("---\ntitle: 문서 작성 규칙\nupdated: 2026-11-01\n---\n\n{stock}");
         assert_eq!(
             split_front_matter(&stamped).0,
-            "---\ntitle: Triage labels\nupdated: 2026-11-01\n---\n"
+            "---\ntitle: 문서 작성 규칙\nupdated: 2026-11-01\n---\n"
         );
         assert!(is_stock_1_24(rel, &stamped));
         assert!(is_stock_1_24(rel, &stamped.replace('\n', "\r\n")));

@@ -341,9 +341,6 @@ pub struct DepsSelf {
 pub struct DepsPlugin {
     pub id: String,
     pub hosts: Vec<HostId>,
-    /// 설치 뒤에 내는 주의 문구의 이름. 모르는 값은 무시한다.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub notice: Option<String>,
 }
 
 /// `[[skills]]`: 사용자 스킬 묶음. `hosts`를 생략하면 네 호스트 전부다.

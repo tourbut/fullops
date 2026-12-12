@@ -7,8 +7,8 @@ use crate::facts::Facts;
 use crate::messages::hook::{self, Brief, RoleGuide};
 use crate::messages::parallel_brief;
 use crate::model::{
-    Actor, BriefAt, Caps, DecisionStatus, HookInput, HostId, Known, Mode, Parallel, RoleId,
-    Routing, RunOwner, Seat, SkillText, SnapshotState,
+    Actor, BriefAt, Caps, DecisionStatus, HookInput, Known, Mode, Parallel, RoleId, Routing,
+    RunOwner, Seat, SkillText, SnapshotState,
 };
 
 /// S-01·S-06의 대상 `source`. `fork`는 갈라진 새 세션이라 `startup`과 같게 다룬다.
@@ -188,7 +188,6 @@ pub(super) fn s01(input: &HookInput, facts: &mut dyn Facts) -> Finding {
         head: vec![role_text(facts, &actor)],
         // 역할 단위 배정은 워크트리가 갈라지는 병렬이라 기본값 read에서도 함께 배정한다(off만 뺀다)
         parallel_on: config.parallel != Parallel::Off,
-        pstack: facts.host() == HostId::Claude,
         ..Brief::default()
     };
     if matches!(actor.seat, Seat::Lead | Seat::Role { .. }) {

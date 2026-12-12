@@ -184,6 +184,9 @@ pub fn package_items(host: HostId) -> &'static [(&'static str, &'static str)] {
 
 /// `Assemble`의 `argv[0]`과 `HookFile`의 `argv`에 `install_plan`이 넣어 두는 자리표시자.
 /// 순수 함수는 플러그인 루트와 사용자 홈을 모르므로 부르는 쪽이 `Plan::bind`로 실제 경로를 채운다.
+/// Claude Code에 내장된 마켓플레이스. 등록 명령 없이 쓰므로 `[marketplaces]`에 두지 않는다.
+pub const CLAUDE_BUILTIN_MARKET: &str = "anthropic-plugin-directory";
+
 pub const PACKAGE_ROOT: &str = "<통합 패키지>";
 pub const GROK_HOOK_FILE: &str = "<GROK_HOME>/hooks/fullops.json";
 pub const FIXED_BIN: &str = "<고정 위치 실행본>";

@@ -21,7 +21,6 @@
 | 병합 전 독립 코드·문서 검토 | `config/review.json` · `fullops-review` 스킬 |
 | 과거 결정·교훈 | `guide/roles/<role>.md` |
 | 산출물과 원천 매핑 | `docs/deliverables/README.md` |
-| 외부 스킬 설정 | `guide/agents/{issue-tracker,triage-labels,domain}.md` |
 | 1.24.0의 옛 기록(읽기 전용) | `archive/` |
 
 작업의 흐름은 요구사항 → 설계 → 역할별 핸드오버 → worker 구현·검증 → 직접 회신 → 검토·기본 브랜치 병합 → 원격 push → 하위 워크트리 동기화다.

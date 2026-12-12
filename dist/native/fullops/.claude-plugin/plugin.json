@@ -8,12 +8,12 @@
       "name": "ponytail"
     },
     {
-      "marketplace": "claude-plugins-official",
-      "name": "mattpocock-skills"
+      "marketplace": "claude-community",
+      "name": "eli5"
     },
     {
-      "marketplace": "cursor-plugins",
-      "name": "pstack"
+      "marketplace": "anthropic-plugin-directory",
+      "name": "skill-creator"
     }
   ],
   "description": "Orca 안에서 역할별 worker의 배정·완료·리뷰·병합이 사람 없이 이어지게 하는 레포별 선택형 하네스",
@@ -21,5 +21,5 @@
   "name": "fullops",
   "repository": "https://github.com/tourbut/fullops",
   "skills": "./skills/",
-  "version": "2.9.23"
+  "version": "2.9.24"
 }

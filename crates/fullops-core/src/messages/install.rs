@@ -12,9 +12,6 @@ pub fn reason(_id: &str, _args: &[String]) -> Option<String> {
 /// `FULLOPS_OFFLINE=1`에서 `install`이 네트워크 단계를 건너뛸 때(설계 10.3절).
 pub const OFFLINE: &str = "폐쇄망 설정이라 플러그인 등록과 의존 설치를 건너뛰었다. 망이 열린 곳에서 `fullops install`을 다시 실행한다.";
 
-/// pstack을 설치했을 때(설계 10.3절). `deps.toml`의 `notice = "pstack"`이 가리킨다.
-pub const PSTACK: &str = "pstack의 '사람을 기다리지 않는다'·'다른 모델로 재시도' 규칙은 FullOps 규칙과 다르다. FullOps를 적용한 레포에서는 FullOps 규칙이 우선한다.";
-
 /// 고정 위치 실행본 없이 grok의 hook 등록 파일을 쓰려 할 때.
 pub const HOOK_NEEDS_RUNTIME: &str = "고정 위치 실행본이 없어 grok의 hook 등록 파일을 쓰지 않았다. `fullops install --only runtime`을 먼저 실행한다.";
 

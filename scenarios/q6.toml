@@ -98,13 +98,13 @@ expect = { verdict = "pass", exit = 0 }
 [[step]]
 act = "host_replies"
 when = ["claude", "plugin", "list"]
-stdout = [{ id = "fullops@fullops" }, { id = "ponytail@ponytail" }, { id = "pstack@cursor-plugins", enabled = false }]
+stdout = [{ id = "fullops@fullops" }, { id = "ponytail@ponytail" }, { id = "skill-creator@anthropic-plugin-directory", enabled = false }]
 [[step]]
 act = "runs_fullops"
 raw = true
 args = ["install", "--check", "--hosts", "claude"]
 env = { PATH = "../bin", FULLOPS_OFFLINE = "0" }
-expect = { verdict = "deny", exit = 2, escape = "claude: plugin mattpocock-skills@claude-plugins-official" }
+expect = { verdict = "deny", exit = 2, escape = "claude: plugin eli5@claude-community" }
 # 의존 목록이 바뀌면 설치 기록이 낡은 것이 된다
 [[step]]
 act = "file"

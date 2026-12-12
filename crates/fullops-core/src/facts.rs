@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 /// 모든 사실은 지연 계산이고, 읽지 못하면 `Unknown`이다. 호출 상한(설계 7.1절)을 넘는 요청도 `Unknown`이다.
 pub trait Facts {
     fn now(&self) -> i64;
-    /// hook 인자로 고른 어댑터의 ID. S-01의 pstack 문장과 S-06이 쓴다.
+    /// hook 인자로 고른 어댑터의 ID. S-06이 쓴다.
     fn host(&self) -> HostId;
     fn caps(&self) -> Caps;
     fn config(&mut self) -> Result<&Config, PolicyError>;

@@ -821,13 +821,6 @@ impl Runner<'_> {
                 if step.kind == StepKind::SelfInstall {
                     self.run_mut(host).self_installed = true;
                 }
-                let pstack =
-                    self.deps.plugins.iter().any(|p| {
-                        p.notice.as_deref() == Some("pstack") && step.argv.contains(&p.id)
-                    });
-                if pstack {
-                    self.notices.insert(msg::PSTACK);
-                }
             }
         }
     }

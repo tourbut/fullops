@@ -13,7 +13,7 @@ setup에서 이 레포를 직접 확인하고 채운다. 원본 템플릿의 기
 | 문서 언어 | 한국어 |
 
 개발 문서 기본 경로는 `.fullops/docs/`다. 기존 정본이 있으면 이동·복제하지 말고 아래 매핑과 산출물 인덱스를 해당 경로로 갱신한다.
-외부 스킬의 `docs/agents/`는 이 레포에서 `.fullops/guide/agents/`를 가리킨다.
+용어집은 `.fullops/docs/design-docs/context.md`, ADR은 `.fullops/docs/design-docs/adr/`에 둔다. 기존 도메인 문서가 있으면 그 경로를 이 표에 적고 재사용한다. 루트에 CONTEXT.md를 따로 만들지 않는다.
 
 ## 작업 검증
 
