@@ -79,6 +79,24 @@ pub(super) fn need_for(git: &GitCli, base: &Sha, head: &Sha) -> Result<(Need, bo
     Ok((need, baseline.fell_back))
 }
 
+/// 지도 원천이 있으면 `from..to`의 바뀐 부분 줄(LLM 0). 원천이 없거나 변경 통계를 못 구하면 빈 목록이다.
+pub(super) fn map_lines(root: &Path, git: &GitCli, from: &str, to: &str) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(root.join(layout::code_map())) else {
+        return Vec::new();
+    };
+    let map = match toml::from_str::<fullops_core::code_map::CodeMap>(&text) {
+        Ok(map) => map,
+        Err(e) => {
+            let why = e.message().to_string();
+            return vec![format!("WARNING MAP-001: 지도 원천을 읽지 못했다: {why}")];
+        }
+    };
+    let Some(stats) = git.numstat(from, to).yes() else {
+        return Vec::new();
+    };
+    fullops_core::code_map::lines(&fullops_core::code_map::changed(&map, &stats))
+}
+
 /// 같은 과제의 수락된 리뷰 뒤의 수정분만으로 크기 기준을 다시 잰다(설계 8.9절 증분 판정).
 /// 수락 기록(`accepted.json`) 가운데 head의 조상인 가장 늦은 것이 있고, 그 head부터 지금 head까지의 변경이 기준 아래면 리뷰가 필요 없다.
 /// 위험 경로(`review.always`)는 전체 변경에 그대로 적용한다: 전체 판정에 걸린 경로가 있으면 다시 재지 않는다.
@@ -387,9 +405,21 @@ fn need(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
         NeedAction::Ask => "사용자에게 진행·생략을 묻습니다(`fullops merge`가 결정을 엽니다)",
         NeedAction::Review => "`fullops review snapshot`으로 독립 리뷰를 받습니다",
     };
+    let map = map_lines(
+        &ctx.repo()?.root,
+        &git,
+        need.merge_base.as_str(),
+        head.as_str(),
+    );
+    let mut value = serde_json::to_value(&need).unwrap_or_default();
+    value["map"] = json!(map);
+    let tail: String = map.iter().map(|l| format!("\n{l}")).collect();
     ctx.print(
-        &format!("리뷰 판정 {}: {} 다음: {next}", need.action, need.reason),
-        serde_json::to_value(&need).unwrap_or_default(),
+        &format!(
+            "리뷰 판정 {}: {} 다음: {next}{tail}",
+            need.action, need.reason
+        ),
+        value,
     );
     Ok(EXIT_OK)
 }

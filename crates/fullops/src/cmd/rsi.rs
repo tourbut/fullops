@@ -3975,6 +3975,23 @@ fn record_cmd(ctx: &Ctx, now: i64, opts: &BTreeMap<&str, String>) -> Result<u8, 
         seconds % 3600 / 60,
         seconds % 60
     );
+    // 회차가 시작하기 전 HEAD(첫 부모 줄기)부터 지금까지 바뀐 부분. 지도 원천이 없으면 줄이 없다
+    let before = format!("--before=@{cycle}");
+    let start = super::merge::git_in(
+        &repo.root,
+        &["rev-list", "-1", "--first-parent", &before, "HEAD"],
+        std::time::Duration::from_secs(30),
+    );
+    let start = start.stdout_text().trim().to_string();
+    let map = match start.is_empty() {
+        true => Vec::new(),
+        false => {
+            super::review::map_lines(&repo.root, &GitCli::cli(repo.root.clone()), &start, "HEAD")
+        }
+    };
+    if !map.is_empty() {
+        observed.push(format!("- {}", map.join("\n- ")));
+    }
     let text = render_record(&[
         ("이름", name.clone()),
         ("날짜", super::task::date_of(cycle)),
@@ -4023,14 +4040,14 @@ fn record_cmd(ctx: &Ctx, now: i64, opts: &BTreeMap<&str, String>) -> Result<u8, 
     };
     let path = format!("{CYCLES}/{file}");
     ctx.print(
-        &match landed {
+        &(match landed {
             0 => format!(
                 "회차 기록 {name}을 적었습니다. lead가 기본 브랜치에서 `fullops rsi land`로 `{path}`에 커밋합니다(기다리는 기록 {}건).",
                 waiting(repo).len()
             ),
             _ => format!("회차 기록을 `{path}`에 커밋했습니다(push하지 않았습니다)."),
-        },
-        json!({ "record": name, "cycle": n, "path": path, "landed": landed > 0, "waiting": waiting(repo).len() }),
+        } + &map.iter().map(|l| format!("\n{l}")).collect::<String>()),
+        json!({ "map": map, "record": name, "cycle": n, "path": path, "landed": landed > 0, "waiting": waiting(repo).len() }),
     );
     Ok(EXIT_OK)
 }

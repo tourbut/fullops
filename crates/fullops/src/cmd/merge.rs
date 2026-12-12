@@ -27,7 +27,7 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-fn git_in(cwd: &Path, args: &[&str], timeout: Duration) -> fullops_ext::ProcResult {
+pub(super) fn git_in(cwd: &Path, args: &[&str], timeout: Duration) -> fullops_ext::ProcResult {
     let argv: Vec<String> = std::iter::once("git")
         .chain(args.iter().copied())
         .map(String::from)
@@ -588,6 +588,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     // 게이트 없이(날것 git merge·push) 통합 기준 ref에 이미 들어간 SHA. 막을 것이 없으므로 그 사실만 남긴다
     let ungated = landed && !recorded;
     let mut body = Vec::new();
+    let mut map = Vec::new();
     if ungated {
         body.push(
             "리뷰 판정: 병합 기록 커밋 없이 통합된 SHA라 리뷰·lint를 판정하지 못했다".to_string(),
@@ -613,6 +614,8 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             review_gate(ctx, &state, &key, &need, role, &design)?;
         }
         body.push(format!("리뷰 판정: {}", need.reason));
+        map = review::map_lines(&repo.root, &git, mb.as_str(), sha.as_str());
+        body.extend(map.iter().cloned());
         // M-05
         match &accept_lint {
             Some(reason) => body.push(format!("lint 증거 없이 병합: {reason}")),
@@ -847,13 +850,14 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let left_text: Vec<&str> = left.iter().map(String::as_str).collect();
     ctx.print(
         &format!(
-            "{key} 병합: {} ({how}, lint {lint}, 통합 위치 {place}).{}\n동기화한 역할: {}. 예약으로 남은 역할: {}.\n미처리 메시지: {}. 미정산 dispatch: {}.\n준비된 행: {}.\n다음: {}",
+            "{key} 병합: {} ({how}, lint {lint}, 통합 위치 {place}).{}{}\n동기화한 역할: {}. 예약으로 남은 역할: {}.\n미처리 메시지: {}. 미정산 dispatch: {}.\n준비된 행: {}.\n다음: {}",
             sha.short(7),
             if ungated {
                 " 이 SHA는 병합 기록 커밋 없이 통합돼 있어 리뷰·lint 게이트를 판정하지 못했습니다."
             } else {
                 ""
             },
+            map.iter().map(|l| format!("\n{l}")).collect::<String>(),
             list(&done),
             list(&left_text),
             list(&unacked),
@@ -863,7 +867,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         ),
         json!({
             "key": key, "sha": sha, "merge": how, "lint": lint, "pushed": pushed, "landing": place,
-            "ungated": ungated,
+            "ungated": ungated, "map": map,
             "synced": done, "sync_pending": left, "unacked": unacked, "unsettled": working,
             "ready": ready, "next": next,
         }),

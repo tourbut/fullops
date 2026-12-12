@@ -25,6 +25,10 @@ pub fn inside(path: &str) -> Option<&str> {
 pub const fn config_toml() -> &'static str {
     ".fullops/fullops.toml"
 }
+/// 지도 원천(개념·기능·구성 요소별 경로 glob). 없으면 바뀐 부분 한 줄이 꺼진다.
+pub const fn code_map() -> &'static str {
+    ".fullops/docs/design-docs/code-map.toml"
+}
 pub const fn plans() -> &'static str {
     ".fullops/PLANS.md"
 }
