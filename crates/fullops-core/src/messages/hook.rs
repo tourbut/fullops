@@ -70,6 +70,10 @@ pub fn reason(id: &str, args: &[String]) -> Option<String> {
             "{}: 범위 없는 파괴적 정리나 작업 폴더 밖의 삭제는 다른 프로젝트의 데이터까지 지운다.",
             a(0)
         ),
+        "T-20" => format!(
+            "{}: worker는 되돌리기 어려운 git 명령(강제 push, `reset --hard`, 강제 브랜치 삭제)을 부르지 않는다.",
+            a(0)
+        ),
         "X-00" => format!("정책 오류: {}", a(0)),
         "X-01" => format!(
             "lint 통과 기록이 덮지 못하는 변경이 있다(시작점 {}): {}.",

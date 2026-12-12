@@ -1852,6 +1852,18 @@ fn carry_waiver(repo: &Repo, item: &Item, mut c: Check) -> Check {
 
 /// `merge`가 부른다. 레저의 RSI 과제는 범위 검사를 통과하거나 사람 승인(`rsi check --decision`)이 있어야 병합한다.
 /// 레저에 없는 키는 그대로 지나간다. 검사하지 못하면 막는다.
+/// 과제 선택 권한(`autonomy = agent`)이 켜져 있고 `key`가 레저의 RSI 과제인가. 병합 리뷰 판정의 `ask`를 사람 대신 리뷰 진행으로 돌린다.
+pub(super) fn agent_task(ctx: &Ctx, key: &str) -> bool {
+    let Ok(repo) = ctx.repo() else {
+        return false;
+    };
+    let ledger = read_ledger(repo);
+    ledger.broken.is_none()
+        && ledger.item(key).is_some()
+        && rsi_config(ctx)
+            .is_ok_and(|cfg| autonomy_now(ctx, &cfg, &ledger).is_ok_and(|g| g.is_ok()))
+}
+
 pub(super) fn merge_gate(
     ctx: &Ctx,
     state: &State,
@@ -2209,6 +2221,30 @@ fn dream_work(v: &Seen, tracks: &[Track], now: i64) -> (Value, Vec<String>) {
             })
         })
         .collect();
+    // 같은 신호를 겨눈 과제가 두 번 이상 실패했다: 그 과제들이 함께 기댄 전제를 의심한다
+    let mut failed: BTreeMap<&str, Vec<&Item>> = BTreeMap::new();
+    for i in items.iter().filter(|i| {
+        matches!(
+            i.status.as_str(),
+            "rejected" | "no_effect" | "regressed" | "refuted"
+        ) && !v.ledger.cited(&i.id)
+    }) {
+        if let Some(signal) = &i.signal {
+            failed.entry(signal).or_default().push(i);
+        }
+    }
+    let premises: Vec<Value> = failed
+        .iter()
+        .filter(|(_, g)| g.len() >= 2)
+        .map(|(signal, g)| {
+            json!({
+                "signal": signal,
+                "evidence": g.iter().map(|i| &i.id).collect::<Vec<_>>(),
+                "hypotheses": g.iter().map(|i| &i.hypothesis).collect::<Vec<_>>(),
+                "notes": g.iter().filter_map(|i| i.note.as_ref()).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
     // 근거 없는 교훈
     let active = v.ledger.active_lessons();
     let unfounded: Vec<Value> = active
@@ -2235,14 +2271,14 @@ fn dream_work(v: &Seen, tracks: &[Track], now: i64) -> (Value, Vec<String>) {
         .map(|l| l.id.clone())
         .collect();
     (
-        json!({"duplicates": duplicates, "stale": stale, "promote": promote, "unfounded": unfounded}),
+        json!({"duplicates": duplicates, "stale": stale, "promote": promote, "premises": premises, "unfounded": unfounded}),
         overflow,
     )
 }
 
 fn work_count(work: &Value, overflow: &[String]) -> usize {
     let n = |k: &str| work[k].as_array().map_or(0, Vec::len);
-    n("duplicates") + n("stale") + n("promote") + n("unfounded") + overflow.len()
+    n("duplicates") + n("stale") + n("promote") + n("premises") + n("unfounded") + overflow.len()
 }
 
 /// 교훈 색인과 보관 파일을 레저에서 다시 쓴다(사람이 보는 파생 파일이다. 명령은 레저만 읽는다).
@@ -2988,6 +3024,7 @@ fn handoff_body(item: &Item, granted: Option<&Grant>, release: Option<&str>) -> 
         String::new(),
         format!("과제 키는 {id}를 그대로 씁니다. fullops-orca 흐름대로 `fullops route {id} --request \"<위 내용>\"` → `fullops task new` → `fullops dispatch {id}` → 리뷰 → `fullops merge {id}`로 진행합니다. 지금 배정하지 못하면 `fullops plan add {id}`로 대기 행에 둡니다."),
         format!("병합 전에 `fullops rsi check {id}`를 실행합니다. 종료 코드 2(보호 경로·기존 시험 변경, 누출, 지침 줄 순증)면 수정 배정하거나 결정 카드로 올립니다. `fullops merge {id}`도 같은 검사를 하고 위반이면 병합하지 않습니다. 사람이 승인했으면 `fullops rsi check {id} --decision <결정 ID>`로 면제를 적습니다."),
+        "완료 보고에 이 변경이 안전한 근거 사실 하나와 그것을 시험·실행으로 증명했는지(증명함/못 함)를 적습니다.".into(),
         "규칙: 이 과제 하나만 바꿉니다. 기존 시험·lint 통과와 위 완료 조건이 채택 조건입니다. 시험은 바꾼 부분만 표적으로 돌리고, 새 시험은 더하기만 합니다. 특정 시험·정답·과제 키·이슈 번호에 맞춘 규칙이나 분기는 기각합니다. 새 LLM 리뷰·통합 시험·상시 eval을 더하지 않습니다. 지침·규칙 문서는 늘린 만큼 정리합니다.".into(),
         format!("사람 승인: 운영 배포, {deletion}기본 동작 변경, {public}, 시험·CI·권한·승인 게이트·`[rsi]` 설정 변경은 `fullops decision add --key {id} --sha <완료 보고 SHA> --question \"…\"`로 결정 카드를 열고 멈춥니다."),
     ]);
@@ -3004,6 +3041,9 @@ fn handoff_body(item: &Item, granted: Option<&Grant>, release: Option<&str>) -> 
         body.push(format!(
             "과제 선택 권한: 주인이 RSI 과제를 고르고 배정하고 버리는 판단을 에이전트에게 맡겼습니다(`[rsi] autonomy = \"agent\"`, 사람 승인 유닉스 초 {}). 이 과제를 등록·배정할지 사용자에게 묻지 않고 판단합니다(`fullops rsi observe`의 `autonomy`로 확인합니다). `PLANS.md` 행의 원천에는 RSI 레저 {id}를 적습니다. 받지 않기로 하면 `fullops rsi set {id} --status dropped --note \"<왜>\"`로 닫습니다. 위 '사람 승인' 항목과 범위 검사는 그대로입니다.",
             grant.t
+        ));
+        body.push(format!(
+            "사람을 기다리지 않기: 병합의 리뷰 판정이 '물음'이면 `fullops merge {id}`가 사람에게 묻지 않고 리뷰 진행으로 처리합니다(`fullops review snapshot {id}`). 리뷰 면제는 그때도 사람만 합니다. worker의 범위·제품 질문은 lead가 추천안으로 답하고 `fullops rsi set {id} --note \"질문: <요지> / 답: <추천안>\"`로 남깁니다. 수정 차수가 예산을 넘으면 사람에게 올리지 않고 `fullops rsi set {id} --status rejected --note \"<왜>\"`로 닫습니다. 위 '사람 승인' 항목은 그때도 멈춥니다."
         ));
         let merge = format!(
             "병합과 릴리스: 주인이 맡겼습니다. 리뷰와 범위 검사를 통과한 완료 보고는 사용자에게 묻지 않고 `fullops merge {id}`로 병합하고 push합니다."
@@ -4859,6 +4899,10 @@ mod tests {
         assert!(on.contains("과제 선택 권한") && on.contains("묻지 않고"));
         assert!(!off.contains("과제 선택 권한"));
         assert!(on.contains("사람 승인: 운영 배포") && off.contains("사람 승인: 운영 배포"));
+        // 권한이 켜졌을 때만 사람을 기다리지 않는다. 안전 근거 한 줄은 어느 쪽에도 있다
+        assert!(on.contains("사람을 기다리지 않기") && !off.contains("사람을 기다리지 않기"));
+        assert!(on.contains("--status rejected") && on.contains("리뷰 면제는 그때도 사람만"));
+        assert!(on.contains("증명함/못 함") && off.contains("증명함/못 함"));
     }
 
     #[test]
@@ -5178,6 +5222,31 @@ mod tests {
         );
         // 교훈이 근거로 든 과제는 다시 후보로 내지 않는다
         assert!(work["promote"].as_array().unwrap().is_empty());
+        assert!(work["premises"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn dream_names_premises_of_repeated_failures_on_one_signal() {
+        let same = |t: i64, ev: &str, id: &str, status: &str| Line {
+            signal: Some("lint:E1".into()),
+            ..line(t, ev, id, status)
+        };
+        let lines = vec![
+            same(1, "add", "RSI-1", ""),
+            same(2, "set", "RSI-1", "rejected"),
+            same(3, "add", "RSI-2", ""),
+            same(4, "set", "RSI-2", "no_effect"),
+            // 다른 신호의 실패와 같은 신호의 채택은 묶지 않는다
+            line(5, "add", "RSI-3", ""),
+            line(6, "set", "RSI-3", "rejected"),
+            same(7, "add", "RSI-4", ""),
+            same(8, "set", "RSI-4", "adopted"),
+        ];
+        let (work, _) = dream_work(&seen(&lines), &[], 100 * DAY);
+        let premises = work["premises"].as_array().unwrap();
+        assert_eq!(premises.len(), 1, "{work}");
+        assert_eq!(premises[0]["signal"], "lint:E1");
+        assert_eq!(premises[0]["evidence"], json!(["RSI-1", "RSI-2"]));
     }
 
     /// `append`가 쓰는 대로 사슬을 이은 레저 글.

@@ -203,7 +203,8 @@ pub const TEMPLATE_SHA256: &[(&str, &str, &str)] = &[
     (".gitignore", "3df112b048cbfcd8631fb711881f292b3b528a237e49bfb46aabf044b521c611", "2.0.4"),
     (".gitignore", "c1f2793f36658052b50a4ebf42f86382cd6e63e15fa974067b0aa992674a6af1", ""),
     (".env.example", "4782c97dd32f7cc4d336f92c7ef223d509a4859c9521cc93e7a31418d171f659", ""),
-    ("config/lint.json", "d18a21bd28e6b3fe2100aaac6d49092b627002cdf1602217e57ea2ca4dfcc67e", ""),
+    ("config/lint.json", "d18a21bd28e6b3fe2100aaac6d49092b627002cdf1602217e57ea2ca4dfcc67e", "2.9.25"),
+    ("config/lint.json", "71cb9dcf28f28caaf9994438a2c84a138900d7053fa05f485683ff2668f0df0b", ""),
     ("config/review.json", "70f0df96517bc993e393e51d838e983a486695e633be92b57f86deacd267a940", ""),
     ("guide/FULLOPS.md", "b3b92dfd4e71a98418a5e850c060ae3518fb16649ae0d28d4fbde4ddbe62986f", "2.1.1"),
     ("guide/FULLOPS.md", "8efa239bbdc6214de3e85e0df4c3dfc4ec856298703408e4d3d45d9f68086c5e", "2.2.4"),
@@ -222,7 +223,8 @@ pub const TEMPLATE_SHA256: &[(&str, &str, &str)] = &[
     ("guide/rules/common/README.md", "9faa7f4a376f6009830e27ba6f122ddeb96d351ea71ca40798f5d408a41aed12", ""),
     ("guide/rules/common/coding-style.md", "4bfae58fa596aaa93eb32a4a36c4b8f50c0da99fe6b9596477fad978ecf1a035", ""),
     ("guide/rules/common/security.md", "d50e6f431b037879e67f303da3a8bd0c1b6e2750c6d7721e2894d66643cd6674", ""),
-    ("guide/rules/common/testing.md", "4bcef2204b99a63b52427cdb1c84e79d7c46096fd5c7c259bb058cb2a3f689d2", ""),
+    ("guide/rules/common/testing.md", "4bcef2204b99a63b52427cdb1c84e79d7c46096fd5c7c259bb058cb2a3f689d2", "2.9.25"),
+    ("guide/rules/common/testing.md", "9890b0aab2131b87957bf0f9ea25a34a8827dad9184ae0a80d7e39f0a27caa40", ""),
     ("guide/rules/common/ECC-LICENSE.txt", "326146379f01bb137c0a5d3c54770c1aa31076705c8b88a7f6b26a460f6221b2", ""),
     ("guide/agents/document-writing.md", "c567b0811576f1ef42a6b61c22c52c272387c5a1e3f0bc9d7265f32e9cc02b60", ""),
     ("guide/agents/domain.md", "2b177e6574a555b36b8227f04a0a6fe9966ad3a4f05c8652543bd9bcc5123786", "2.9.23"),
@@ -234,7 +236,8 @@ pub const TEMPLATE_SHA256: &[(&str, &str, &str)] = &[
     ("templates/handover.md", "c88c4e019869789ec09d9f300339e7889c10fd6c8b6fa13b11c8f63052322a94", "2.9.1"),
     ("templates/handover.md", "041816b57c31100aa1a9624073b6f89a0edd2eccb59d6ea6da2d75a938629615", "2.9.4"),
     ("templates/handover.md", "972c7c21fa8d5cda62c72aa59db3385f8b3341bc7a45ae6e5a69365fae639e9b", "2.9.12"),
-    ("templates/handover.md", "80037db9001ae87ba41924fc2d61e5fc0dafbd3eceef3d8b59cc44ce6f912c4f", ""),
+    ("templates/handover.md", "80037db9001ae87ba41924fc2d61e5fc0dafbd3eceef3d8b59cc44ce6f912c4f", "2.9.25"),
+    ("templates/handover.md", "61881241600c337cde7da2376dcd2ee37ce3b5bdd8c26ca2a1e27c783e518c3f", ""),
     ("templates/review-report.md", "0db6d863e938dd35fcb1dec0fc192a516abc1f21e628d5594e1299dc663f1764", ""),
     ("templates/intent.md", "6fcf4460b27e04391c097bd50f8fa64f1a57dff2f0c895e6d5445025939dc688", ""),
     ("docs/deliverables/README.md", "ef5ac8c0a70a51793cbbdb37849104066d8ee8af6aca528d2bfc0c3146a7b318", "2.0.4"),
@@ -327,6 +330,7 @@ pub const RELEASES: &[(&str, &str)] = &[
     ("2.9.23", include_str!("../assets/releases/2.9.23.md")),
     ("2.9.24", include_str!("../assets/releases/2.9.24.md")),
     ("2.9.25", include_str!("../assets/releases/2.9.25.md")),
+    ("2.9.26", include_str!("../assets/releases/2.9.26.md")),
 ];
 
 #[cfg(test)]

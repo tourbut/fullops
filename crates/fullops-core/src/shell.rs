@@ -572,8 +572,37 @@ fn git(args: &[Token]) -> Intent {
                 None => Intent::Other,
             }
         }
+        "push" | "reset" | "branch" => git_risk(sub, args.map(|t| t.text.as_str()).collect()),
         _ => Intent::Other,
     }
+}
+
+/// T-20이 worker에게 막는 git 명령. 강제 push는 `--force-with-lease`도 센다: worker는 push하지 않고 lead의 `merge`가 한다.
+fn git_risk(sub: &str, args: Vec<&str>) -> Intent {
+    let short = |c: char| {
+        args.iter().any(|a| {
+            a.strip_prefix('-')
+                .is_some_and(|s| !s.starts_with('-') && s.contains(c))
+        })
+    };
+    let long = |name: &str| {
+        args.iter()
+            .any(|a| *a == name || a.starts_with(&format!("{name}=")))
+    };
+    let what = match sub {
+        "push" if short('f') || long("--force") || long("--force-with-lease") => "git push --force",
+        // `+<ref>`는 그 ref만 강제로 올린다
+        "push" if args.iter().any(|a| a.starts_with('+')) => "git push +<ref>",
+        "reset" if long("--hard") => "git reset --hard",
+        "branch"
+            if short('D')
+                || ((short('d') || long("--delete")) && (short('f') || long("--force"))) =>
+        {
+            "git branch -D"
+        }
+        _ => return Intent::Other,
+    };
+    Intent::GitRisk { what: what.into() }
 }
 
 /// `docker`·`podman`의 범위 없는 정리. `--filter`가 있으면 범위가 있다고 본다.
@@ -1530,6 +1559,25 @@ mod tests {
         ];
         for (command, dialect, expected) in cases {
             assert_eq!(of(command, dialect), expected, "{command}");
+        }
+    }
+
+    #[test]
+    fn marks_risky_git() {
+        let risk = |what: &str| vec![Intent::GitRisk { what: what.into() }];
+        for (command, expected) in [
+            ("git push --force origin x", risk("git push --force")),
+            ("git push -fu origin x", risk("git push --force")),
+            ("git push --force-with-lease", risk("git push --force")),
+            ("git push origin +main", risk("git push +<ref>")),
+            ("git -C .. reset --hard HEAD~1", risk("git reset --hard")),
+            ("git branch -D old", risk("git branch -D")),
+            ("git branch --delete --force old", risk("git branch -D")),
+            ("git push -u origin x", vec![Intent::Other]),
+            ("git reset --soft HEAD~1", vec![Intent::Other]),
+            ("git branch -d old", vec![Intent::Other]),
+        ] {
+            assert_eq!(of(command, Bash), expected, "{command}");
         }
     }
 

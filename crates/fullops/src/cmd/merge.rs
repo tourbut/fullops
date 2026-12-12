@@ -52,7 +52,8 @@ fn review_gate(
         Evidence::Unfinished => return Err(refused("M-04", "unfinished", &[k, short])),
         Evidence::None => {}
     }
-    if need.action == NeedAction::Review {
+    // 과제 선택 권한이 켜진 RSI 과제는 사람을 기다리지 않고 리뷰를 받는다. 리뷰 면제(waive)는 그때도 사람만 한다
+    if need.action == NeedAction::Review || super::rsi::agent_task(ctx, k) {
         // 안내 경로(리뷰를 받으라는 첫 거절)는 사유를 갈라 RSI 후보에서 뺀다
         crate::usage::set_reason("M-04:auto".into());
         return Err(refused("M-04", "auto", &[k, short, &need.reason]));

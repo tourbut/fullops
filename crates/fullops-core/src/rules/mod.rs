@@ -116,6 +116,10 @@ fn design_seat(a: &Actor) -> bool {
 fn seated(a: &Actor) -> bool {
     matches!(a.seat, Seat::Lead | Seat::Role { .. }) && !a.sub
 }
+/// 역할 브랜치나 dispatch로 일하는 lead가 아닌 세션.
+fn worker(a: &Actor) -> bool {
+    !a.is_lead() && (matches!(a.seat, Seat::Role { .. }) || a.dispatch.is_some())
+}
 fn bound(a: &Actor) -> bool {
     a.dispatch.is_some()
 }
@@ -205,6 +209,9 @@ pub static RULES: &[Rule] = &[
         "없음"),
     rule!("T-19", PreToolUse, all, Deny, tool::t19,
         [("", "이 작업이 만든 대상만 이름이나 `--filter label=<프로젝트>`로 지정해 지운다. 지울 경로는 작업 폴더 안에서 적는다. 범위 밖 정리가 꼭 필요하면 사람에게 맡긴다")],
+        "없음"),
+    rule!("T-20", PreToolUse, worker, Deny, tool::t20,
+        [("", "멈추고 preamble의 Orca `ask`로 lead에게 무엇을 왜 지우거나 덮어쓰려는지 묻는다. 내 변경만 되돌리려면 `git revert`나 새 커밋, 브랜치 정리는 lead의 `fullops merge`에 맡긴다")],
         "없음"),
     rule!("X-00", Stop, all, BlockOnce, stop::x00, [("", "설정을 고치거나 새 세션")],
         "미설정 레포 빈 판정, fail-open, 정책 오류 차단"),

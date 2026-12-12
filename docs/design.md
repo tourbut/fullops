@@ -1119,6 +1119,7 @@ P-02의 분류. 프롬프트의 앞 공백과 줄바꿈을 뗀 글을 P라 한�
 | P가 `You have`로 시작하고 `orchestration message`를 담는다 | `machine:orca-message` | Orca가 터미널 세션에 넣는 알림 `You have <N> orchestration message(s). Run …`. Orca가 넣는 글은 줄바꿈으로 시작한다 |
 | P가 `──── From:`으로 시작하고 첫 줄의 괄호 안 주소 하나가 `[decision].relay`에 있다(앞의 `dispatch:`를 떼고 대소문자 무시) | `human-relay` | 사람의 답을 옮기는 중계 발신자(2.4.0). 터미널 방식 lead는 알림 글에 발신자가 없어 T-11(`check` 미리 보기)과 `fullops wait`가 메시지를 읽을 때 같은 판정으로 `human-relay` 한 줄을 더한다 |
 | P가 `──── From:`으로 시작한다 | `machine:orca-message` | Orca가 채팅 방식 세션에 메시지를 통째로 넣을 때의 첫 줄(코드에서 읽은 형태. 실제 글은 미정-M5) |
+| P가 `/loop`, `<<autonomous-loop`, `/fullops:fullops-rsi`로 시작한다 | `machine:loop` | RSI 회차를 다시 부르는 `/loop`·Orca 자동화 프롬프트. 사람이 친 글이 아니므로 리뷰 면제(SHA 고정 결정)의 사람 턴으로 세지 않는다 |
 | P가 `<task-notification>`을 담는다 | `machine:task-notification` | Claude Code의 백그라운드 작업 알림(태그 이름만 확인했다. hook의 `prompt`에 실리는지는 미정-M5) |
 | 그 밖 | `human` | - |
 
@@ -1155,6 +1156,7 @@ P-02의 분류. 프롬프트의 앞 공백과 줄바꿈을 뗀 글을 P라 한�
 | T-17 | 전체 | 셸 명령에 `fullops … rsi … resume`이 있다(아래) | Deny | 통과(명령을 나누지 못했다) | 멈춘 이유를 사용자에게 알리고 회차를 끝낸다. 브레이크는 사람이 터미널에서 직접 `fullops rsi resume`으로 푼다 |
 | T-18 | 전체 | 편집 도구의 대상이나, 읽기 전용이 아닌 셸 명령이 가리킨 경로가 RSI 기록 폴더(`…/fullops/rsi`) 아래다(아래) | Deny | 통과 | `fullops rsi add\|set\|lesson\|dream\|pause`로 적는다. 읽기는 `fullops rsi observe` |
 | T-19 | 전체 | 셸 명령이 범위 없는 파괴적 정리(`docker`·`podman`의 `volume prune`·`system prune`·`image prune -a`에 `--filter`가 없다)이거나, 재귀 삭제(`rm -r`·`Remove-Item -Recurse`)나 `git clean`의 대상이 작업 폴더 밖이다(아래) | Deny | 통과 | 이 작업이 만든 대상만 이름이나 `--filter label=<프로젝트>`로 지정해 지운다. 지울 경로는 작업 폴더 안에서 적는다. 범위 밖 정리가 꼭 필요하면 사람에게 맡긴다 |
+| T-20 | worker | 셸 명령이 강제 push(`--force`·`-f`·`--force-with-lease`·`+<ref>`), `git reset --hard`, 강제 브랜치 삭제(`branch -D`, `--delete --force`)다 | Deny | 통과 | 멈추고 preamble의 Orca `ask`로 lead에게 무엇을 왜 지우거나 덮어쓰려는지 묻는다. 내 변경만 되돌리려면 `git revert`나 새 커밋, 브랜치 정리는 lead의 `fullops merge`에 맡긴다 |
 
 T-05의 조건:
 
@@ -1181,6 +1183,8 @@ RSI 기록과 브레이크(T-17·T-18. 2.7.0. 8.16절). 가변 하네스가 자�
 
 - T-17: `fullops` 명령의 인자에 `rsi`가 있고 그 뒤 어디든 `resume`이 있으면 걸린다(`rsi --minutes 5 resume`처럼 옵션을 끼워도 같다). 경로로 부른 실행 파일, 셸에 넘긴 스크립트(`bash -c`)도 같은 명령이다. hook이 놓치는 꼴(스크립트 파일, 다른 해석기를 거친 호출)과 hook이 없는 호스트는 CLI가 막는다: `rsi resume`은 표준 입력이 터미널이 아니면 종료 2(`human_only`)다. 과제 선택 권한의 승인(`rsi resume --autonomy agent`. 8.16절)도 같은 명령이라 함께 걸린다.
 - T-18: 경로는 이름으로 가린다(`fullops/rsi` 뒤가 끝이거나 `/`인 글. `\`와 대소문자는 가리지 않는다). 기록 폴더는 Git 공용 디렉터리에 있어 워크트리에서는 레포 루트 밖이므로 루트 기준 상대 경로로 보지 않는다. 편집 도구(`Write`·`Edit`·patch)는 대상 경로와 실제 경로를 본다. 셸은 명령마다 인자를 본다: 공백이 없는 인자, 변수·명령 치환이 든 인자, 해석기(`python`·`node`·`perl`·`ruby`·`php`)의 스크립트 인자가 그 경로를 품으면 걸린다. 읽기 명령(`cat`·`head`·`tail`·`grep`·`ls`·`Get-Content` 등)은 출력 방향 바꾸기(`>`. `2>/dev/null`·`2>&1` 제외)가 없으면 통과다. 공백이 든 글(커밋 메시지)에 경로를 적은 것은 걸리지 않는다. 한계: 완벽한 셸 해석이 아니다. 스크립트 파일 안에서 쓰는 것, 폴더로 옮겨 간 뒤 이름만 적는 것 가운데 일부는 놓친다. 놓친 편집은 레저의 해시 사슬이 잡는다(8.16절).
+
+위험한 git 명령(T-20). worker(역할 브랜치나 dispatch로 일하는 lead가 아닌 세션)는 push하지 않고 lead의 `fullops merge`가 병합·push한다. 그래서 강제 push는 `--force-with-lease`도 막는다(남의 커밋을 지키는 장치일 뿐 이력을 덮어쓰는 것은 같다). 작업 폴더 안의 `git clean`은 막지 않는다(밖은 T-19). lead와 `merge`가 안에서 부르는 git은 대상이 아니다. `migrate`가 실패하면 안내하는 `git reset --hard` 복구는 lead가 하므로 겹치지 않는다.
 
 파괴적 정리(T-19). 워커가 범위 없이 `docker volume prune`을 실행해 같은 PC의 다른 프로젝트 볼륨까지 지울 수 있었다. 작업 폴더는 워크트리 루트다. 상대 경로는 hook의 `cwd` 기준으로 풀고 경로를 글자로만 본다(링크를 따라가지 않는다). 홈(`~`·`$HOME`·`%USERPROFILE%`)으로 시작하는 경로는 밖이다. 그 밖의 풀리지 않은 변수는 모름이라 통과다. 작업 폴더보다 깊은 임시 폴더(경로 마디 `tmp`·`temp`) 아래는 통과다. `git clean`은 `-C <폴더>`의 폴더나 적은 경로를 보고, 경로 없이 작업 폴더의 레포를 비우는 것과 `-n`은 통과다. 한계: 완벽한 셸 해석이 아니다. 스크립트 파일 안의 명령과 폴더로 옮겨 간 뒤의 상대 경로는 놓친다.
 
@@ -1734,7 +1738,7 @@ M-04에서 `need.required`일 때:
 | `tasks/<KEY>/reviews/<sha 12자>/accepted.json`이 유효하다(8.9절) | 통과 |
 | 그 base·head의 `waiver.json`이 있다 | 통과 |
 | `result.json`이 있고 결론이 `reject`이거나 미해결 critical·high가 있다 | 거절. 탈출구: 수정 배정(`fix_round`: 그 보고의 역할로 `task reopen` → `dispatch --purpose fix`, 설계 역할의 보고면 `route --force --request` → 설계 역할 배정) 뒤 새 SHA로 다시 |
-| 리뷰 기록이 없고 `review.auto`가 참이다 | 거절. 탈출구: `fullops review snapshot <KEY>` |
+| 리뷰 기록이 없고 `review.auto`가 참이거나, 과제 선택 권한(`[rsi] autonomy = "agent"`)이 켜진 RSI 과제다 | 거절. 탈출구: `fullops review snapshot <KEY>`. RSI 과제도 면제(`생략`)는 사람 결정으로만 한다 |
 | 리뷰 기록이 없고 `review.auto`가 거짓이며 그 SHA에 묶인 결정이 없다 | 결정을 연다(질문: 판정 사유·예상 비용·선택지 `진행`/`생략`, `sha` 고정, blocks `[KEY]`). 종료 코드 3 |
 | 그 SHA의 결정이 열려 있다 | 종료 코드 3. 결정 ID를 다시 출력한다 |
 | 그 SHA의 결정 답이 `생략`이다 | 거절. 탈출구: `fullops review waive <KEY> --decision <ID> --reason …` |
@@ -3818,7 +3822,7 @@ Python 플러그인 제거는 2주 문제없이 쓴 뒤 따로 승인받는다.
 | 완성본으로 두는 것 | `GitCli`의 메서드 전부, `OrcaCli`의 메서드 전부, `proc::run`(기본 구현), `caps_of`·`host_of_agent`, `parallel_brief`·`spec_command`, `baseline`(store의 글을 받는 함수와 core의 고르는 함수), `resolve_actor`(`sub` 포함), `State::sub_open`, `orca_wakes`·`ack_by`, `fixed_bin`, `load_deps`·`parse_deps`, `parse_packet`·`parse_packet_outcomes`, `skill_roots`(agy 포함), `path_text`·`same_path`, `stage_of`·`ready`, `fullops::assets`의 네 상수와 네 파일(10.1절), 네 호스트 어댑터의 `pass` |
 | 저장 | `fullops-store`의 `discover`, `load_config`, `read_state`·`update_state(repo, wait, derived, f)`(잠금·원자 교체·6.2.3절의 `status.json`), 세션 읽기·쓰기(모르는 필드 보존, `prompt_fp`), `read_plan(repo, template)`, `read_packet`·`read_packet_outcomes`, `load_deps(plugin_root, builtin)`(`deps.toml`의 TOML 해석과 10.7절 필드 규칙 검증. `fullops-core`는 `toml` 크레이트를 쓰지 않는다), 10.2절에 적은 그 밖의 함수 |
 | 파서 | `frontmatter`(6.1.3절의 1.24.0 문법과 쓰는 규칙), `plan`(6.1.2절), `config` 검증과 `baseline`. `deps.toml`의 파서는 위 저장 행의 `fullops-store::load_deps`다 |
-| 규칙 표 골격 | `RULES`에 모든 ID(S-00~S-06, P-00~P-03, T-00~T-19, X-00~X-07, F-01)·이벤트·강도·`escapes`·`origin`을 넣고 `check`는 `Finding::None`. `fullops rules` |
+| 규칙 표 골격 | `RULES`에 모든 ID(S-00~S-06, P-00~P-03, T-00~T-20, X-00~X-07, F-01)·이벤트·강도·`escapes`·`origin`을 넣고 `check`는 `Finding::None`. `fullops rules` |
 | 문구 골격 | `messages/mod.rs`(공통 조립 함수와 `parallel_brief`)와 묶음별 파일 여섯(`hook`·`flow`·`merge`·`lint`·`explore`·`install`. 빈 골격) |
 | 시험 도구 | `fullops-testkit`: 임시 레포·원격·워크트리·임시 홈 빌더, `fake-orca`(각본 파일 규약. 소비형과 `--peek`의 차이, `--retry-request`를 흉내 낸다), `fake-host`, `fake-curl`, `ScriptJudge`, 시나리오 파일 형식(12.1절. `pending` 포함), `rs` 구동기의 동사 목록. `Setup.host`의 네 호스트마다 `scenarios/fixtures/host/`의 입력 모양과 등록 인자로 hook을 부르고 출력 글을 `verdict` 어휘로 옮긴다. `Setup.parallel` |
 | CLI 규약 | 8.1절: 종료 코드, 출력 자리, `--json`의 네 형태, 거절 출력, 호출자 판정 함수, 인자 없는 실행의 종료 코드 0, 활성 표식·정책 오류의 예외 목록 |
