@@ -17,6 +17,7 @@ pub mod plan;
 pub mod review;
 pub mod rules;
 pub mod shell;
+pub mod wiki;
 
 pub use config::{PolicyError, PolicyKind, is_code};
 pub use derive::{ready, stage_of};
