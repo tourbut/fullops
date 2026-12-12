@@ -128,6 +128,10 @@ pub fn reason(id: &str, args: &[String]) -> Option<String> {
         ),
         ("R-04", _) => "인박스의 `## 완료 보고` 절이 비어 있다.".into(),
         ("R-11", _) => "하위 worker의 보고를 아직 받아 처리하지 않았다.".into(),
+        ("R-12", _) => format!(
+            "UI 파일 {}건을 바꿨는데 완료 보고에 `디자인 스킬:` 줄이 없다.",
+            a(0)
+        ),
         _ => return None,
     })
 }

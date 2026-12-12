@@ -15,19 +15,31 @@ description: FullOps 활성 레포에서 UI/UX 설계·화면 구현·디자인 
 
 호스트·모델·effort는 대화의 사용자 지정, 이번 과제에 기록된 값, `fullops.toml`의 `[models]` 후보 순으로 따른다. 호스트를 바꾸면 이전 제공사의 모델 이름을 그대로 넘기지 않는다. 브랜드별 우열을 전제로 자동 배정하지 않는다.
 
-주 스킬은 하나만 고른다. 사용자가 지정한 스킬이 먼저다.
+단계마다 주 스킬을 하나 고르고 실제로 부른다. 사용자가 지정한 스킬이 먼저다. 이 문서를 읽은 것으로 스킬 호출을 대신하지 않는다.
 
-| 작업 | 주 스킬 | 필요할 때의 보조 검토 |
+| 단계 | 주 스킬 | 필요할 때의 보조 검토 |
 |---|---|---|
-| 새 화면, 시각 방향, 화면 구현 | `frontend-design` | 코드 접근성 검토에 `web-design-guidelines` |
-| 팔레트·폰트·스타일·디자인 시스템 검색 | `ui-ux-pro-max` | 기존 화면과의 일관성 검토 |
-| 기존 화면의 비평·audit·polish | `impeccable` | 코드 검토에 `web-design-guidelines` |
+| 설계: 새 화면의 시각 방향·구조 | `frontend-design` | 팔레트·폰트·스타일 후보 검색에 `ui-ux-pro-max` |
+| 디자인 시스템·토큰 정리 | `ui-ux-pro-max` | `DESIGN.md`·토큰 문서화에 `impeccable` |
+| 화면 구현 | `frontend-design` | 없음 |
+| 비평·audit | `impeccable`(critique·audit) | 코드 기준 검토에 `web-design-guidelines` |
+| 다듬기(polish·harden) | `impeccable` | 없음 |
+| 접근성·인터페이스 지침 검토 | `web-design-guidelines` | 없음 |
+| 구조도·흐름도 | `diagram-design` | 없음 |
 
-네 스킬은 `fullops install`이 네 호스트에 사용자 스킬로 설치한다. 설치됐는지는 `fullops install --check`가 알려 준다(빠진 것은 `<호스트>: skill <이름>` 줄로 나온다). 주 스킬과 이번 보조 검토의 원문만 읽는다.
+부르는 방법은 호스트마다 다르다.
+
+- Claude Code: `Skill` 도구에 스킬 이름(`frontend-design`, `impeccable` 등)을 준다.
+- Codex: 프롬프트에 `$<스킬 이름>`을 적어 부른다.
+- grok·agy: 스킬 도구로 부르고, 도구가 없으면 `fullops install`이 설치한 그 스킬의 `SKILL.md` 원문을 읽고 절차를 따른다.
+
+UI 파일(`.tsx`·`.jsx`·`.vue`·`.svelte`·`.css`·`.scss`·`.less`·`.html`)을 바꾼 과제는 완료 보고에 `디자인 스킬: <스킬>(<단계>), …` 한 줄이 있어야 `fullops done`이 통과한다(R-12). 스킬을 쓰지 않았으면 `디자인 스킬: 없음(<사유>)`으로 적는다.
+
+이 스킬들은 `fullops install`이 네 호스트에 사용자 스킬로 설치한다. 설치됐는지는 `fullops install --check`가 알려 준다(빠진 것은 `<호스트>: skill <이름>` 줄로 나온다). 주 스킬과 이번 보조 검토의 원문만 읽는다.
 
 선택형 도구(브라우저 조작 도구, Impeccable 엔진, shadcn 연동)는 플러그인이 설치하지 않는다. `fullops install --check`와 `fullops doctor`가 안내만 하고, 쓰는 레포가 직접 설치한다. 설치돼 있지 않으면 그 도구에 기대는 검사는 미실행으로 적는다.
 
-완료 조건: 대상 화면과 범위, 호스트·모델·effort, 주 스킬과 보조 검토를 인박스에 적었다.
+완료 조건: 대상 화면과 범위, 호스트·모델·effort, 단계별 주 스킬과 보조 검토를 인박스의 `디자인 스킬` 칸에 적었다.
 
 ## 2. 디자인 정본과 인계
 
@@ -44,4 +56,4 @@ description: FullOps 활성 레포에서 UI/UX 설계·화면 구현·디자인 
 
 ## 4. 완료
 
-완료 보고에 바꾼 화면, 따른 디자인 정본, 정본과 달라진 판단과 되돌리는 방법, 실행한 검증과 못 한 검증을 적고 `fullops done`으로 끝낸다. 디자인 정본을 바꿨으면 `fullops-deliverables`로 해당 산출물 문서를 갱신한다.
+완료 보고에 `디자인 스킬:` 줄(부른 스킬과 단계), 바꾼 화면, 따른 디자인 정본, 정본과 달라진 판단과 되돌리는 방법, 실행한 검증과 못 한 검증을 적고 `fullops done`으로 끝낸다. 디자인 정본을 바꿨으면 `fullops-deliverables`로 해당 산출물 문서를 갱신한다.

@@ -3200,6 +3200,30 @@ fn dispatch_rerun_after_success_starts_no_second_worker() {
     assert_eq!(calls(&d.sb, "worker-start").len(), 3);
 }
 
+/// R-12: UI 파일을 바꾼 과제는 완료 보고의 `디자인 스킬:` 줄 없이 끝나지 않는다.
+#[test]
+fn done_wants_the_design_skill_line_for_ui_files() {
+    let mut d = Driver::new(&Setup::default());
+    let finish = "[[step]]\nact = \"worker_lints\"\nrole = \"dev\"\nexpect = { verdict = \"pass\" }\n\
+                  [[step]]\nact = \"worker_finishes\"\nrole = \"dev\"\n";
+    steps(
+        &mut d,
+        &format!(
+            "{DISPATCH}[[step]]\nact = \"worker_works\"\nrole = \"dev\"\nkey = \"A-1\"\npath = \"web/app.css\"\n{}\
+             {finish}expect = {{ verdict = \"deny\", rule = \"R-12\", escape = \"디자인 스킬:\" }}\n",
+            report("dev")
+        ),
+    );
+    steps(
+        &mut d,
+        &format!(
+            "[[step]]\nact = \"edits_file\"\nwho = \"dev\"\npath = \".fullops/inbox/to_dev.md\"\nold = \"구현과 확인을 마쳤다.\"\n\
+             new = \"구현과 확인을 마쳤다.\\n디자인 스킬: impeccable(다듬기)\"\n[[step]]\nact = \"commits\"\nwho = \"dev\"\n\
+             {finish}expect = {{ verdict = \"pass\" }}\n"
+        ),
+    );
+}
+
 /// R4-5: 읽을 수 없는 인박스를 '없음'으로 보고 R-04·R-06을 건너뛰지 않는다.
 #[test]
 fn done_refuses_an_inbox_it_cannot_read() {

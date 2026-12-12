@@ -29,6 +29,9 @@ fn report_lines(text: &str) -> Vec<&str> {
         .collect()
 }
 
+/// R-12가 디자인 스킬 사용 기록을 요구하는 UI 파일 확장자. 코드 확장자(`[code]`)를 거친 변경 파일에만 댄다.
+const UI_EXTENSIONS: [&str; 8] = [".tsx", ".jsx", ".vue", ".svelte", ".css", ".scss", ".less", ".html"];
+
 /// `HEAD` 커밋의 제목이 `fullops: 완료 기록 <KEY> (<R>)`이면 그 키와 역할.
 /// 최근 `depth`개 커밋 가운데 가장 새 완료 기록 커밋의 과제와 역할.
 fn logged(repo: &Repo, depth: u32) -> Option<(TaskKey, RoleId)> {
@@ -172,6 +175,8 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
 
     let mut refused = Vec::new();
     let mut evidence = None;
+    // 이번 변경 가운데 UI 파일 수(R-12)
+    let mut ui = 0;
     if failed.is_none() {
         // R-02
         let dirty = git.status(None).yes().map_or(1, |entries| entries.len());
@@ -204,6 +209,13 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             );
             match found.yes().map(|found| (found.set.start, found.set.code)) {
                 Some((start, code)) => {
+                    ui = code
+                        .iter()
+                        .filter(|path| {
+                            let path = path.to_ascii_lowercase();
+                            UI_EXTENSIONS.iter().any(|ext| path.ends_with(ext))
+                        })
+                        .count();
                     evidence = changes::pass_covers(&mut gate, repo, &now_head, Some(&start))
                         .yes()
                         .flatten();
@@ -234,6 +246,19 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                         "R-04",
                         &[],
                         "인박스의 `## 완료 보고`에 브랜치·SHA·검증 결과를 적고 커밋한다",
+                        2,
+                    ));
+                }
+                // R-12: UI를 바꾼 과제는 어느 디자인 스킬을 어느 단계에서 불렀는지 남긴다(안 썼으면 없음과 사유)
+                if ui > 0
+                    && !report_lines(&text)
+                        .iter()
+                        .any(|line| line.contains("디자인 스킬:") && !template.contains(line))
+                {
+                    refused.push(refusal(
+                        "R-12",
+                        &[&ui.to_string()],
+                        "`## 완료 보고`에 `디자인 스킬: <스킬>(<단계>), …` 한 줄을 적고 커밋한다(`fullops-frontend` 표). 쓰지 않았으면 `디자인 스킬: 없음(<사유>)`",
                         2,
                     ));
                 }
