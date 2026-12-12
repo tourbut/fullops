@@ -331,6 +331,7 @@ pub const RELEASES: &[(&str, &str)] = &[
     ("2.9.24", include_str!("../assets/releases/2.9.24.md")),
     ("2.9.25", include_str!("../assets/releases/2.9.25.md")),
     ("2.9.26", include_str!("../assets/releases/2.9.26.md")),
+    ("2.9.27", include_str!("../assets/releases/2.9.27.md")),
 ];
 
 #[cfg(test)]
