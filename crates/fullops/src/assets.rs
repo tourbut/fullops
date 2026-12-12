@@ -242,7 +242,8 @@ pub const TEMPLATE_SHA256: &[(&str, &str, &str)] = &[
     ("templates/review-report.md", "0db6d863e938dd35fcb1dec0fc192a516abc1f21e628d5594e1299dc663f1764", ""),
     ("templates/intent.md", "6fcf4460b27e04391c097bd50f8fa64f1a57dff2f0c895e6d5445025939dc688", ""),
     ("docs/deliverables/README.md", "ef5ac8c0a70a51793cbbdb37849104066d8ee8af6aca528d2bfc0c3146a7b318", "2.0.4"),
-    ("docs/deliverables/README.md", "219497c72d19423590fe20931e72350115c150dc8c58090a917f46ed1c565638", ""),
+    ("docs/deliverables/README.md", "219497c72d19423590fe20931e72350115c150dc8c58090a917f46ed1c565638", "2.9.27"),
+    ("docs/deliverables/README.md", "b3c3ce975906e899cb8b266607d36996502e10a68fa105445a82b761e52cf4b1", ""),
 ];
 
 /// 빈 채로 두는 폴더. `init`이 `.gitkeep`을 둔다.
@@ -333,6 +334,7 @@ pub const RELEASES: &[(&str, &str)] = &[
     ("2.9.25", include_str!("../assets/releases/2.9.25.md")),
     ("2.9.26", include_str!("../assets/releases/2.9.26.md")),
     ("2.9.27", include_str!("../assets/releases/2.9.27.md")),
+    ("2.9.28", include_str!("../assets/releases/2.9.28.md")),
 ];
 
 #[cfg(test)]

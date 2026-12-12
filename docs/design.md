@@ -1765,6 +1765,7 @@ M-04에서 `need.required`일 때:
 - 거절 ID: `resume`에서 보류된 대상이 없으면 `HD-01`, `completion set-sha`의 거절(모르는 메시지 ID, 이미 통합된 completion, 풀 수 없는 SHA)은 `HD-02`, `hold`의 대상 없음은 `M-02`다. `sync`는 반영하지 못한 역할이 있으면 `M-11`로 종료 코드 2, 충돌해 되돌렸으면 종료 코드 3이다.
 - `drift`는 역할 브랜치 tip이 통째로 통합 기준 ref에 들어간 경우만 센다(first-parent, 병합 커밋 제외, 기록 경로 제외). `merge`로 통합한 건은 항상 `null`이다.
 - `completion set-sha`, `decision add|answer --sha`, `review … --sha`는 40자가 아닌 값을 `rev-parse`로 푼다(짧은 SHA와 ref를 받는다).
+- 지도 원천 `.fullops/docs/design-docs/code-map.toml`(2.9.28)이 있으면 M-04가 `numstat(merge-base, sha)`를 그 `[[part]].paths` glob에 대어 `바뀐 기능/구성 요소: <이름>(+추가 −삭제), …` 한 줄을 병합 기록 본문과 출력에 붙이고 `--json`에 `map`(줄 목록)을 둔다. 어느 glob에도 안 맞는 파일이 있으면 `WARNING MAP-001` 한 줄이다(lint 규칙이 아니라 출력 경고다). `review need`(merge-base..head)와 `rsi record`(회차 시작 전 첫 부모 커밋..HEAD, 회차 기록의 관찰 절)도 같은 줄을 붙인다. 원천이 없으면 아무 줄도 없다. LLM을 부르지 않는다.
 
 ### 8.9 `review`
 

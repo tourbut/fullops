@@ -2,6 +2,7 @@
 
 아래 경로는 `.fullops/` 기준 기본 매핑이다. 기존 원천이 있으면 실제 경로로 바꾼다.
 원천 문서는 필요할 때 작성한다. 생성 전 링크를 완료 산출물로 보고하지 않는다.
+D03에는 지도 원천 `docs/design-docs/code-map.toml`(개념·기능·구성 요소별 경로 glob)과 그 그림 `docs/design-docs/code-map.html`을 함께 둔다. 원천이 있으면 `fullops merge`·`review need`·`rsi record`가 "바뀐 기능/구성 요소" 한 줄을 붙인다. 쓰는 법은 `fullops-deliverables` 스킬의 "지도" 절이다.
 
 | ID | 단계 | 산출물 | 원천 | 상태 |
 |---|---|---|---|---|

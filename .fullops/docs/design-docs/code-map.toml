@@ -1,0 +1,187 @@
+# 지도 원천: fullops의 개념·주요 기능이 걸리는 코드 구성 요소와 외부 서비스.
+# 형식: [[part]] 하나가 지도의 상자 하나다.
+#   name     상자 이름(1~3단어)
+#   kind     concept(개념) | feature(주요 기능) | component(코드 구성 요소)
+#   summary  한 줄 요약
+#   paths    레포 기준 경로 glob. `fullops merge`·`review need`·`rsi record`가 `git diff --numstat`을 여기에 대어
+#            "바뀐 기능/구성 요소: …" 한 줄을 만든다. 어느 glob에도 안 맞는 파일은 WARNING MAP-001 하나로 알린다.
+#   uses     이 상자가 기대는 다른 상자 이름
+#   services 바깥 서비스·도구
+# 원천: docs/design.md 4절 용어·11절 기능 대응표, PLANS.md, .fullops/tasks 완료 기록, `git ls-files`의 폴더 목록.
+# 고치는 때: D03 작업, 그리고 MAP-001 경고가 뜰 때. 그림은 fullops-deliverables의 "지도 그리기" 절차로 그린다.
+
+# ── 코드 구성 요소 ──
+
+[[part]]
+name = "CLI"
+kind = "component"
+summary = "fullops 명령 진입점과 하위 명령"
+paths = ["crates/fullops/src/cmd/**", "crates/fullops/src/cli.rs", "crates/fullops/src/main.rs", "crates/fullops/src/usage.rs", "crates/fullops/src/assets.rs", "crates/fullops/tests/**"]
+uses = ["core", "store", "ext"]
+
+[[part]]
+name = "hook"
+kind = "component"
+summary = "호스트 hook 어댑터: 거부·안내·종료 차단"
+paths = ["crates/fullops/src/hook/**"]
+uses = ["core", "store"]
+services = ["Claude Code", "Codex", "grok", "agy"]
+
+[[part]]
+name = "core"
+kind = "component"
+summary = "순수 판정: 규칙, 모델, 메시지, lint 규칙"
+paths = ["crates/fullops-core/**"]
+
+[[part]]
+name = "store"
+kind = "component"
+summary = "상태·세션·추적 파일 읽기와 잠금"
+paths = ["crates/fullops-store/**"]
+uses = ["core"]
+
+[[part]]
+name = "ext"
+kind = "component"
+summary = "바깥 도구 호출: git, Orca, 호스트 CLI"
+paths = ["crates/fullops-ext/**"]
+uses = ["core"]
+services = ["git", "Orca"]
+
+[[part]]
+name = "testkit"
+kind = "component"
+summary = "시나리오 구동기와 가짜 호스트"
+paths = ["crates/fullops-testkit/**", "scenarios/**"]
+uses = ["CLI", "hook"]
+
+[[part]]
+name = "레포 자산"
+kind = "component"
+summary = "setup이 레포에 까는 규약·템플릿·릴리스 노트"
+paths = ["crates/fullops/assets/**"]
+
+[[part]]
+name = "플러그인"
+kind = "component"
+summary = "호스트별 플러그인 패키지와 스킬"
+paths = ["plugin/**", ".claude-plugin/**", ".agents/**"]
+uses = ["CLI"]
+services = ["Claude Code", "Codex", "grok", "agy"]
+
+[[part]]
+name = "panel"
+kind = "component"
+summary = "상태 패널(Node)"
+paths = ["panel/**"]
+uses = ["CLI"]
+
+[[part]]
+name = "빌드·배포"
+kind = "component"
+summary = "xtask, CI, 배포본, npx 설치, 카탈로그"
+paths = ["xtask/**", ".github/**", "dist/**", "npx/**", "scripts/**", "Cargo.toml", "Cargo.lock", ".cargo/**", "package.json", "orca-catalog.json", ".gitattributes", ".gitignore"]
+services = ["GitHub Actions", "npm"]
+
+[[part]]
+name = "문서"
+kind = "component"
+summary = "설계서, 계약, 결정, 안내 문서"
+paths = ["docs/**", "README.md", "AGENTS.md", "CLAUDE.md", "GEMINI.md"]
+
+[[part]]
+name = "하네스 기록"
+kind = "component"
+summary = "이 레포 자신의 .fullops 기록(과제, RSI 회차, 산출물)"
+paths = [".fullops/**"]
+
+# ── 개념 ──
+
+[[part]]
+name = "역할·인박스"
+kind = "concept"
+summary = "브랜치가 정하는 lead·worker 역할과 역할당 인박스 하나"
+paths = ["crates/fullops/src/cmd/task.rs", "crates/fullops/src/cmd/status.rs", "crates/fullops/src/cmd/mode.rs", "crates/fullops-core/src/rules/session.rs", "crates/fullops-core/src/model/session.rs"]
+uses = ["store"]
+
+[[part]]
+name = "상태·완료 보고"
+kind = "concept"
+summary = "State, Completion, 통합 위치, 기록 커밋 세 개"
+paths = ["crates/fullops-core/src/model/state.rs", "crates/fullops-core/src/model/records.rs", "crates/fullops-core/src/derive.rs", "crates/fullops-store/**", "crates/fullops/src/cmd/hold.rs", "crates/fullops/src/cmd/done.rs"]
+
+[[part]]
+name = "결정·질문 카드"
+kind = "concept"
+summary = "사람에게 묻는 결정과 답 기록"
+paths = ["crates/fullops/src/cmd/decision.rs"]
+
+[[part]]
+name = "산출물 D01~D13"
+kind = "concept"
+summary = "기획·설계·이행 산출물과 front matter 도장"
+paths = ["crates/fullops/src/cmd/doc.rs", "crates/fullops-core/src/frontmatter.rs", "plugin/skills/fullops-deliverables/**", ".fullops/docs/**"]
+
+# ── 주요 기능 ──
+
+[[part]]
+name = "배정"
+kind = "feature"
+summary = "fullops dispatch: 인박스 과제를 Orca worker에 배정"
+paths = ["crates/fullops/src/cmd/dispatch.rs", "crates/fullops/src/cmd/route.rs", "crates/fullops/src/cmd/wait.rs", "crates/fullops-core/src/flow.rs", "plugin/skills/fullops-orca/**", "plugin/skills/fullops-work/**"]
+uses = ["ext"]
+services = ["Orca"]
+
+[[part]]
+name = "병합"
+kind = "feature"
+summary = "fullops merge: 리뷰·lint 게이트 뒤 병합·push·동기화"
+paths = ["crates/fullops/src/cmd/merge.rs", "crates/fullops/src/cmd/merge_jobs.rs", "crates/fullops/src/cmd/sync.rs", "crates/fullops-core/src/messages/merge.rs"]
+uses = ["리뷰", "lint", "ext"]
+services = ["git"]
+
+[[part]]
+name = "리뷰"
+kind = "feature"
+summary = "fullops review: 필요 판정, snapshot, 기록 검사"
+paths = ["crates/fullops/src/cmd/review.rs", "crates/fullops-core/src/review.rs", "plugin/skills/fullops-review/**"]
+
+[[part]]
+name = "lint"
+kind = "feature"
+summary = "fullops lint: 정적 규칙과 등록 명령, 통과 기록"
+paths = ["crates/fullops/src/cmd/lint.rs", "crates/fullops/src/cmd/rules.rs", "crates/fullops-core/src/lint_rules.rs", "crates/fullops-core/src/messages/lint.rs"]
+
+[[part]]
+name = "지도"
+kind = "feature"
+summary = "지도 원천과 바뀐 부분 한 줄(MAP-001)"
+paths = ["crates/fullops-core/src/code_map.rs", ".fullops/docs/design-docs/code-map.*"]
+
+[[part]]
+name = "RSI"
+kind = "feature"
+summary = "자기개선 회차: tick, record, land, 자율 권한"
+paths = ["crates/fullops/src/cmd/rsi.rs", "plugin/skills/fullops-rsi/**", ".fullops/rsi/**"]
+uses = ["배정", "병합"]
+
+[[part]]
+name = "설치·갱신"
+kind = "feature"
+summary = "install, upgrade, migrate, 의존 목록(deps.toml)"
+paths = ["crates/fullops/src/cmd/install.rs", "crates/fullops/src/cmd/upgrade.rs", "crates/fullops/src/cmd/migrate.rs", "crates/fullops/src/cmd/init.rs", "crates/fullops-core/src/deps.rs", "plugin/deps.toml", "plugin/skills/setup-fullops/**", "plugin/skills/update-fullops/**"]
+services = ["npm", "Claude Code", "Codex", "grok", "agy"]
+
+[[part]]
+name = "탐색·문맥"
+kind = "feature"
+summary = "find, context, 위키 연결"
+paths = ["crates/fullops/src/cmd/find.rs", "crates/fullops/src/cmd/context.rs", "crates/fullops-core/src/explore.rs", "crates/fullops-core/src/wiki.rs"]
+services = ["myknows 위키"]
+
+[[part]]
+name = "프런트엔드·모션"
+kind = "feature"
+summary = "디자인 스킬 선택과 모션 영상 렌더"
+paths = ["plugin/skills/fullops-frontend/**", "plugin/skills/fullops-motion/**"]
+services = ["Playwright", "FFmpeg"]

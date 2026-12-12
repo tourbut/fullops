@@ -1,5 +1,6 @@
 //! fullops의 순수 로직. 파일·프로세스·시계에 직접 닿지 않는다(설계 10.1절).
 
+pub mod code_map;
 pub mod config;
 pub mod deps;
 pub mod derive;
