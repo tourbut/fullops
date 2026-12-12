@@ -31,3 +31,17 @@ description: FullOps setup이 완료된 레포에서 기획·설계·구현·이
 - 링크의 fragment, 원격 링크, 내용의 의미.
 
 실행하지 못한 검증은 실행한 것과 구분해 적는다. 스키마 생성 명령이 없는 레포에서 데이터 산출물을 자동 생성했다고 보고하지 않는다.
+
+## 지도(개념·주요 기능 지도)
+
+지도 원천 `.fullops/docs/design-docs/code-map.toml`은 D03에 딸린다. `[[part]]` 하나가 상자 하나다: `name`(1~3단어), `kind`(`concept`·`feature`·`component`), `summary`(한 줄), `paths`(레포 기준 glob), `uses`(기대는 상자 이름), `services`(바깥 서비스). 예시는 fullops 레포의 같은 파일이다.
+
+그리는 때는 둘뿐이다: D03을 쓰거나 고칠 때, 사람이 요청할 때. 병합·RSI 회차마다 지도를 다시 만들거나 그림을 그리지 않는다.
+
+1. 재료를 명령으로 모은다: `git ls-files`의 폴더별 개수, 용어집(설계서의 용어 절), `.fullops/PLANS.md`, 기능 명세, 완료 과제 기록(`.fullops/tasks/`). 이 단계에서 판단하지 않는다.
+2. 묶고 이름 붙이는 판단은 이 작업에서 한 번 한다. 구성 요소는 코드 폴더 단위, 개념·기능은 그것이 걸리는 파일 glob으로 적는다. 한 파일이 기능과 구성 요소 둘에 걸려도 된다.
+3. `fullops review need --from <처음 커밋> --to HEAD`로 확인한다. `바뀐 기능/구성 요소:` 줄이 나오고 `WARNING MAP-001`이 없어야 한다. 경고가 이름 댄 파일은 맞는 상자의 glob에 더하거나 새 상자를 만든다.
+4. 그림은 `diagram-design` 스킬로 그린다. 전체 지도는 Architecture, 병합·RSI 회차에서 바뀐 부분은 Architecture delta다. 상자는 9개 이하로 접고(나머지는 원천에만 둔다), 바뀐 부분 그림은 `fullops merge`·`review need`·`rsi record`가 출력한 `바뀐 기능/구성 요소` 줄의 상자만 After에 표시한다. 결과는 `.fullops/docs/design-docs/code-map.html`(바뀐 부분은 `code-map-delta-<과제 키>.html`)에 두고, 사람이 PNG를 원하면 함께 둔다.
+5. 원천을 바꾼 과제의 완료 보고에 D03을 적는다.
+
+`바뀐 기능/구성 요소` 줄은 원천이 없는 레포에서 나오지 않는다. 결정론 계산이라 LLM 호출이 없다.
