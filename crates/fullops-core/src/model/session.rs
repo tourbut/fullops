@@ -10,9 +10,10 @@ pub const SESSION_V: u32 = 1;
 words!(BoundBy { Preamble = "preamble", Terminal = "terminal" });
 words!(
     /// `turns.jsonl`의 `kind`. 사람 턴으로 세는 것은 `Human`뿐이다. `Subagent`·`Workflow`는 T-13이 쓴다.
+    /// `Loop`은 `/loop`·자동화가 다시 넣는 RSI 회차 프롬프트다: 사람이 친 글이 아니므로 리뷰 면제의 사람 턴으로 세지 않는다.
     /// `HumanRelay`는 `[decision].relay` 발신자의 Orca 메시지다(P-02·T-11·`wait`). DC-04가 SHA 없는 결정에만 사람 턴으로 받는다.
     TurnKind { Human = "human", OrcaMessage = "machine:orca-message", TaskNotification = "machine:task-notification",
-               Subagent = "subagent", Workflow = "workflow", HumanRelay = "human-relay" }
+               Subagent = "subagent", Workflow = "workflow", HumanRelay = "human-relay", Loop = "machine:loop" }
 );
 
 /// `sessions/<sid>.json`. 모르는 필드는 보존한다.

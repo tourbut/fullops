@@ -588,6 +588,17 @@ pub(super) fn t19(input: &HookInput, _facts: &mut dyn Facts) -> Finding {
     Finding::None
 }
 
+/// T-20: worker가 되돌리기 어려운 git 명령(강제 push, `reset --hard`, 강제 브랜치 삭제)을 부른다. lead의 `merge`가 안에서 부르는 git은 hook을 거치지 않는다.
+pub(super) fn t20(_input: &HookInput, _facts: &mut dyn Facts) -> Finding {
+    match call::intents().into_iter().find_map(|intent| match intent {
+        Intent::GitRisk { what } => Some(what),
+        _ => None,
+    }) {
+        Some(what) => hit(what.clone(), vec![format!("`{what}`")]),
+        None => Finding::None,
+    }
+}
+
 #[cfg(test)]
 mod cleanup_tests {
     use super::outside;

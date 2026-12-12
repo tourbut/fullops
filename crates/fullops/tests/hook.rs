@@ -98,7 +98,8 @@ fn every_rule_has_a_hit_scenario() {
     // RSI 기록 폴더는 Git 공용 디렉터리라 시나리오의 파일 동사가 닿지 않는다. `rsi_brakes_and_records_are_out_of_reach`가 직접 본다
     let by_rsi = ["T-17", "T-18"];
     // 실제 삭제를 부르지 않도록 `destructive_cleanup_is_refused`가 직접 본다
-    let by_shell = ["T-19"];
+    // 실제 강제 push·reset을 부르지 않도록 `risky_git_is_refused_to_workers`가 직접 본다
+    let by_shell = ["T-19", "T-20"];
     for rule in fullops_core::rules::RULES {
         assert!(
             expected.iter().any(|id| id == rule.id)
@@ -2160,6 +2161,38 @@ fn destructive_cleanup_is_refused() {
         "git clean -fdx",
     ] {
         assert_eq!(shell(command), json!({}), "{command}");
+    }
+}
+
+/// worker는 강제 push, `reset --hard`, 강제 브랜치 삭제를 하지 않고 lead에게 묻는다(T-20). lead와 보통 명령은 통과다.
+#[test]
+fn risky_git_is_refused_to_workers() {
+    let h = Hooks::new(&Setup::default());
+    let shell = |who: &str, command: &str| {
+        let more = json!({"tool_name": "Bash", "tool_input": {"command": command}});
+        h.claude(who, "s", "PreToolUse", more, &[])
+    };
+    assert_eq!(
+        reason(&shell("dev", "git reset --hard HEAD~1")),
+        "FullOps[T-20]: `git reset --hard`: worker는 되돌리기 어려운 git 명령(강제 push, `reset --hard`, 강제 브랜치 삭제)을 부르지 않는다. 다음: 멈추고 preamble의 Orca `ask`로 lead에게 무엇을 왜 지우거나 덮어쓰려는지 묻는다. 내 변경만 되돌리려면 `git revert`나 새 커밋, 브랜치 정리는 lead의 `fullops merge`에 맡긴다"
+    );
+    for command in [
+        "git push --force origin fullops/dev",
+        "git push --force-with-lease",
+        "git branch -D old",
+    ] {
+        assert!(
+            reason(&shell("dev", command)).starts_with("FullOps[T-20]"),
+            "{command}"
+        );
+        assert_eq!(shell("lead", command), json!({}), "{command}");
+    }
+    for command in [
+        "git push -u origin fullops/dev",
+        "git reset --soft HEAD~1",
+        "git branch -d old",
+    ] {
+        assert_eq!(shell("dev", command), json!({}), "{command}");
     }
 }
 

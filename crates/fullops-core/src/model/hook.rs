@@ -217,6 +217,10 @@ pub enum Intent {
         what: String,
         paths: Vec<String>,
     },
+    /// 되돌리기 어려운 git 명령(T-20): 강제 push, `reset --hard`, 강제 브랜치 삭제. `what`은 보여 줄 명령 꼴이다.
+    GitRisk {
+        what: String,
+    },
     Other,
     Unparsed,
 }

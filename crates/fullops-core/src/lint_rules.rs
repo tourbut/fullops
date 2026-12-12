@@ -1182,6 +1182,19 @@ mod tests {
     const INDEX: &str = include_str!("../../fullops/assets/repo/docs/deliverables/README.md");
 
     #[test]
+    fn template_refuses_left_debug_tags() {
+        let config = parse_lint_config(None, TEMPLATE).unwrap();
+        let (rules, broken) = compile_rules(&config.rules);
+        assert!(broken.is_empty(), "{broken:?}");
+        let rule = rules.iter().find(|r| r.code == "SLOP-005").unwrap();
+        assert_eq!(rule.severity, Severity::Error);
+        // 이 파일도 검사 대상이라 태그를 이어 붙여 만든다
+        let tagged = format!("eprintln!(\"[{}-3fa1] x\");", "DEBUG");
+        assert!(rule.pattern.is_match(&tagged).unwrap());
+        assert!(!rule.pattern.is_match("[DEBUG-xyz1] [DEBUG]").unwrap());
+    }
+
+    #[test]
     fn doc_checks_follow_own_excludes_only() {
         // #77: 사용자가 exclude에 넣은 문서는 DOC 검사도 건너뛴다. 템플릿 기본값(tasks/** 등)은 문서 검사를 끄지 않는다
         let own = r#"{"exclude":[".fullops/tasks/**",".fullops/docs/design-docs/design.md"]}"#;
@@ -1233,7 +1246,7 @@ mod tests {
     fn template_lint_json_and_index_are_read() {
         let config = parse_lint_config(None, TEMPLATE).expect("템플릿");
         let (rules, broken) = compile_rules(&config.rules);
-        assert_eq!((rules.len(), broken.len()), (7, 0), "{broken:?}");
+        assert_eq!((rules.len(), broken.len()), (8, 0), "{broken:?}");
         let exclude = lint_excludes(None, TEMPLATE);
         assert!(exclude.is_match("web/node_modules/a.js") && exclude.is_match("node_modules/a.js"));
         assert!(exclude.is_match("Cargo.lock") && !exclude.is_match("src/a.js"));

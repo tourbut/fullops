@@ -68,6 +68,15 @@
       "enabled": true
     },
     {
+      "code": "SLOP-005",
+      "description": "진단용 임시 로그 태그 남김",
+      "pattern": "\\[DEBUG-[0-9a-f]{4}\\]",
+      "file_extensions": [".rs", ".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".vue", ".svelte", ".go", ".java", ".kt", ".cs", ".rb", ".php", ".swift", ".c", ".cc", ".cpp", ".h", ".hpp", ".sh", ".ps1"],
+      "severity": "ERROR",
+      "suggestion": "진단이 끝났으면 태그로 찾아 임시 로그를 지운다(testing.md 진단)",
+      "enabled": true
+    },
+    {
       "code": "DESIGN-001",
       "description": "하드코딩 색 의심",
       "pattern": "(?i)(?<![\\w#])#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{4}|[0-9a-f]{3})(?![\\w-])|\\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\\(\\s*[+-]?(?:\\d|\\.\\d)",

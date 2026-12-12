@@ -12,6 +12,9 @@ const ORCA_CHAT: &str = "──── From:";
 /// Claude Code의 백그라운드 작업 알림(hook의 `prompt`에 실리는지는 미정-M5).
 const TASK_NOTIFICATION: &str = "<task-notification>";
 
+/// `/loop`(Orca 자동화의 프롬프트도 이것이다)와 그 깨우기가 다시 넣는 RSI 회차 프롬프트의 머리.
+const LOOP: [&str; 3] = ["/loop", "<<autonomous-loop", "/fullops:fullops-rsi"];
+
 /// P-02의 분류. 앞 공백과 줄바꿈을 떼고 위에서부터 먼저 맞는 것을 쓴다.
 /// `relayed`는 발신자 주소가 `[decision].relay`에 있는가다. 채팅 머리 `──── From: <주소 대문자> (<주소>) (<type>) ────`의 괄호 안을 본다.
 fn turn_kind(prompt: &str, relayed: &dyn Fn(&str) -> bool) -> TurnKind {
@@ -26,6 +29,8 @@ fn turn_kind(prompt: &str, relayed: &dyn Fn(&str) -> bool) -> TurnKind {
         }
     } else if p.starts_with(ORCA_WAKE.0) && p.contains(ORCA_WAKE.1) {
         TurnKind::OrcaMessage
+    } else if LOOP.iter().any(|head| p.starts_with(head)) {
+        TurnKind::Loop
     } else if p.contains(TASK_NOTIFICATION) {
         TurnKind::TaskNotification
     } else {
@@ -154,6 +159,8 @@ mod tests {
         let turn_kind = |p: &str| turn_kind(p, &none);
 
         assert_eq!(turn_kind("결제 버튼을 추가해 줘"), TurnKind::Human);
+        assert_eq!(turn_kind("/loop /fullops:fullops-rsi"), TurnKind::Loop);
+        assert_eq!(turn_kind(" /fullops:fullops-rsi"), TurnKind::Loop);
         assert_eq!(
             turn_kind("\nYou have 1 orchestration message. Run `orca orchestration check`.\n"),
             TurnKind::OrcaMessage

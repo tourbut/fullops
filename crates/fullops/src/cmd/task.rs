@@ -383,7 +383,14 @@ fn write_inbox(ctx: &Ctx, options: Options, reopen: bool) -> Result<u8, CliError
     let body = HANDOVER_TEMPLATE
         .split_once('\n')
         .map_or("", |(_, rest)| rest);
-    let body = with_memo_paths(body, &repo.root, &role);
+    let mut body = with_memo_paths(body, &repo.root, &role);
+    // 같은 과제를 두 번 고치고도 다시 열면 같은 전제를 의심한다(testing.md "진단")
+    if round >= 2 {
+        body.push_str(&format!(
+            "\n## 실패한 수정의 공통 전제\n\n지난 수정(r1~r{})이 함께 기댄 전제와, 그 전제를 확인한 명령과 결과를 적는다. 같은 전제로 두 번 실패했으면 고치기 전에 그 전제부터 검증한다(`.fullops/guide/rules/common/testing.md`의 \"진단\").\n",
+            round - 1
+        ));
+    }
     let path = repo.inbox_path(&role);
     fullops_store::write_atomic(
         &path,

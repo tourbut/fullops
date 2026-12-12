@@ -479,6 +479,7 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 | `machine:orca-message` | `OrcaMessage` | Orca가 세션에 넣은 알림 | P-02 |
 | `human-relay` | `HumanRelay` | `[decision].relay` 발신자의 Orca 메시지(사람의 답을 옮긴 것). SHA 없는 결정의 DC-04가 사람 턴으로 센다 | P-02, T-11, `wait` |
 | `machine:task-notification` | `TaskNotification` | 호스트의 백그라운드 작업 알림 | P-02 |
+| `machine:loop` | `Loop` | `/loop`·자동화가 다시 넣은 RSI 회차 프롬프트. 사람 턴이 아니다 | P-02 |
 | `subagent` | `Subagent` | 호스트 서브에이전트 도구 호출 하나 | T-13(lead가 아닌 세션도 쓴다) |
 | `workflow` | `Workflow` | Workflow 도구 호출 하나 | T-13 |
 
