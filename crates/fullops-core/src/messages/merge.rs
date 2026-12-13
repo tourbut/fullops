@@ -37,7 +37,7 @@ fn text(id: &str, case: &str, a: &[&str]) -> Option<(String, String)> {
     let role = |i: usize| a.get(i).copied().filter(|r| !r.is_empty());
     let (reason, escape) = match (id, case) {
         ("M-01", _) => (
-            format!("`fullops merge`는 lead만 실행합니다(호출자: {}).", v(0)),
+            format!("`fullops merge`는 lead만 실행합니다(호출자: {}). 과제 선택 권한(`autonomy = agent`)이 듣는 레포의 RSI 과제는 worker도 대신 병합합니다.", v(0)),
             "lead 세션에서 다시 실행합니다.".to_string(),
         ),
         ("M-02", "none") => (

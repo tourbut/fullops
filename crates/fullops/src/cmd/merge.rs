@@ -439,7 +439,11 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         if keys.is_empty() {
             return Err(CliError::Usage("과제 키가 필요합니다.".into()));
         }
-        if !ctx.caller()?.actor.is_lead() {
+        if !ctx.caller()?.actor.is_lead()
+            && !keys
+                .iter()
+                .all(|k| super::rsi::stand_in(ctx, Some(k.as_str()), "merge").unwrap_or(false))
+        {
             return Err(refused("M-01", "", &[&ctx.caller()?.actor.label()]));
         }
         let opts = merge_jobs::Options {
@@ -463,7 +467,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
 
     // M-01
     let caller = ctx.caller()?;
-    if !caller.actor.is_lead() {
+    if !caller.actor.is_lead() && !super::rsi::stand_in(ctx, Some(k), "merge")? {
         return Err(refused("M-01", "", &[&caller.actor.label()]));
     }
     // M-02

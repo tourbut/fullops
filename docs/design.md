@@ -1394,7 +1394,7 @@ fullops route <KEY> (--request-file <경로> | --request "<글>")
 fullops route <KEY> --tuple-only --role <역할|reviewer> --agent … --model … --effort … [--why …]
 ```
 
-1. 호출자는 lead다. 아니면 거절(RT-01).
+1. 호출자는 lead다. 아니면 거절(RT-01). 예외: 과제 선택 권한(`[rsi] autonomy = "agent"`, 사람 승인이 듣는 상태)이 켜져 있으면 레저의 RSI 과제 키는 lead가 아닌 세션도 분류한다(`rsi land`·`merge`와 같은 대행. 8.16절).
 2. KEY가 문법에 안 맞으면 거절. KEY에 T-10의 차수 접미사가 있고 접미사를 뗀 키의 route가 있으면 `--distinct` 없이는 거절하고 `task reopen`을 안내한다(RT-02).
 3. 요청 글이 4,000자를 넘으면 거절하고 요약을 요구한다(RT-03).
 4. `tasks/<KEY>/route.json`이 있고 `--force`가 없으면 기존 기록을 출력하고 종료 코드 0으로 끝낸다. 호출하지 않는다.
@@ -1716,7 +1716,7 @@ fullops sync [--role <R>] [--self]
 
 | 단계 | 내용 | 실패 |
 |---|---|---|
-| M-01 | 호출자는 lead다 | 거절 |
+| M-01 | 호출자는 lead다. 과제 선택 권한(`[rsi] autonomy = "agent"`, 사람 승인이 듣는 상태)이 켜져 있으면 레저의 RSI 과제는 lead가 아닌 세션도 병합한다(대행. 8.16절) | 거절 |
 | M-02 | KEY의 통합 대기 completion이 하나이고 `sha`가 있다. 여럿이면 `--completion` | 거절. SHA가 없으면 `completion set-sha` |
 | M-03 | 기본 브랜치를 체크아웃한 워크트리(기본 워크트리)가 있고 깨끗하다. 원격이 있으면 `git fetch <remote> refs/heads/<base>` 뒤 `git merge --ff-only <통합 기준 ref>`. ff가 안 되면(로컬에 push하지 못한 병합이 있는데 원격이 먼저 나아갔다) 통합 기준 ref를 `git merge --no-edit`로 합치고, 합쳤으면 M-07의 lint를 통합 기준 ref부터 한 번 돌린다(실패하면 합치기 전의 로컬 tip으로 `reset --keep` 뒤 M-07로 거절). `FULLOPS_OFFLINE=1`이면 fetch를 건너뛰고 그 사실을 출력한다 | 워크트리가 없거나 더러우면 종료 코드 2. 합치기가 충돌하면 종료 코드 3(`FullOps[M-03]`, 충돌 파일, `--continue`·`--abort` 안내). fetch 실패는 종료 코드 4 |
 | M-04 | 리뷰 판정: `need = review_need(merge-base(base, sha), sha)`. 불필요면 통과. 필요면 아래 표 | 아래 표 |
@@ -2193,7 +2193,7 @@ fullops가 관리하는 세션(lead와 worker)은 나눌 수 있는 일을 서�
 | `rsi release <ID> --version <판> --tag <태그>` | 과제를 병합한 뒤 낸 릴리스를 레저에 적는다(`release` 줄). lead가 부른다. 과제 선택 권한이 켜져 있으면 줄에 `autonomy: agent`가 붙는다. 레저에 없는 ID와 인자 누락은 종료 1 | 0, 1, 2 |
 | `rsi dream` | 드리밍의 결정적 부분(아래). 회차 하나를 쓴다 | 0, 2 멈춤 |
 | `rsi record --summary --next --end` | 이번 회차(가장 최근 `cycle` 줄)의 기록을 내장 양식으로 쓴다(아래 회차 기록). 서술 셋이 모두 있어야 한다(없으면 종료 1). 회차가 없으면 `no_cycle`, 이미 기록한 회차면 `recorded` | 0, 1, 2 |
-| `rsi land` | 기다리는 회차 기록을 `.fullops/rsi/cycles/`로 옮겨 기록만 담은 커밋 하나를 만든다. lead 자리에서만 한다(아니면 `not_lead`). push하지 않는다 | 0, 2 |
+| `rsi land` | 기다리는 회차 기록을 `.fullops/rsi/cycles/`로 옮겨 기록만 담은 커밋 하나를 만든다. lead 자리에서만 한다(아니면 `not_lead`). 과제 선택 권한(`[rsi] autonomy = "agent"`, 사람 승인이 듣는 상태)이 켜져 있으면 브랜치를 체크아웃한 lead가 아닌 세션도 한다(대행). push하지 않는다 | 0, 2 |
 | `rsi lesson [<L-ID>] [--text] [--evidence <ID,ID>] [--status active\|retired] [--note]` | 교훈을 적거나 고치거나 내린다. 근거는 판정이 끝난 과제 2건 이상, 글은 한 줄 200자까지, 색인의 교훈과 같은 뜻이면 거절 | 0, 2 |
 | `rsi pause --minutes <N> [--reason]`, `rsi resume` | 사용 한도 대기. 대기는 늘리기만 한다(더 짧은 `pause`는 듣지 않는다). `resume`은 대기와 연속 실패 수를 지우고 레저의 끊긴 사슬을 확인한 것으로 적는다. 사람이 터미널에서만 실행한다(세션은 T-17이 막고, 표준 입력이 터미널이 아니면 종료 2) | 0, `resume`은 터미널이 아니면 2 |
 | `rsi resume --autonomy agent` | 과제 선택 권한의 승인(아래)을 레저에 적는다. 브레이크는 풀지 않는다. `resume`과 같이 사람이 터미널에서만 실행한다. 기본 브랜치에 `[rsi] autonomy = "agent"`가 커밋돼 있지 않으면 `not_committed`, 레저가 끊겨 있으면 `tampered`로 거절한다 | 0, 2 |
@@ -2222,6 +2222,8 @@ fullops가 관리하는 세션(lead와 worker)은 나눌 수 있는 일을 서�
 **회차 기록.** 회차마다 사람이 읽는 기록 파일 하나를 남긴다. 양식은 실행본에 내장한다(`assets/repo/templates/rsi-cycle.md`. 레포에 사본을 깔지 않는다). `rsi record`가 양식의 `<이름>` 자리를 채운다: 회차 순번과 이름(`<UTC 날짜>-<그날 순번>`), 회차 시각, 실행본 판, 기록할 때의 gate 결과, 관찰(신호 후보와 사건 수, 진행 중·제안 수. 이슈 조회는 하지 않는다), 이번 회차의 레저 사건(제안·넘기기·판정·버리기·릴리스·드리밍·교훈·업스트림 제안마다 레저 ID와 근거. 20줄까지), 과제 선택 권한의 상태와 꺼진 이유. 세션은 서술 셋(`--summary` 한 일, `--next` 다음 회차에 볼 것, `--end` 끝난 이유)만 주고 파일을 손으로 쓰지 않는다. 서술은 한 줄로 접는다. front matter는 문서 공통 필드(`title`·`status: approved`·`updated`·`owner: rsi`·`summary`)와 `at`·`autonomy`·`cycle`·`end`·`gate`·`version`이고 `doc stamp`와 같은 순서·표기로 써서 lint의 DOC-003을 통과한다. 기록은 회차마다 한 번이다(회차를 적지 않은 빈 `tick` 뒤에 앞 회차의 기록을 덮어쓰지 않게).
 
 기본 브랜치에 들어가는 길. rsi 워크트리는 분리된 HEAD라 커밋하지 않는다. `rsi record`는 파일을 `<git-common-dir>/fullops/rsi/records/`(레저 옆. T-18이 세션의 직접 편집을 막는다)에 두고 레저에 `record` 줄을 적는다. lead가 `rsi land`로 그 파일들을 작업 트리의 `.fullops/rsi/cycles/`로 옮겨 기록만 담은 커밋 하나(`commit --only`)를 만들고 기다리는 파일을 지운다. 넘기는 본문이 등록 전에 `rsi land`를 한 번 부르라고 적고, lead 자리의 `observe`가 기다리는 수를 알린다. lead 세션에서 돈 회차(`handoff --self`)는 `record`가 바로 커밋한다. 이 길을 고른 까닭: 회차마다 이름이 다른 새 파일만 더하므로 lead 작업과 병합 충돌이 없고, 기본 브랜치에 쓰는 쪽이 lead 하나로 남고, 사람 승인 없이 돈다(push는 하지 않는다. 원격 반영은 lead의 기존 흐름이다). 접은 안: 회차 세션이 기본 브랜치에 직접 push(외부 공개라 사람 승인이 필요하고 보호 브랜치에서 실패하며 lead의 로컬 브랜치가 뒤처진다), 전용 브랜치에 쌓기(병합하는 단계가 따로 필요하고 병합 커밋이 늘어난다), 넘길 때만 함께 커밋(넘기지 않은 회차의 기록이 남지 않는다). `.fullops/rsi/cycles/`는 레저 자리(`<git-common-dir>/fullops/rsi`)가 아니어서 T-18에 걸리지 않는다.
+
+자동승인 모드의 대행: 과제 선택 권한(`[rsi] autonomy = "agent"`, 사람 승인이 듣는 상태)이 켜져 있으면 lead 터미널이 닫혀 있어도 기록이 쌓이지 않게, lead가 아닌 세션(Orca worker 등)이 lead 기록 명령을 대신 한다. 대상은 `rsi land`(분리된 HEAD가 아닐 때), 레저의 RSI 과제 키에 대한 `route`(RT-01)와 `merge`(M-01)다. 대행할 때마다 레저에 `stand_in` 줄(명령, 호출자 `actor` 표기와 세션 핸들, 근거 `autonomy=agent`)을 남긴다. 리뷰·lint·범위 검사·SHA 고정 같은 병합 게이트는 그대로이고, 권한이 꺼져 있으면 지금처럼 lead 전용이다. `rsi add`·`set`(폐기 `dropped` 포함)·`handoff`는 원래 호출자 검사가 없다.
 
 기록이 빠진 회차는 `tick`·`observe`가 알린다: 가장 최근에 끝난 회차(`tick`은 방금 연 회차의 앞 회차)에 `record` 줄이 없으면 `notes`와 JSON `records.missing`에 그 이름이 나온다. 가장 최근 하나만 본다(이 기능 전의 옛 회차를 모두 알리지 않는다). `records.cycle`은 이번 `tick`이 연 회차의 이름이고(적지 않은 빈 회차면 `null`. 그때는 기록하지 않는다) `records.waiting`은 기다리는 기록의 수다.
 
