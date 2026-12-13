@@ -1864,6 +1864,54 @@ pub(super) fn agent_task(ctx: &Ctx, key: &str) -> bool {
             .is_ok_and(|cfg| autonomy_now(ctx, &cfg, &ledger).is_ok_and(|g| g.is_ok()))
 }
 
+/// 자동승인 모드(과제 선택 권한 `agent`)에서 lead가 아닌 세션이 lead 기록 명령(`what`)을 대신 해도 되는가.
+/// lead 터미널이 닫혀 있어도 RSI 기록이 쌓이지 않게 한다. `key`가 있으면 레저의 RSI 과제여야 한다.
+/// 되면 누가(호출자·세션) 어떤 근거로 했는지 레저에 `stand_in` 줄로 남긴다. 권한이 꺼져 있으면 지금처럼 lead 전용이다.
+pub(super) fn stand_in(ctx: &Ctx, key: Option<&str>, what: &str) -> Result<bool, CliError> {
+    let (repo, config) = (ctx.repo()?, ctx.config()?);
+    let ledger = read_ledger(repo);
+    let to = base_ref(repo, config);
+    let granted = rsi_config(ctx).is_ok_and(|cfg| {
+        may_stand_in(&cfg, &ledger, &config.base, key, |g| {
+            key_touched(repo, &to, g)
+        })
+    });
+    if !granted {
+        return Ok(false);
+    }
+    let caller = ctx.caller()?;
+    let who = match crate::cli::session_handle().or(caller.sid.map(|s| s.to_string())) {
+        Some(session) => format!("{} {session}", caller.actor.label()),
+        None => caller.actor.label(),
+    };
+    let _lock = lock(repo)?;
+    append(
+        repo,
+        &Line {
+            t: fullops_store::now(),
+            ev: "stand_in".into(),
+            id: key.map(str::to_string),
+            note: Some(format!("{what}: {who} (근거: autonomy=agent)")),
+            autonomy: Some("agent".into()),
+            ..Line::default()
+        },
+    )?;
+    Ok(true)
+}
+
+/// `stand_in`의 판단: 레저가 멀쩡하고, 키가 있으면 레저의 과제이고, 사람이 승인한 권한(`agent`)이 듣는다.
+fn may_stand_in(
+    cfg: &RsiConfig,
+    ledger: &Ledger,
+    base: &str,
+    key: Option<&str>,
+    touched: impl FnOnce(&Grant) -> Option<bool>,
+) -> bool {
+    ledger.broken.is_none()
+        && key.is_none_or(|k| ledger.item(k).is_some())
+        && autonomy(cfg, ledger, base, touched).is_ok()
+}
+
 pub(super) fn merge_gate(
     ctx: &Ctx,
     state: &State,
@@ -4078,12 +4126,17 @@ fn land(repo: &Repo) -> Result<usize, CliError> {
 }
 
 fn land_cmd(ctx: &Ctx) -> Result<u8, CliError> {
-    if !ctx.caller()?.actor.is_lead() {
+    // 분리된 HEAD에 커밋하면 기록이 어느 브랜치에도 남지 않는다: 자동승인 모드의 대행도 브랜치 위에서만 한다
+    let on_branch = matches!(
+        fullops_store::head(ctx.repo()?)?,
+        fullops_core::model::HeadRef::Branch(_)
+    );
+    if !ctx.caller()?.actor.is_lead() && !(on_branch && stand_in(ctx, None, "rsi land")?) {
         return halt(
             ctx,
             (
                 "not_lead",
-                "회차 기록은 lead 자리(기본 브랜치를 체크아웃한 작업 트리)에서 커밋합니다. rsi 워크트리는 분리된 HEAD라 커밋하지 않습니다.".into(),
+                "회차 기록은 lead 자리(기본 브랜치를 체크아웃한 작업 트리)에서 커밋합니다. 과제 선택 권한(`autonomy = agent`)이 켜져 있으면 브랜치를 체크아웃한 worker도 커밋합니다. rsi 워크트리는 분리된 HEAD라 커밋하지 않습니다.".into(),
                 None,
             ),
         );
@@ -4920,6 +4973,41 @@ mod tests {
         assert!(on.contains("사람을 기다리지 않기") && !off.contains("사람을 기다리지 않기"));
         assert!(on.contains("--status rejected") && on.contains("리뷰 면제는 그때도 사람만"));
         assert!(on.contains("증명함/못 함") && off.contains("증명함/못 함"));
+    }
+
+    #[test]
+    fn a_worker_stands_in_for_lead_records_only_with_autonomy() {
+        let clean = |_: &Grant| Some(false);
+        let ledger = Ledger::fold(&[grant(5, "main", "abc123"), line(6, "add", "RSI-1", "")]);
+        // 허용: 권한이 듣고, 키가 레저의 RSI 과제다(키 없는 `rsi land`도)
+        assert!(may_stand_in(
+            &agent(),
+            &ledger,
+            "main",
+            Some("RSI-1"),
+            clean
+        ));
+        assert!(may_stand_in(&agent(), &ledger, "main", None, clean));
+        // 거절: 권한 꺼짐, 승인 없음, 레저에 없는 키, 끊긴 레저
+        let off = RsiConfig {
+            enabled: true,
+            ..RsiConfig::default()
+        };
+        assert!(!may_stand_in(&off, &ledger, "main", Some("RSI-1"), clean));
+        let unapproved = Ledger::fold(&[line(6, "add", "RSI-1", "")]);
+        assert!(!may_stand_in(&agent(), &unapproved, "main", None, clean));
+        assert!(!may_stand_in(
+            &agent(),
+            &ledger,
+            "main",
+            Some("OTHER-1"),
+            clean
+        ));
+        let broken = Ledger {
+            broken: Some("3번째 줄".into()),
+            ..Ledger::fold(&[grant(5, "main", "abc123"), line(6, "add", "RSI-1", "")])
+        };
+        assert!(!may_stand_in(&agent(), &broken, "main", None, clean));
     }
 
     #[test]
