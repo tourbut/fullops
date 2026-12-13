@@ -111,9 +111,9 @@ Orca 패널은 따로 설치합니다: `orca plugin catalog add tourbut/fullops`
 
 ## Claude 계정 플러그인 정리·재설정
 
-Claude 계정(설정 폴더)이 여러 개이고 계정마다 플러그인이 어긋났을 때, 모두 비우고 fullops 종속성(fullops, ponytail, eli5, skill-creator)만 같게 다시 설치합니다. 스크립트는 [scripts/plugin-align/](scripts/plugin-align/)이고 Windows·Linux 모두 PowerShell 7(`pwsh`)에서 돕니다. Linux는 먼저 `pwsh`를 설치합니다.
+Claude 계정(설정 폴더)이 여러 개이고 계정마다 플러그인이 어긋났을 때, 모두 비우고 fullops 종속성(fullops, ponytail, eli5, skill-creator)만 같게 다시 설치합니다. 스크립트는 [scripts/plugin-align/](scripts/plugin-align/)에 두 벌 있습니다. PowerShell 7(`pwsh`)용 `.ps1`은 Windows·Linux·macOS에서, 같은 동작의 쉘용 `.sh`는 macOS·Linux의 bash(macOS 기본 bash 3.2 포함)와 `jq`로 돕니다. 맥은 `pwsh` 없이 `.sh`를 씁니다.
 
-- 대상 계정은 자동으로 찾습니다: `~/.claude`, 지금의 `CLAUDE_CONFIG_DIR`, Orca 프로필 `<Orca 폴더>/claude-profiles/*/home`. Orca 폴더는 Windows `%APPDATA%\orca`, Linux `${XDG_CONFIG_HOME:-~/.config}/orca`입니다. 다르면 `-OrcaDir`, 직접 고르려면 `-ConfigDir <폴더>,<폴더>`를 줍니다.
+- 대상 계정은 자동으로 찾습니다: `~/.claude`, 지금의 `CLAUDE_CONFIG_DIR`, Orca 프로필 `<Orca 폴더>/claude-profiles/*/home`. Orca 폴더는 Windows `%APPDATA%\orca`, macOS `~/Library/Application Support/orca`, Linux `${XDG_CONFIG_HOME:-~/.config}/orca`입니다. 다르면 `-OrcaDir`(쉘 `--orca-dir`), 직접 고르려면 `-ConfigDir <폴더>,<폴더>`(쉘 `--config-dir <폴더>,<폴더>`)를 줍니다.
 - project·local 범위 플러그인은 `-ProjectDir <레포>,...`(기본 홈)에서 지웁니다.
 - claude.ai가 내려주는 `@synced`·내장 플러그인은 조직 설정 몫이라 건드리지 않습니다.
 
@@ -129,6 +129,23 @@ Claude 계정(설정 폴더)이 여러 개이고 계정마다 플러그인이 �
 | 되돌리기 | `pwsh -File restore-plugins.ps1 -WhatIf` 뒤 `-WhatIf` 없이 | 같음 |
 
 2는 `~/fullops-plugin-align/backup-reset-<시각>`에 settings 파일과 계정별 `plugin list`를 백업하고(`-BackupRoot`로 바꿈), 설정의 `enabledPlugins`·`extraKnownMarketplaces`만 비우고, 실제 `plugins` 폴더는 지우지 않고 `plugins.bak-<시각>`으로 이름만 바꿉니다(링크는 그대로). 되돌리기는 가장 최근 백업을 쓰고, 다른 것은 `-BackupDir`로 줍니다. 확인이 끝나면 `plugins.bak-*`은 손으로 지워도 됩니다.
+
+### 쉘 버전(macOS·Linux)
+
+`jq`가 필요합니다(맥 `brew install jq`, Linux `sudo apt install jq` 등). 없으면 스크립트가 설치 안내를 내고 멈춥니다. zsh에서도 `bash <스크립트>`로 부릅니다.
+
+| 단계 | macOS·Linux (`cd scripts/plugin-align`) |
+|---|---|
+| 1. 미리 보기 | `bash reset-plugins.sh --dry-run` |
+| 2. 백업·초기화 | `bash reset-plugins.sh` |
+| 3. 설치 미리 보기 | `bash install-plugins.sh --dry-run` |
+| 4. fullops 종속성 설치 | `bash install-plugins.sh` |
+| 5. 확인 | 4의 표가 모두 `OK`, 새 세션에서 `claude plugin list` |
+| 되돌리기 | `bash restore-plugins.sh --dry-run` 뒤 `--dry-run` 없이 |
+
+옵션은 ps1과 짝입니다: `-n`/`--dry-run`(`-WhatIf`), `--config-dir <폴더>[,<폴더>]`(`-ConfigDir`), `--orca-dir <폴더>`(`-OrcaDir`), `--project-dir <폴더>[,<폴더>]`(`-ProjectDir`, reset만), `--backup-root <폴더>`(`-BackupRoot`), `--backup-dir <폴더>`(`-BackupDir`, restore만). `-h`로 도움말을 봅니다.
+
+백업 형식(`backup-reset-<시각>/`의 `<계정>.settings.json`·`project<n>.<파일>`·`manifest.json`·`plugin-list.<계정>.json`)은 ps1과 같아서, 같은 PC에서는 한쪽이 만든 백업을 다른 쪽이 되돌릴 수 있습니다. `manifest.json`은 그 PC의 절대 경로를 적으므로 다른 PC의 백업은 되돌리지 못합니다. Windows Git Bash에서도 돌지만 Claude 프로세스 검사가 Windows 프로세스를 보지 못하므로 Windows에서는 ps1을 씁니다.
 
 ## 관련 저장소
 
