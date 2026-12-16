@@ -346,11 +346,13 @@ fn record(
         .map(|f| format!("- [ ] {}: {} ({key})", f.role, f.text))
         .collect();
     append_section(&mut text, "## 완료 보고 후속 요청", &followups);
-    // 원 과제가 통합된 열린 후속 요청은 닫는다(#162 제안 3)
+    // 원 과제가 통합된 열린 후속 요청은 닫는다(#162 제안 3). 지금 병합하는 과제의 것은 이번 보고에서 막 왔으니 남긴다
     let landed = fullops_store::archive_keys(ctx.repo()?)
         .yes()
         .unwrap_or_default();
-    if let Some(closed) = fullops_core::plan::close_followups(&text, &|k| landed.contains(k)) {
+    if let Some(closed) =
+        fullops_core::plan::close_followups(&text, &|k| k != key && landed.contains(k))
+    {
         text = closed;
     }
     // 메모 위생 경고가 있으면 정리 과제 행을 하나 더한다. 열린 정리 행이 있으면 다시 넣지 않는다(설계 6.1.6절)
