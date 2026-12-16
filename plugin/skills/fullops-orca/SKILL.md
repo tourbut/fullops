@@ -95,6 +95,8 @@ fullops dispatch <KEY> --role <역할> --agent <CLI> --model <모델> --effort <
 
 병합 뒤에는 계속할지 사용자에게 묻지 않고 준비된 행을 배정한다. 준비된 행은 `fullops plan ready`로 본다(`merge`의 출력에도 나온다). 행마다 `fullops task new` → `fullops dispatch` 순서다. 준비된 행을 두고 턴을 끝내면 종료가 한 번 막힌다. `대기(사람: …)` 행은 건너뛰고 뒤 행을 배정한다. 사용자가 맡긴 범위는 `PLANS.md`의 `## 위임 범위`에 원문으로 있다.
 
+`merge`가 `PLANS.md`가 400줄을 넘었다고 알리면 `fullops plan compact --dry-run`으로 보고 `fullops plan compact`로 끝난 과제 행·오래된 배정 기록(기본 14일, `--days`)·닫힌 후속 요청을 `.fullops/archive/plans/<날짜>.md`로 옮긴 뒤 커밋한다. 옮기기 전후로 준비된 행과 status가 다르면 아무것도 쓰지 않는다. 원 과제가 통합된 후속 요청은 `merge`가 `- [x]`로 닫는다. 계속할 후속은 `fullops plan add`로 행을 만든다.
+
 ## 병렬 진행
 
 방침은 `fullops.toml`의 `parallel`이다(기본 `read`). 하위 에이전트·하위 배정·울트라코드의 규칙은 `.fullops/guide/rules/delegation.md`에 있고 쓸 때 읽는다.

@@ -1,4 +1,4 @@
-//! `fullops plan list|ready|check|add|set`: 대기 목록 읽기와 편집(설계 8.13절). 표의 다른 부분은 건드리지 않고 커밋하지 않는다.
+//! `fullops plan list|ready|check|add|set|compact`: 대기 목록 읽기와 편집(설계 8.13절). 표의 다른 부분은 건드리지 않고 커밋하지 않는다.
 
 use super::dispatch::{usage, value};
 use crate::assets::PLANS_MD;
@@ -176,7 +176,11 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let repo = ctx.repo()?;
     let sub = match args.next()? {
         Some(Value(v)) => v.string()?,
-        _ => return Err(usage("사용법: fullops plan list|ready|check|add|set")),
+        _ => {
+            return Err(usage(
+                "사용법: fullops plan list|ready|check|add|set|compact",
+            ));
+        }
     };
     let text = fullops_store::read_text(&repo.plan_path())
         .yes()
@@ -333,7 +337,186 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                 json!({"key": key, "status": status, "role": role}),
             );
         }
+        "compact" => return compact(ctx, args, &text, &plan),
         other => return Err(usage(format!("모르는 하위 명령이다: plan {other}"))),
     }
+    Ok(EXIT_OK)
+}
+
+/// compact 전후로 같아야 하는 것: 준비된 행, 과제별 자리(`status --summary`), 글 출력에서 접는 과제, 위임 범위.
+fn view(
+    repo: &fullops_store::Repo,
+    plan: &fullops_core::model::Plan,
+    state: &fullops_core::model::State,
+    tasks: &[fullops_core::model::StatusTask],
+) -> (
+    Vec<TaskKey>,
+    Vec<super::board::Row>,
+    Vec<TaskKey>,
+    Vec<String>,
+) {
+    let archive = fullops_store::archive_keys(repo).yes().unwrap_or_default();
+    let ready = fullops_core::ready(plan, state, &archive, &|role| {
+        repo.inbox_path(role).exists()
+    });
+    let accepted = |c: &fullops_core::model::Completion| match (&c.key, &c.sha) {
+        (Some(key), Some(sha)) => {
+            super::review::accepted(&repo.review_dir(key, sha)).is_some_and(|a| &a.head == sha)
+        }
+        _ => false,
+    };
+    let board = super::board::rows(state, plan, &accepted);
+    let folded = tasks
+        .iter()
+        .filter(|t| super::status::folded(plan, state, t))
+        .map(|t| t.key.clone())
+        .collect();
+    (ready, board, folded, plan.delegation.clone())
+}
+
+/// `fullops plan compact [--days N] [--dry-run]`(#162): 끝난 기록을 `.fullops/archive/plans/<날짜>.md`로 옮긴다. 커밋하지 않는다.
+fn compact(
+    ctx: &Ctx,
+    mut args: lexopt::Parser,
+    text: &str,
+    plan: &fullops_core::model::Plan,
+) -> Result<u8, CliError> {
+    let (mut days, mut dry) = (14_i64, false);
+    while let Some(arg) = args.next()? {
+        match arg {
+            Long("dry-run") => dry = true,
+            Long("days") => {
+                days = value(&mut args)?
+                    .parse()
+                    .ok()
+                    .filter(|d| *d >= 0)
+                    .ok_or_else(|| usage("--days는 0 이상의 정수다."))?
+            }
+            _ => return Err(usage("사용법: fullops plan compact [--days N] [--dry-run]")),
+        }
+    }
+    let repo = ctx.repo()?;
+    let state = fullops_store::read_state(repo).yes().unwrap_or_default();
+    let tasks = fullops_store::read_json::<fullops_core::model::Status>(&repo.status_path())
+        .yes()
+        .flatten()
+        .map(|s| s.tasks)
+        .unwrap_or_default();
+    let landed = fullops_store::archive_keys(repo).yes().unwrap_or_default();
+    let before = view(repo, plan, &state, &tasks);
+    // 지금 자리(준비·진행·리뷰·병합·배포·결정)가 있거나 접히는 과제의 행은 남긴다
+    let mut keep: std::collections::BTreeSet<TaskKey> = before.0.iter().cloned().collect();
+    keep.extend(before.1.iter().map(|r| r.key.clone()));
+    keep.extend(before.2.iter().cloned());
+    let offset = super::task::local_offset(&repo.root);
+    let now = fullops_store::now() + offset;
+    let cutoff = super::task::date_of(now - days * 86_400);
+    let picked = fullops_core::plan::compact(
+        text,
+        plan,
+        &|k| keep.contains(k),
+        &|k| landed.contains(k),
+        &cutoff,
+    );
+    let lines = split_lines(text);
+    let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let moved: std::collections::BTreeSet<usize> = picked
+        .rows
+        .iter()
+        .chain(&picked.assigned)
+        .chain(&picked.followups)
+        .copied()
+        .collect();
+    let rest: Vec<String> = lines
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !moved.contains(i))
+        .map(|(_, l)| l.clone())
+        .collect();
+    let after_text = rest.concat();
+    let after = view(
+        repo,
+        &fullops_core::parse_plan(&after_text, PLANS_MD),
+        &state,
+        &tasks,
+    );
+    if after != before {
+        return Err(CliError::Internal(
+            "옮기기 전후로 준비된 행·status 결과가 달라 아무것도 쓰지 않았다.".into(),
+        ));
+    }
+    let keys: Vec<String> = plan
+        .rows
+        .iter()
+        .filter(|r| picked.rows.contains(&(r.line as usize - 1)))
+        .map(|r| r.key.to_string())
+        .collect();
+    let date = super::task::date_of(now);
+    let target = repo
+        .root
+        .join(fullops_core::layout::archive_dir())
+        .join("plans")
+        .join(format!("{date}.md"));
+    let summary = format!(
+        "과제 행 {}개, 배정 기록 {}줄, 후속 요청 {}줄. PLANS.md {}줄 → {}줄",
+        picked.rows.len(),
+        picked.assigned.len(),
+        picked.followups.len(),
+        lines.len(),
+        rest.len()
+    );
+    let data = json!({"rows": keys, "assigned": picked.assigned.len(), "followups": picked.followups.len(),
+                      "lines_before": lines.len(), "lines_after": rest.len(), "dry_run": dry,
+                      "archive": fullops_core::layout::archive_dir().to_string() + "/plans/" + &date + ".md"});
+    if dry || moved.is_empty() {
+        let head = if moved.is_empty() {
+            "옮길 기록이 없다"
+        } else {
+            "옮길 것(--dry-run)"
+        };
+        let rows = if keys.is_empty() {
+            String::new()
+        } else {
+            format!("\n행: {}", keys.join(", "))
+        };
+        ctx.print(&format!("{head}: {summary}{rows}"), data);
+        return Ok(EXIT_OK);
+    }
+    // 보관 글: 과제 행은 자기 표의 머리·구분선 아래에 둔다
+    let eol = |l: &str| format!("{}\n", l.trim_end_matches(['\r', '\n']));
+    let mut out = format!("\n## {} plan compact\n", super::merge::stamp(now));
+    let mut header = None;
+    for &i in &picked.rows {
+        let top = (0..i)
+            .rev()
+            .take_while(|&j| cell_ranges(refs[j]).is_some())
+            .last()
+            .unwrap_or(i);
+        if header != Some(top) {
+            out.push_str(&format!("\n{}{}", eol(refs[top]), eol(refs[top + 1])));
+            header = Some(top);
+        }
+        out.push_str(&eol(refs[i]));
+    }
+    for (title, list) in [
+        (fullops_core::plan::ASSIGNED, &picked.assigned),
+        (fullops_core::plan::FOLLOWUPS, &picked.followups),
+    ] {
+        if !list.is_empty() {
+            out.push_str(&format!("\n#{title}\n\n"));
+            out.extend(list.iter().map(|&i| eol(refs[i])));
+        }
+    }
+    let old = std::fs::read_to_string(&target).unwrap_or_else(|_| "# PLANS.md 보관\n".into());
+    std::fs::create_dir_all(target.parent().unwrap_or(&repo.root))?;
+    fullops_store::write_atomic(&target, format!("{old}{out}").as_bytes())?;
+    write_plan(ctx, &rest)?;
+    ctx.print(
+        &format!(
+            "옮겼다: {summary}. 보관: {}. 커밋은 하지 않았다.",
+            data["archive"].as_str().unwrap_or_default()
+        ),
+        data,
+    );
     Ok(EXIT_OK)
 }

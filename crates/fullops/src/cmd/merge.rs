@@ -270,7 +270,7 @@ fn append_section(text: &mut String, heading: &str, lines: &[String]) {
 }
 
 /// 에폭 초를 `YYYY-MM-DD HH:MM`으로 적는다. `at`은 지역 시간대 오프셋을 더한 값이다.
-fn stamp(at: i64) -> String {
+pub(super) fn stamp(at: i64) -> String {
     let seconds = at.rem_euclid(86_400);
     format!(
         "{} {:02}:{:02}",
@@ -346,6 +346,15 @@ fn record(
         .map(|f| format!("- [ ] {}: {} ({key})", f.role, f.text))
         .collect();
     append_section(&mut text, "## 완료 보고 후속 요청", &followups);
+    // 원 과제가 통합된 열린 후속 요청은 닫는다(#162 제안 3). 지금 병합하는 과제의 것은 이번 보고에서 막 왔으니 남긴다
+    let landed = fullops_store::archive_keys(ctx.repo()?)
+        .yes()
+        .unwrap_or_default();
+    if let Some(closed) =
+        fullops_core::plan::close_followups(&text, &|k| k != key && landed.contains(k))
+    {
+        text = closed;
+    }
     // 메모 위생 경고가 있으면 정리 과제 행을 하나 더한다. 열린 정리 행이 있으면 다시 넣지 않는다(설계 6.1.6절)
     if let Ok(config) = ctx.config() {
         let issues = super::doctor::memo_issues(&base.repo_root, config);
@@ -376,7 +385,13 @@ fn record(
         }
     }
     if text != before {
-        std::fs::write(&plan_path, text)?;
+        std::fs::write(&plan_path, &text)?;
+    }
+    let size = text.lines().count();
+    if size > fullops_core::plan::COMPACT_AT {
+        ctx.note(&format!(
+            "PLANS.md가 {size}줄이다. `fullops plan compact --dry-run`으로 옮길 끝난 기록을 본다."
+        ));
     }
     // 리뷰 기록은 lead 체크아웃에 쓰인다. lead가 기본 워크트리 밖(coordinator 워크트리)이면 기본 워크트리로 옮겨 적는다
     let (lead, reviews) = (&ctx.repo()?.root, layout::reviews_dir(key));

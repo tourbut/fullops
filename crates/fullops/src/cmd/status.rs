@@ -221,25 +221,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     }
 
     // PLANS 행이 완료이고 마지막 보고가 성공한 직접 작업인 과제는 할 일이 없다: 글 출력에서 건수로만 접는다(--json·status.json은 그대로)
-    let finished = |t: &&fullops_core::model::StatusTask| {
-        let done_row = plan.rows.iter().any(|r| {
-            r.key == t.key
-                && matches!(&r.status, fullops_core::model::PlanStatus::Other(s) if s.starts_with("완료"))
-        });
-        let last = state
-            .completions
-            .iter()
-            .filter(|c| c.key.as_ref() == Some(&t.key))
-            .max_by_key(|c| c.received_at);
-        done_row
-            && !t.held
-            && t.stage == fullops_core::model::Stage::Reported
-            && last.is_some_and(|c| {
-                c.direct
-                    && c.outcome == fullops_core::model::WorkOutcome::Succeeded
-                    && c.hold.is_none()
-            })
-    };
+    let finished = |t: &&fullops_core::model::StatusTask| folded(&plan, &state, t);
     let folded = status.tasks.iter().filter(finished).count();
     if folded > 0 {
         out.push(format!(
@@ -401,4 +383,27 @@ fn print_summary(ctx: &Ctx) -> Result<u8, CliError> {
     }
     println!("{}", out.join("\n"));
     Ok(EXIT_OK)
+}
+
+/// 글 출력에서 접는 과제인가: PLANS 행이 완료이고 마지막 보고가 성공한 직접 작업이다. `plan compact`의 대조에도 쓴다.
+pub(super) fn folded(
+    plan: &fullops_core::model::Plan,
+    state: &fullops_core::model::State,
+    t: &fullops_core::model::StatusTask,
+) -> bool {
+    let done_row = plan.rows.iter().any(|r| {
+        r.key == t.key
+            && matches!(&r.status, fullops_core::model::PlanStatus::Other(s) if s.starts_with("완료"))
+    });
+    let last = state
+        .completions
+        .iter()
+        .filter(|c| c.key.as_ref() == Some(&t.key))
+        .max_by_key(|c| c.received_at);
+    done_row
+        && !t.held
+        && t.stage == fullops_core::model::Stage::Reported
+        && last.is_some_and(|c| {
+            c.direct && c.outcome == fullops_core::model::WorkOutcome::Succeeded && c.hold.is_none()
+        })
 }
