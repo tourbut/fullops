@@ -30,7 +30,8 @@ fullops task recover --role <R> --key <KEY>",
         "plan",
         "fullops plan list | ready | check
 fullops plan add <KEY> --role <R> --goal \"…\" --source \"…\" [--after K,…] [--status \"…\"]
-fullops plan set <KEY> \"<상태 칸 글>\"",
+fullops plan set <KEY> \"<상태 칸 글>\"
+fullops plan compact [--days N] [--dry-run]",
     ),
     (
         "dispatch",

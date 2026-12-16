@@ -25,6 +25,7 @@ const SUBS: &[&str] = &[
     "check",
     "add",
     "set",
+    "compact",
     "need",
     "snapshot",
     "waive",

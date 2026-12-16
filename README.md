@@ -76,6 +76,8 @@ RSI 모드(`fullops-rsi`)는 lead와 따로 도는 RSI 세션이 개선점을 �
 - 병합·릴리스 자동: 과제가 범위 검사(`fullops rsi check`)를 통과하면 lead가 병합하고 `[rsi] release`에 적은 절차로 패치 판을 냅니다.
 - 레벨 1~3(`[rsi] level`, 기본 2): 1은 유지(버그·시험·문서·내부 흐름), 2는 개선(사용자 흐름·UX·성능·작은 기능까지), 3은 성장(디자인 개편·큰 기능을 단계 과제로, 웹 검색 벤치마킹과 출처 기록까지)입니다. 범위 검사, 보호 경로, 사람 승인은 레벨과 무관합니다.
 
+`PLANS.md` 정리: `fullops plan compact [--days N] [--dry-run]`이 끝난 과제 행·오래된 배정 기록·닫힌 후속 요청을 `.fullops/archive/plans/<날짜>.md`로 옮깁니다. 전후로 `plan ready`·`status` 결과가 같을 때만 씁니다. `merge`는 원 과제가 통합된 후속 요청을 닫고, 파일이 400줄을 넘으면 한 줄로 알립니다.
+
 빠른 릴리스 경로: 판을 올린 PR이 main에 병합되면 ci가 release를 부릅니다. PR에서 같은 트리가 필수 시험(Windows 두 몫과 Linux)을 통과했으면 main에서 다시 시험하지 않고 바로 릴리스해, 병합에서 태그까지 5~6분입니다(전에는 17~28분). Windows 시험은 nextest로 두 러너에 나눠 돕니다. 배포본은 `cargo xtask verify-release v<판>`으로 VERSION과 SHA256SUMS를 확인합니다. 방법은 [docs/build.md](docs/build.md)에 있습니다.
 
 구현 묶음이 설계의 빈 곳을 어떻게 정했는지는 [docs/design-changes.md](docs/design-changes.md) 7절에, 통합과 검증 뒤 수정에서 바뀐 것은 8절에, 남은 확인과 사람이 정해야 하는 것은 [docs/design.md](docs/design.md) 16·17절에 있습니다.

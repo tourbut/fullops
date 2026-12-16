@@ -2045,6 +2045,55 @@ fn plan_set_takes_role_and_usage_keeps_flag_names_only() {
 }
 
 #[test]
+fn plan_compact_moves_finished_records_to_archive() {
+    let sb = Sandbox::with(&Setup::default());
+    let lead = sb.path("lead");
+    let run = |args: &[&str]| sb.cli(&lead, args);
+    for (key, status) in [
+        ("A-1", "대기"),
+        ("A-2", "완료(abc1234)"),
+        ("A-3", "대기 선행: A-2"),
+    ] {
+        let add = [
+            "plan", "add", key, "--role", "dev", "--goal", "g", "--source", "x", "--status", status,
+        ];
+        assert_eq!(run(&add).code, Some(0));
+    }
+    let path = lead.join(".fullops/PLANS.md");
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    text.push_str("\n## 배정 기록\n\n- 2020-01-01 09:00 A-2 → dev | 첫\n\n## 완료 보고 후속 요청\n\n- [x] dev: 끝 (A-2)\n- [ ] dev: 열림\n");
+    std::fs::write(&path, &text).unwrap();
+    let ready = out(&run(&["plan", "ready", "--json"]))["ready"].clone();
+
+    let dry = out(&run(&["plan", "compact", "--dry-run", "--json"]));
+    assert_eq!(
+        (
+            dry["rows"].clone(),
+            dry["assigned"].clone(),
+            dry["followups"].clone()
+        ),
+        (json!(["A-2"]), json!(1), json!(1))
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+
+    let done = run(&["plan", "compact", "--json"]);
+    assert_eq!(done.code, Some(0), "{}", done.stderr);
+    let after = std::fs::read_to_string(&path).unwrap();
+    assert!(!after.contains("| A-2 |") && !after.contains("2020-01-01") && !after.contains("[x]"));
+    assert!(after.contains("- [ ] dev: 열림") && after.contains("| A-3 |"));
+    let archived =
+        std::fs::read_to_string(lead.join(out(&done)["archive"].as_str().unwrap())).unwrap();
+    assert!(
+        archived.contains("| 과제 키")
+            && archived.contains("| A-2 |")
+            && archived.contains("- [x] dev: 끝 (A-2)")
+    );
+    assert_eq!(out(&run(&["plan", "ready", "--json"]))["ready"], ready);
+    // 다시 부르면 옮길 것이 없다
+    assert_eq!(out(&run(&["plan", "compact", "--json"]))["rows"], json!([]));
+}
+
+#[test]
 fn plan_set_takes_status_flag() {
     let sb = Sandbox::with(&Setup::default());
     let lead = sb.path("lead");
