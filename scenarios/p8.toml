@@ -177,7 +177,7 @@ names = ["curl"]
 act = "curl_replies"
 when = ["--config", "-"]
 times = 1
-stdout = '{"model": "jev-1.14.0", "usage": {"input_tokens": 120, "output_tokens": 9}, "answers": {"where": {"type": "choice", "choice": "F003", "probabilities": {"F000": 0.01, "F001": 0.01, "F002": 0.01, "F003": 0.97}, "confidence": 0.9}, "exists": {"type": "noul", "noul": 0.9}}}'
+stdout = '{"model": "jev-1.14.0", "usage": {"input_tokens": 120, "output_tokens": 9}, "answers": {"where": {"type": "choice", "choice": "F002", "probabilities": {"F000": 0.01, "F001": 0.01, "F002": 0.97, "F003": 0.01}, "confidence": 0.9}, "exists": {"type": "noul", "noul": 0.9}}}'
 
 # fake-curl이 받은 요청 본문에도 비밀이 없다(tests/explore.rs가 본다)
 [[step]]

@@ -151,7 +151,7 @@ pub struct ContextResult {
 pub struct ContextOptions {
     pub paths: Vec<String>,
     pub required: Vec<String>,
-    /// 후보 경로 → 작업 트리 파일의 sha256, `oversized`, `unavailable`.
+    /// 후보 경로 → 작업 트리 파일의 sha256 또는 `unavailable`.
     pub sources: BTreeMap<String, String>,
     pub offline: bool,
     pub provider: Option<String>,
@@ -491,7 +491,7 @@ pub fn sendable_text(text: &str) -> bool {
 // ── 색인(설계 6.3절, 8.14절 "색인 만들기") ───────────────────────
 
 /// 잘린 끝 글자만 떼고 UTF-8로 읽는다. 그 밖의 깨진 바이트가 있으면 `None`이다.
-fn utf8_prefix(bytes: &[u8]) -> Option<&str> {
+pub fn utf8_prefix(bytes: &[u8]) -> Option<&str> {
     match std::str::from_utf8(bytes) {
         Ok(text) => Some(text),
         Err(e) if e.error_len().is_none() => std::str::from_utf8(&bytes[..e.valid_up_to()]).ok(),
@@ -681,6 +681,182 @@ pub fn pick(probabilities: &[f64], limit: usize) -> Vec<(usize, f64)> {
     out
 }
 
+// ── 탐색 지도의 제외와 seed ──────────────────────────────────────
+
+/// 탐색 지도에서 늘 빼는 것: 산출물, 생성물, lockfile, 흐름 기록과 옛 기록. lint의 `exclude`와 별개로 두 범위에 다 쓴다.
+pub const EXPLORE_EXCLUDE: [&str; 25] = [
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/build/**",
+    "**/vendor/**",
+    "**/target/**",
+    "**/artifacts/**",
+    "**/qa-reports/**",
+    "**/generated/**",
+    "**/__generated__/**",
+    "**/__snapshots__/**",
+    "**/coverage/**",
+    "**/*.min.*",
+    "**/*.map",
+    "**/*.snap",
+    "**/*.lock",
+    "**/package-lock.json",
+    "**/pnpm-lock.yaml",
+    "**/yarn.lock",
+    "**/go.sum",
+    ".fullops/inbox/**",
+    ".fullops/tasks/**",
+    ".fullops/archive/**",
+    ".fullops/rsi/cycles/**",
+    ".fullops/templates/**",
+    ".fullops/docs/evaluations/**",
+];
+
+/// `.gitattributes`에서 `linguist-generated`·`linguist-vendored`·`fullops-explore=false`가 붙은 무늬를 glob으로 바꾼다.
+/// 레포가 생성물을 이 표준 표식으로 적어 두면 탐색에서도 빠진다.
+pub fn attribute_excludes(gitattributes: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in gitattributes.lines().map(str::trim) {
+        let mut words = line.split_whitespace();
+        let Some(pattern) = words.next().filter(|p| !p.starts_with('#')) else {
+            continue;
+        };
+        let marked = words.any(|w| {
+            let w = w.trim_end_matches("=true").trim_end_matches("=set");
+            [
+                "linguist-generated",
+                "linguist-vendored",
+                "-fullops-explore",
+                "fullops-explore=false",
+            ]
+            .contains(&w)
+        });
+        if !marked {
+            continue;
+        }
+        let pattern = pattern.trim_start_matches('/');
+        out.push(match pattern.contains('/') {
+            true => pattern.to_string(),
+            false => format!("**/{pattern}"),
+        });
+        if let Some(dir) = pattern.strip_suffix("/**") {
+            out.push(format!("{dir}/**"));
+        }
+    }
+    out
+}
+
+/// 지시서 글에 적힌 경로·파일 이름 조각(`a/b.rs:12`의 `a/b.rs`처럼 줄 번호를 뗀 것). 적힌 순서다.
+fn path_tokens(text: &str) -> Vec<&str> {
+    let mut out: Vec<&str> = Vec::new();
+    let pieces = text.split(|c: char| !(c.is_ascii_alphanumeric() || "_./@-".contains(c)));
+    for piece in pieces {
+        let piece = piece.trim_start_matches("./").trim_matches(['.', '-', '/']);
+        let name = piece.rsplit('/').next().unwrap_or_default();
+        // 확장자가 글자로 된 파일 이름(`files.go`)이나 `/`가 든 경로만 본다(`2.9.30`, `e.g.`는 아니다)
+        let file_like = name.rsplit_once('.').is_some_and(|(stem, ext)| {
+            !stem.is_empty()
+                && (1..=10).contains(&ext.len())
+                && ext.chars().any(|c| c.is_ascii_alphabetic())
+                && ext.chars().all(|c| c.is_ascii_alphanumeric())
+        });
+        if (file_like || piece.contains('/')) && piece.len() >= 3 && !out.contains(&piece) {
+            out.push(piece);
+        }
+    }
+    out
+}
+
+/// 결정적 seed: 지시서에 적힌 경로가 지도에 있으면 그 경로, 파일 이름이나 경로 끝만 적혔으면 그것으로 끝나는 경로(3개 이하일 때),
+/// 그리고 seed의 시험 짝(같은 폴더에서 이름에 seed의 줄기와 `test`·`spec`이 든 파일). 적힌 순서다.
+pub fn mentioned(text: &str, map: &[IndexEntry]) -> Vec<String> {
+    let paths: Vec<&str> = map.iter().map(|e| e.path.as_str()).collect();
+    let mut out: Vec<String> = Vec::new();
+    let push = |path: &str, out: &mut Vec<String>| {
+        if !out.iter().any(|p| p == path) {
+            out.push(path.to_string());
+        }
+    };
+    for token in path_tokens(text) {
+        if paths.contains(&token) {
+            push(token, &mut out);
+            continue;
+        }
+        let tail = format!("/{token}");
+        let ends: Vec<&str> = paths
+            .iter()
+            .copied()
+            .filter(|p| p.ends_with(&tail))
+            .collect();
+        // 폴더만 적혔으면(`internal/relay`) 그 아래 파일은 seed가 아니라 배치 순서에서 앞에 둔다
+        if (1..=3).contains(&ends.len()) {
+            for path in ends {
+                push(path, &mut out);
+            }
+        }
+    }
+    let seeds = out.clone();
+    for seed in &seeds {
+        let (dir, name) = seed.rsplit_once('/').unwrap_or(("", seed));
+        let stem = name.split('.').next().unwrap_or(name);
+        for path in &paths {
+            let (other_dir, other) = path.rsplit_once('/').unwrap_or(("", path));
+            let lower = other.to_ascii_lowercase();
+            if other_dir == dir
+                && other != name
+                && other.starts_with(stem)
+                && (lower.contains("test") || lower.contains("spec"))
+            {
+                push(path, &mut out);
+            }
+        }
+    }
+    out
+}
+
+/// 배치 순서: seed, 지시서가 적은 폴더 아래이거나 리터럴이 든 파일이나 seed와 같은 폴더, seed와 같은 최상위 폴더, 나머지.
+/// 같은 층 안은 지도 순서(경로순)다. `max_calls`에 걸려도 핵심 소스부터 Jev가 본다.
+pub fn batch_order(
+    map: &[IndexEntry],
+    seeds: &[String],
+    grepped: &[String],
+    text: &str,
+) -> Vec<IndexEntry> {
+    let dirs: BTreeSet<&str> = seeds
+        .iter()
+        .filter_map(|s| s.rsplit_once('/').map(|d| d.0))
+        .collect();
+    let tops: BTreeSet<&str> = seeds
+        .iter()
+        .filter_map(|s| s.split_once('/').map(|d| d.0))
+        .collect();
+    let folders: Vec<String> = path_tokens(text)
+        .into_iter()
+        .filter(|t| t.contains('/'))
+        .map(|t| format!("{}/", t.trim_end_matches('/')))
+        .collect();
+    let tier = |e: &IndexEntry| {
+        let path = e.path.as_str();
+        let dir = path.rsplit_once('/').map_or("", |d| d.0);
+        let top = path.split_once('/').map_or("", |d| d.0);
+        if seeds.iter().any(|s| s == path) {
+            0
+        } else if dirs.contains(dir)
+            || grepped.iter().any(|g| g == path)
+            || folders.iter().any(|f| path.starts_with(f.as_str()))
+        {
+            1
+        } else if tops.contains(top) {
+            2
+        } else {
+            3
+        }
+    };
+    let mut ordered = map.to_vec();
+    ordered.sort_by_key(|e| tier(e));
+    ordered
+}
+
 /// 존재 판정. `exists`는 배치들의 값이고 비면(부르지 못했거나 지도가 비었다) `unknown`이다. 어떤 검사에도 쓰지 않는다.
 pub fn existence(exists: &[f64]) -> Existence {
     let max = exists.iter().copied().reduce(f64::max);
@@ -750,7 +926,13 @@ pub fn triage(
             false => (Decision::Caution, Some("instructions")),
         };
     }
-    if signal.contradicts > 0.8 || (signal.contradicts > 0.55 && signal.relevant >= 0.3) {
+    let contradicts =
+        signal.contradicts > 0.8 || (signal.contradicts > 0.55 && signal.relevant >= 0.3);
+    // 주제가 같은 문서의 충돌 신호는 오경보가 많다(계획표·설계서). 막지 않고 주의로 읽게 한다
+    if contradicts && signal.relevant >= 0.7 {
+        return (Decision::Caution, Some("contradicts task"));
+    }
+    if contradicts {
         return (Decision::Conflict, Some("contradicts task"));
     }
     if whole && signal.relevant < 0.1 && signal.evidence < 0.2 {
@@ -1023,5 +1205,59 @@ mod tests {
         let (found, _, whole) = span("한 줄\n둘째 줄", &keywords).unwrap();
         assert_eq!((found.start_line, found.end_line, whole), (1, 2, true));
         assert!(span(&"가".repeat(3501), &keywords).is_none());
+    }
+
+    // 지시서가 적은 경로(줄 번호를 떼고, 파일 이름만이면 끝이 같은 경로)와 그 시험 짝이 seed다. 폴더만 적힌 것은 배치 순서에서 앞이다
+    #[test]
+    fn seeds_follow_the_paths_the_brief_names() {
+        let map: Vec<IndexEntry> = [
+            "README.md",
+            "a/files.go",
+            "a/files_test.go",
+            "b/files.ts",
+            "c/x.rs",
+            "z/q/y.rs",
+        ]
+        .iter()
+        .map(|p| index_entry(p, "", b"x\n", 2))
+        .collect();
+        let text = "`a/files.go:213`를 고친다. `x.rs`도 본다. 2.9.30, e.g. 참고. 폴더 `z/q`.";
+        assert_eq!(
+            mentioned(text, &map),
+            ["a/files.go", "c/x.rs", "a/files_test.go"]
+        );
+        let seeds = mentioned(text, &map);
+        let order: Vec<String> = batch_order(&map, &seeds, &[], text)
+            .into_iter()
+            .map(|e| e.path)
+            .collect();
+        assert_eq!(
+            order,
+            [
+                "a/files.go",
+                "a/files_test.go",
+                "c/x.rs",
+                "z/q/y.rs",
+                "README.md",
+                "b/files.ts"
+            ]
+        );
+        let attrs =
+            "# 주석\ngen/** linguist-generated\n*.pb.go linguist-generated=true\ndocs/** -diff\n";
+        assert_eq!(
+            attribute_excludes(attrs),
+            ["gen/**", "gen/**", "**/*.pb.go"]
+        );
+        // 주제가 같은 문서의 충돌 신호는 막지 않고 주의로 둔다
+        let signal = Signal {
+            relevant: 0.9,
+            evidence: 0.8,
+            contradicts: 0.85,
+            injection: 0.0,
+        };
+        assert_eq!(
+            triage(&signal, true, false, false, "docs/plan.md"),
+            (Decision::Caution, Some("contradicts task"))
+        );
     }
 }
