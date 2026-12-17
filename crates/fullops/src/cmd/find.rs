@@ -186,20 +186,24 @@ pub(super) fn shown(repo: &Repo, path: &Path) -> String {
     path_text(path.strip_prefix(&repo.root).unwrap_or(path))
 }
 
-/// `HEAD`의 tree(`ls-tree` 한 번)와 그 커밋의 `config/lint.json` 글.
+/// `HEAD`의 tree(`ls-tree` 한 번)와 그 커밋의 `config/lint.json`·`.gitattributes` 글.
 pub(super) fn tree_of(
     git: &dyn Git,
     head: &str,
-) -> Result<(Vec<TreeEntry>, Option<String>), CliError> {
+) -> Result<(Vec<TreeEntry>, Option<String>, Option<String>), CliError> {
     let tree = git.ls_tree(head).yes().ok_or_else(|| {
         CliError::External("git ls-tree로 HEAD의 파일 목록을 읽지 못했습니다.".into())
     })?;
-    let lint = git
-        .show_blobs(&[(head.to_string(), layout::lint_json().into())])
-        .yes()
-        .and_then(|mut found| found.pop().flatten())
-        .and_then(|bytes| String::from_utf8(bytes).ok());
-    Ok((tree, lint))
+    let read = |path: &str| {
+        let has = tree.iter().any(|e| e.path == path);
+        has.then(|| git.show_blobs(&[(head.to_string(), path.into())]).yes())
+            .flatten()
+            .and_then(|mut found| found.pop().flatten())
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+    };
+    let lint = read(layout::lint_json());
+    let attributes = read(".gitattributes");
+    Ok((tree, lint, attributes))
 }
 
 /// 색인 만들기(설계 8.14절 "색인 만들기" 2~5번). 그 범위의 대상 blob을 골라 색인을 고치고 항목 전체를 돌려준다.
@@ -209,8 +213,20 @@ pub(super) fn index(
     scope: Scope,
     tree: &[TreeEntry],
     lint: Option<&str>,
+    attributes: Option<&str>,
 ) -> Vec<IndexEntry> {
     let exclude = fullops_core::lint_excludes(lint, assets::LINT_JSON);
+    // 산출물·생성물·옛 기록은 두 범위 모두에서 뺀다. 레포는 `.gitattributes`의 linguist-generated 등으로 더 뺄 수 있다
+    let mut skipped: Vec<String> = explore::EXPLORE_EXCLUDE
+        .iter()
+        .map(|g| g.to_string())
+        .collect();
+    skipped.extend(
+        attributes
+            .map(explore::attribute_excludes)
+            .unwrap_or_default(),
+    );
+    let skip = fullops_core::lint_rules::globs(&skipped);
     let targets: Vec<TreeEntry> = tree
         .iter()
         .filter(|e| {
@@ -224,6 +240,7 @@ pub(super) fn index(
                 && matches!(e.mode.as_str(), "100644" | "100755")
                 && !path.ends_with(".meta")
                 && explore::sendable_path(path)
+                && !skip.is_match(path)
                 && match scope {
                     Scope::Code => {
                         !squad
@@ -241,7 +258,7 @@ pub(super) fn index(
         lint.get("exclude").filter(|e| e.is_array()).cloned()
     };
     let exclude = lint.and_then(list).or_else(|| list(assets::LINT_JSON));
-    let config = json!({ "scope": scope, "exclude": exclude, "max_blob": explore::MAX_BLOB });
+    let config = json!({ "scope": scope, "exclude": exclude, "skip": skipped, "max_blob": explore::MAX_BLOB });
     fullops_store::update_index(
         repo,
         scope,
@@ -488,8 +505,11 @@ fn search(
             }
         }
     }
-    // 배치 사이의 확률은 견주지 않는다
-    picked.sort_by_key(|c| (c.rank, c.batch));
+    // 전체를 확률 내림차순으로 낸다(같으면 앞 배치가 먼저)
+    picked.sort_by(|a, b| {
+        let p = |c: &FindCandidate| c.probability.unwrap_or(0.0);
+        p(b).total_cmp(&p(a)).then(a.batch.cmp(&b.batch))
+    });
     let remaining = picked.split_off(picked.len().min(limit));
     Searched {
         candidates: picked,
@@ -551,8 +571,15 @@ fn execute(
         return Ok((repo.explore_dir().join(&file_name), result, true));
     }
 
-    let (tree, lint) = tree_of(git, &task.head)?;
-    let entries = index(repo, git, args.scope, &tree, lint.as_deref());
+    let (tree, lint, attributes) = tree_of(git, &task.head)?;
+    let entries = index(
+        repo,
+        git,
+        args.scope,
+        &tree,
+        lint.as_deref(),
+        attributes.as_deref(),
+    );
     let map: Vec<IndexEntry> = entries.iter().filter(|e| e.searchable).cloned().collect();
     let unreadable_files: Vec<String> = entries
         .iter()
@@ -572,10 +599,61 @@ fn execute(
         .filter(|path| on_map.contains(path))
         .collect();
     let limit = args.limit as usize;
-    let found = match jev.skip() {
-        Some(why) => local(&text, &map, limit, why, None),
-        None => search(judge, &text, &map, limit, args.max_calls as usize),
+    // 지시서가 적은 경로가 먼저다. Jev는 그 주변(먼저 보는 배치)과 나머지를 판정한다
+    let authored = explore::authored(&task.inbox, assets::HANDOVER_TEMPLATE);
+    // seed는 Jev에 보내지 않으므로 비밀값 무늬로 지도에서 빠진 파일도 경로로는 맞춘다
+    let mentioned = explore::mentioned(&authored, &entries);
+    let ordered = explore::batch_order(
+        &map,
+        &mentioned,
+        grepped.as_deref().unwrap_or_default(),
+        &authored,
+    );
+    let mut found = match jev.skip() {
+        Some(why) => local(&text, &ordered, limit, why, None),
+        None => search(judge, &text, &ordered, limit, args.max_calls as usize),
     };
+    // 존재 판정이 not_confirmed면 Jev 후보는 신뢰가 낮다: 보여 주지 않고 remaining에만 둔다
+    if found.existence.status == "not_confirmed" {
+        let hidden = std::mem::take(&mut found.candidates);
+        found.remaining = hidden
+            .into_iter()
+            .map(|c| c.path)
+            .chain(found.remaining)
+            .collect();
+    }
+    let by_path = |path: &str| entries.iter().find(|e| e.path == path);
+    let mut candidates: Vec<FindCandidate> = mentioned
+        .iter()
+        .filter_map(|path| by_path(path))
+        .map(|entry| FindCandidate {
+            path: entry.path.clone(),
+            summary: entry.summary.clone(),
+            probability: None,
+            basis: "seed".into(),
+            batch: None,
+            rank: 0,
+        })
+        .collect();
+    for candidate in std::mem::take(&mut found.candidates) {
+        if !candidates.iter().any(|c| c.path == candidate.path) {
+            candidates.push(candidate);
+        }
+    }
+    let mut overflow: Vec<String> = candidates
+        .split_off(candidates.len().min(limit))
+        .into_iter()
+        .map(|c| c.path)
+        .collect();
+    overflow.extend(
+        found
+            .remaining
+            .into_iter()
+            .filter(|p| !candidates.iter().any(|c| &c.path == p)),
+    );
+    for (rank, candidate) in candidates.iter_mut().enumerate() {
+        candidate.rank = rank as u32;
+    }
     let result = FindResult {
         v: EXPLORE_V,
         key: key.clone(),
@@ -589,9 +667,9 @@ fn execute(
         files: map.len() as u32,
         presented_files: found.presented,
         map_sha256: explore::map_sha256(&map),
-        candidates: found.candidates,
+        candidates,
         seed_paths: seed_paths.into_iter().map(str::to_string).collect(),
-        remaining_candidates: found.remaining,
+        remaining_candidates: overflow,
         partial: found.partial || !unreadable_files.is_empty() || grepped.is_none(),
         unreadable_files,
         existence: found.existence,
@@ -612,9 +690,7 @@ fn report(result: &FindResult, path: &str) -> String {
         .candidates
         .iter()
         .map(|c| {
-            let score = c
-                .probability
-                .map_or("local".to_string(), |p| format!("{p:.2}"));
+            let score = c.probability.map_or(c.basis.clone(), |p| format!("{p:.2}"));
             let line = format!("{score} {}  {}", c.path, c.summary);
             line.trim_end().to_string()
         })
@@ -625,6 +701,12 @@ fn report(result: &FindResult, path: &str) -> String {
         result.existence.status,
         found.map(|p| format!(" ({p:.2})")).unwrap_or_default()
     ));
+    if result.existence.status == "not_confirmed" {
+        lines.push(
+            "Jev 후보는 신뢰 낮음이라 숨겼다(remaining_candidates). seed와 일반 검색으로 찾는다"
+                .into(),
+        );
+    }
     if result.partial {
         lines.push(format!(
             "제시 {}/{}. 지시서 전체와 일반 검색으로 보완한다",
@@ -785,7 +867,8 @@ pub(super) mod tests {
         sb.git_ok(&lead, &["update-index", "--add", "--cacheinfo", &entry]);
         sb.git_ok(&lead, &["commit", "-q", "-m", "비밀 파일"]);
 
-        let judge = ScriptJudge::new(vec![reply(3, 2, 0.97, 0.9)]);
+        // 배치 순서: 리터럴 `retry`가 든 src/pay/retry.rs가 맨 앞이다
+        let judge = ScriptJudge::new(vec![reply(3, 0, 0.97, 0.9)]);
         let git = GitCli::cli(repo.root.clone());
         let (_, result, _) = execute(&repo, &git, &judge, &online(), &key, &role, &ARGS).unwrap();
         let map = ["README.md", "docs/pay.md", "src/pay/retry.rs"];
@@ -854,7 +937,7 @@ pub(super) mod tests {
         }
     }
 
-    // P9: 파일 300개는 배치 둘이고 후보는 (순위, 배치) 순이다. --max-calls 1이면 한 번만 묻고 partial이다
+    // P9: 파일 300개는 배치 둘이고 후보는 전체 확률 내림차순이다. --max-calls 1이면 한 번만 묻고 partial이다
     #[test]
     fn batches_keep_order_and_respect_the_call_cap() {
         let map = entries(300);
@@ -874,8 +957,8 @@ pub(super) mod tests {
         assert_eq!(
             order,
             [
-                ("src/m007.rs", 0, Some(0)),
                 ("src/m258.rs", 0, Some(1)),
+                ("src/m007.rs", 0, Some(0)),
                 ("src/m000.rs", 1, Some(0))
             ]
         );

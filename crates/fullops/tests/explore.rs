@@ -328,7 +328,8 @@ fn p9_p11_index_handles_many_files_and_concurrent_runs() {
     // P9: 파일 304개는 배치 둘(255개와 49개)이다. --max-calls 1이면 한 번만 묻고 partial이다
     let asked = d.sb.curl_calls().len();
     for reply in [
-        batch_reply(255, 9, 0.6, 0.2),
+        // 리터럴 `retry`가 든 파일(docs/pay.md, card.rs, retry.rs)이 첫 배치의 앞이다
+        batch_reply(255, 2, 0.6, 0.2),
         batch_reply(49, 48, 0.97, 0.8),
     ] {
         d.sb.curl_rule(json!({ "when": ["--config", "-"], "times": 1, "stdout": reply }));
@@ -360,7 +361,7 @@ fn p9_p11_index_handles_many_files_and_concurrent_runs() {
         "{capped}"
     );
     assert_eq!(d.sb.curl_calls().len(), asked + 1);
-    // 상한 없이: 첫 배치의 답은 캐시에서 읽고 둘째 배치만 나간다. 후보는 (순위, 배치) 순으로 남는다
+    // 상한 없이: 첫 배치의 답은 캐시에서 읽고 둘째 배치만 나간다. 후보는 전체 확률 내림차순이다
     let all = online(&find);
     assert_eq!(
         (
@@ -385,9 +386,9 @@ fn p9_p11_index_handles_many_files_and_concurrent_runs() {
         .collect();
     assert_eq!(
         order[..2],
-        [("src/gen/m007.rs", 0, 0), ("src/pay/retry.rs", 0, 1)]
+        [("src/gen/m299.rs", 0, 1), ("src/pay/retry.rs", 1, 0)]
     );
-    assert_eq!((order[2].1, order[2].2), (1, 0));
+    assert_eq!((order[2].1, order[2].2), (2, 0));
     assert_eq!(all["existence"]["status"], "found");
 
     // P11: 색인과 결과를 지우고 두 find를 동시에 돌린다. 둘 다 같은 결과이고 색인이 온전하다

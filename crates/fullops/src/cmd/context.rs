@@ -176,15 +176,15 @@ fn execute(
     let mut sources = BTreeMap::new();
     for path in paths.iter().filter(|path| !is_refused(path)) {
         let full = repo.root.join(path);
-        let oversized = std::fs::metadata(&full).is_ok_and(|m| m.len() > explore::MAX_BLOB as u64);
-        let mark = match (!oversized).then(|| std::fs::read(&full)) {
-            None => "oversized".to_string(),
-            Some(Ok(bytes)) => {
+        // 큰 문서는 앞부분만 읽어 목차와 첫 구간을 보낸다(정작 읽어야 할 설계 문서가 큰 문서다)
+        let mark = match std::fs::read(&full) {
+            Ok(mut bytes) => {
                 let sha = sha256_hex(&bytes);
+                bytes.truncate(explore::MAX_BLOB);
                 files.insert(path.as_str(), bytes);
                 sha
             }
-            Some(Err(_)) => "unavailable".to_string(),
+            Err(_) => "unavailable".to_string(),
         };
         sources.insert(path.clone(), mark);
     }
@@ -244,10 +244,16 @@ fn execute(
         let read = match files.get(path.as_str()) {
             None => Err("too large"),
             Some(bytes) if bytes.is_empty() => Err("empty"),
-            Some(bytes) => std::str::from_utf8(bytes)
-                .map_err(|_| "not utf-8")
+            Some(bytes) => explore::utf8_prefix(bytes)
+                .ok_or("not utf-8")
                 .and_then(|text| {
                     let (span, part, whole) = explore::span(text, &keywords).ok_or("too large")?;
+                    // 구간이 문서의 일부면 목차를 앞에 붙여 전체 모양을 판정하게 한다
+                    let toc = explore::index_entry(path, "", bytes, bytes.len() as u64).headings;
+                    let part = match whole || toc.len() < 2 {
+                        true => part,
+                        false => format!("[headings] {}\n[excerpt]\n{part}", toc.join(" | ")),
+                    };
                     match explore::sendable_text(&part) {
                         true => Ok((span, part, whole, bytes)),
                         false => Err("sensitive text"),
