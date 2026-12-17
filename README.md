@@ -78,7 +78,7 @@ RSI 모드(`fullops-rsi`)는 lead와 따로 도는 RSI 세션이 개선점을 �
 
 `PLANS.md` 정리: `fullops plan compact [--days N] [--dry-run]`이 끝난 과제 행·오래된 배정 기록·닫힌 후속 요청을 `.fullops/archive/plans/<날짜>.md`로 옮깁니다. 전후로 `plan ready`·`status` 결과가 같을 때만 씁니다. `merge`는 원 과제가 통합된 후속 요청을 닫고, 파일이 400줄을 넘으면 한 줄로 알립니다.
 
-`fullops find`: 지시서에 적힌 경로와 그 시험 짝을 먼저 후보로 내고, 산출물·생성물·흐름 기록을 지도에서 뺀 뒤 Jev 후보를 확률 내림차순으로 붙입니다. worker는 코드 위치를 찾을 때 이 명령을 먼저 씁니다.
+`fullops find`: 지시서에 적힌 경로와 그 시험 짝을 먼저 후보로 내고, 산출물·생성물·흐름 기록을 지도에서 뺀 뒤 Jev 후보를 붙입니다. 경로가 적힌 과제는 그 파일과 함께 바뀌어 온 파일 등 짧은 후보 30개를 Jev에 한 번에 묻고, 경로가 없는 과제는 지도 전체를 배치로 묻습니다. worker는 코드 위치를 찾을 때 이 명령을 먼저 씁니다.
 
 빠른 릴리스 경로: 판을 올린 PR이 main에 병합되면 ci가 release를 부릅니다. PR에서 같은 트리가 필수 시험(Windows 두 몫과 Linux)을 통과했으면 main에서 다시 시험하지 않고 바로 릴리스해, 병합에서 태그까지 5~6분입니다(전에는 17~28분). Windows 시험은 nextest로 두 러너에 나눠 돕니다. 배포본은 `cargo xtask verify-release v<판>`으로 VERSION과 SHA256SUMS를 확인합니다. 방법은 [docs/build.md](docs/build.md)에 있습니다.
 
