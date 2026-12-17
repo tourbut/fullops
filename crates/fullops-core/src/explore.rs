@@ -111,7 +111,7 @@ pub struct FindCandidate {
     pub summary: String,
     /// `local`이면 `null`.
     pub probability: Option<f64>,
-    /// `batch`(Jev의 배치 안 확률) 또는 `local`(문자 검색).
+    /// `seed`(지시서 경로), `pair`(seed와 같이 고칠지 묻는 Jev Noul), `batch`(Jev의 배치 안 확률), `local`(문자 검색).
     pub basis: String,
     /// 0부터 센 배치 번호. `local`이면 `null`.
     pub batch: Option<u32>,
@@ -666,6 +666,58 @@ pub fn local_candidates(task: &str, map: &[IndexEntry], limit: usize) -> Vec<Fin
         .collect()
 }
 
+/// seed가 있을 때 Jev에 파일마다 묻는 짧은 후보(2.9.32, KnowsLink 62과제 측정의 B2).
+/// 순서: seed와 함께 바뀐 빈도순(`commits`는 최근 것부터, 40파일 넘는 커밋은 뺀다, 같으면 최근 것이 먼저) →
+/// seed 폴더의 형제(경로순) → `local`. 지도에 있고 seed가 아닌 경로만 `max`개.
+pub fn pair_pool(
+    commits: &[Vec<String>],
+    seeds: &[String],
+    map: &[IndexEntry],
+    local: &[String],
+    max: usize,
+) -> Vec<String> {
+    let seeds: BTreeSet<&str> = seeds.iter().map(String::as_str).collect();
+    let on_map: BTreeSet<&str> = map.iter().map(|e| e.path.as_str()).collect();
+    let mut count: std::collections::BTreeMap<&str, (usize, usize)> = Default::default();
+    for (at, files) in commits.iter().enumerate() {
+        let shared = files.iter().filter(|f| seeds.contains(f.as_str())).count();
+        if files.len() > 40 || shared == 0 {
+            continue;
+        }
+        for f in files.iter().map(String::as_str) {
+            if !seeds.contains(f) && on_map.contains(f) {
+                count.entry(f).or_insert((0, at)).0 += shared;
+            }
+        }
+    }
+    let mut co: Vec<(&str, (usize, usize))> = count.into_iter().collect();
+    co.sort_by_key(|(_, (n, at))| (std::cmp::Reverse(*n), *at));
+    let dirs: BTreeSet<&str> = seeds
+        .iter()
+        .filter_map(|s| s.rsplit_once('/'))
+        .map(|(d, _)| d)
+        .collect();
+    let siblings = on_map
+        .iter()
+        .copied()
+        .filter(|p| p.rsplit_once('/').is_some_and(|(d, _)| dirs.contains(d)));
+    let mut out: Vec<String> = Vec::new();
+    for path in co
+        .into_iter()
+        .map(|(p, _)| p)
+        .chain(siblings)
+        .chain(local.iter().map(String::as_str))
+    {
+        if out.len() == max {
+            break;
+        }
+        if on_map.contains(path) && !seeds.contains(path) && !out.iter().any(|o| o == path) {
+            out.push(path.to_string());
+        }
+    }
+    out
+}
+
 /// 배치의 후보: 확률이 높은 순으로, 누적 확률이 0.99에 닿거나 `limit`개가 될 때까지(적어도 하나). `(선택지 순번, 확률)`.
 pub fn pick(probabilities: &[f64], limit: usize) -> Vec<(usize, f64)> {
     let mut order: Vec<(usize, f64)> = probabilities.iter().copied().enumerate().collect();
@@ -1205,6 +1257,35 @@ mod tests {
         let (found, _, whole) = span("한 줄\n둘째 줄", &keywords).unwrap();
         assert_eq!((found.start_line, found.end_line, whole), (1, 2, true));
         assert!(span(&"가".repeat(3501), &keywords).is_none());
+    }
+
+    // 짝 질문 후보: 함께 바뀐 빈도순(같으면 최근 것) → seed 폴더 형제 → 로컬. 큰 커밋·지도 밖·seed는 빠진다
+    #[test]
+    fn pair_pool_orders_by_history_then_siblings_then_local() {
+        let map: Vec<IndexEntry> = ["a/s.go", "a/t.go", "b/x.go", "b/y.go", "c/z.go", "d/w.go"]
+            .iter()
+            .map(|p| index_entry(p, "", b"x\n", 2))
+            .collect();
+        let commit = |files: &[&str]| files.iter().map(|f| f.to_string()).collect::<Vec<_>>();
+        let mut big: Vec<String> = (0..40).map(|n| format!("gen/{n}.go")).collect();
+        big.extend(commit(&["a/s.go", "d/w.go"]));
+        let commits = [
+            commit(&["a/s.go", "b/y.go", "gone.go"]),
+            commit(&["b/x.go"]),
+            commit(&["a/s.go", "b/x.go"]),
+            commit(&["a/s.go", "b/x.go", "b/y.go"]),
+            big,
+        ];
+        let seeds = commit(&["a/s.go"]);
+        let local = commit(&["d/w.go", "a/s.go", "c/z.go"]);
+        assert_eq!(
+            pair_pool(&commits, &seeds, &map, &local, 10),
+            ["b/y.go", "b/x.go", "a/t.go", "d/w.go", "c/z.go"]
+        );
+        assert_eq!(
+            pair_pool(&commits, &seeds, &map, &local, 2),
+            ["b/y.go", "b/x.go"]
+        );
     }
 
     // 지시서가 적은 경로(줄 번호를 떼고, 파일 이름만이면 끝이 같은 경로)와 그 시험 짝이 seed다. 폴더만 적힌 것은 배치 순서에서 앞이다

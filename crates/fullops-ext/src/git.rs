@@ -72,6 +72,8 @@ pub trait Git {
     fn blob_prefixes(&self, oids: &[String], max: usize) -> Known<Vec<Option<(u64, Vec<u8>)>>>;
     /// 탐색. `grep -F -l -z --full-name`. 리터럴 가운데 하나라도 든 파일의 경로.
     fn grep_files(&self, rev: &str, literals: &[String]) -> Known<Vec<String>>;
+    /// 탐색. `rev`에서 거슬러 병합이 아닌 커밋 `max`개의 바뀐 경로(`log --name-only`), 최근 것부터.
+    fn log_files(&self, rev: &str, max: usize) -> Known<Vec<Vec<String>>>;
     /// 바뀐 경로만 골라 `git commit --only`. 바뀐 것이 없으면 `None`.
     fn commit_only(&self, paths: &[String], message: &str) -> Result<Option<Sha>, ExtError>;
     /// 폴더 이름 변경 감지 없이 병합한다(`merge.directoryRenames=false`). fullops의 병합은 모두 이것을 쓴다.
@@ -587,6 +589,37 @@ impl Git for GitCli {
             ProcStatus::Exited(1) => Known::Yes(Vec::new()),
             _ => Known::Unknown("git"),
         }
+    }
+
+    fn log_files(&self, rev: &str, max: usize) -> Known<Vec<Vec<String>>> {
+        if !plain(&[rev]) {
+            return Known::Unknown("git_arg");
+        }
+        let n = format!("-n{max}");
+        let args = [
+            "-c",
+            "core.quotePath=false",
+            "log",
+            "--no-merges",
+            &n,
+            "--name-only",
+            "--format=%x01",
+            rev,
+            "--",
+        ];
+        self.read(&args).map(|out| {
+            text(&out)
+                .split('\u{1}')
+                .skip(1)
+                .map(|commit| {
+                    commit
+                        .lines()
+                        .filter(|l| !l.is_empty())
+                        .map(str::to_string)
+                        .collect()
+                })
+                .collect()
+        })
     }
 
     fn commit_only(&self, paths: &[String], message: &str) -> Result<Option<Sha>, ExtError> {

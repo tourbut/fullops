@@ -301,7 +301,7 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 | `options` | `{ scope, limit, max_calls, parser, offline, provider, cache_bypass }` | `scope`는 `code` \| `documents`. `provider`는 `typesafe` \| `openrouter` \| null(오프라인이거나 키가 없다) |
 | `files`, `presented_files` | 정수 | 지도(색인의 `searchable` 항목)의 수, 그 가운데 Jev에게 물은 수(로컬 결과면 0) |
 | `map_sha256` | 글 | 지도의 `[경로, 설명]` 쌍 배열의 sha256 |
-| `candidates[]` | `{ path, summary, probability(수 \| null), basis, batch(정수 \| null), rank }` | `basis`는 `batch` \| `local`. 순서는 `(rank, batch)`다 |
+| `candidates[]` | `{ path, summary, probability(수 \| null), basis, batch(정수 \| null), rank }` | `basis`는 `seed` \| `pair` \| `batch` \| `local`. 순서는 `(rank, batch)`다 |
 | `seed_paths`, `remaining_candidates`, `unreadable_files` | 글 목록 | 레포 상대 경로 |
 | `existence` | `{ status, found_probability(수 \| null) }` | `status`는 `found` \| `unclear` \| `not_confirmed` \| `unknown` |
 | `semantic`, `partial`, `input_partial` | 불 | |
