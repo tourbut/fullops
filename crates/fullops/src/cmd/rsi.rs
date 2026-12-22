@@ -1700,12 +1700,26 @@ fn check_report(
             let (seen, base) = item.checked.as_ref()?;
             (*seen == sha).then(|| base.clone())
         })?,
-        None => GitCli::cli(repo.root.clone())
-            .merge_base(&sha, &format!("refs/heads/{}", config.base))
-            .yes()?
-            .to_string(),
+        None => fork_point(repo, config, &sha)?,
     };
     check_range(repo, state, plan_keys, item, &base, &sha).map(|c| carry_waiver(repo, item, c))
+}
+
+/// 병합 전 과제가 기본 브랜치에서 갈라진 커밋. 로컬 기본 브랜치가 원격보다 뒤처졌으면(`base_ref`) 원격 추적 ref와의 갈림점이다:
+/// 로컬에 아직 없는 남의 병합을 이 과제의 변경으로 세지 않는다. 원격 ref가 없거나 로컬이 앞섰거나 갈라졌으면 로컬이다.
+/// 그 갈림점이 원격의 첫 부모 줄기에 없거나 `sha` 자신이면 이 과제의 커밋이 이미 원격에 들어간 것이다: 범위가 줄어 위반을 놓치지 않게 로컬로 본다.
+fn fork_point(repo: &Repo, config: &Config, sha: &str) -> Option<String> {
+    let git = GitCli::cli(repo.root.clone());
+    let fork = |target: &str| Some(git.merge_base(sha, target).yes()?.to_string());
+    let local = format!("refs/heads/{}", config.base);
+    let target = base_ref(repo, config);
+    if target != local
+        && let Some(base) = fork(&target).filter(|b| b != sha)
+        && trunk(repo, &target)?.iter().any(|c| c.sha == base)
+    {
+        return Some(base);
+    }
+    fork(&local)
 }
 
 /// dev 직접 작업의 범위 검사. 완료 SHA가 기본 브랜치 위에 있어 merge-base는 SHA 자신이고 범위가 빈다.
@@ -3377,10 +3391,7 @@ fn check_cmd(
     let found = check(&v.repo, &v.config, &v.state, &v.plan_keys, item).or_else(|| {
         let git = GitCli::cli(v.repo.root.clone());
         let head = git.rev_parse("HEAD").yes()?.to_string();
-        let base = git
-            .merge_base(&head, &format!("refs/heads/{}", v.config.base))
-            .yes()?
-            .to_string();
+        let base = fork_point(&v.repo, &v.config, &head)?;
         if reported || base == head {
             return None;
         }
@@ -6215,6 +6226,67 @@ mod tests {
         commit(&repo.root, "x.txt", "x");
         assert_eq!(base_ref(&repo, &config), "refs/heads/main");
         assert!(!committed(&repo, &config).expect("커밋된 값").enabled);
+        let _ = std::fs::remove_dir_all(&repo.root);
+    }
+
+    /// 비교 기준은 뒤처진 로컬 대신 원격의 갈림점이고, 진짜 위반은 어느 경우에도 남는다.
+    #[test]
+    fn pending_check_starts_at_the_remote_fork_point_only_when_it_is_safe() {
+        const TRACKING: &str = "refs/remotes/origin/main";
+        let repo = git_repo("fork-point");
+        let root = repo.root.clone();
+        let config = fullops_store::parse_config(CONFIG).expect("valid");
+        let ledger = Ledger::fold(&[line(1, "add", "RSI-1", "")]);
+        let item = ledger.item("RSI-1").unwrap();
+        let found = |sha: &str| {
+            let mut state = State::default();
+            state.completions.push(
+                serde_json::from_value(json!({
+                    "id": "m1", "key": "RSI-1", "role": "dev", "sha": sha,
+                    "outcome": "succeeded", "received_at": 1,
+                }))
+                .expect("완료 기록"),
+            );
+            check(&repo, &config, &state, &BTreeSet::new(), item)
+                .expect("검사")
+                .violations
+        };
+        let at = |name: &str, sha: &str| git(&root, &["update-ref", name, sha]);
+        let old = git(&root, &["rev-parse", "HEAD"]);
+        // 남의 변경(보호 경로)이 원격 main에 들어갔고, 과제는 그 위에서 갈라졌다
+        git(&root, &["checkout", "-q", "-b", "others"]);
+        let others = commit(&root, ".github/workflows/ci.yml", "a: 1\n");
+        git(&root, &["checkout", "-q", "-b", "task"]);
+        let clean = commit(&root, "src/a.rs", "fn a() {}\n");
+        let bad = commit(&root, ".github/workflows/own.yml", "b: 1\n");
+
+        // 원격 ref가 없다: 로컬과 견준다(남의 변경까지 센다)
+        assert_eq!(found(&clean).len(), 1);
+        // 로컬이 뒤처졌다: 남의 변경은 빠지고 이 과제의 위반은 남는다
+        at(TRACKING, &others);
+        assert!(found(&clean).is_empty());
+        let own = found(&bad);
+        assert!(own.len() == 1 && own[0].contains("own.yml"), "{own:?}");
+        // 이미 원격에 병합된 과제(fast-forward, 병합 커밋)의 결과는 0건으로 바뀌지 않는다
+        at(TRACKING, &bad);
+        assert_eq!(found(&bad).len(), 2);
+        git(&root, &["checkout", "-q", "--detach", &others]);
+        git(&root, &["merge", "-q", "--no-ff", "-m", "Merge", &bad]);
+        let merged = git(&root, &["rev-parse", "HEAD"]);
+        at(TRACKING, &merged);
+        assert_eq!(found(&bad).len(), 2);
+        // 병합 뒤 같은 브랜치에 더 올린 커밋도 앞의 위반과 함께 본다
+        git(&root, &["checkout", "-q", "task"]);
+        let more = commit(&root, "src/b.rs", "fn b() {}\n");
+        assert_eq!(found(&more).len(), 2);
+        // 로컬이 앞섰거나 갈라졌다: 로컬과의 갈림점이다
+        at("refs/heads/main", &others);
+        at(TRACKING, &old);
+        assert_eq!(found(&bad).len(), 1);
+        git(&root, &["checkout", "-q", "--detach", &old]);
+        let apart = commit(&root, "y.txt", "y");
+        at(TRACKING, &apart);
+        assert_eq!(found(&bad).len(), 1);
         let _ = std::fs::remove_dir_all(&repo.root);
     }
 
