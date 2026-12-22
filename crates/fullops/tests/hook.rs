@@ -1809,6 +1809,46 @@ fn inactive_repo_gets_only_the_caveman_skill() {
     assert!(!repo.join(".git/fullops").exists());
 }
 
+/// 완료 보고가 없는 과제의 `review` 거절은 그대로 실행하면 이어지는 명령을 준다.
+#[test]
+fn review_refusals_give_a_command_that_runs() {
+    let h = Hooks::new(&Setup::default());
+    let lead = h.sb.path("lead");
+    let sha = h.commit("dev", "src/a.py", "print(1)\n");
+    let refused = |args: &[&str]| {
+        let run = h.sb.cli(&lead, &[&["review"], args].concat());
+        assert_eq!(run.code, Some(2), "{}{}", run.stdout, run.stderr);
+        assert!(run.stderr.contains("FullOps[RV-00]"), "{}", run.stderr);
+        run.stderr
+    };
+    assert!(refused(&["need", "A-1"]).contains("`review need`는 `--to <SHA>`"));
+
+    // 세션을 모르면 자리표시를 준다
+    let snapshot = ["snapshot", "A-1", "--sha", sha.as_str()];
+    let command = format!(
+        "fullops review snapshot A-1 --sha {} --implementer-session",
+        &sha.as_str()[..12]
+    );
+    assert!(refused(&snapshot).contains(&format!("{command} <구현한 세션 ID>`")));
+    // hook이 돈 세션이면 그 ID를 채운다. 어느 세션이 구현했는지는 정해 주지 않는다
+    h.claude(
+        "lead",
+        "s1",
+        "PreToolUse",
+        json!({"tool_name": "Bash", "tool_input": {"command": "fullops review"}}),
+        &[],
+    );
+    let text = refused(&snapshot);
+    assert!(
+        text.contains(&format!("이 세션이 구현했으면 `{command} s1`")),
+        "{text}"
+    );
+    assert!(h.state().snapshots.is_empty());
+    let given: Vec<&str> = command.split(' ').skip(1).chain(["s1"]).collect();
+    let made = h.sb.cli(&lead, &given);
+    assert_eq!(made.code, Some(0), "{}", made.stderr);
+}
+
 #[test]
 fn snapshot_session_is_a_reviewer() {
     let h = Hooks::new(&Setup::default());
