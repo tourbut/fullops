@@ -69,7 +69,7 @@ fullops hold --all --reason \"<사유>\" --owner \"<담당>\" --resume \"<재개
     ("sync", "fullops sync [--role <R>] [--self]"),
     (
         "review",
-        "fullops review need [<KEY>] [--from <ref>] [--to <ref>]   # 키가 없으면 기준 브랜치와 HEAD의 갈림점부터 HEAD까지
+        "fullops review need [<KEY>] [--from <ref>] [--to <ref>]   # 키가 없으면 기준 브랜치와 HEAD의 갈림점부터 HEAD까지. 키와 함께 준 범위는 그 과제의 기본값(완료 보고의 SHA)을 대신한다
 fullops review snapshot <KEY> [--sha <SHA>] [--implementer-session <ID>]
 fullops review check <KEY> [--sha <SHA>]
 fullops review waive <KEY> --decision <ID> --reason \"<사용자 지시 요지>\"
