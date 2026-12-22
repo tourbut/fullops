@@ -40,6 +40,8 @@ pub struct RealFacts {
     pub plugin_root: Option<PathBuf>,
     host: HostId,
     event: EventKind,
+    /// `orca_settled`가 본 정산 전 배정의 Run과 메일 주소. 열린 질문을 물을 때 쓴다.
+    asker: Option<(RunId, Vec<String>)>,
     gate: GitGate,
     orca_used: u32,
     config: Option<Result<Config, PolicyError>>,
@@ -69,6 +71,7 @@ impl RealFacts {
             host,
             event: input.event,
             orca_used: 0,
+            asker: None,
             config: None,
             session: None,
             state: None,
@@ -446,8 +449,31 @@ impl Facts for RealFacts {
         match orca.worker_show(id) {
             Ok(view) => {
                 self.settled_failed = view.failed();
-                Known::Yes(view.settled())
+                let settled = view.settled();
+                let mine = [
+                    Some(format!("dispatch:{id}")),
+                    view.terminal,
+                    self.session_handle(),
+                ];
+                self.asker = view
+                    .run
+                    .filter(|_| !settled)
+                    .map(|run| (run, mine.into_iter().flatten().collect()));
+                Known::Yes(settled)
             }
+            Err(_) => Known::Unknown("orca"),
+        }
+    }
+    fn orca_question_open(&mut self, id: &DispatchId) -> Known<bool> {
+        // 이벤트당 한 번의 상한 밖이다: X-03이 막기 직전에만, 방금 답한 Orca에 한 번 더 묻는다
+        let Some((run, mine)) = self.asker.take() else {
+            return Known::Unknown("orca_cap");
+        };
+        self.orca_used += 1;
+        match OrcaCli::new(self.repo.root.clone(), Duration::from_secs(2))
+            .question_open(&run, id, &mine)
+        {
+            Ok(open) => Known::Yes(open),
             Err(_) => Known::Unknown("orca"),
         }
     }

@@ -115,6 +115,10 @@ pub(super) fn x03(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
         }
         return Finding::None;
     }
+    // 막기 직전에만 묻는다. 확인하지 못했거나 답이 왔으면 막는다
+    if facts.orca_question_open(&id) == Known::Yes(true) {
+        return Finding::None;
+    }
     // 배정이 묶였는데 역할 좌석이 아니면 `fullops done`은 늘 R-01로 거절된다
     let case = match actor.seat {
         Seat::Role { .. } => "",

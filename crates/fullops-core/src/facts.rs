@@ -50,6 +50,10 @@ pub trait Facts {
     fn orca_live(&mut self, _id: &DispatchId) -> Known<bool> {
         Known::Unknown("orca_cap")
     }
+    /// X-03: 그 배정이 Orca `ask`로 올린 질문이 답 없이 열려 있다. 확인하지 못하면 `Unknown`.
+    fn orca_question_open(&mut self, _id: &DispatchId) -> Known<bool> {
+        Known::Unknown("orca_cap")
+    }
     fn waiter_alive(&mut self, run: &RunId) -> Known<bool>;
     /// 세션 핸들(설계 4절). 환경 변수 `ORCA_AGENT_SESSION_ID` → `ORCA_TERMINAL_HANDLE`에서 읽는다.
     fn session_handle(&self) -> Option<String>;

@@ -144,7 +144,10 @@ const OTHER_SEAT_START: &str = "이 체크아웃에는 역할 규칙이 적용�
 pub enum RoleGuide<'a> {
     DevPrimary,
     Coordinator,
-    Role { id: &'a str, kind: RoleKind },
+    Role {
+        id: &'a str,
+        kind: RoleKind,
+    },
     Reviewer,
     /// 역할 없는 자리. 배정이 묶였는지 아직 모른다.
     Other,
