@@ -216,7 +216,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         }
     }
 
-    // PLANS 행이 완료이고 마지막 보고가 성공한 직접 작업인 과제는 할 일이 없다: 글 출력에서 건수로만 접는다(--json·status.json은 그대로)
+    // PLANS에 열린 행이 없고 마지막 보고가 성공한 직접 작업인 과제는 할 일이 없다: 글 출력에서 건수로만 접는다(--json·status.json은 그대로)
     let finished = |t: &&fullops_core::model::StatusTask| folded(&plan, &state, t);
     let folded = status.tasks.iter().filter(finished).count();
     if folded > 0 {
@@ -381,22 +381,23 @@ fn print_summary(ctx: &Ctx) -> Result<u8, CliError> {
     Ok(EXIT_OK)
 }
 
-/// 글 출력에서 접는 과제인가: PLANS 행이 완료이고 마지막 보고가 성공한 직접 작업이다. `plan compact`의 대조에도 쓴다.
+/// 글 출력에서 접는 과제인가: 마지막 보고가 성공한 직접 작업이고 PLANS 행이 끝났거나 없다.
+/// 행이 없어도 접어야 `plan compact`가 끝난 행을 옮긴 뒤에도 status가 같다(compact의 대조에도 쓴다).
 pub(super) fn folded(
     plan: &fullops_core::model::Plan,
     state: &fullops_core::model::State,
     t: &fullops_core::model::StatusTask,
 ) -> bool {
-    let done_row = plan.rows.iter().any(|r| {
-        r.key == t.key
-            && matches!(&r.status, fullops_core::model::PlanStatus::Other(s) if s.starts_with("완료"))
-    });
+    let open_row = plan
+        .rows
+        .iter()
+        .any(|r| r.key == t.key && !fullops_core::plan::closed(&r.status));
     let last = state
         .completions
         .iter()
         .filter(|c| c.key.as_ref() == Some(&t.key))
         .max_by_key(|c| c.received_at);
-    done_row
+    !open_row
         && !t.held
         && t.stage == fullops_core::model::Stage::Reported
         && last.is_some_and(|c| {

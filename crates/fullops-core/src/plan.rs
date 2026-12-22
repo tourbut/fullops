@@ -278,6 +278,12 @@ pub struct Compact {
     pub followups: Vec<usize>,
 }
 
+/// 끝난 상태 칸인가: 완료·병합·취소·버림으로 시작한다.
+pub fn closed(status: &PlanStatus) -> bool {
+    matches!(status, PlanStatus::Other(s)
+        if ["완료", "병합", "취소", "버림"].iter().any(|p| s.starts_with(p)))
+}
+
 /// 끝난 과제 행(완료·병합·취소·버림, 대기·보류가 섞이면 남긴다)·`cutoff`(YYYY-MM-DD)보다 이른 배정 기록·
 /// 닫혔거나 원 과제가 통합된 후속 요청을 고른다. `keep`의 키 행과 꼴이 애매한 줄은 남긴다.
 pub fn compact(
@@ -292,13 +298,7 @@ pub fn compact(
         .rows
         .iter()
         .filter(|r| match &r.status {
-            PlanStatus::Other(s) => {
-                ["완료", "병합", "취소", "버림"]
-                    .iter()
-                    .any(|p| s.starts_with(p))
-                    && !s.contains("대기")
-                    && !s.contains("보류")
-            }
+            PlanStatus::Other(s) => closed(&r.status) && !s.contains("대기") && !s.contains("보류"),
             _ => false,
         })
         .filter(|r| !keep(&r.key))
