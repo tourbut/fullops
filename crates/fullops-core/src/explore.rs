@@ -475,7 +475,7 @@ pub fn map_sha256(map: &[IndexEntry]) -> String {
     sha256_hex(format!("[{}]", pairs.join(",")).as_bytes())
 }
 
-// ── find의 순수 부분(설계 8.14절 `find` 3·7·9번) ─────────────────
+// ── find의 순수 부분(설계 8.14절 `find` 3~5번) ──────────────────
 
 /// 로컬 후보: 과제 글의 토큰이 `경로 + 요약`에 든 수로 고른다.
 pub fn local_candidates(task: &str, map: &[IndexEntry], limit: usize) -> Vec<FindCandidate> {

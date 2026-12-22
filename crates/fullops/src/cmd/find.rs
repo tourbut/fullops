@@ -414,7 +414,7 @@ fn execute(
     Ok((path, result, false))
 }
 
-/// `find` 11번의 출력.
+/// `find` 7번의 출력.
 fn report(result: &FindResult, path: &str) -> String {
     let mut lines: Vec<String> = result
         .candidates
