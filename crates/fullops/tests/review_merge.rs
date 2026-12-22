@@ -959,6 +959,29 @@ fn need_takes_a_range_with_a_key() {
     );
 }
 
+/// `status`는 직접 작업 보고의 통합 위치를 git에 묻지 않는다. 쌓인 보고 수만큼 느려지지 않는다.
+#[test]
+fn status_does_not_ask_git_about_direct_work() {
+    let mut w = World::new();
+    let waiting = w.work("src/a.py", 3);
+    w.report("A-1", &waiting);
+    let direct = w.work("src/b.py", 3);
+    w.report("B-2", &direct);
+    w.edit(|state| {
+        let ours = |c: &&mut Completion| c.sha.as_ref() == Some(&direct);
+        state.completions.iter_mut().find(ours).unwrap().direct = true;
+    });
+    let trace = w.lead().parent().unwrap().join("git-trace.json");
+    let env = [("GIT_TRACE2_EVENT", trace.to_str().unwrap())];
+    let run = w.sb.fullops(&w.lead(), &["status", "--json"], &env, b"");
+    expect(&run, 0, &[]);
+    let pending = &out(&run)["pending"];
+    assert_eq!(pending.as_array().map(Vec::len), Some(1), "{pending}");
+    assert_eq!(pending[0]["landing"], "merge_left");
+    let asked = std::fs::read_to_string(&trace).unwrap();
+    assert!(asked.contains(waiting.as_str()) && !asked.contains(direct.as_str()));
+}
+
 /// 2.4.0: 수락된 리뷰 뒤의 작은 수정은 그 수정분 크기로 다시 잰다(증분 판정). 새 리뷰 없이 병합한다.
 #[test]
 fn small_fix_after_accepted_review_merges_without_new_review() {

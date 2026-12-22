@@ -37,21 +37,14 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     }
     let state = fullops_store::read_state(repo).yes().unwrap_or_default();
 
-    // 통합 위치(설계 6.6절). `settle`과 같은 계산을 쓴다. 직접 작업의 기록은 통합 대기가 아니라 뺀다
+    // 통합 위치(설계 6.6절). `settle`과 같은 계산을 쓴다. 직접 작업의 기록은 통합 대기가 아니라
+    // 계산하기 전에 뺀다(보고마다 git 프로세스가 뜬다)
     let mut derived = Derived::default();
     let mut landed: Vec<(MessageId, Option<u32>)> = Vec::new();
     if let Some(config) = config {
-        let direct = |id: &str| {
-            let same = |c: &&fullops_core::model::Completion| c.id.as_str() == id;
-            state
-                .completions
-                .iter()
-                .find(same)
-                .is_some_and(|c| c.direct)
-        };
-        (landed, derived) = super::hold::recompute(repo, &git, config, &state);
-        landed.retain(|(id, _)| !direct(id.as_str()));
-        derived.landing.retain(|id, _| !direct(id));
+        let mut waiting = state.clone();
+        waiting.completions.retain(|c| !c.direct);
+        (landed, derived) = super::hold::recompute(repo, &git, config, &waiting);
     }
     // 지표는 잠금 밖에서 계산한다(두 파일이 영구히 자란다)
     let turns = fullops_store::read_turns(repo).yes().unwrap_or_default();
