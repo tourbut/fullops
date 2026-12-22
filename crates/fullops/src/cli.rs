@@ -396,9 +396,11 @@ fn dispatch(name: &str, args: Vec<OsString>, as_json: &mut bool) -> Result<u8, C
         .iter()
         .find(|c| c.name == name)
         .ok_or_else(|| {
-            CliError::Usage(format!(
-                "모르는 명령입니다: {name}. `fullops help`로 목록을 봅니다."
-            ))
+            let removed = cmd::REMOVED.iter().find(|(gone, _)| *gone == name);
+            CliError::Usage(match removed {
+                Some((_, instead)) => format!("`fullops {name}`은 없어진 명령입니다. {instead}"),
+                None => format!("모르는 명령입니다: {name}. `fullops help`로 목록을 봅니다."),
+            })
         })?;
     // 명령별 도움말은 레포 없이도 낸다(이슈 #60). 옵션 값이 `--help`·`-h`이면 `--옵션=값` 꼴로 준다
     let asks_help = rest

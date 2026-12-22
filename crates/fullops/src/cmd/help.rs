@@ -13,10 +13,6 @@ const USAGE: &[(&str, &str)] = &[
 fullops route <KEY> --tuple-only --role <역할|reviewer> --agent … --model … --effort … [--why …]",
     ),
     (
-        "find",
-        "fullops find <KEY> --role <R> [--scope code|documents] [--limit <N>] [--force]",
-    ),
-    (
         "task",
         "fullops task new    --role <R> --key <KEY> --goal \"<한 줄>\" [--base <ref>]
 fullops task reopen --role <R> --key <KEY> --goal \"<수정 목표>\" [--base <ref>]
@@ -176,7 +172,6 @@ mod tests {
     fn source(name: &str) -> &'static str {
         match name {
             "route" => include_str!("route.rs"),
-            "find" => include_str!("find.rs"),
             "task" => include_str!("task.rs"),
             "plan" => include_str!("plan.rs"),
             "dispatch" => include_str!("dispatch.rs"),

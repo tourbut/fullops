@@ -4,7 +4,6 @@
 use crate::ExtError;
 use crate::proc::{ProcResult, ProcStatus, run};
 use fullops_core::model::{FileStat, Known, Sha, TreeEntry};
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -67,16 +66,10 @@ pub trait Git {
     /// `(rev, path)` 묶음 조회(`cat-file --batch` 하나). 없는 blob은 `None`.
     fn show_blobs(&self, items: &[(String, String)]) -> Known<Vec<Option<Vec<u8>>>>;
     fn worktrees(&self) -> Known<Vec<Worktree>>;
-    /// 탐색. `ls-tree -r -z` 한 번.
+    /// `ls-tree -r -z` 한 번.
     fn ls_tree(&self, rev: &str) -> Known<Vec<TreeEntry>>;
-    /// 탐색. 크기를 먼저 묻고(`cat-file --batch-check`) `cat-file --batch`로 읽는다. `(크기, 앞 max 바이트)`. blob이 아니거나 없으면 `None`.
+    /// 크기를 먼저 묻고(`cat-file --batch-check`) `cat-file --batch`로 읽는다. `(크기, 앞 max 바이트)`. blob이 아니거나 없으면 `None`.
     fn blob_prefixes(&self, oids: &[String], max: usize) -> Known<Vec<Option<(u64, Vec<u8>)>>>;
-    /// 탐색. `grep -F -l -z --full-name`. 리터럴 가운데 하나라도 든 파일의 경로.
-    fn grep_files(&self, rev: &str, literals: &[String]) -> Known<Vec<String>>;
-    /// 탐색. 리터럴마다 그것이 든 파일(`grep -F -o`), `(경로, 리터럴)`의 집합이다. FullOps 폴더는 보지 않는다.
-    fn grep_pairs(&self, rev: &str, literals: &[String]) -> Known<BTreeSet<(String, String)>>;
-    /// 탐색. `rev`에서 거슬러 병합이 아닌 커밋 `max`개의 바뀐 경로(`log --name-only`), 최근 것부터.
-    fn log_files(&self, rev: &str, max: usize) -> Known<Vec<Vec<String>>>;
     /// 바뀐 경로만 골라 `git commit --only`. 바뀐 것이 없으면 `None`.
     fn commit_only(&self, paths: &[String], message: &str) -> Result<Option<Sha>, ExtError>;
     /// 폴더 이름 변경 감지 없이 병합한다(`merge.directoryRenames=false`). fullops의 병합은 모두 이것을 쓴다.
@@ -183,7 +176,7 @@ impl GitCli {
             ("GIT_NO_LAZY_FETCH", "1"),
             ("LC_ALL", "C"),
         ];
-        // 오프라인에서는 탐색이 부르는 git이 Git 프로토콜로 나가지 않게 한다(설계 9.3절)
+        // 오프라인에서는 blob 앞부분을 읽는 git이 Git 프로토콜로 나가지 않게 한다(설계 9.3절)
         if offline_guard && std::env::var("FULLOPS_OFFLINE").is_ok_and(|v| v == "1") {
             env.push(("GIT_ALLOW_PROTOCOL", ""));
         }
@@ -561,99 +554,6 @@ impl Git for GitCli {
             }
         }
         Known::Yes(out)
-    }
-
-    fn grep_files(&self, rev: &str, literals: &[String]) -> Known<Vec<String>> {
-        if literals.is_empty() {
-            return Known::Yes(Vec::new());
-        }
-        if !plain(&[rev]) {
-            return Known::Unknown("git_arg");
-        }
-        // 리터럴은 `-e`의 값이라 `-`로 시작해도 옵션이 아니다
-        let mut args = vec!["grep", "-F", "-l", "-z", "--full-name"];
-        for literal in literals {
-            args.extend(["-e", literal]);
-        }
-        args.extend([rev, "--"]);
-        let out = self.call(&self.repo_root, &args, self.timeout, None, true);
-        match out.status {
-            // 출력은 `<rev>:<경로>`다
-            ProcStatus::Exited(0) => Known::Yes(
-                records(&out.stdout)
-                    .map(|r| {
-                        r.strip_prefix(rev)
-                            .and_then(|r| r.strip_prefix(':'))
-                            .unwrap_or(&r)
-                            .to_string()
-                    })
-                    .collect(),
-            ),
-            ProcStatus::Exited(1) => Known::Yes(Vec::new()),
-            _ => Known::Unknown("git"),
-        }
-    }
-
-    fn grep_pairs(&self, rev: &str, literals: &[String]) -> Known<BTreeSet<(String, String)>> {
-        if literals.is_empty() {
-            return Known::Yes(BTreeSet::new());
-        }
-        if !plain(&[rev]) {
-            return Known::Unknown("git_arg");
-        }
-        let mut args = vec!["grep", "-I", "-F", "-o", "-z", "--full-name"];
-        for literal in literals {
-            args.extend(["-e", literal]);
-        }
-        let skip = format!(":(exclude){}", fullops_core::layout::DIR);
-        args.extend([rev, "--", &skip]);
-        let out = self.call(&self.repo_root, &args, self.timeout, None, true);
-        match out.status {
-            // 한 줄은 `<rev>:<경로>\0<맞은 글>`이다
-            ProcStatus::Exited(0) => Known::Yes(
-                text(&out.stdout)
-                    .lines()
-                    .filter_map(|line| {
-                        let (path, found) = line.split_once('\0')?;
-                        let path = path.strip_prefix(rev)?.strip_prefix(':')?;
-                        Some((path.to_string(), found.to_string()))
-                    })
-                    .collect(),
-            ),
-            ProcStatus::Exited(1) => Known::Yes(BTreeSet::new()),
-            _ => Known::Unknown("git"),
-        }
-    }
-
-    fn log_files(&self, rev: &str, max: usize) -> Known<Vec<Vec<String>>> {
-        if !plain(&[rev]) {
-            return Known::Unknown("git_arg");
-        }
-        let n = format!("-n{max}");
-        let args = [
-            "-c",
-            "core.quotePath=false",
-            "log",
-            "--no-merges",
-            &n,
-            "--name-only",
-            "--format=%x01",
-            rev,
-            "--",
-        ];
-        self.read(&args).map(|out| {
-            text(&out)
-                .split('\u{1}')
-                .skip(1)
-                .map(|commit| {
-                    commit
-                        .lines()
-                        .filter(|l| !l.is_empty())
-                        .map(str::to_string)
-                        .collect()
-                })
-                .collect()
-        })
     }
 
     fn commit_only(&self, paths: &[String], message: &str) -> Result<Option<Sha>, ExtError> {

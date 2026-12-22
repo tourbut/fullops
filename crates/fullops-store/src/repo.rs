@@ -139,10 +139,6 @@ impl Repo {
     pub fn archive_path(&self) -> PathBuf {
         self.shared().join("archive.jsonl")
     }
-    /// `explore/` (`find`·`context`의 결과와 덮어쓴 사본 `history/`, 설계 6.2절). 커밋되지 않는다.
-    pub fn explore_dir(&self) -> PathBuf {
-        self.shared().join("explore")
-    }
     pub fn turns_path(&self) -> PathBuf {
         self.shared().join("turns.jsonl")
     }
@@ -171,10 +167,6 @@ impl Repo {
     }
     pub fn trace_path(&self, sid: &SessionId) -> PathBuf {
         self.local().join("trace").join(format!("{sid}.jsonl"))
-    }
-    /// 탐색 색인 `code.json`, `documents.json`, `lock`이 있는 폴더(설계 6.3절).
-    pub fn search_dir(&self) -> PathBuf {
-        self.local().join("search")
     }
     /// `result.json`, `pass.json`, `logs/`, `lock`이 있는 폴더.
     pub fn lint_dir(&self) -> PathBuf {

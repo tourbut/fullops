@@ -399,7 +399,6 @@ fn cli_follows_common_contract() {
     // 명령 표의 모든 명령이 등록돼 있다(설계 8.2절). --json은 명령 이름 뒤 어디에나 올 수 있다
     for command in [
         "route",
-        "find",
         "task",
         "plan",
         "dispatch",
@@ -444,6 +443,10 @@ fn cli_follows_common_contract() {
 
     // 사용법 오류: 종료 코드 1. 인자 없는 실행만 0이다
     assert_eq!(sb.cli(&lead, &["없는명령"]).code, Some(1));
+    // 없어진 명령은 옛 인자를 붙여도 없어졌다는 것과 대신 할 일을 한 줄로 낸다
+    let run = sb.cli(&lead, &["find", "PAY-12", "--role", "dev"]);
+    assert_eq!((run.code, run.stderr.trim().lines().count()), (Some(1), 1));
+    assert!(run.stderr.contains("없어진 명령") && run.stderr.contains("`rg`"));
     let run = sb.cli(&lead, &["없는명령", "--json"]);
     assert_eq!(
         (run.code, &json_of(&run)["error"]["kind"]),

@@ -188,7 +188,7 @@ pub struct FileStat {
     pub binary: bool,
 }
 
-/// `git ls-tree -r`의 한 줄(설계 10.2절). `fullops-store::update_index`도 받으므로 core에 둔다.
+/// `git ls-tree -r`의 한 줄(설계 10.2절).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreeEntry {
     /// `100644` 등.
@@ -297,9 +297,6 @@ pub struct TaskNewRequest {
     pub goal: String,
     pub reopen: bool,
 }
-
-/// 형식 버전. 이 값이 아닌 탐색 결과 파일은 없는 것으로 본다.
-pub const EXPLORE_V: u32 = 2;
 
 // ── 의존 목록과 설치 기록(설계 10.3·10.7절) ─────────────────────
 
