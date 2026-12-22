@@ -514,7 +514,9 @@ fn snapshot(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
         .filter(|s| !s.trim().is_empty());
     // 구현자를 모르면 check가 독립 검토인지 가릴 수 없다(RV-04)
     if implementer.is_none() {
-        return Err(refused("RV-00", "implementer", &[key.as_str()]));
+        let sid = caller.sid.as_ref().map_or("", |s| s.as_str());
+        let args = [key.as_str(), head.short(12), sid];
+        return Err(refused("RV-00", "implementer", &args));
     }
     let record = Snapshot {
         review: review.clone(),

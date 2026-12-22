@@ -239,11 +239,27 @@ fn text(id: &str, case: &str, a: &[&str]) -> Option<(String, String)> {
         ),
         ("RV-00", "implementer") => (
             format!("{}의 구현자 세션을 알 수 없습니다.", v(0)),
-            "`fullops review snapshot <KEY> --implementer-session <구현한 세션 ID>`".into(),
+            {
+                let run = |sid: &str| {
+                    format!(
+                        "`fullops review snapshot {} --sha {} --implementer-session {sid}`",
+                        v(0),
+                        v(1)
+                    )
+                };
+                // 어느 세션이 구현했는지는 부른 쪽만 안다: 이 세션 ID는 조건을 붙여 준다
+                match v(2) {
+                    "" => run("<구현한 세션 ID>"),
+                    own => format!(
+                        "이 세션이 구현했으면 {}, 아니면 그 ID 자리에 구현한 세션의 ID를 줍니다.",
+                        run(own)
+                    ),
+                }
+            },
         ),
         ("RV-00", "nohead") => (
             format!("{}의 리뷰할 SHA를 정하지 못했습니다.", v(0)),
-            "`--sha <SHA>`로 줍니다.".into(),
+            "`--sha <SHA>`로 줍니다(`review need`는 `--to <SHA>`).".into(),
         ),
         ("RV-00", "exists") => (
             format!("리뷰 기록 {}가 이미 있습니다. 덮어쓰지 않습니다.", v(0)),
