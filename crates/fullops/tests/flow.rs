@@ -2427,6 +2427,66 @@ expect = {{ verdict = "pass" }}
     assert_eq!(keys.len(), 3, "{keys:?}");
 }
 
+/// 끝난 직접 작업의 행은 `plan compact`로 옮겨지고, 옮긴 뒤에도 status 글이 같다. 열린 행의 과제는 남는다.
+#[test]
+fn plan_compact_moves_rows_of_finished_direct_tasks() {
+    let mut d = Driver::new(&Setup {
+        mode: "dev".into(),
+        primary_role: Some("dev".into()),
+        ..Setup::default()
+    });
+    let direct = |key: &str| {
+        format!(
+            r#"[[step]]
+act = "runs_fullops"
+args = ["task", "new", "--role", "dev", "--key", "{key}", "--goal", "직접 구현"]
+expect = {{ verdict = "pass" }}
+[[step]]
+act = "file"
+path = "src/{key}.py"
+content = "print(1)\n"
+{}[[step]]
+act = "runs_fullops"
+args = ["done", "--no-checks", "시험"]
+expect = {{ verdict = "pass" }}
+"#,
+            report("lead").replace("to_lead.md", "to_dev.md")
+        )
+    };
+    steps(
+        &mut d,
+        &format!("{}{}{}", direct("A-1"), direct("A-2"), direct("B-3")),
+    );
+    let sb = &d.sb;
+    let lead = sb.path("lead");
+    for (key, status) in [
+        ("A-1", "완료(1.0.0)"),
+        ("A-2", "버림: 중복"),
+        ("B-3", "대기"),
+    ] {
+        let add = [
+            "plan", "add", key, "--role", "dev", "--goal", "g", "--source", "x", "--status", status,
+        ];
+        assert_eq!(sb.cli(&lead, &add).code, Some(0));
+    }
+    let shown = || {
+        let text = sb.cli(&lead, &["status"]).stdout;
+        let lines = text.lines().filter(|l| l.contains("과제 "));
+        lines.map(str::to_string).collect::<Vec<_>>()
+    };
+    let before = shown();
+    assert!(
+        before.iter().any(|l| l.contains("과제 2건은 접었다"))
+            && before.iter().any(|l| l.starts_with("과제 B-3 ")),
+        "{before:?}"
+    );
+
+    let done = sb.cli(&lead, &["plan", "compact", "--json"]);
+    assert_eq!(done.code, Some(0), "{}", done.stderr);
+    assert_eq!(out(&done)["rows"], json!(["A-1", "A-2"]));
+    assert_eq!(shown(), before);
+}
+
 /// KnowsLink RSI-100: 통합 기록(landed_at)이 있어도 그 SHA가 기본 브랜치에 없거나 보고가 보류 중이면 rsi는 병합으로 보지 않는다.
 #[test]
 fn rsi_does_not_take_an_unmerged_or_held_report_as_landed() {

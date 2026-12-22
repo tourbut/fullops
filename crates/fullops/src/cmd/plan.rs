@@ -404,10 +404,9 @@ fn compact(
         .unwrap_or_default();
     let landed = fullops_store::archive_keys(repo).yes().unwrap_or_default();
     let before = view(repo, plan, &state, &tasks);
-    // 지금 자리(준비·진행·리뷰·병합·배포·결정)가 있거나 접히는 과제의 행은 남긴다
+    // 지금 자리(준비·진행·리뷰·병합·배포·결정)가 있는 과제의 행은 남긴다
     let mut keep: std::collections::BTreeSet<TaskKey> = before.0.iter().cloned().collect();
     keep.extend(before.1.iter().map(|r| r.key.clone()));
-    keep.extend(before.2.iter().cloned());
     let offset = super::task::local_offset(&repo.root);
     let now = fullops_store::now() + offset;
     let cutoff = super::task::date_of(now - days * 86_400);
