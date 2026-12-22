@@ -119,7 +119,8 @@ const GUIDES: &[&str] = &[
     ".claude/**/*.md",
 ];
 
-/// 레저의 사건 한 줄. `ev`: `cycle`·`add`·`set`·`pause`·`resume`·`check`·`waive`·`dream`·`lesson`·`grant`·`record`·`release`.
+/// 레저의 사건 한 줄. `ev`: `cycle`·`add`·`set`·`pause`·`resume`·`check`·`waive`·`dream`·`lesson`·`grant`·`record`·`release`·`landed`.
+/// `landed` 줄은 완료 보고 없이 병합된 과제의 병합 기록이다: `metrics`의 `sha`·`base`·`at`(커밋 시각)·`violations`, `note`(`UNGATED`).
 /// `release` 줄은 과제를 병합한 뒤 낸 릴리스다: `metrics`의 `version`(판)·`tag`, 사람 승인 없이 냈으면 `autonomy`.
 /// `record` 줄은 회차 기록을 쓴 표시다: `note`(파일 이름), `metrics`의 `cycle`(그 회차 줄의 `t`).
 /// `grant` 줄은 사람이 터미널에서 적은 과제 선택 권한 승인이다: `status`(`agent`), `metrics`의 `base`(기본 브랜치)·`sha`(그때의 끝 커밋).
@@ -199,7 +200,21 @@ struct Item {
     /// 그 릴리스를 적은 시각. 판정의 '뒤' 창이 여기서 시작한다(병합만으로는 세션에 닿지 않는다).
     #[serde(skip_serializing_if = "Option::is_none")]
     released_at: Option<i64>,
+    /// 완료 보고 없이 병합된 과제의 병합 기록(`rsi land <ID> --sha`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    landed: Option<Landed>,
 }
+
+/// PR이나 git으로 직접 병합된 커밋. `base`부터 `sha`까지가 이 과제의 변경이다.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+struct Landed {
+    sha: String,
+    base: String,
+    at: i64,
+}
+
+/// `rsi land <ID> --sha`로 적은 병합의 표시. 그 커밋이 리뷰·lint 게이트를 거쳤다는 증거가 하네스에 없다.
+const UNGATED: &str = "게이트 기록 없음";
 
 /// 사람이 터미널에서 적은 과제 선택 권한 승인(`grant` 줄).
 #[derive(Debug, Clone, PartialEq)]
@@ -349,7 +364,21 @@ impl Ledger {
                     autonomous: false,
                     released: None,
                     released_at: None,
+                    landed: None,
                 }),
+                "landed" => {
+                    let landed = line.metrics.as_ref().and_then(|m| {
+                        Some(Landed {
+                            sha: m["sha"].as_str()?.into(),
+                            base: m["base"].as_str()?.into(),
+                            at: m["at"].as_i64()?,
+                        })
+                    });
+                    if let Some(item) = l.items.iter_mut().find(|i| Some(&i.id) == line.id.as_ref())
+                    {
+                        item.landed = landed;
+                    }
+                }
                 "release" => {
                     if let Some(item) = l.items.iter_mut().find(|i| Some(&i.id) == line.id.as_ref())
                     {
@@ -1607,8 +1636,48 @@ fn violations(
     (out, net)
 }
 
-/// 그 과제의 가장 최근 완료 보고 SHA를 기준과 비교한다. 병합 뒤에는 리뷰 기록의 base, 없으면 `merge`가 레저에 적은 기준으로 본다. 못 보면 `None`.
+/// 성공했고 닫히지 않은 완료 보고가 있는가.
+fn reported(state: &State, id: &str) -> bool {
+    state.completions.iter().any(|c| {
+        c.key.as_ref().is_some_and(|k| k.as_str() == id)
+            && c.outcome == WorkOutcome::Succeeded
+            && !c.extra.contains_key("closed")
+    })
+}
+
+/// 판정에 쓰는 `rsi land --sha`의 기록. 그 뒤에 완료 보고가 생겼으면 보고가 정본이다(`land`는 보고가 있으면 적지 않는다).
+fn ungated<'a>(item: &'a Item, state: &State) -> Option<&'a Landed> {
+    item.landed.as_ref().filter(|_| !reported(state, &item.id))
+}
+
+/// 그 과제의 범위 검사: 완료 보고가 있으면 그 보고, 없으면 `rsi land --sha`로 적은 병합을 본다.
+/// 적은 뒤에 보고가 생겼으면 적은 병합의 위반도 따로 이어 낸다(뒤의 보고로 덮이지 않고, 사람이 함께 보고 면제한다).
 fn check(
+    repo: &Repo,
+    config: &Config,
+    state: &State,
+    plan_keys: &BTreeSet<String>,
+    item: &Item,
+) -> Option<Check> {
+    if let Some(l) = ungated(item, state) {
+        return check_range(repo, state, plan_keys, item, &l.base, &l.sha)
+            .map(|c| carry_waiver(repo, item, c));
+    }
+    let mut c = check_report(repo, config, state, plan_keys, item)?;
+    if let Some(l) = &item.landed {
+        let past = check_range(repo, state, plan_keys, item, &l.base, &l.sha)?;
+        let approved = |v: &String| item.waiver.as_ref().is_some_and(|(_, w)| w.contains(v));
+        for v in past.violations {
+            let v = format!("앞서 적은 병합 {}: {v}", &l.sha[..l.sha.len().min(12)]);
+            c.waived &= approved(&v);
+            c.violations.push(v);
+        }
+    }
+    Some(c)
+}
+
+/// 그 과제의 가장 최근 완료 보고 SHA를 기준과 비교한다. 병합 뒤에는 리뷰 기록의 base, 없으면 `merge`가 레저에 적은 기준으로 본다. 못 보면 `None`.
+fn check_report(
     repo: &Repo,
     config: &Config,
     state: &State,
@@ -1977,6 +2046,9 @@ struct Track {
     phase: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     landed_at: Option<i64>,
+    /// 완료 보고 없이 병합돼 리뷰·lint 게이트의 기록이 없다(`UNGATED`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    ungated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     judge: Option<Judge>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2044,6 +2116,7 @@ fn track(item: &Item, v: &Seen, now: i64) -> Track {
     let landed = completions
         .iter()
         .filter_map(|c| landed_time(&v.repo, &v.config.base, c))
+        .chain(ungated(item, &v.state).map(|l| l.at))
         .max();
     let failed = completions
         .iter()
@@ -2062,6 +2135,7 @@ fn track(item: &Item, v: &Seen, now: i64) -> Track {
         title: item.title.clone(),
         phase,
         landed_at: landed,
+        ungated: ungated(item, &v.state).is_some(),
         judge: landed.map(|t| verdict(&v.signals, item, t, now)),
         check: check(&v.repo, &v.config, &v.state, &v.plan_keys, item),
         signal: item.signal.clone(),
@@ -2350,7 +2424,7 @@ fn write_lessons(repo: &Repo) {
 
 // ---- 명령 ----
 
-const USAGE: &str = "사용법: fullops rsi gate | tick | observe [--all] | add --kind improve|feature|prune|upstream --title \"…\" --hypothesis \"…\" --done-when \"…\" [--signal <신호>] [--component <구성요소>] | handoff <ID> [--to <주소>|--self] [--why \"…\"] | check <ID> [--decision <결정 ID>] | set <ID> --status <상태> [--note \"…\"] [--evidence \"…\"] | dream | lesson [<L-ID>] [--text \"<한 줄, 200자까지>\"] [--evidence <ID,ID>] [--status active|retired] [--note \"…\"] | release <ID> --version <판> --tag <태그> | record --summary \"…\" --next \"…\" --end \"…\" | land | pause --minutes <N> [--reason limit|credit] | resume [--autonomy agent]";
+const USAGE: &str = "사용법: fullops rsi gate | tick | observe [--all] | add --kind improve|feature|prune|upstream --title \"…\" --hypothesis \"…\" --done-when \"…\" [--signal <신호>] [--component <구성요소>] | handoff <ID> [--to <주소>|--self] [--why \"…\"] | check <ID> [--decision <결정 ID>] | set <ID> --status <상태> [--note \"…\"] [--evidence \"…\"] | dream | lesson [<L-ID>] [--text \"<한 줄, 200자까지>\"] [--evidence <ID,ID>] [--status active|retired] [--note \"…\"] | release <ID> --version <판> --tag <태그> | record --summary \"…\" --next \"…\" --end \"…\" | land [<ID> --sha <병합 커밋>] | pause --minutes <N> [--reason limit|credit] | resume [--autonomy agent]";
 
 pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let (mut verb, mut id) = (None, None);
@@ -2379,6 +2453,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             Long("end") => "end",
             Long("version") => "version",
             Long("tag") => "tag",
+            Long("sha") => "sha",
             Long("self") => {
                 myself = true;
                 continue;
@@ -2419,6 +2494,12 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         Some("dream") => dream_cmd(ctx, now),
         Some("lesson") => lesson_cmd(ctx, now, lesson, &opts),
         Some("record") => record_cmd(ctx, now, &opts),
+        Some("land") if lesson.is_some() || opts.contains_key("sha") => {
+            let sha = opt(&opts, "sha").ok_or_else(|| {
+                CliError::Usage("사용법: fullops rsi land <ID> --sha <병합 커밋>".into())
+            })?;
+            land_sha_cmd(ctx, now, id()?, sha)
+        }
         Some("land") => land_cmd(ctx),
         Some("pause") => pause_cmd(ctx, now, &opts),
         Some("resume") => {
@@ -2850,9 +2931,14 @@ fn outlook(
         let verdict = t.judge.as_ref().map(|j| format!(", 판정 {}", j.verdict));
         let bad = t.check.as_ref().map_or(0, Check::blocking);
         out.push(format!(
-            "- 진행 {} [{}{}{}] {}{}",
+            "- 진행 {} [{}{}{}{}] {}{}",
             t.id,
             t.phase,
+            if t.ungated {
+                format!(", {UNGATED}")
+            } else {
+                String::new()
+            },
             verdict.unwrap_or_default(),
             if bad > 0 {
                 format!(", 위반 {bad}")
@@ -3178,10 +3264,11 @@ fn handoff_cmd(
     let state = read_records(repo).0;
     let base = ctx.config()?.base.clone();
     let landed = |i: &Item| {
-        state.completions.iter().any(|c| {
-            c.key.as_ref().is_some_and(|k| k.as_str() == i.id)
-                && landed_time(repo, &base, c).is_some()
-        })
+        ungated(i, &state).is_some()
+            || state.completions.iter().any(|c| {
+                c.key.as_ref().is_some_and(|k| k.as_str() == i.id)
+                    && landed_time(repo, &base, c).is_some()
+            })
     };
     let in_flight = ledger
         .items
@@ -3472,7 +3559,9 @@ fn set_cmd(ctx: &Ctx, now: i64, id: String, opts: &BTreeMap<&str, String>) -> Re
                 ctx,
                 (
                     "not_landed",
-                    format!("{id}는 아직 병합되지 않았습니다. 판정은 병합 뒤에 합니다."),
+                    format!(
+                        "{id}는 아직 병합되지 않았습니다. 판정은 병합 뒤에 합니다. 완료 보고 없이 PR이나 git으로 병합했으면 `fullops rsi land {id} --sha <병합 커밋>`으로 먼저 적습니다."
+                    ),
                     None,
                 ),
             );
@@ -3489,6 +3578,11 @@ fn set_cmd(ctx: &Ctx, now: i64, id: String, opts: &BTreeMap<&str, String>) -> Re
             );
         }
         if status == "adopted" {
+            if t.ungated
+                && let Some(why) = item.landed.as_ref().and_then(|l| outdated(&v, &id, l))
+            {
+                return refuse("outdated", why);
+            }
             // 검사하지 못한 변경은 채택하지 않는다
             let Some(bad) = t.check.as_ref().map(Check::blocking) else {
                 return refuse(
@@ -3531,6 +3625,9 @@ fn set_cmd(ctx: &Ctx, now: i64, id: String, opts: &BTreeMap<&str, String>) -> Re
             m["commit"] = json!(t.check.as_ref().map(|c| &c.sha));
             m["violations"] = json!(t.check.as_ref().map(|c| &c.violations));
             m["guide_net"] = json!(t.check.as_ref().map(|c| c.guide_net));
+            if t.ungated {
+                m["ungated"] = json!(true);
+            }
             m
         })
     });
@@ -3566,7 +3663,13 @@ fn set_cmd(ctx: &Ctx, now: i64, id: String, opts: &BTreeMap<&str, String>) -> Re
         },
     )?;
     ctx.print(
-        &format!("{id}를 {status}로 적었습니다."),
+        &format!(
+            "{id}를 {status}로 적었습니다.{}",
+            match &t {
+                Some(t) if t.ungated => format!(" ({UNGATED})"),
+                _ => String::new(),
+            }
+        ),
         json!({ "id": id, "status": status }),
     );
     Ok(EXIT_OK)
@@ -3919,6 +4022,17 @@ fn action(l: &Line) -> Option<String> {
                 .map_or(0, Vec::len)
         ),
         ("waive", _) => format!("- 위반 면제 {id}{}", because("결정", l.note.clone())),
+        ("landed", _) => format!(
+            "- 병합 기록 {id}{by}: {} ({UNGATED}, 위반 {}건)",
+            l.metrics
+                .as_ref()
+                .and_then(|m| m["sha"].as_str())
+                .map_or("", |s| &s[..s.len().min(12)]),
+            l.metrics
+                .as_ref()
+                .and_then(|m| m["violations"].as_array())
+                .map_or(0, Vec::len)
+        ),
         ("release", _) => format!("- 릴리스 {id}{by}: {}", released(l).unwrap_or_default()),
         ("note", _) => format!("- 메모 {id}{}", because("메모", l.note.clone())),
         ("dream", _) => "- 드리밍(레저와 교훈 정리)".into(),
@@ -4150,6 +4264,269 @@ fn land_cmd(ctx: &Ctx) -> Result<u8, CliError> {
         json!({ "landed": n }),
     );
     Ok(EXIT_OK)
+}
+
+/// 완료 보고 없이 PR이나 git으로 병합된 과제의 병합을 레저에 적는다. 이미 원격 기본 브랜치의 첫 부모 줄기에 있는 커밋만 받는다.
+/// 병합을 하거나 게이트를 대신하지 않는다: `UNGATED`로 표시하고, 범위 검사 위반이 있으면 `set adopted`가 전처럼 거절한다.
+fn land_sha_cmd(ctx: &Ctx, now: i64, id: String, sha: &str) -> Result<u8, CliError> {
+    let (repo, config) = (ctx.repo()?, ctx.config()?);
+    let lead = ctx.caller()?.actor.is_lead();
+    if !lead && !stand_in(ctx, Some(&id), "rsi land --sha")? {
+        return halt(
+            ctx,
+            (
+                "not_lead",
+                "병합 기록은 lead 자리에서 적습니다. 과제 선택 권한(`autonomy = agent`)이 켜져 있으면 worker도 레저의 RSI 과제에 적습니다.".into(),
+                None,
+            ),
+        );
+    }
+    let _lock = lock(repo)?;
+    let v = see(ctx, now)?;
+    if let Some(stop) = tampered(&v.ledger) {
+        return halt(ctx, stop);
+    }
+    let item = v
+        .ledger
+        .item(&id)
+        .ok_or_else(|| CliError::Usage(format!("레저에 {id}가 없습니다.")))?;
+    let refuse = |code: &'static str, why: String| halt(ctx, (code, why, None));
+    let Some(started) = item.started_at.filter(|_| item.status == "started") else {
+        return refuse(
+            "status",
+            format!(
+                "{id}는 {}입니다. 시작한 과제의 병합만 적습니다.",
+                item.status
+            ),
+        );
+    };
+    // 완료 보고가 있으면 게이트를 거치는 길이 있다
+    if reported(&v.state, &id) {
+        return refuse(
+            "reported",
+            format!("{id}에는 완료 보고가 있습니다. `fullops merge {id}`로 통합을 기록합니다."),
+        );
+    }
+    let Some(remote) = &config.remote else {
+        return refuse(
+            "no_remote",
+            "원격 기본 브랜치가 없어 병합을 확인하지 못합니다(`[git] remote`).".into(),
+        );
+    };
+    let target = format!("refs/remotes/{remote}/{}", config.base);
+    // 작업 트리의 설정으로 다른 원격이나 브랜치를 기본 브랜치라고 하지 못하게, 그 브랜치에 커밋된 설정과 맞춘다.
+    // shortcut: 다른 브랜치에 바꾼 설정까지 커밋해 push한 것은 못 가른다, 그런 일이 보이면 원격의 HEAD 브랜치와도 맞춘다
+    let same = GitCli::cli(repo.root.clone())
+        .show_blobs(&[(
+            target.clone(),
+            fullops_core::layout::config_toml().to_string(),
+        )])
+        .yes()
+        .and_then(|mut blobs| blobs.pop()?)
+        .and_then(|text| fullops_store::parse_config(&String::from_utf8_lossy(&text)).ok())
+        .is_some_and(|c| c.base == config.base && c.remote == config.remote);
+    if !same {
+        return refuse(
+            "base_differs",
+            format!(
+                "작업 트리의 `[git]` base·remote가 {remote}/{}에 커밋된 설정과 다르거나 그 설정을 읽지 못했습니다.",
+                config.base
+            ),
+        );
+    }
+    let absent = || {
+        format!(
+            "{sha}가 {remote}/{}의 첫 부모 줄기에 없습니다. `git fetch` 뒤 PR의 병합 커밋(squash 커밋이나 merge 커밋)을 줍니다.",
+            config.base
+        )
+    };
+    // 커밋 ID 꼴만 git에 넘긴다
+    let hex = sha.len() >= 7 && sha.chars().all(|c| c.is_ascii_hexdigit());
+    let full = hex
+        .then(|| {
+            GitCli::cli(repo.root.clone())
+                .rev_parse(&format!("{sha}^{{commit}}"))
+                .yes()
+        })
+        .flatten();
+    let trunk = trunk(repo, &target);
+    let (Some(full), Some(trunk)) = (full, trunk) else {
+        return refuse("not_on_base", absent());
+    };
+    let Some(at) = trunk.iter().position(|c| c.sha == full.as_str()) else {
+        return refuse("not_on_base", absent());
+    };
+    if item.landed.as_ref().is_some_and(|l| l.sha == full.as_str()) {
+        return refuse("landed", format!("{id}의 병합은 이미 {sha}로 적었습니다."));
+    }
+    let landed_at = trunk[at].time;
+    if landed_at < started {
+        return refuse(
+            "before_start",
+            format!("{sha}는 {id}를 시작하기 전의 커밋입니다. 이 과제의 병합이 아닙니다."),
+        );
+    }
+    if !names(&trunk[at].message, &id) {
+        return refuse(
+            "no_key",
+            format!(
+                "{sha}의 커밋 메시지에 과제 키 {id}가 없어 이 과제의 병합인지 확인하지 못합니다. PR 제목이나 병합 커밋 메시지에 과제 키를 넣어야 적을 수 있습니다."
+            ),
+        );
+    }
+    // 뒤에 올린 같은 과제의 커밋을 빼고 적지 못한다
+    if let Some(newer) = trunk[..at].iter().find(|c| c.titled(&id)) {
+        return refuse(
+            "newer",
+            format!(
+                "{id}의 더 새 커밋이 있습니다: {}. 그 커밋으로 적으면 앞 커밋까지 함께 검사합니다.",
+                &newer.sha[..12]
+            ),
+        );
+    }
+    let Some((first, base)) = task_base(&trunk[at..], &id, started) else {
+        return refuse(
+            "not_checked",
+            format!("{sha}의 부모 커밋이 없어 범위를 검사하지 못했습니다."),
+        );
+    };
+    // 과제를 시작한 뒤 들어왔지만 키가 없어 검사하지 않은 커밋
+    let outside: Vec<&str> = trunk[..at]
+        .iter()
+        .chain(&trunk[at + first + 1..])
+        .filter(|c| c.time >= started)
+        .map(|c| &c.sha[..12])
+        .collect();
+    let checked = check_range(repo, &v.state, &v.plan_keys, item, base, full.as_str());
+    let Some(c) = checked.map(|c| carry_waiver(repo, item, c)) else {
+        return refuse(
+            "not_checked",
+            format!("{id}의 범위 검사를 하지 못했습니다(git diff 실패). 적지 않습니다."),
+        );
+    };
+    append(
+        repo,
+        &Line {
+            t: now,
+            ev: "landed".into(),
+            id: Some(id.clone()),
+            note: Some(UNGATED.into()),
+            metrics: Some(json!({
+                "sha": c.sha, "base": c.base, "at": landed_at, "violations": c.violations, "ungated": true, "outside": outside,
+            })),
+            autonomy: (!lead).then(|| "agent".into()),
+            ..Line::default()
+        },
+    )?;
+    let mut human = vec![format!(
+        "{id}의 병합을 레저에 적었습니다: {}..{} ({UNGATED}: 리뷰·lint 게이트를 거쳤는지 하네스가 모릅니다). 범위 검사 위반 {}건.",
+        &c.base[..c.base.len().min(12)],
+        &c.sha[..12],
+        c.violations.len()
+    )];
+    human.extend(c.violations.iter().map(|x| format!("- {x}")));
+    if !outside.is_empty() {
+        human.push(format!(
+            "과제를 시작한 뒤 들어왔지만 제목에 {id}가 없어 검사하지 않은 커밋 {}건: {}. 이 과제의 커밋이 있으면 직접 확인합니다.",
+            outside.len(),
+            outside.join(", ")
+        ));
+    }
+    if c.blocking() > 0 {
+        human.push(format!(
+            "위반이 있어 `adopted`로 닫지 못합니다. 사람이 승인한 결정이 있으면 `fullops rsi check {id} --decision <결정 ID>`로 면제를 적습니다."
+        ));
+    }
+    ctx.print(
+        &human.join("\n"),
+        json!({ "id": id, "sha": c.sha, "ungated": true, "outside": outside, "check": c }),
+    );
+    Ok(EXIT_OK)
+}
+
+/// `rsi land --sha`로 적은 뒤 기본 브랜치가 달라져 그 기록으로 채택할 수 없는 이유. 적은 뒤에 올린 같은 과제의 커밋을 놓치지 않는다.
+fn outdated(v: &Seen, id: &str, l: &Landed) -> Option<String> {
+    let again = format!("`fullops rsi land {id} --sha <병합 커밋>`으로 다시 적습니다.");
+    let seen = v.config.remote.as_ref().and_then(|remote| {
+        let trunk = trunk(&v.repo, &format!("refs/remotes/{remote}/{}", v.config.base))?;
+        let at = trunk.iter().position(|c| c.sha == l.sha)?;
+        Some(
+            trunk[..at]
+                .iter()
+                .find(|c| c.titled(id))
+                .map(|c| c.sha.clone()),
+        )
+    });
+    match seen {
+        None => Some(format!(
+            "{id}의 병합으로 적은 {}를 원격 기본 브랜치에서 찾지 못했습니다. {again}",
+            l.sha
+        )),
+        Some(Some(newer)) => Some(format!(
+            "{id}의 병합을 적은 뒤에 올린 커밋이 있습니다: {newer}. {again}"
+        )),
+        Some(None) => None,
+    }
+}
+
+/// 기본 브랜치 첫 부모 줄기의 커밋 하나.
+struct TrunkCommit {
+    sha: String,
+    time: i64,
+    message: String,
+}
+
+/// 글에 과제 키가 낱말로 있는가(`RSI-1`은 `RSI-11`과 다르다).
+fn names(text: &str, id: &str) -> bool {
+    text.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '-'))
+        .any(|w| w == id)
+}
+
+impl TrunkCommit {
+    /// 제목에 과제 키가 있는가. merge 커밋은 본문 첫 줄(GitHub의 PR 제목)도 제목으로 본다.
+    /// 본문에서 언급만 한 커밋(릴리스 노트, 후속 과제)은 세지 않는다.
+    fn titled(&self, id: &str) -> bool {
+        let mut lines = self.message.lines().filter(|l| !l.trim().is_empty());
+        let subject = lines.next().unwrap_or_default();
+        names(subject, id)
+            || (subject.starts_with("Merge ") && lines.next().is_some_and(|l| names(l, id)))
+    }
+}
+
+/// 첫 부모 줄기의 커밋(새것부터). 읽지 못하면 `None`.
+fn trunk(repo: &Repo, target: &str) -> Option<Vec<TrunkCommit>> {
+    let argv = [
+        "git",
+        "log",
+        "--no-show-signature",
+        "--first-parent",
+        "--format=%H %ct %B%x00",
+        target,
+    ]
+    .map(str::to_string);
+    let out = fullops_ext::run(&argv, &repo.root, Duration::from_secs(30), &[], None);
+    let parse = |entry: &str| {
+        let mut parts = entry.trim_start().splitn(3, ' ');
+        Some(TrunkCommit {
+            sha: parts.next().filter(|s| s.len() >= 12)?.into(),
+            time: parts.next()?.parse().ok()?,
+            message: parts.next().unwrap_or_default().into(),
+        })
+    };
+    out.ok()
+        .then(|| out.stdout_text().split('\0').filter_map(parse).collect())
+}
+
+/// 이 과제의 변경이 시작하는 기준과, 거기까지의 커밋 가운데 가장 앞의 자리: 병합 커밋의 첫 부모.
+/// 커밋 여럿을 fast-forward로 올렸으면 과제를 시작한 뒤의, 제목에 과제 키가 있는 가장 앞 커밋까지 넓힌다.
+/// 그 사이의 다른 커밋도 함께 검사한다(범위는 넓어지기만 한다).
+/// shortcut: 키가 없는 앞 커밋은 못 보고 `outside`로 알리기만 한다, 그런 누락이 실제로 보이면 기준을 인자로 받는다
+fn task_base<'a>(commits: &'a [TrunkCommit], id: &str, started: i64) -> Option<(usize, &'a str)> {
+    let first = commits
+        .iter()
+        .rposition(|c| c.time >= started && c.titled(id))
+        .unwrap_or(0);
+    commits.get(first + 1).map(|c| (first, c.sha.as_str()))
 }
 
 fn pause_cmd(ctx: &Ctx, now: i64, opts: &BTreeMap<&str, String>) -> Result<u8, CliError> {
@@ -4538,6 +4915,7 @@ mod tests {
             autonomous: false,
             released: None,
             released_at: None,
+            landed: None,
         }
     }
 
@@ -5929,5 +6307,55 @@ mod tests {
         assert!(waiting(&repo).is_empty());
         assert_eq!(land(&repo).expect("land"), 0);
         let _ = std::fs::remove_dir_all(&repo.root);
+    }
+
+    #[test]
+    fn an_ungated_range_only_widens_to_keyed_commits_after_the_start() {
+        let commit = |sha: &str, time: i64, message: &str| TrunkCommit {
+            sha: sha.into(),
+            time,
+            message: message.into(),
+        };
+        // 새것부터. RSI-1은 10에 시작했다. 시각이 뒤섞인 커밋(d)이 끼어도 그 앞을 본다
+        let log = [
+            commit("f", 14, "뒤 커밋 (RSI-1)"),
+            commit("e", 13, "RSI-11: 다른 과제"),
+            commit("d", 3, "시계가 어긋난 커밋"),
+            commit("c", 12, "Merge pull request #1 from x\n\nRSI-1: 앞 커밋"),
+            commit("b", 9, "RSI-1: 시작 전 제안 문서"),
+            commit("a", 1, "처음"),
+        ];
+        assert_eq!(task_base(&log, "RSI-1", 10), Some((3, "b")));
+        assert_eq!(task_base(&log[1..], "RSI-11", 10), Some((0, "d")));
+        // 제목에 키가 있는 앞 커밋이 없으면 첫 부모다. 본문의 언급으로는 넓히지 않는다
+        let release = [
+            commit("h", 15, "RSI-1: 병합"),
+            commit("g", 14, "릴리스\n\nRSI-1을 담았다"),
+            commit("f", 13, "앞"),
+        ];
+        assert_eq!(task_base(&release, "RSI-1", 10), Some((0, "g")));
+        // 부모가 없으면 범위를 정하지 못한다
+        assert_eq!(task_base(&[commit("a", 11, "RSI-1")], "RSI-1", 10), None);
+    }
+
+    #[test]
+    fn a_landed_line_folds_into_the_item() {
+        let line = |ev: &str, metrics: Option<Value>| Line {
+            t: 5,
+            ev: ev.into(),
+            id: Some("RSI-1".into()),
+            metrics,
+            ..Line::default()
+        };
+        let landed = json!({"sha": "a", "base": "b", "at": 4, "violations": [], "ungated": true});
+        let lines = [line("add", None), line("landed", Some(landed))];
+        let folded = Ledger::fold(&lines);
+        let want = Landed {
+            sha: "a".into(),
+            base: "b".into(),
+            at: 4,
+        };
+        assert_eq!(folded.items[0].landed, Some(want));
+        assert!(action(&lines[1]).unwrap().contains(UNGATED));
     }
 }

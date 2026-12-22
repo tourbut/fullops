@@ -4887,3 +4887,411 @@ fn sync_self_keeps_a_new_inbox_when_the_base_moved_finished_rounds() {
     assert!(!coor.join(".fullops/inbox/to_dev.md").exists());
     assert_eq!(sb.git_ok(&coor, &["status", "--porcelain"]), "");
 }
+
+/// `[rsi]`를 켠 레포와 시작한 과제 `n`개. `granted`면 사람이 승인한 과제 선택 권한까지 켠다.
+fn rsi_repo(n: usize, granted: bool) -> Sandbox {
+    let sb = Sandbox::with(&Setup::default());
+    let lead = sb.path("lead");
+    let toml = lead.join(".fullops/fullops.toml");
+    let autonomy = if granted {
+        "autonomy = \"agent\"\n"
+    } else {
+        ""
+    };
+    let text = format!(
+        "{}\n[rsi]\nenabled = true\nlead = \"term_lead\"\nmax_in_flight = 9\nmax_tasks_per_day = 9\n{autonomy}",
+        read(&toml)
+    );
+    sb.write(&toml, &text);
+    sb.git_ok(&lead, &["commit", "-qam", "rsi 켜기"]);
+    sb.git_ok(&lead, &["push", "-q", "origin", "HEAD"]);
+    if granted {
+        // 사람이 터미널에서 `rsi resume --autonomy agent`로 적는 줄과 같은 꼴
+        let line = json!({"t": 1, "ev": "grant", "status": "agent",
+            "metrics": {"base": "main", "sha": head(&sb, "lead")}, "prev": "0000000000000000"})
+        .to_string();
+        let dir = lead.join(".git/fullops/rsi");
+        sb.write(&dir.join("ledger.jsonl"), &format!("{line}\n"));
+        let link = fullops_core::model::sha256_hex(line.as_bytes());
+        sb.write(&dir.join("ledger.head"), &link[..16]);
+    }
+    for i in 1..=n {
+        let (id, hypothesis) = (format!("RSI-{i}"), format!("가설 {i}번"));
+        let add = [
+            "rsi",
+            "add",
+            "--kind",
+            "improve",
+            "--title",
+            &id,
+            "--hypothesis",
+            &hypothesis,
+            "--done-when",
+            "d",
+        ];
+        let run = sb.cli(&lead, &add);
+        assert_eq!(run.code, Some(0), "{}{}", run.stdout, run.stderr);
+        let run = sb.cli(&lead, &["rsi", "handoff", &id, "--self", "--why", "w"]);
+        assert_eq!(run.code, Some(0), "{}{}", run.stdout, run.stderr);
+    }
+    sb
+}
+
+/// 기본 브랜치에 커밋 하나를 만든다(push하지 않는다).
+fn trunk_commit(sb: &Sandbox, path: &str, subject: &str) -> String {
+    let lead = sb.path("lead");
+    sb.write(&lead.join(path), subject);
+    sb.git_ok(&lead, &["add", "-A"]);
+    sb.git_ok(&lead, &["commit", "-qm", subject]);
+    head(sb, "lead")
+}
+
+fn said(run: &Run) -> String {
+    format!("{}{}", run.stdout, run.stderr)
+}
+
+/// 완료 보고 없이 PR이나 git으로 병합한 과제: 원격 기본 브랜치에 있는 커밋만 적고, 적은 뒤에야 판정한다.
+#[test]
+fn a_merge_without_a_report_is_recorded_as_ungated() {
+    let sb = rsi_repo(1, false);
+    let lead = sb.path("lead");
+    let old = head(&sb, "lead");
+    let sha = trunk_commit(&sb, "src/a.py", "기능 하나 (RSI-1)");
+    let land = |sha: &str| sb.cli(&lead, &["rsi", "land", "RSI-1", "--sha", sha]);
+    let adopt = || {
+        sb.cli(
+            &lead,
+            &[
+                "rsi",
+                "set",
+                "RSI-1",
+                "--status",
+                "adopted",
+                "--evidence",
+                "확인함",
+            ],
+        )
+    };
+    let track = || {
+        let run = sb.cli(&lead, &["rsi", "observe", "--json"]);
+        let seen: Value = serde_json::from_str(&run.stdout).unwrap();
+        seen["in_flight"][0].clone()
+    };
+
+    // 원격 기본 브랜치에 없는 커밋, 커밋 ID가 아닌 글은 거절하고 아무것도 적지 않는다
+    for bad in [sha.as_str(), "0123456789abcdef", "HEAD", "--all"] {
+        let run = sb.cli(&lead, &["rsi", "land", "RSI-1", &format!("--sha={bad}")]);
+        assert_eq!(run.code, Some(2), "{bad}: {}", said(&run));
+        assert!(said(&run).contains("not_on_base"), "{}", said(&run));
+    }
+    let run = adopt();
+    assert_eq!(run.code, Some(2));
+    assert!(said(&run).contains("not_landed"), "{}", said(&run));
+    assert_ne!(track()["phase"], "landed");
+
+    sb.git_ok(&lead, &["push", "-q", "origin", "HEAD"]);
+    let run = land(&sha[..12]);
+    assert_eq!(run.code, Some(0), "{}", said(&run));
+    assert!(run.stdout.contains("게이트 기록 없음"), "{}", run.stdout);
+    let seen = track();
+    assert_eq!(
+        (&seen["phase"], &seen["ungated"]),
+        (&json!("landed"), &json!(true))
+    );
+    assert_eq!(seen["check"]["sha"], json!(sha));
+    assert_eq!(seen["check"]["base"], json!(old));
+    let text = sb.cli(&lead, &["rsi", "observe"]).stdout;
+    assert!(text.contains("landed, 게이트 기록 없음"), "{text}");
+    // 같은 커밋은 한 번만 적는다
+    assert_eq!(land(&sha).code, Some(2));
+
+    let run = adopt();
+    assert_eq!(run.code, Some(0), "{}", said(&run));
+    assert!(run.stdout.contains("게이트 기록 없음"), "{}", run.stdout);
+    let item = out(&sb.cli(&lead, &["rsi", "observe", "RSI-1", "--json"]));
+    assert_eq!(item["item"]["metrics"]["ungated"], json!(true));
+    let landed = item["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["ev"] == "landed");
+    assert_eq!(landed.unwrap()["note"], "게이트 기록 없음");
+}
+
+/// 위반이 있으면 적은 뒤에도 채택하지 않는다. 여러 커밋을 fast-forward로 올렸으면 과제 키가 있는 앞 커밋의 위반도 본다.
+#[test]
+fn an_ungated_merge_with_a_violation_is_not_adopted() {
+    let sb = rsi_repo(1, false);
+    let lead = sb.path("lead");
+    trunk_commit(&sb, ".github/workflows/ci.yml", "RSI-1: 앞 커밋");
+    let sha = trunk_commit(&sb, "src/a.py", "RSI-1: 뒤 커밋");
+    sb.git_ok(&lead, &["push", "-q", "origin", "HEAD"]);
+    let run = sb.cli(&lead, &["rsi", "land", "RSI-1", "--sha", &sha]);
+    assert_eq!(run.code, Some(0), "{}", said(&run));
+    assert!(
+        run.stdout
+            .contains("보호 경로 변경: .github/workflows/ci.yml"),
+        "{}",
+        run.stdout
+    );
+    let adopt = [
+        "rsi",
+        "set",
+        "RSI-1",
+        "--status",
+        "adopted",
+        "--evidence",
+        "확인함",
+    ];
+    let run = sb.cli(&lead, &adopt);
+    assert_eq!(run.code, Some(2), "{}", said(&run));
+    assert!(said(&run).contains("violation"), "{}", said(&run));
+}
+
+/// lead가 아닌 세션은 사람이 승인한 과제 선택 권한이 있을 때만 적고, 시작하지 않은 과제는 적지 않는다.
+#[test]
+fn only_a_lead_or_a_granted_session_records_an_ungated_merge() {
+    for granted in [false, true] {
+        let sb = rsi_repo(1, granted);
+        let sha = trunk_commit(&sb, "src/a.py", "기능 하나 (RSI-1)");
+        sb.git_ok(&sb.path("lead"), &["push", "-q", "origin", "HEAD"]);
+        sb.git_ok(&sb.path("dev"), &["merge", "-q", "main"]);
+        let land = |id: &str| sb.cli(&sb.path("dev"), &["rsi", "land", id, "--sha", &sha]);
+        let run = land("RSI-1");
+        let ledger = read(&sb.path("lead").join(".git/fullops/rsi/ledger.jsonl"));
+        if granted {
+            assert_eq!(run.code, Some(0), "{}", said(&run));
+            assert!(ledger.contains("rsi land --sha: "), "{ledger}");
+            // 레저에 없는 과제는 대행하지 않는다
+            assert!(said(&land("RSI-9")).contains("not_lead"));
+        } else {
+            assert_eq!(run.code, Some(2), "{}", said(&run));
+            assert!(said(&run).contains("not_lead"), "{}", said(&run));
+            assert!(!ledger.contains("\"landed\""), "{ledger}");
+        }
+    }
+    // 제안만 된 과제
+    let sb = rsi_repo(0, false);
+    let lead = sb.path("lead");
+    let add = [
+        "rsi",
+        "add",
+        "--kind",
+        "improve",
+        "--title",
+        "t",
+        "--hypothesis",
+        "h",
+        "--done-when",
+        "d",
+    ];
+    assert_eq!(sb.cli(&lead, &add).code, Some(0));
+    let run = sb.cli(
+        &lead,
+        &["rsi", "land", "RSI-1", "--sha", &head(&sb, "lead")],
+    );
+    assert_eq!(run.code, Some(2), "{}", said(&run));
+    assert!(
+        said(&run).contains("시작한 과제의 병합만"),
+        "{}",
+        said(&run)
+    );
+}
+
+/// 이 과제의 병합이 아닌 커밋과, 뒤에 올린 커밋을 감추는 기록은 받지 않는다(독립 리뷰의 재현).
+#[test]
+fn an_ungated_merge_must_be_the_newest_commit_of_the_task() {
+    let sb = rsi_repo(0, false);
+    let lead = sb.path("lead");
+    let early = trunk_commit(&sb, "src/early.py", "RSI-1: 시작 전 커밋");
+    // 커밋 시각은 초 단위라 시작과 갈라 놓는다
+    std::thread::sleep(Duration::from_millis(1100));
+    let add = [
+        "rsi",
+        "add",
+        "--kind",
+        "improve",
+        "--title",
+        "t",
+        "--hypothesis",
+        "h",
+        "--done-when",
+        "d",
+    ];
+    assert_eq!(sb.cli(&lead, &add).code, Some(0));
+    let start = ["rsi", "handoff", "RSI-1", "--self"];
+    assert_eq!(sb.cli(&lead, &start).code, Some(0));
+    let clean = trunk_commit(&sb, "src/a.py", "RSI-1: 무해한 앞 커밋");
+    let other = trunk_commit(&sb, "src/b.py", "RSI-11: 다른 과제");
+    // merge 커밋으로 올린 브랜치의 위반
+    sb.git_ok(&lead, &["checkout", "-q", "-b", "side"]);
+    let side = trunk_commit(&sb, ".github/workflows/ci.yml", "RSI-1: 브랜치 안 커밋");
+    sb.git_ok(&lead, &["checkout", "-q", "main"]);
+    let merge = [
+        "merge",
+        "-q",
+        "--no-ff",
+        "side",
+        "-m",
+        "Merge pull request\n\nRSI-1: 제목",
+    ];
+    sb.git_ok(&lead, &merge);
+    let merged = head(&sb, "lead");
+    sb.git_ok(&lead, &["push", "-q", "origin", "HEAD"]);
+
+    let land = |sha: &str| sb.cli(&lead, &["rsi", "land", "RSI-1", "--sha", sha]);
+    for (sha, why) in [
+        (&early, "before_start"),
+        (&other, "no_key"),
+        (&side, "not_on_base"),
+        (&clean, "newer"),
+    ] {
+        let run = land(sha);
+        assert_eq!(run.code, Some(2), "{why}: {}", said(&run));
+        assert!(said(&run).contains(why), "{why}: {}", said(&run));
+    }
+    let run = land(&merged);
+    assert_eq!(run.code, Some(0), "{}", said(&run));
+    assert!(
+        run.stdout
+            .contains("보호 경로 변경: .github/workflows/ci.yml"),
+        "{}",
+        run.stdout
+    );
+}
+
+/// 완료 보고가 있으면 `fullops merge`로 보내고, 적은 뒤에 생긴 보고는 옛 기록으로 덮지 않는다.
+#[test]
+fn a_report_takes_over_from_an_ungated_merge() {
+    let sb = rsi_repo(1, false);
+    let lead = sb.path("lead");
+    let sha = trunk_commit(&sb, "src/a.py", "RSI-1: 병합");
+    sb.git_ok(&lead, &["push", "-q", "origin", "HEAD"]);
+    let land = || sb.cli(&lead, &["rsi", "land", "RSI-1", "--sha", &sha]);
+    let phase = || {
+        let run = sb.cli(&lead, &["rsi", "observe", "--json"]);
+        let seen: Value = serde_json::from_str(&run.stdout).unwrap();
+        (
+            seen["in_flight"][0]["phase"].clone(),
+            seen["in_flight"][0]["check"]["sha"].clone(),
+        )
+    };
+    // 아직 병합되지 않은 새 보고
+    let dev = sb.path("dev");
+    sb.write(&dev.join("src/b.py"), "print(1)\n");
+    sb.git_ok(&dev, &["add", "-A"]);
+    sb.git_ok(&dev, &["commit", "-qm", "RSI-1: 뒤의 수정"]);
+    let next = head(&sb, "dev");
+    let report = |outcome: &str| {
+        let state = json!({"v": 1, "completions": [{"id": "msg_1", "dispatch": null, "key": "RSI-1", "role": "dev",
+            "branch": "fullops/dev", "sha": next, "sha_source": "done", "outcome": outcome, "received_at": 20}]});
+        sb.write(&lead.join(".git/fullops/state.json"), &state.to_string());
+    };
+    report("succeeded");
+    assert!(said(&land()).contains("reported"));
+    // 실패한 보고는 병합 기록을 막지 않는다
+    report("failed");
+    let run = land();
+    assert_eq!(run.code, Some(0), "{}", said(&run));
+    assert_eq!(phase(), (json!("landed"), json!(sha)));
+    report("succeeded");
+    let (now, checked) = phase();
+    assert_ne!(now, json!("landed"));
+    assert_eq!(checked, json!(next));
+    let adopt = [
+        "rsi",
+        "set",
+        "RSI-1",
+        "--status",
+        "adopted",
+        "--evidence",
+        "확인함",
+    ];
+    assert!(said(&sb.cli(&lead, &adopt)).contains("not_landed"));
+}
+
+/// 작업 트리에서 기본 브랜치 설정을 바꿔 다른 브랜치의 커밋을 병합으로 적지 못한다.
+#[test]
+fn an_ungated_merge_uses_the_committed_base() {
+    let sb = rsi_repo(1, false);
+    let lead = sb.path("lead");
+    sb.git_ok(&lead, &["checkout", "-q", "-b", "side"]);
+    let sha = trunk_commit(&sb, "src/a.py", "RSI-1: 병합 전");
+    sb.git_ok(&lead, &["push", "-q", "origin", "HEAD"]);
+    let toml = lead.join(".fullops/fullops.toml");
+    sb.write(
+        &toml,
+        &read(&toml).replace("base = \"main\"", "base = \"side\""),
+    );
+    let run = sb.cli(&lead, &["rsi", "land", "RSI-1", "--sha", &sha]);
+    assert_eq!(run.code, Some(2), "{}", said(&run));
+    let ledger = read(&lead.join(".git/fullops/rsi/ledger.jsonl"));
+    assert!(!ledger.contains("\"landed\""), "{ledger}");
+}
+
+/// 적은 뒤에 올린 같은 과제의 커밋은 다시 적기 전까지 채택을 막는다. 본문에서 언급만 한 커밋은 막지 않는다.
+#[test]
+fn a_later_commit_of_the_task_reopens_an_ungated_merge() {
+    let sb = rsi_repo(1, false);
+    let lead = sb.path("lead");
+    let push = || sb.git_ok(&lead, &["push", "-q", "origin", "HEAD"]);
+    let land = |sha: &str| sb.cli(&lead, &["rsi", "land", "RSI-1", "--sha", sha]);
+    let adopt = || {
+        let args = [
+            "rsi",
+            "set",
+            "RSI-1",
+            "--status",
+            "adopted",
+            "--evidence",
+            "확인함",
+        ];
+        said(&sb.cli(&lead, &args))
+    };
+    let first = trunk_commit(&sb, "src/a.py", "RSI-1: 무해한 커밋");
+    let note = trunk_commit(&sb, "src/note.py", "릴리스\n\nRSI-1을 담았다");
+    push();
+    assert_eq!(land(&first).code, Some(0));
+    let second = trunk_commit(&sb, ".github/workflows/ci.yml", "RSI-1: 뒤의 커밋");
+    push();
+    let text = adopt();
+    assert!(
+        text.contains("outdated") && text.contains(&second),
+        "{text}"
+    );
+    let run = land(&second);
+    assert_eq!(run.code, Some(0), "{}", said(&run));
+    assert!(
+        !run.stdout.contains(&note[..12]),
+        "사이의 커밋은 검사 범위에 든다: {}",
+        run.stdout
+    );
+    assert!(adopt().contains("violation"));
+}
+
+/// 위반이 있는 병합을 적은 뒤 깨끗한 보고가 생겨도 앞의 위반이 `rsi check`에 따로 보인다.
+#[test]
+fn a_later_report_keeps_the_violations_of_an_ungated_merge() {
+    let sb = rsi_repo(1, false);
+    let lead = sb.path("lead");
+    let sha = trunk_commit(&sb, ".github/workflows/ci.yml", "RSI-1: 병합");
+    sb.git_ok(&lead, &["push", "-q", "origin", "HEAD"]);
+    assert_eq!(
+        sb.cli(&lead, &["rsi", "land", "RSI-1", "--sha", &sha]).code,
+        Some(0)
+    );
+    let dev = sb.path("dev");
+    sb.write(&dev.join("src/b.py"), "print(1)\n");
+    sb.git_ok(&dev, &["add", "-A"]);
+    sb.git_ok(&dev, &["commit", "-qm", "RSI-1: 뒤의 수정"]);
+    let state = json!({"v": 1, "completions": [{"id": "msg_1", "dispatch": null, "key": "RSI-1", "role": "dev",
+        "branch": "fullops/dev", "sha": head(&sb, "dev"), "sha_source": "done", "outcome": "succeeded", "received_at": 20}]});
+    sb.write(&lead.join(".git/fullops/state.json"), &state.to_string());
+    let run = sb.cli(&lead, &["rsi", "check", "RSI-1"]);
+    assert_eq!(run.code, Some(2), "{}", said(&run));
+    let want = format!(
+        "앞서 적은 병합 {}: 보호 경로 변경: .github/workflows/ci.yml",
+        &sha[..12]
+    );
+    assert!(run.stdout.contains(&want), "{}", run.stdout);
+}
