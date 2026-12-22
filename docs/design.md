@@ -2714,7 +2714,7 @@ fullops install --retire-python --restore <시각> [--apply]
 
 - 마켓플레이스 출처 충돌의 거절은 `FullOps[install]`이다. 그 호스트만 멈추고 실패로 적으므로 install 전체는 종료 코드 4로 끝난다(2026-11-15 코드에 맞춰 고침. 처음에는 2로 적었다).
 - 설치 기록의 `complete`: npx가 없어 스킬 단계를 건너뛰었거나 패키지 폴더가 없어 grok·agy 플러그인을 건너뛴 호스트는 실패가 아니지만(종료 코드 0, `failed`는 빈 목록) `complete = false`다. `--only`로 일부 단계만 한 실행은 이전 `complete`를 잇는다. `deps.toml`의 sha256이 바뀌면 이번에 설치하지 않은 호스트의 `complete`도 내린다.
-- `install --check`: 플러그인 목록을 읽지 못하면(모름) 빠졌다고 하지 않는다. grok·agy는 로컬 경로로 설치해 목록의 id에 마켓플레이스가 없을 수 있으므로 이름(`fullops`)만 맞아도 있는 것으로 본다. `FULLOPS_OFFLINE=1`이면 호스트 CLI를 부르지 않는다(8.1절).
+- `install --check`: 플러그인 목록을 읽지 못하면(모름) 빠졌다고 하지 않고, 그 호스트를 확인하지 못했다고 따로 적는다(`--json`의 `unread`, `doctor`의 의존 알림. 종료 코드는 바꾸지 않는다). grok·agy는 로컬 경로로 설치해 목록의 id에 마켓플레이스가 없을 수 있으므로 이름(`fullops`)만 맞아도 있는 것으로 본다. `FULLOPS_OFFLINE=1`이면 호스트 CLI를 부르지 않는다(8.1절).
 - 실행본 단계: 플러그인 루트가 없고 이미 고정 위치의 실행본으로 실행했으면 자기 자신을 복사하지 않는다(`install.json`의 버전과 `source`를 잇는다).
 - grok·agy 패키지를 다시 조립할 때 옛 폴더는 `~/.fullops/package/<버전>/<호스트>.old-<시각>/`으로 옮긴다.
 

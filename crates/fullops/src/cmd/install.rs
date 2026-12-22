@@ -1108,6 +1108,8 @@ fn install(ctx: &Ctx, args: &Args) -> Result<u8, CliError> {
 pub(super) struct Check {
     /// `<호스트>: plugin <id>`·`<호스트>: skill <이름>`·`<호스트>: 설치 기록이 낡았다`·`grok: hook 등록`. 줄마다 고칠 명령이 붙는다.
     pub missing: Vec<String>,
+    /// 플러그인 목록을 읽지 못한 호스트. 빠졌는지 모르는 것이라 `missing`과 나눈다. 폐쇄망에서는 부르지 않으므로 비어 있다.
+    pub unread: Vec<String>,
     /// 선택형 항목. 안내만 한다.
     pub optional: Vec<String>,
     /// 목록에서 본 Python판 플러그인(`<호스트>: <id>`). `doctor`의 잔재 행이 쓴다.
@@ -1116,14 +1118,23 @@ pub(super) struct Check {
 
 /// 아무것도 설치하지 않고 빠진 것을 찾는다(설계 10.3절 `--check`). 호스트 CLI에는 목록 조회만 부른다.
 pub(super) fn check(deps: &Deps, manifest_sha: &str, hosts: &[HostId]) -> Check {
-    let (mut missing, mut python) = (Vec::new(), Vec::new());
+    let (mut missing, mut unread, mut python) = (Vec::new(), Vec::new(), Vec::new());
     let state = fullops_store::read_deps_state().yes();
     for &host in hosts {
         // 폐쇄망에서는 호스트 CLI를 부르지 않는다(호스트 CLI가 실행될 때 네트워크를 쓸 수 있다)
         let installed = if offline() {
             None
         } else {
-            hosts::host_plugins(host).yes()
+            let list = hosts::host_plugins(host).yes();
+            if list.is_none() {
+                let cmds = host_commands(host);
+                unread.push(format!(
+                    "{host}: 플러그인 목록을 읽지 못해 플러그인이 빠졌는지 모른다. `{} {}`이 답하는지 본다",
+                    cmds.program,
+                    cmds.plugin_list.join(" ")
+                ));
+            }
+            list
         };
         python.extend(
             installed
@@ -1193,6 +1204,7 @@ pub(super) fn check(deps: &Deps, manifest_sha: &str, hosts: &[HostId]) -> Check 
         .collect();
     Check {
         missing,
+        unread,
         optional,
         python,
     }
@@ -1220,13 +1232,18 @@ fn run_check(ctx: &Ctx, args: &Args) -> Result<u8, CliError> {
     let hosts = targets(ctx, args.hosts.as_deref());
     let found = check(&deps, &manifest_sha, &hosts);
     let mut lines = found.missing.clone();
+    lines.extend(found.unread.iter().cloned());
     lines.extend(found.optional.iter().cloned());
     if found.missing.is_empty() {
-        lines.insert(0, "빠진 것이 없다.".to_string());
+        let head = match found.unread.is_empty() {
+            true => "빠진 것이 없다.",
+            false => "확인한 것 가운데 빠진 것이 없다.",
+        };
+        lines.insert(0, head.to_string());
     }
     ctx.print(
         &lines.join("\n"),
-        json!({ "ok": found.missing.is_empty(), "missing": found.missing, "optional": found.optional }),
+        json!({ "ok": found.missing.is_empty(), "missing": found.missing, "unread": found.unread, "optional": found.optional }),
     );
     Ok(if found.missing.is_empty() {
         EXIT_OK
