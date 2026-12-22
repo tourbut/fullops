@@ -450,10 +450,12 @@ impl Facts for RealFacts {
             Ok(view) => {
                 self.settled_failed = view.failed();
                 let settled = view.settled();
+                let session = self.session_handle();
                 let mine = [
                     Some(format!("dispatch:{id}")),
                     view.terminal,
-                    self.session_handle(),
+                    session.as_ref().map(|s| format!("orca_session_id:{s}")),
+                    session,
                 ];
                 self.asker = view
                     .run

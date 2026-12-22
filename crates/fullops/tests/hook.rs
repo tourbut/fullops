@@ -2471,7 +2471,7 @@ fn x03_waits_only_for_a_question_orca_shows_unanswered() {
         h.sb.orca_rule(json!({"when": ["worker-show"], "stdout": {"ok": true, "result": live}}));
         h.sb.orca_rule(inbox);
         h.prompt("dev", sid, PREAMBLE);
-        reason(&h.stop("dev", sid, &[])).to_string()
+        reason(&h.stop("dev", sid, &[("ORCA_AGENT_SESSION_ID", "sess-1")])).to_string()
     };
     let shows = |messages: Value| json!({"when": ["inbox", "--run", "run_9", "--full"], "stdout": {"ok": true, "result": {"messages": messages}}});
     let blocked = |text: &str| text.starts_with("FullOps[X-03]: ");
@@ -2517,6 +2517,13 @@ fn x03_waits_only_for_a_question_orca_shows_unanswered() {
             ])),
         ),
         // 스레드 없이 온 지시도 답으로 본다
+        (
+            "session",
+            shows(json!([
+                mail(6, "handoff", "orca_session_id:sess-1", None, ""),
+                ask(5, "ctx_9")
+            ])),
+        ),
         (
             "handoff",
             shows(json!([
