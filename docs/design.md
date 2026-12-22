@@ -1412,7 +1412,7 @@ D-13(하위 배정에만 적용한다): (a) 호출자가 하위 worker다(`sub`)
 
 0. **미리 맞추기.** Run과 준비 커밋을 만들기 전에 3~5단계를 지금 있는 커밋으로 한 번 밟는다. 준비 커밋에 넣을 것(2단계의 경로 가운데 바뀐 것, 새 tuple 기록)이 있으면 올릴 것이 아직 없어도 3단계의 조건(lead의 `HEAD`가 기본 브랜치를 담는다, 기본 브랜치 워크트리가 깨끗하다)과 4단계의 조건(대상 워크트리가 깨끗하다)을 본다. 여기서 거절되면(`FullOps[publish]`, `FullOps[sync]`, 병합 충돌, D-11, push 실패) Run도 준비 커밋도 tuple 기록도 생기지 않는다. 걸림을 풀고 다시 실행한다.
 1. **Run 정하기.** `--run`이 있으면 그것. 없으면 호출자가 소유한 열린 Run이 하나면 그것, 없으면 Orca `orchestration run-create --objective "<글>"`로 만든다(`--objective`는 필수다). 글은 `fullops <KEY>: <인박스의 goal 앞 80자>`이고 인박스가 없으면 `fullops <KEY>`다. 만든 Run의 `coordinator`에 호출한 세션의 세션 핸들을 쓴다. dispatch 받은 세션은 항상 자기 소유(`owner = "dispatch:<ID>"`) Run을 쓴다. 상위 Run의 ID를 `--run`으로 주면 거절한다(D-04). Orca도 worker가 자기 Run이나 조상 Run을 묶지 못하게 한다.
-2. **준비 커밋.** lead 체크아웃에서 `.fullops/tasks/<KEY>/route.json`(과 요청 파일 `tasks/<KEY>/request.md`), `.fullops/inbox/to_<R>.md`, `.fullops/PLANS.md` 가운데 바뀐 것만 골라 `git commit --only`로 커밋 하나를 만든다(메시지 `fullops: 배정 준비 <KEY>`). tuple 기록은 이 커밋에 들어가도록 커밋 바로 앞에 쓴다(0단계가 거절하면 쓰지 않는다). 바뀐 것이 없으면 건너뛰고, 그때는 3~5단계도 다시 하지 않는다(0단계가 이미 했다). 탐색 결과는 2.1.0부터 넣지 않는다: Git 공용 디렉터리에 있어 worker의 워크트리가 같은 파일을 본다(6.1.5절).
+2. **준비 커밋.** lead 체크아웃에서 `.fullops/tasks/<KEY>/route.json`(과 요청 파일 `tasks/<KEY>/request.md`), `.fullops/inbox/to_<R>.md`, `.fullops/PLANS.md` 가운데 바뀐 것만 골라 `git commit --only`로 커밋 하나를 만든다(메시지 `fullops: 배정 준비 <KEY>`). tuple 기록은 이 커밋에 들어가도록 커밋 바로 앞에 쓴다(0단계가 거절하면 쓰지 않는다). 바뀐 것이 없으면 건너뛰고, 그때는 3~5단계도 다시 하지 않는다(0단계가 이미 했다).
 3. **기록 게시**(`publish_records`). lead의 브랜치가 기본 브랜치가 아니면 lead의 `HEAD`가 `refs/heads/<base>`를 조상으로 가져야 한다(아니면 종료 코드 2, 탈출구 `fullops sync --self`). 기본 브랜치가 다른 워크트리에 체크아웃돼 있고 깨끗하면 거기서 `git merge --ff-only <lead HEAD>`를 하고, 체크아웃돼 있지 않으면 `git update-ref refs/heads/<base> <lead HEAD> <이전 값>`을 한다. 그 워크트리가 더러우면 종료 코드 2. 원격에는 push하지 않는다(push는 승인 뒤 `fullops merge`의 M-09나 사람이 한다). worker는 같은 레포의 로컬 ref로 base를 받는다.
 4. **대상 워크트리 동기화.** 대상 워크트리가 깨끗하면 `git merge --ff-only <base tip>`, ff가 아니면 `git merge --no-edit <base tip>`. 충돌하면 `git merge --abort` 뒤 `sync_pending[R]`에 기록하고 종료 코드 3. 대상이 더러우면 `sync_pending[R]`에 기록하고 종료 코드 2(탈출구: 그 worker의 완료 뒤 `fullops sync --role <R>`). 성공하면 `sync_pending[R]`을 지운다. Review는 이 단계를 건너뛴다.
 5. **기준선 확인.** D-11을 검사한다. 걸리면 종료 코드 2.
@@ -2441,7 +2441,7 @@ pub fn skill_roots(host: HostId) -> Vec<PathBuf>;                               
 pub fn run_step(step: &Step, timeout: Duration) -> ProcResult;
 ```
 
-묶음 사이에 공유하는 파일 형태는 다섯이다: `state.json`(C·E가 쓰고 B가 읽는다), 세션 파일(B가 쓰고 C의 `route`가 `routed`를 더한다), `lint/pass.json`·`result.json`(D가 쓰고 B·C·E가 읽는다), 리뷰 폴더의 `accepted.json`·`waiver.json`(E가 쓰고 B가 읽는다), `deps.toml`(F가 쓰고 F의 `install`·`doctor`가 읽는다. B의 S-06은 읽지 않는다). 탐색 색인과 탐색 결과는 J만 읽고 쓴다. 여섯째였던 패킷과 처리 기록은 2.1.0에서 뗐다(`docs/design-changes.md` 9절).
+묶음 사이에 공유하는 파일 형태는 다섯이다: `state.json`(C·E가 쓰고 B가 읽는다), 세션 파일(B가 쓰고 C의 `route`가 `routed`를 더한다), `lint/pass.json`·`result.json`(D가 쓰고 B·C·E가 읽는다), 리뷰 폴더의 `accepted.json`·`waiver.json`(E가 쓰고 B가 읽는다), `deps.toml`(F가 쓰고 F의 `install`·`doctor`가 읽는다. B의 S-06은 읽지 않는다). 여섯째였던 패킷과 처리 기록은 2.1.0에서 뗐다(`docs/design-changes.md` 9절).
 
 한 묶음이 구현하고 다른 묶음이 부르는 함수는 아래가 전부다. 뼈대(A)가 시그니처와 임시 구현을 두고, 구현 묶음이 끝나기 전에는 부르는 쪽이 임시 구현을 부른다. 이 표에 없는 함수를 다른 묶음의 파일에서 부르지 않는다.
 
