@@ -202,7 +202,8 @@ pub const TEMPLATE_SHA256: &[(&str, &str, &str)] = &[
     ("PLANS.md", "318d02ccb4b85e4eeca215a2e9f31f09c3724744d7f536dbc774c25490eb376a", ""),
     (".gitignore", "3df112b048cbfcd8631fb711881f292b3b528a237e49bfb46aabf044b521c611", "2.0.4"),
     (".gitignore", "c1f2793f36658052b50a4ebf42f86382cd6e63e15fa974067b0aa992674a6af1", ""),
-    (".env.example", "4782c97dd32f7cc4d336f92c7ef223d509a4859c9521cc93e7a31418d171f659", ""),
+    (".env.example", "4782c97dd32f7cc4d336f92c7ef223d509a4859c9521cc93e7a31418d171f659", "2.9.32"),
+    (".env.example", "63c3f30137662ada03dc789c47a7f38aa375ffc73d2f778521261c46d7fee132", ""),
     ("config/lint.json", "d18a21bd28e6b3fe2100aaac6d49092b627002cdf1602217e57ea2ca4dfcc67e", "2.9.25"),
     ("config/lint.json", "71cb9dcf28f28caaf9994438a2c84a138900d7053fa05f485683ff2668f0df0b", ""),
     ("config/review.json", "70f0df96517bc993e393e51d838e983a486695e633be92b57f86deacd267a940", ""),
@@ -238,7 +239,8 @@ pub const TEMPLATE_SHA256: &[(&str, &str, &str)] = &[
     ("templates/handover.md", "972c7c21fa8d5cda62c72aa59db3385f8b3341bc7a45ae6e5a69365fae639e9b", "2.9.12"),
     ("templates/handover.md", "80037db9001ae87ba41924fc2d61e5fc0dafbd3eceef3d8b59cc44ce6f912c4f", "2.9.25"),
     ("templates/handover.md", "61881241600c337cde7da2376dcd2ee37ce3b5bdd8c26ca2a1e27c783e518c3f", "2.9.26"),
-    ("templates/handover.md", "92da2c6d3ac7ffd38aaa8d9fac329064fb75b229fd97918e406e13ddb6196471", ""),
+    ("templates/handover.md", "92da2c6d3ac7ffd38aaa8d9fac329064fb75b229fd97918e406e13ddb6196471", "2.9.32"),
+    ("templates/handover.md", "43984f7769d80b93cfce96666d0c02e343370f667b2bd384d525e4f9618d9c84", ""),
     ("templates/review-report.md", "0db6d863e938dd35fcb1dec0fc192a516abc1f21e628d5594e1299dc663f1764", ""),
     ("templates/intent.md", "6fcf4460b27e04391c097bd50f8fa64f1a57dff2f0c895e6d5445025939dc688", ""),
     ("docs/deliverables/README.md", "ef5ac8c0a70a51793cbbdb37849104066d8ee8af6aca528d2bfc0c3146a7b318", "2.0.4"),
@@ -339,6 +341,7 @@ pub const RELEASES: &[(&str, &str)] = &[
     ("2.9.30", include_str!("../assets/releases/2.9.30.md")),
     ("2.9.31", include_str!("../assets/releases/2.9.31.md")),
     ("2.9.32", include_str!("../assets/releases/2.9.32.md")),
+    ("2.10.0", include_str!("../assets/releases/2.10.0.md")),
 ];
 
 #[cfg(test)]

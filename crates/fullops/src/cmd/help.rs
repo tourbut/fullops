@@ -9,16 +9,12 @@ const USAGE: &[(&str, &str)] = &[
         "fullops route <KEY> (--request-file <경로> | --request \"<글>\")
         [--class direct|design|product|unresolved --role <역할> --reason \"<근거>\"]
         [--agent <CLI> --model <모델> --effort <effort> --why \"<이유>\"]
-        [--origin user|bot] [--deliverable <Dnn>]... [--force] [--distinct] [--env-file <경로>]
+        [--origin user|bot] [--deliverable <Dnn>]... [--force] [--distinct]
 fullops route <KEY> --tuple-only --role <역할|reviewer> --agent … --model … --effort … [--why …]",
     ),
     (
         "find",
-        "fullops find <KEY> --role <R> [--scope code|documents] [--limit <N>] [--max-calls <N>] [--force] [--env-file <경로>]",
-    ),
-    (
-        "context",
-        "fullops context <KEY> --role <R> --paths <경로>... [--required <경로>]... [--force] [--env-file <경로>]",
+        "fullops find <KEY> --role <R> [--scope code|documents] [--limit <N>] [--force]",
     ),
     (
         "task",
@@ -159,7 +155,6 @@ mod tests {
         match name {
             "route" => include_str!("route.rs"),
             "find" => include_str!("find.rs"),
-            "context" => include_str!("context.rs"),
             "task" => include_str!("task.rs"),
             "plan" => include_str!("plan.rs"),
             "dispatch" => include_str!("dispatch.rs"),

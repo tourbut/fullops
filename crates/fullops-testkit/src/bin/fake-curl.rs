@@ -1,4 +1,5 @@
-//! 가짜 curl. `curl`이라는 이름으로 PATH 앞에 놓여(`Sandbox::install_fakes`) Jev 요청에 각본의 응답을 낸다(설계 9.3절, 12.1절).
+//! 가짜 curl. `curl`이라는 이름으로 PATH 앞에 놓여(`Sandbox::install_fakes`) 각본의 응답을 낸다(설계 12.1절).
+//! 1.24.0 기준선의 분류에 답하고, 새 판이 curl을 부르지 않는 것을 호출 기록으로 본다.
 //! 네트워크로 나가지 않는다.
 //!
 //! `FAKE_CURL_DIR` 폴더의 각본 규약은 `fullops_testkit::fake`에 있다. 기록에는 `"stdin"`(`curl --config -`로 받은 글 전부)이

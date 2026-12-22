@@ -225,11 +225,11 @@ RSI 과제 선택 권한이 켜진 레포에서 RSI 과제를 병합한 뒤의 �
 | 설치 기록 `fullops-deps.json` 8개 | `~/.claude`, Orca Claude 프로필 4개, `~/.codex`, Orca Codex 홈, `~/.grok` | 옛 `deps.py`(`deps.py:103-107`) | 아니다(새 판은 `~/.fullops/deps-state.json`) | 그 홈의 옛 플러그인을 지운 뒤 |
 | 스킬 백업 `fullops-skill-backups` | `~/.codex`(763M), Orca Codex 홈(408M), `~/.grok`(45M) | 옛 `deps.py:188-212` | 아니다(새 판은 `~/.fullops/skill-backups`) | 되살릴 스킬이 없다고 사람이 확인하면 언제든. 합계 약 1.2G로 가장 크다 |
 | hook 런타임 | `~/.fullops-squad/runtime/fullops-squad`(143M, 스냅샷 66개) | 옛 `deps.py`·`hook_runtime.py` | 아니다 | **모든 홈의 옛 플러그인을 지우고 옛 세션을 모두 닫은 뒤.** 옛 hook이 이 파일을 python3로 직접 부른다(`old/plugins/fullops-squad/hooks/hooks.json`의 hook 등록 10곳이 `Path.home()/'.fullops-squad/runtime/fullops-squad/scripts/hook_runtime.py'`를 부른다). 먼저 지우거나 옮기면 옛 플러그인이 켜진 모든 세션의 옛 hook이 실패한다 |
-| Jev 캐시 | `~/.cache/fullops-squad/jev`(18M) | 옛 `jev_observe.py:266` | 아니다(새 판은 `~/.fullops/cache/jev`) | 캐시라 언제든 지울 수 있다. 전환 뒤에 지우면 비용을 아낀다 |
+| Jev 캐시 | `~/.cache/fullops-squad/jev`(18M) | 옛 `jev_observe.py:266` | 아니다(2.10.0부터 Jev를 부르지 않는다. 2.9.x가 쓰던 `~/.fullops/cache/jev`도 같다) | 캐시라 언제든 지울 수 있다 |
 | npm 전역 `@upstash/context7-mcp` | `%APPDATA%/npm/node_modules/@upstash`, `context7-mcp{,.cmd,.ps1}` | 옛 `deps.py:53` [추정: 시각 일치] | 아니다(새 판 Context7은 원격 HTTP) | 모든 홈의 옛 플러그인을 지운 뒤. `~/.claude/skills/context7-mcp`(사람 것)가 이것에 기대는지 먼저 본다 |
 | npm 전역 `@alibaba-group/open-code-review`(`ocr`), `~/.opencodereview` | `%APPDATA%/npm/…` | 옛 `deps.py` | 아니다(H6에서 버림) | 모든 레포를 옮긴 뒤 |
 | 스킬 `open-code-review-delegate` | `~/.agents/skills/…`, `~/.claude/skills`·`~/.grok/skills`의 링크, `.skill-lock.json` | 옛 `deps.py` | 아니다 | 모든 레포를 옮긴 뒤. skills CLI로 지워야 lock과 링크가 함께 정리된다 [추정] |
-| **공용**: 공통 스킬 7종(caveman, typesafe-ai, diagram-design, frontend-design, ui-ux-pro-max, impeccable, web-design-guidelines), grok의 ponytail 스킬, `~/.agents/.skill-lock.json` | `~/.agents/skills`, `~/.claude/skills`, `~/.grok/skills` | 옛 `deps.py`(사람 것과 섞여 있다) | **쓴다**(`plugin/deps.toml [[skills]]`) | **지우지 않는다** |
+| **공용**: 공통 스킬 6종(caveman, diagram-design, frontend-design, ui-ux-pro-max, impeccable, web-design-guidelines), grok의 ponytail 스킬, `~/.agents/.skill-lock.json` | `~/.agents/skills`, `~/.claude/skills`, `~/.grok/skills` | 옛 `deps.py`(사람 것과 섞여 있다) | **쓴다**(`plugin/deps.toml [[skills]]`) | **지우지 않는다** |
 | **공용**: 플러그인 ponytail·eli5·skill-creator와 마켓플레이스 ponytail·claude-community | `~/.claude/plugins`, `~/.codex` | 옛 `deps.py`(사람이 먼저 깔았을 수 있다) | **쓴다**. 출처가 `deps.toml`과 같아 충돌하지 않는다 [추정] | **지우지 않는다** |
 | **공용**: grok 폴더 신뢰 5개 | `~/.grok/trusted_folders.toml` | 옛 `grok_trust.py` 또는 grok 화면(가릴 수 없다) | **쓴다** | **지우지 않는다** |
 | agy | (없음) | - | - | 옛 판은 agy에 아무것도 남기지 않았다 [확인: `agy plugin list --json`, `~/.agy` 없음] |
@@ -352,7 +352,7 @@ codex plugin list --json; grok plugin list --json; agy plugin list --json
 4. `open-code-review-delegate` 스킬. skills CLI의 제거 명령으로 지운다(꼴은 확인하지 않았다).
 5. 옮겨 둔 `fullops-skill-backups`. 되살릴 스킬이 없다고 확인한 뒤 지운다.
 
-**지우지 않는 것**: 공통 스킬 7종, ponytail 스킬, `~/.agents/.skill-lock.json`, ponytail·eli5·skill-creator 플러그인과 그 마켓플레이스 둘(내장 anthropic-plugin-directory 밖), grok 폴더 신뢰, `~/.config/context7` 같은 사람 설정. `fullops-meter`를 남기기로 했다면 그것과 마켓플레이스 `fullops-squad`.
+**지우지 않는 것**: 공통 스킬 6종, ponytail 스킬, `~/.agents/.skill-lock.json`, ponytail·eli5·skill-creator 플러그인과 그 마켓플레이스 둘(내장 anthropic-plugin-directory 밖), grok 폴더 신뢰, `~/.config/context7` 같은 사람 설정. `fullops-meter`를 남기기로 했다면 그것과 마켓플레이스 `fullops-squad`.
 
 ---
 

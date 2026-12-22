@@ -62,7 +62,7 @@
 | | `waiters/<run>.json` | `waiter_path(run)` |
 | | `py-backup/`(Python판 상태 폴더의 사본. 전환할 때마다 새로 뜬다. 되돌리기 기록 `migrate.json`: `{"v":2,"at","changes":[{"path","before","after_sha"}]}`. `before`는 전환 전 글 전문이고 없던 파일은 null, `after_sha`는 전환이 쓴 글의 sha256이다. v 1의 `blocks`·`gitignore_added`·`removed_inboxes`·`delegation_replaced`는 쓰지 않는다. 설계 13.2·13.3절) | (묶음 F의 `migrate`) |
 | | `requests/<KEY>.md`(비밀값 무늬가 있는 `route --request` 글. 커밋되지 않는다) | `route` |
-| | `explore/<KEY>-find.json`, `<KEY>-documents-find.json`, `<KEY>-context.json`, `explore/history/`(탐색 결과와 덮어쓰기 전 사본. 커밋되지 않는다. 2.1.0에서 `docs/evaluations/jev/`에서 옮겼다) | `explore_dir()` |
+| | `explore/<KEY>-find.json`, `<KEY>-documents-find.json`, `explore/history/`(탐색 결과와 덮어쓰기 전 사본. 커밋되지 않는다. 2.1.0에서 `docs/evaluations/jev/`에서 옮겼다) | `explore_dir()` |
 | 작업 트리별 Git 디렉터리 | `<git-dir>/fullops/` | `local()` |
 | | `sessions/<sid>.json`, `sessions/<sid>.json.lock` | `session_path(sid)` |
 | | `sessions/<sid>.seen/<이벤트>` | `seen_path(sid, event)` |
@@ -203,12 +203,11 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 | `role` | `RoleId` \| null | `unresolved`면 null |
 | `deliverables` | 글 목록 | 산출물 ID(`D03` 등) |
 | `origin` | `user` \| `bot` | 과제가 들어온 곳 |
-| `decided_by` | `jev` \| `fallback` \| `manual` | |
+| `decided_by` | `manual` \| `fallback` \| `jev` | `jev`는 2.9.x까지의 기록에만 있다 |
 | `reason` | 글 | `--reason` 값. 없으면 빈 글 |
 | `request_file` | 글 \| null | `--request-file`로 준 레포 상대 경로(레포 안이고 경로 규칙을 통과한 파일만). `--request "<글>"`이면 그 글을 저장한 `.fullops/tasks/<KEY>/request.md`, 글에 비밀값 무늬가 있으면 `<git-common-dir>/fullops/requests/<KEY>.md`(절대 경로). 옛 실행본의 기록은 `--request`로 만들었으면 null이다(설계 6.1.4절) |
 | `request_sha256` | 글 \| null | 요청 글의 sha256 |
-| `probabilities` | 객체(이름 → 수) | `scope`, `role` |
-| `thresholds` | 객체(이름 → 수) | `scope` 0.8, `role` 0.6, `deliverable` 0.5 |
+| `probabilities`, `thresholds` | 객체(이름 → 수) | 2.9.x까지의 기록에만 있다. 새로 쓰지 않고, 읽은 옛 기록은 `history`에 그대로 남긴다 |
 | `tuples` | 객체(역할 ID 또는 `reviewer` → `{agent, model, effort, why}`) | 기록일 뿐이고 다음 과제의 기본값으로 쓰지 않는다. `agent`는 Orca의 에이전트 ID다 |
 | `created_at` | 시각 | |
 | `history` | `Route` 목록 | 재분류 전의 객체들. 각 원소의 `history`는 `[]`다 |
@@ -281,11 +280,11 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 
 2.1.0부터 탐색 결과는 2.0.x까지 커밋하던 `.fullops-squad/docs/evaluations/jev/`가 아니라 Git 공용 디렉터리의 `explore/`에 있다(`Repo::explore_dir`. 모든 워크트리가 함께 보고 커밋되지 않는다). 절 번호는 그대로 둔다. 패킷(`<KEY>-packet.json`)과 처리 기록(`<KEY>-packet-outcomes.json`)은 2.1.0에서 뗐다(`docs/design-changes.md` 9절).
 
-세 파일(`<KEY>-find.json`, `<KEY>-documents-find.json`, `<KEY>-context.json`)은 같은 머리 필드를 가진다. `v`가 없거나 `1`이 아니면(1.24.0이 남긴 파일 포함) 읽는 쪽은 파일이 없는 것으로 본다. 쓰는 주체는 묶음 J의 `find`·`context`다. `history/`는 덮어쓰기 전 사본이다. `--force`의 덮어쓰기뿐 아니라 읽히지 않는 옛 파일(`v`가 다른 파일 포함)도 `history/`로 옮긴다.
+세 파일(`<KEY>-find.json`, `<KEY>-documents-find.json`, `<KEY>-context.json`)은 같은 머리 필드를 가진다. `v`가 없거나 `1`이 아니면(1.24.0이 남긴 파일 포함) 읽는 쪽은 파일이 없는 것으로 본다. 쓰는 주체는 묶음 J의 `find`다. `history/`는 덮어쓰기 전 사본이다. `--force`의 덮어쓰기뿐 아니라 읽히지 않는 옛 파일(`v`가 다른 파일 포함)도 `history/`로 옮긴다.
 
 | 머리 필드 | 타입 | 뜻 |
 |---|---|---|
-| `v` | 정수 | `1`(`EXPLORE_V`) |
+| `v` | 정수 | `2`(`EXPLORE_V`. 2.9.x까지 `1`) |
 | `key`, `role` | `TaskKey`, `RoleId` | 과제 키, 지시서를 받는 역할 |
 | `round` | 정수 | 인박스 front matter의 `round` |
 | `head` | 글 | 만든 시점의 `HEAD` 40자 |
@@ -298,27 +297,14 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 
 | 필드 | 타입 | 뜻 |
 |---|---|---|
-| `options` | `{ scope, limit, max_calls, parser, offline, provider, cache_bypass }` | `scope`는 `code` \| `documents`. `provider`는 `typesafe` \| `openrouter` \| null(오프라인이거나 키가 없다) |
-| `files`, `presented_files` | 정수 | 지도(색인의 `searchable` 항목)의 수, 그 가운데 Jev에게 물은 수(로컬 결과면 0) |
+| `options` | `{ scope, limit, parser }` | `scope`는 `code` \| `documents` |
+| `files` | 정수 | 지도(색인의 `searchable` 항목)의 수 |
 | `map_sha256` | 글 | 지도의 `[경로, 설명]` 쌍 배열의 sha256 |
-| `candidates[]` | `{ path, summary, probability(수 \| null), basis, batch(정수 \| null), rank }` | `basis`는 `seed` \| `pair` \| `batch` \| `local`. 순서는 `(rank, batch)`다 |
+| `candidates[]` | `{ path, summary, basis, rank }` | `basis`는 `seed` \| `local` |
 | `seed_paths`, `remaining_candidates`, `unreadable_files` | 글 목록 | 레포 상대 경로 |
-| `existence` | `{ status, found_probability(수 \| null) }` | `status`는 `found` \| `unclear` \| `not_confirmed` \| `unknown` |
-| `semantic`, `partial`, `input_partial` | 불 | |
-| `error` | 글 \| null | Jev를 부르지 못했거나 답을 쓰지 못한 이유. `offline`·`no key`·`request`·`response`(응답 검증 실패), `unsafe`(지시서 본문이나 요청 본문이 글 규칙에 걸려 보내지 않았다) |
-| `usage` | `{ calls, input_tokens, output_tokens, cost(수 \| null) }` | `calls`는 실패한 호출도 센다 |
-| `model` | 글 \| null | Jev를 한 번도 부르지 못했으면 null |
+| `partial`, `input_partial` | 불 | 읽지 못한 파일이나 실패한 검색이 있다, 지시서를 발췌해 썼다 |
 
-`<KEY>-context.json`(타입 `explore::ContextResult`):
-
-| 필드 | 타입 | 뜻 |
-|---|---|---|
-| `options` | `{ paths, required, sources(경로 → sha256 \| "oversized" \| "unavailable"), offline, provider, cache_bypass }` | |
-| `candidates[]` | `{ id, path, required, sent, unsent_reason(글 \| null), span({start_line, end_line} \| null), whole, signal({relevant, evidence, contradicts, injection} \| null), decision, decision_reason(글 \| null) }` | `decision`은 `keep` \| `suggest_omit` \| `conflict` \| `caution`(타입 `explore::Decision`). `unsent_reason`은 `too large`·`not utf-8`·`empty`·`sensitive text` |
-| `required_paths` | 글 목록 | |
-| `refused_paths[]` | `{ path, reason }` | `reason`은 `sensitive path`·`outside repo`·`symlink`·`not a file` |
-| `semantic` | 불 | |
-| `error`, `usage`, `model` | | find와 같다 |
+2.9.x까지의 `<KEY>-context.json`은 읽지도 지우지도 않는다(`context`는 2.10.0에서 뗐다).
 
 ## 4. Git 공용 디렉터리
 
@@ -623,7 +609,6 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 | `skill-backups/<호스트>/<스킬 이름>/<폴더 sha256 앞 12자>/` | 스킬을 다시 설치하기 전에 있던 폴더의 사본. `install --prune`은 지우지 않는다 |
 | `skill-backups/…/<앞 12자>/.fullops-origin.json` | `{"origins":[원래 경로…],"at":<처음 백업한 시각>}`. `install --restore-skills`가 되돌릴 자리 |
 | `py-retired/<시각>/<번호>-<이름>`, `py-retired/<시각>/moved.json` | `install --retire-python --apply`가 옮겨 둔 옛 판 파일과 `[{"from","to"}]` 기록 |
-| `cache/jev/<요청 sha256>.json` | Jev 응답 캐시(분류와 탐색이 함께 쓴다) |
 
 `~/.fullops/` 밖에 fullops가 직접 쓰는 파일은 하나다: `<GROK_HOME 또는 ~/.grok>/hooks/fullops.json`(grok의 hook 등록 파일. 내용은 `fullops_core::deps::grok_hook_json`. `install`이 쓰고 `install --remove-hooks`가 지운다).
 
@@ -749,9 +734,9 @@ pub fn host_for(arg: &str) -> Option<Box<dyn Host>>;   // 인자만 본다
 | Stop | X-00 ~ X-07 |
 | StopFailure | F-01 |
 
-CLI의 거절 ID(`Refusal.rule`)는 hook 규칙 ID와 겹치지 않는다: `route`는 RT-01~RT-05, `task`는 H-01~H-04, `dispatch`는 D-01~D-13, `done`은 R-01~R-11, `merge`와 통합 명령은 M-01~M-13, 탐색은 J-01·J-02·J-04(J-03과 J-10~J-17, `dispatch`의 D-12, `done`의 R-10, `review`의 RV-10은 2.1.0에서 패킷과 함께 뗐고 번호를 다시 쓰지 않는다), `review`는 RV-00~RV-09(RV-01~RV-09는 `review check`의 실패 항목 번호, RV-00은 그 밖의 거절), `resume`·`completion set-sha`는 HD-01·HD-02, `decision`은 DC-00~DC-04이다(DC-04는 결정을 연 뒤의 사람 턴이 없다). `sync`가 반영하지 못한 역할은 M-11, `hold`의 대상 없음은 M-02로 낸다. 번호 없이 단계 이름을 쓰는 거절도 있다: `publish`·`sync`(`dispatch` 3·4단계), `wait`(열린 Run이 여럿), `LINT`(`lint`의 더러운 작업 트리), `install`(마켓플레이스 출처 충돌), `migrate`(전제 위반), 검증 뒤 수정에서 더한 `reopen`(병합 전 `task reopen`이 기록을 덮어쓰게 되는 경우)과 `init`(Python판 레포의 `init`). `wait`는 남의 Run을 `--run`으로 준 경우에도 쓴다. CLI의 거절 ID는 `fullops rules`의 표에 나오지 않는다(그 표는 hook 규칙 34개다). 정본은 설계 8절의 명령별 절이다.
+CLI의 거절 ID(`Refusal.rule`)는 hook 규칙 ID와 겹치지 않는다: `route`는 RT-01~RT-05, `task`는 H-01~H-04, `dispatch`는 D-01~D-13, `done`은 R-01~R-11, `merge`와 통합 명령은 M-01~M-13, 탐색은 J-01·J-04(J-02는 2.10.0에서 `context`와 함께 뗐다. J-03과 J-10~J-17, `dispatch`의 D-12, `done`의 R-10, `review`의 RV-10은 2.1.0에서 패킷과 함께 뗐고 번호를 다시 쓰지 않는다), `review`는 RV-00~RV-09(RV-01~RV-09는 `review check`의 실패 항목 번호, RV-00은 그 밖의 거절), `resume`·`completion set-sha`는 HD-01·HD-02, `decision`은 DC-00~DC-04이다(DC-04는 결정을 연 뒤의 사람 턴이 없다). `sync`가 반영하지 못한 역할은 M-11, `hold`의 대상 없음은 M-02로 낸다. 번호 없이 단계 이름을 쓰는 거절도 있다: `publish`·`sync`(`dispatch` 3·4단계), `wait`(열린 Run이 여럿), `LINT`(`lint`의 더러운 작업 트리), `install`(마켓플레이스 출처 충돌), `migrate`(전제 위반), 검증 뒤 수정에서 더한 `reopen`(병합 전 `task reopen`이 기록을 덮어쓰게 되는 경우)과 `init`(Python판 레포의 `init`). `wait`는 남의 Run을 `--run`으로 준 경우에도 쓴다. CLI의 거절 ID는 `fullops rules`의 표에 나오지 않는다(그 표는 hook 규칙 34개다). 정본은 설계 8절의 명령별 절이다.
 
-검증 뒤 수정에서 바뀐 CLI 꼴(설계 8절): `fullops hold --completion <메시지 ID> --reason … --owner … --resume …`는 KEY 없이 받는다(키 없는 보고. `merge`·`resume`은 KEY가 필요하다). `fullops route`에 `--env-file <경로>`가 있다. `fullops merge --json`의 성공 출력에 `ungated`(불. 병합 기록 커밋 없이 이미 통합 기준 ref에 들어가 리뷰·lint를 판정하지 못한 SHA)가 있다. `task new`·`task reopen`의 다음 명령 안내는 `fullops dispatch <KEY> --role <R>`(reopen이면 `--purpose fix`)다.
+검증 뒤 수정에서 바뀐 CLI 꼴(설계 8절): `fullops hold --completion <메시지 ID> --reason … --owner … --resume …`는 KEY 없이 받는다(키 없는 보고. `merge`·`resume`은 KEY가 필요하다). `fullops merge --json`의 성공 출력에 `ungated`(불. 병합 기록 커밋 없이 이미 통합 기준 ref에 들어가 리뷰·lint를 판정하지 못한 SHA)가 있다. `task new`·`task reopen`의 다음 명령 안내는 `fullops dispatch <KEY> --role <R>`(reopen이면 `--purpose fix`)다.
 
 ## 8. CLI 공통 규약과 묶음 사이 인터페이스
 
@@ -770,7 +755,7 @@ CLI의 거절 ID(`Refusal.rule`)는 hook 규칙 ID와 겹치지 않는다: `rout
 | 정책 오류 | 종료 코드 2. `doctor`·`mode`·`init`·`migrate`·`upgrade`·`status`·`why`·`install`·`rules`는 받는다(T-00의 통과 목록과 같다) |
 | 미구현 명령 | 종료 코드 1과 "아직 구현되지 않았습니다"(`CliError::unimplemented`). 명령 표의 명령은 모두 구현됐다 |
 | 명령별 `--json`의 예외 | `lint`는 미통과여도 `{"ok": <passed>, "result": <경로>, …result.json의 필드}`를 낸다. `doc check`는 `{ok, checked, unwritten, errors[], warnings[]}`다 |
-| 오프라인 | `FULLOPS_OFFLINE=1`이면 Jev 호출, `merge`·`settle`의 fetch, `doctor`·`install --check`의 호스트 CLI 조회를 건너뛴다. `merge`의 M-09 push는 오프라인에서도 한다 |
+| 오프라인 | `FULLOPS_OFFLINE=1`이면 `merge`·`settle`의 fetch, `doctor`·`install --check`의 호스트 CLI 조회를 건너뛴다. `merge`의 M-09 push는 오프라인에서도 한다 |
 | 호출자 판정 | `Ctx::caller()`. `current.json`(10분 이내)의 `sid`로 세션을 찾고 `facts::resolve_actor`(설계 7.3절)로 정한다. 세션이 없으면 브랜치만으로 좌석을 정하고 dispatch는 세션 핸들로만 묶는다 |
 | 세션 핸들 | `cli::session_handle()`: `ORCA_AGENT_SESSION_ID`, 없으면 `ORCA_TERMINAL_HANDLE`. hook(`Facts::session_handle`)과 CLI가 함께 쓴다 |
 | 플러그인 루트 | `cli::plugin_root()`: (1) 자기 실행 파일이 `<X>/bin/` 아래에 있고 `<X>/VERSION`이 있으면 X(`plugin_root_of_exe()`. hook의 추론도 이 함수다) (2) `install.json`의 `source` 폴더에 `VERSION`이 있으면 그 폴더 (3) 없음. CLI는 `--plugin-root` 인자를 받지 않는다 |
@@ -807,12 +792,11 @@ spec에 적는 실행 명령은 `fullops_core::messages::spec_command(host: Opti
 |---|---|---|---|
 | `header_summary`, `lint_excludes`, `parse_deliverable_index` | `fullops_core::lint_rules` | D | 빈 글, 빈 `GlobSet`, 빈 목록 |
 | `install_plan`, `grok_hook_json` | `fullops_core::deps` | F | 빈 `Plan`, `{}` |
-| `JevCurl`(`Judge`) | `fullops_ext::jev` | C | 항상 `Err(JudgeError::Offline)` |
 | `metrics` | `fullops_core::flow` | C | 모든 값이 0 |
 | `orca_effort` | `fullops_core::flow` | C | tuple의 `effort` |
 | `record_message`, `check_dispatch`, `check_task_new` | `fullops_core::flow` | C | 빈 `MessageNote`, 빈 목록 |
 | `write_explore_result`, `update_index` | `fullops_store::search` | J | `Unsupported` 오류, 빈 목록 |
-| `explore`의 그 밖(`instruction_sha256`, `sendable_path`, `sendable_text`, `index_entry`, `batches`, `triage`) | `fullops_core::explore` | J(J의 파일끼리만 주고받는다) | 빈 값 |
+| `explore`의 그 밖(`instruction_sha256`, `sendable_path`, `sendable_text`, `index_entry`, `ranked_candidates`) | `fullops_core::explore` | J(J의 파일끼리만 주고받는다) | 빈 값 |
 | `host_available`, `host_version`, `host_marketplaces`, `host_plugins`, `run_step` | `fullops_ext::hosts` | F | 거짓, `Unknown`, 띄우지 않음 |
 | `append_turn`, `append_trace` | `fullops_store` | B | `Unsupported` 오류, 아무것도 안 함 |
 | `classify_shell`, `edit_targets`, `decide`, 규칙의 `check`, 어댑터의 `decode`·`encode` | `fullops_core`, `fullops/src/hook` | B | `Unparsed`, 빈 목록, 통과 |
@@ -824,9 +808,9 @@ spec에 적는 실행 명령은 `fullops_core::messages::spec_command(host: Opti
 
 | 대상 | 내용 |
 |---|---|
-| `run(argv, cwd, timeout, env, stdin) -> ProcResult` | `ProcResult { status: Exited(i32) \| TimedOut \| NotFound, stdout, stderr }`. 제한 시간이 지나면 프로세스 트리를 끝낸다(묶음 D): Windows는 `taskkill /T /F /PID`(직접 띄운 프로세스가 먼저 끝난 뒤 남은 손자는 찾지 못한다. 그때도 5초만 더 기다린다), POSIX는 `process_group(0)`으로 띄운 그룹에 `kill -KILL -- -<pgid>`. 출력의 EOF를 먼저 기다리고, 직접 띄운 프로세스가 끝났는데 자손이 파이프를 쥔 채 남으면 200ms만 더 읽고 `Exited(코드)`와 그때까지의 출력을 돌려주며(그 자손은 끝내지 않는다), `TimedOut`의 stdout·stderr에는 끝내기 전까지의 출력이 남는다. `run`으로 띄우는 모든 프로세스(git·orca·curl 포함)가 자기 프로세스 그룹을 가진다 |
+| `run(argv, cwd, timeout, env, stdin) -> ProcResult` | `ProcResult { status: Exited(i32) \| TimedOut \| NotFound, stdout, stderr }`. 제한 시간이 지나면 프로세스 트리를 끝낸다(묶음 D): Windows는 `taskkill /T /F /PID`(직접 띄운 프로세스가 먼저 끝난 뒤 남은 손자는 찾지 못한다. 그때도 5초만 더 기다린다), POSIX는 `process_group(0)`으로 띄운 그룹에 `kill -KILL -- -<pgid>`. 출력의 EOF를 먼저 기다리고, 직접 띄운 프로세스가 끝났는데 자손이 파이프를 쥔 채 남으면 200ms만 더 읽고 `Exited(코드)`와 그때까지의 출력을 돌려주며(그 자손은 끝내지 않는다), `TimedOut`의 stdout·stderr에는 끝내기 전까지의 출력이 남는다. `run`으로 띄우는 모든 프로세스(git·orca 포함)가 자기 프로세스 그룹을 가진다 |
 | `ExtError` | `NotFound`, `TimedOut`, `Failed { code, stderr }`, `Parse(글)` |
-| `GitCli { repo_root, timeout }` | `GitCli::hook(root)`(호출당 2초), `GitCli::cli(root)`(30초. `fetch`·`push`·`merge`는 120초). 모든 호출에 `GIT_TERMINAL_PROMPT=0`, `GIT_NO_LAZY_FETCH=1`, `LC_ALL=C`, `-c core.quotepath=false`. 읽기는 실패하면 `Known::Unknown("git")`이다. 탐색용 읽기(`ls_tree`·`blob_prefixes`·`grep_files`)는 오프라인(`FULLOPS_OFFLINE=1` 또는 `FULLOPS_JEV_ENABLED=0`)이면 `GIT_ALLOW_PROTOCOL=`을 더한다. 검증 뒤 수정(R2-1·R1-2): 값이 `-`로 시작하면 부르지 않는다(읽기 `Unknown("git_arg")`, 쓰기 `Err`)고 `--`를 넣는다. `fetch`·`push`는 등록된 원격 이름과 온전한 ref(`refs/heads/x`, `refs/heads/x:refs/heads/x`)만 받고 `+` refspec을 거절한다. diff 계열 넷은 `-c core.attributesFile= --attr-source=<빈 트리> --no-ext-diff --no-textconv --no-relative`를 고정하고 `diff_u0`는 `--inter-hunk-context=0 --src-prefix=a/ --dst-prefix=b/`도 고정한다. `numstat`의 `FileStat`에 `binary`(git이 줄 수를 세지 못함)가 있다 |
+| `GitCli { repo_root, timeout }` | `GitCli::hook(root)`(호출당 2초), `GitCli::cli(root)`(30초. `fetch`·`push`·`merge`는 120초). 모든 호출에 `GIT_TERMINAL_PROMPT=0`, `GIT_NO_LAZY_FETCH=1`, `LC_ALL=C`, `-c core.quotepath=false`. 읽기는 실패하면 `Known::Unknown("git")`이다. 탐색용 읽기(`ls_tree`·`blob_prefixes`·`grep_files`)는 오프라인(`FULLOPS_OFFLINE=1`)이면 `GIT_ALLOW_PROTOCOL=`을 더한다. 검증 뒤 수정(R2-1·R1-2): 값이 `-`로 시작하면 부르지 않는다(읽기 `Unknown("git_arg")`, 쓰기 `Err`)고 `--`를 넣는다. `fetch`·`push`는 등록된 원격 이름과 온전한 ref(`refs/heads/x`, `refs/heads/x:refs/heads/x`)만 받고 `+` refspec을 거절한다. diff 계열 넷은 `-c core.attributesFile= --attr-source=<빈 트리> --no-ext-diff --no-textconv --no-relative`를 고정하고 `diff_u0`는 `--inter-hunk-context=0 --src-prefix=a/ --dst-prefix=b/`도 고정한다. `numstat`의 `FileStat`에 `binary`(git이 줄 수를 세지 못함)가 있다 |
 | `Git`의 읽기 | `is_ancestor`, `merge_base`, `rev_parse`(`rev-parse --verify`. 커밋으로 풀려면 `<rev>^{commit}`), `diff_names`·`numstat`(`--no-renames`. 이름 변경은 삭제와 추가로 낸다), `status(pathspec)`(`--untracked-files=all`), `show_blobs(&[(rev, path)])`, `worktrees`, `ls_tree`, `blob_prefixes(oids, max)`, `grep_files(rev, literals)`, `name_status`(`NameStatus { status, path, old_path }`. 이름 변경을 찾는다), `diff_u0` |
 | `Git`의 쓰기 | `commit_only(paths, message)`(바뀐 경로만 골라 인덱스에 넣고 `commit --only`. 새 파일과 삭제도 된다. 바뀐 것이 없으면 `None`), `merge(cwd, rev, FfOnly \| NoEdit) -> Done \| Conflict`(충돌이면 병합이 진행 중으로 남는다), `push`, `fetch`, `mv`(대상 폴더를 만든다), `merge_abort`, `reset_keep`, `update_ref(name, new, old)`, `worktree_add_detached`, `worktree_remove` |
 | `OrcaCli { program, cwd, timeout }` | `OrcaCli::new(cwd, timeout)`이 실행 파일을 찾는다(`orca_program()`: `ORCA_CLI_COMMAND` → `orca-dev` → `orca-ide`(Linux) → `orca`). 모든 호출에 `--json`을 붙인다. ID·tuple·핸들·요청 ID·제목·본문·cursor가 `-`로 시작하면 부르지 않고 실패로 돌려준다(검증 뒤 수정 R2-1). `timeout`은 호출당 제한 시간이고 부르는 쪽이 설계 9.2절 표의 값으로 만든다 |
@@ -835,11 +819,10 @@ spec에 적는 실행 명령은 `fullops_core::messages::spec_command(host: Opti
 | `Orca::check(run: Option<&RunId>, mode) -> CheckResult` | `CheckMode { Peek \| Consume \| PeekWait { types, timeout } \| AckLegacy(deliveryId) }`. `CheckResult { messages, delivery_id, timed_out }`. `cancelled`·`connectionLost`는 `Err`다. `id`가 없는 메시지는 `ExtError::Parse`다 |
 | `Orca::worker_show`, `worker_list` | `WorkerView { dispatch, state, stage, outcome, liveness(첫 낱말), terminal }`. `settled()`: `state`가 `succeeded`·`failed`이거나 `stage`가 `settled`·`released`. `failed()`: `state` 또는 `outcome`이 `failed`. `worker_list`는 `nextCursor`를 따라 이어 읽는다 |
 | `Orca::send_escalation`, `terminals_in` | `orchestration send --type escalation …`, `terminal list --worktree path:<경로>`의 `connected`인 핸들 |
-| `Judge::ask(state, questions) -> Result<Judged, JudgeError>` | `Question { id, kind: Choice { options } \| Noul, instructions }`, `Answer { Choice { id, choice, probabilities } \| Noul { id, value } }`, `Judged { answers, usage: Usage { input_tokens, output_tokens, cost }, model, cached }`, `JudgeError { Offline, NoKey, Unsafe, Request(글), Response(글) }`. 구현은 `fullops_ext::jev`의 `JevCurl`(환경 변수, 그다음 작업 디렉터리에서 위로 찾은 `.fullops/.env`에서 키를 찾는다)과 `JevCurl::at(repo_root, env_file) -> JevCurlAt`(`--env-file`과 `--repo`를 지킨다. `provider()`가 `typesafe` \| `openrouter` \| 없음을 돌려준다)다. 전송 형식은 설계 9.3절이고 `curl`은 PATH에서 찾은 전체 경로로 띄운다 |
-| `find_program(name) -> Option<PathBuf>`, `program_version(name) -> Known<String>` | `find_program`의 정본은 `fullops_ext::proc`이고 `fullops_ext::hosts`가 다시 내보낸다. PATH의 절대 경로 항목만 보고 상대 항목은 보지 않는다. `proc::run`이 이름만 준 실행 파일(git·orca·curl·kill·taskkill)을 이것으로 찾은 전체 경로로 띄운다(검증 뒤 수정 R2-7) |
+| `find_program(name) -> Option<PathBuf>`, `program_version(name) -> Known<String>` | `find_program`의 정본은 `fullops_ext::proc`이고 `fullops_ext::hosts`가 다시 내보낸다. PATH의 절대 경로 항목만 보고 상대 항목은 보지 않는다. `proc::run`이 이름만 준 실행 파일(git·orca·kill·taskkill)을 이것으로 찾은 전체 경로로 띄운다(검증 뒤 수정 R2-7) |
 | `skill_roots(host) -> Vec<PathBuf>` | 사용자 스킬 폴더(설계 9.5절 표, 그 순서). `claude`: `$CLAUDE_CONFIG_DIR`(없으면 `~/.claude`)의 `skills`. `codex`: `~/.agents/skills`, `$CODEX_HOME`(없으면 `~/.codex`)의 `skills`. `grok`: `~/.agents/skills`, `$GROK_HOME`(없으면 `~/.grok`)의 `skills`. `agy`: `~/.gemini/config/skills`, `~/.gemini/antigravity-cli/skills`, `~/.gemini/skills` |
 
-설치 계획의 타입은 `fullops_core::deps`에 있다(`PLANS.md`의 `model::Plan`과 이름이 같으므로 경로로 가린다. `explore::Decision`과 `model::Decision`도 같다): `Plan { per_host: BTreeMap<HostId, Result<Vec<Step>, Refusal>>, skills: Vec<Step> }`, `Step { stage: InstallStage(Plugin \| Deps), kind: StepKind, argv, what, hosts }`, `StepKind { MarketAdd, MarketUpdate, PluginInstall, SelfInstall, SkillInstall, Assemble, HookFile }`. 같은 모듈에 묶음 F가 더한 것: `HostCommands`와 `HOST_COMMANDS`(호스트별 명령 표), `host_commands(host)`, `ALL_HOSTS`, `HOOK_TIMEOUTS`와 `pre_tool_matcher(host)`(hook 등록 파일의 타임아웃과 매처. `xtask dist`와 `grok_hook_json`이 함께 쓴다), `package_items(host)`(조립하는 패키지의 항목), `normalize_source(source)`, 자리표시자 `PACKAGE_ROOT`·`GROK_HOOK_FILE`·`FIXED_BIN`과 그것을 실제 경로로 바꾸는 `Plan::bind(package_root, grok_hook_file, fixed_bin)`(`install_plan`은 순수 함수라 경로를 모른다).
+설치 계획의 타입은 `fullops_core::deps`에 있다(`PLANS.md`의 `model::Plan`과 이름이 같으므로 경로로 가린다): `Plan { per_host: BTreeMap<HostId, Result<Vec<Step>, Refusal>>, skills: Vec<Step> }`, `Step { stage: InstallStage(Plugin \| Deps), kind: StepKind, argv, what, hosts }`, `StepKind { MarketAdd, MarketUpdate, PluginInstall, SelfInstall, SkillInstall, Assemble, HookFile }`. 같은 모듈에 묶음 F가 더한 것: `HostCommands`와 `HOST_COMMANDS`(호스트별 명령 표), `host_commands(host)`, `ALL_HOSTS`, `HOOK_TIMEOUTS`와 `pre_tool_matcher(host)`(hook 등록 파일의 타임아웃과 매처. `xtask dist`와 `grok_hook_json`이 함께 쓴다), `package_items(host)`(조립하는 패키지의 항목), `normalize_source(source)`, 자리표시자 `PACKAGE_ROOT`·`GROK_HOOK_FILE`·`FIXED_BIN`과 그것을 실제 경로로 바꾸는 `Plan::bind(package_root, grok_hook_file, fixed_bin)`(`install_plan`은 순수 함수라 경로를 모른다).
 
 묶음이 더한 그 밖의 진입점: `fullops::cmd::runtime_stage(plugin_root: Option<&Path>) -> io::Result<Runtime>`(F. 실행본 단계. `install --only runtime`과 S-04가 같은 일을 한다).
 
@@ -889,8 +872,6 @@ spec에 적는 실행 명령은 `fullops_core::messages::spec_command(host: Opti
 fake-orca의 우편함: `mail.jsonl`의 줄은 `{"run":"<Run>","message":{…}}`다(`Sandbox::orca_mail(run, message)`). `check --run <R> --peek`는 그 Run의 안 읽은 메시지를 읽음으로 바꾸지 않고 내고, 소비형 `check`는 돌려준 묶음을 읽음으로 바꾼다(`mail.read`). `--wait`인데 없으면 `timedOut: true`, `--types`가 있으면 그 종류만, `--ack`면 빈 묶음을 낸다.
 
 응답과 preamble의 모양은 `orca_shapes.rs`에 있고 `scenarios/fixtures/orca/`의 표본과 같은 필드를 쓴다(시험이 견준다). 호스트별 hook 입력의 모양·등록 인자·출력 읽기는 `host_shapes.rs`에 있고 `scenarios/fixtures/host/<호스트>/`의 표본과 견준다.
-
-`ScriptJudge`(`fullops_testkit::judge`)는 각본의 답을 돌려주는 `Judge` 구현이다. 각본은 JSON 배열이고 `ask`마다 앞에서부터 하나씩 쓴다. 다 쓰면 `JudgeError::Offline`이다. 원소는 `{"answers":[{"id","choice","probabilities"} | {"id","value"}],"usage":{"input_tokens","output_tokens","cost"},"model","cached"}` 또는 `{"error":"offline"|"no_key"|"unsafe"|"request"|"response"}`다. `ScriptJudge::new(Vec<Value>)`, `ScriptJudge::load(path)`, 받은 호출은 `asked`에 남는다. 프로세스 안의 시험에만 쓴다: 시나리오는 `fullops`를 프로세스로 돌리므로 `ScriptJudge`를 쓰지 못하고, `fake-curl`에 요청이 가야 성립하는 단계는 묶음 C의 `JevCurl`이 합쳐질 때까지 `pending = "C"`로 둔다(설계 10.2절 끝의 표, 12.5절).
 
 ### 9.3 시나리오 파일
 

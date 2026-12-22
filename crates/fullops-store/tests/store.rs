@@ -1,7 +1,7 @@
 //! 저장 계층의 통합 시험: 레포 찾기, 설정 검증, 상태 파일의 형식·동시 갱신·복구, 세션 파일, 설계 문서의 예시.
 
 use fullops_core::config::{PolicyKind, RawConfig};
-use fullops_core::explore::{ContextResult, FindResult, SearchIndex};
+use fullops_core::explore::{FindResult, SearchIndex};
 use fullops_core::model::*;
 use fullops_store::*;
 use fullops_testkit::{Sandbox, Setup};
@@ -81,13 +81,7 @@ fn design_examples_round_trip_through_the_types() {
     let index: SearchIndex = round_trip(&design_block("\"parser\": \"map-v1\", \"config_sha256\""));
     assert!(index.files[0].searchable);
     let find: FindResult = round_trip(&design_block("\"options\": { \"scope\": \"code\""));
-    assert_eq!(find.candidates[0].basis, "batch");
-    let context: ContextResult =
-        round_trip(&design_block("\"options\": { \"paths\": [\"docs/pay.md\"]"));
-    assert_eq!(
-        context.candidates[0].decision,
-        fullops_core::explore::Decision::Keep
-    );
+    assert_eq!(find.candidates[0].basis, "local");
     // 6.3절의 추적 줄, 6.2.2절의 턴 줄, 6.2.1절의 archive 줄, 10.3절의 설치 기록
     let design = design_block("{ \"v\": 1, \"seq\": 42,");
     assert!(!design.is_empty());
@@ -132,7 +126,7 @@ fn design_examples_round_trip_through_the_types() {
             deps.mcp.len(),
             deps.optional.len()
         ),
-        (3, 8, 1, 4)
+        (3, 7, 1, 4)
     );
     assert_eq!(deps.own.hosts, HostId::ALL);
     assert_eq!(parse_deps(&toml::to_string(&deps).unwrap()), Ok(deps));

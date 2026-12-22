@@ -108,7 +108,7 @@ fn fixed_bin(driver: &Driver) -> PathBuf {
 }
 
 /// 스킬 묶음의 수(내장 `deps.toml`).
-const SKILL_BUNDLES: usize = 8;
+const SKILL_BUNDLES: usize = 7;
 
 #[test]
 fn q1_dry_run_plans_four_hosts_without_touching_anything() {
@@ -307,7 +307,12 @@ fn q2_failed_skill_command_marks_its_hosts_and_continues() {
         assert_eq!(state["hosts"][host]["complete"], false, "{host}");
         let failed = state["hosts"][host]["failed"].as_array().unwrap();
         assert_eq!(failed.len(), 1);
-        assert!(failed[0].as_str().unwrap().contains("typesafe-ai/skills"));
+        assert!(
+            failed[0]
+                .as_str()
+                .unwrap()
+                .contains("cathrynlavery/diagram-design")
+        );
     }
 }
 
@@ -1003,7 +1008,6 @@ fn skill_docs_name_real_commands_and_skills() {
     let deps = std::fs::read_to_string(repo_root().join("plugin/deps.toml")).unwrap();
     for name in [
         "caveman",
-        "typesafe-ai",
         "diagram-design",
         "frontend-design",
         "ui-ux-pro-max",

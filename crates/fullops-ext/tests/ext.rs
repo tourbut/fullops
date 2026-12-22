@@ -128,6 +128,17 @@ fn git_cli_reads_and_writes_a_real_repo() {
         Known::Yes(vec![])
     );
     assert_eq!(git.grep_files("fullops/dev", &[]), Known::Yes(vec![]));
+    let pairs = git.grep_pairs("fullops/dev", &strings(&["print(2)", "없는 글"]));
+    let files = git.grep_files("fullops/dev", &strings(&["print(2)"]));
+    let (Known::Yes(pairs), Known::Yes(files)) = (pairs, files) else {
+        panic!("grep");
+    };
+    assert!(
+        !pairs.is_empty()
+            && pairs
+                .iter()
+                .all(|(f, w)| files.contains(f) && w == "print(2)")
+    );
 
     // 이름 변경: 대상 폴더를 만들어 주고, 옛 경로와 새 경로를 함께 커밋한다
     dev_git.mv("src/a.py", "src/deep/b.py").unwrap();
@@ -991,52 +1002,4 @@ fn orca_cli_reads_the_fixture_shapes() {
         ..orca(&sb)
     };
     assert_eq!(hasty.run_use(&run), Err(ExtError::TimedOut));
-}
-
-#[test]
-fn judge_stub_and_script_judge() {
-    use fullops_testkit::ScriptJudge;
-    let questions = [Question {
-        id: "scope".into(),
-        kind: QuestionKind::Choice {
-            options: strings(&["direct", "design"]),
-        },
-        instructions: "분류".into(),
-    }];
-    // `JevCurl`은 묶음 C의 구현으로 바뀌어 여기서 부르지 않는다(환경의 실제 키로 나가지 않게 한다).
-    // fake-curl을 타는 시험은 `crates/fullops/tests/flow.rs`에 있다.
-
-    let judge = ScriptJudge::new(vec![
-        json!({"answers": [{"id": "scope", "choice": "direct", "probabilities": {"direct": 0.9, "design": 0.1}}, {"id": "relevant", "value": 0.8}],
-               "usage": {"input_tokens": 10, "output_tokens": 2, "cost": 0.001}, "model": "jev-test"}),
-        json!({"error": "no_key"}),
-    ]);
-    let judged = judge.ask("{\"task\":\"x\"}", &questions).unwrap();
-    assert!(
-        matches!(&judged.answers[0], Answer::Choice { choice, probabilities, .. } if choice == "direct" && probabilities["direct"] == 0.9)
-    );
-    assert_eq!(
-        judged.answers[1],
-        Answer::Noul {
-            id: "relevant".into(),
-            value: 0.8
-        }
-    );
-    assert_eq!(
-        (
-            judged.usage.input_tokens,
-            judged.usage.cost,
-            judged.model.as_str(),
-            judged.cached
-        ),
-        (10, Some(0.001), "jev-test", false)
-    );
-    assert_eq!(judge.ask("{}", &questions), Err(JudgeError::NoKey));
-    assert_eq!(
-        judge.ask("{}", &questions),
-        Err(JudgeError::Offline),
-        "각본을 다 쓰면 오프라인이다"
-    );
-    assert_eq!(judge.asked.borrow().len(), 3);
-    assert_eq!(judge.asked.borrow()[0].1, ["scope"]);
 }

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+// `jev`는 2.9.x까지의 기록에만 있다(2.10.0에서 Jev 분류를 뗐다)
 words!(DecidedBy { Jev = "jev", Fallback = "fallback", Manual = "manual" });
 words!(LintStatus { Passed = "passed", Failed = "failed", Timeout = "timeout", Unrunnable = "unrunnable", Skipped = "skipped" });
 words!(Severity { Error = "ERROR", Warning = "WARNING" });
@@ -30,9 +31,10 @@ pub struct Route {
     pub request_file: Option<String>,
     #[serde(default)]
     pub request_sha256: Option<String>,
-    #[serde(default)]
+    /// 2.9.x까지의 Jev 분류가 남긴 값 둘. 새로 쓰지 않고 옛 기록을 다시 쓸 때만 그대로 잇는다.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub probabilities: BTreeMap<String, f64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub thresholds: BTreeMap<String, f64>,
     /// 키는 역할 ID 또는 `reviewer`. 기록일 뿐이고 다음 과제의 기본값으로 쓰지 않는다.
     #[serde(default)]
@@ -297,7 +299,7 @@ pub struct TaskNewRequest {
 }
 
 /// 형식 버전. 이 값이 아닌 탐색 결과 파일은 없는 것으로 본다.
-pub const EXPLORE_V: u32 = 1;
+pub const EXPLORE_V: u32 = 2;
 
 // ── 의존 목록과 설치 기록(설계 10.3·10.7절) ─────────────────────
 

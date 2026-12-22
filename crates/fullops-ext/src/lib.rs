@@ -2,7 +2,6 @@
 
 pub mod git;
 pub mod hosts;
-pub mod jev;
 pub mod orca;
 pub mod proc;
 
@@ -11,7 +10,6 @@ pub use git::{Git, GitCli, MergeMode, MergeOutcome, NameStatus, StatusEntry, Wor
 pub use hosts::{
     host_available, host_marketplaces, host_plugins, host_version, run_step, skill_roots,
 };
-pub use jev::{Answer, JevCurl, Judge, JudgeError, Judged, Question, QuestionKind, Usage};
 pub use orca::{
     CheckMode, CheckResult, Orca, OrcaCli, StartFailure, StartOutcome, StartRequest, StartTarget,
     Started, WorkerView, orca_program,

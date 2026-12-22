@@ -1,4 +1,4 @@
-//! `fullops route`: 분류와 tuple 기록(설계 8.3절). 분류는 추천이고 실패하면 폴백이다.
+//! `fullops route`: 분류와 tuple 기록(설계 8.3절). 분류는 lead가 `--class`·`--role`로 준다. 안 주면 폴백으로 적고 다음에 칠 명령을 알린다.
 
 use super::dispatch::{usage, value};
 use super::find::{path_refusal, repo_path};
@@ -6,20 +6,12 @@ use crate::cli::{CliError, Ctx, EXIT_OK};
 use fullops_core::flow::refusal;
 use fullops_core::layout;
 use fullops_core::model::{
-    Config, DecidedBy, Known, Origin, RoleId, RoleKind, Route, RouteClass, RouteTuple, Routing,
-    TaskKey, path_text, sha256_hex,
+    DecidedBy, Known, Origin, RoleId, RoleKind, Route, RouteClass, RouteTuple, Routing, TaskKey,
+    path_text, sha256_hex,
 };
-use fullops_ext::{Answer, JevCurl, Judge, Question, QuestionKind};
 use lexopt::prelude::*;
-use serde_json::json;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 
-/// 임계값은 1.24.0과 같게 둔다(결과 비교 때문).
-const SCOPE: f64 = 0.8;
-const ROLE: f64 = 0.6;
-const DELIVERABLE: f64 = 0.5;
-const MAX_DELIVERABLES: usize = 3;
 const MAX_REQUEST_CHARS: usize = 4000;
 
 /// T-10의 차수 접미사(`-FIX`·`-RECHECK`·`-RETEST`·`-LOWS`·`-R<숫자>`, 뒤에 `-<숫자>` 허용)를 뗀 키.
@@ -32,153 +24,6 @@ fn rework_base(key: &str) -> Option<&str> {
         let suffix = matches!(word, "FIX" | "RECHECK" | "RETEST" | "LOWS")
             || word.strip_prefix('R').is_some_and(digits);
         (suffix && at > 0 && (tail.is_empty() || digits(tail))).then(|| key.get(..at))?
-    })
-}
-
-struct Classified {
-    class: RouteClass,
-    role: Option<RoleId>,
-    deliverables: Vec<String>,
-    decided_by: DecidedBy,
-    probabilities: BTreeMap<String, f64>,
-}
-
-/// Jev에게 범위·담당 역할·산출물을 묻고 임계값으로 정한다. 어떤 실패든 폴백이다(설계 8.3절 6번).
-fn classify(
-    ctx: &Ctx,
-    config: &Config,
-    request: &str,
-    env_file: Option<PathBuf>,
-) -> Result<Classified, CliError> {
-    let repo = ctx.repo()?;
-    let split = config.routing == Routing::Split;
-    let design = config.design_role().cloned();
-    let fallback = |why: String| {
-        ctx.note(&format!("경고: Jev 분류 없이 폴백으로 분류했다({why})"));
-        let (class, role) = match (&design, split) {
-            (Some(role), false) => (RouteClass::Design, Some(role.clone())),
-            _ => (RouteClass::Unresolved, None),
-        };
-        Classified {
-            class,
-            role,
-            deliverables: Vec::new(),
-            decided_by: DecidedBy::Fallback,
-            probabilities: BTreeMap::new(),
-        }
-    };
-    let workers: Vec<&RoleId> = config
-        .roles
-        .iter()
-        .filter(|(_, r)| matches!(r.kind, RoleKind::Worker | RoleKind::Tester))
-        .map(|(id, _)| id)
-        .collect();
-    if workers.is_empty() {
-        return Ok(fallback("worker 역할이 없다".into()));
-    }
-    let index = repo.root.join(layout::deliverables_index());
-    let docs = fullops_core::parse_deliverable_index(
-        &fullops_store::read_text(&index)
-            .yes()
-            .flatten()
-            .unwrap_or_default(),
-    );
-    let (first, second, ask) = if split {
-        (
-            "implementation",
-            "product",
-            "Does `request` need a product-rule or scope decision (`product`), or can its owner plan and implement it under agreed requirements (`implementation`)? Technical complexity alone is implementation.",
-        )
-    } else {
-        (
-            "simple",
-            "design",
-            "Can a worker do `request` directly without a design step? `simple`: files, acceptance and checks are clear and it stays inside one role. `design`: it needs design decisions, changes a shared contract, spans several roles, or is ambiguous.",
-        )
-    };
-    let mut questions = vec![
-        Question {
-            id: "scope".into(),
-            kind: QuestionKind::Choice {
-                options: vec![first.into(), second.into()],
-            },
-            instructions: ask.into(),
-        },
-        Question {
-            id: "role".into(),
-            kind: QuestionKind::Choice {
-                options: workers.iter().map(|r| r.to_string()).collect(),
-            },
-            instructions: "Which role described in `roles` owns most of the work in `request`?"
-                .into(),
-        },
-    ];
-    questions.extend(docs.iter().map(|doc| Question {
-        id: format!("doc_{}", doc.id),
-        kind: QuestionKind::Noul,
-        instructions: format!(
-            "Must the project deliverable `deliverables.{}` be written or updated because of `request`?",
-            doc.id
-        ),
-    }));
-    let roles: BTreeMap<String, String> = workers
-        .iter()
-        .map(|id| {
-            let about = config.roles.get(*id).and_then(|r| r.about.clone());
-            (id.to_string(), about.unwrap_or_else(|| id.to_string()))
-        })
-        .collect();
-    let deliverables: BTreeMap<&str, String> = docs
-        .iter()
-        .map(|d| (d.id.as_str(), format!("{} — {}", d.title, d.summary)))
-        .collect();
-    let state = json!({"request": request, "roles": roles, "deliverables": deliverables});
-    let judged = match JevCurl::at(&repo.root, env_file).ask(&state.to_string(), &questions) {
-        Ok(judged) => judged,
-        Err(e) => return Ok(fallback(format!("{e:?}"))),
-    };
-
-    let (mut scope, mut role, mut picked) = (BTreeMap::new(), BTreeMap::new(), Vec::new());
-    for answer in judged.answers {
-        match answer {
-            Answer::Choice {
-                id, probabilities, ..
-            } if id == "scope" => scope = probabilities,
-            Answer::Choice {
-                id, probabilities, ..
-            } if id == "role" => role = probabilities,
-            Answer::Noul { id, value } if value >= DELIVERABLE => {
-                picked.push((value, id.trim_start_matches("doc_").to_string()));
-            }
-            _ => {}
-        }
-    }
-    let p = |name: &str| scope.get(name).copied().unwrap_or(0.0);
-    let owner = role
-        .iter()
-        .max_by(|a, b| a.1.total_cmp(b.1))
-        .and_then(|(id, p)| Some((RoleId::new(id.as_str()).ok()?, *p)));
-    let direct = p(first) >= SCOPE && owner.as_ref().is_some_and(|(_, p)| *p >= ROLE);
-    let (class, to) = match (direct, split, design) {
-        (true, _, _) => (RouteClass::Direct, owner.as_ref().map(|(id, _)| id.clone())),
-        (false, false, Some(design)) => (RouteClass::Design, Some(design)),
-        (false, true, Some(design)) if p(second) >= SCOPE => (RouteClass::Product, Some(design)),
-        _ => (RouteClass::Unresolved, None),
-    };
-    picked.sort_by(|a, b| b.0.total_cmp(&a.0));
-    Ok(Classified {
-        class,
-        role: to,
-        deliverables: picked
-            .into_iter()
-            .take(MAX_DELIVERABLES)
-            .map(|(_, id)| id)
-            .collect(),
-        decided_by: DecidedBy::Jev,
-        probabilities: BTreeMap::from([
-            ("scope".to_string(), p(first)),
-            ("role".to_string(), owner.map_or(0.0, |(_, p)| p)),
-        ]),
     })
 }
 
@@ -214,7 +59,6 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let (mut reason, mut agent, mut model, mut effort, mut why) = (None, None, None, None, None);
     let (mut origin, mut deliverables) = (Origin::User, Vec::new());
     let (mut force, mut distinct, mut tuple_only) = (false, false, false);
-    let mut env_file = None;
     while let Some(arg) = args.next()? {
         match arg {
             Value(v) if key.is_none() => key = Some(v.string()?),
@@ -247,7 +91,6 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             Long("force") => force = true,
             Long("distinct") => distinct = true,
             Long("tuple-only") => tuple_only = true,
-            Long("env-file") => env_file = Some(PathBuf::from(value(&mut args)?)),
             other => return Err(other.unexpected().into()),
         }
     }
@@ -414,7 +257,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             &format!("{fix}. 정말 다른 과제면 `--distinct`"),
         );
     }
-    // 요청 파일의 글은 Jev로 나간다. 탐색과 같은 경로 규칙을 거친 레포 안의 파일만 읽는다
+    // 요청 파일은 설계 역할에 넘어가고 커밋된다. 탐색과 같은 경로 규칙을 거친 레포 안의 파일만 읽는다
     let request_file = match (&request, request_file) {
         (None, Some(file)) => {
             let refused = |why: &str| {
@@ -461,27 +304,29 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         })
         .transpose()?;
 
-    let decided = match class {
+    let (class, role, decided_by) = match class {
         Some(class) => {
             if class != RouteClass::Unresolved && role.is_none() {
                 return refuse("RT-04", &["role"], "`--role <역할>`");
             }
-            Classified {
-                class,
-                role: role.clone().filter(|_| class != RouteClass::Unresolved),
-                deliverables: Vec::new(),
-                decided_by: DecidedBy::Manual,
-                probabilities: BTreeMap::new(),
-            }
+            let role = role.filter(|_| class != RouteClass::Unresolved);
+            (class, role, DecidedBy::Manual)
         }
-        None => classify(ctx, config, &text, env_file)?,
+        None => match config.design_role() {
+            Some(design) if config.routing != Routing::Split => (
+                RouteClass::Design,
+                Some(design.clone()),
+                DecidedBy::Fallback,
+            ),
+            _ => (RouteClass::Unresolved, None, DecidedBy::Fallback),
+        },
     };
     if let (Some(old), Some(new), None) = (
         existing.as_ref().and_then(|r| r.role.as_ref()),
-        &decided.role,
+        &role,
         &reason,
     ) && old != new
-        && decided.decided_by == DecidedBy::Manual
+        && decided_by == DecidedBy::Manual
     {
         return refuse(
             "RT-04",
@@ -490,8 +335,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         );
     }
 
-    let mut route = blank(decided.class, decided.role, decided.decided_by);
-    route.deliverables = decided.deliverables;
+    let mut route = blank(class, role, decided_by);
     for id in deliverables {
         if !route.deliverables.contains(&id) {
             route.deliverables.push(id);
@@ -515,12 +359,6 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         (None, file) => file,
     };
     route.request_sha256 = Some(sha256_hex(text.as_bytes()));
-    route.probabilities = decided.probabilities;
-    route.thresholds = BTreeMap::from([
-        ("scope".to_string(), SCOPE),
-        ("role".to_string(), ROLE),
-        ("deliverable".to_string(), DELIVERABLE),
-    ]);
     // 재분류: tuple 기록은 잇고, 이전 객체는 history 끝에 넣는다
     if let Some(mut old) = existing {
         route.tuples = old.tuples.clone();
@@ -545,6 +383,23 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         });
     }
     show(ctx, &route, "분류 ");
+    if decided_by == DecidedBy::Fallback {
+        // 비밀값 무늬가 있어 레포 밖에 둔 요청 글은 `--request-file`로 다시 줄 수 없다
+        let request = match &route.request_file {
+            Some(file) if std::path::Path::new(file).is_relative() => {
+                format!("--request-file {file}")
+            }
+            _ => "--request \"<글>\"".to_string(),
+        };
+        // 역할을 바꾸는 재분류에는 근거가 필요하다(RT-04)
+        let reason = match route.role {
+            Some(_) => " --reason \"<근거>\"",
+            None => "",
+        };
+        ctx.note(&format!(
+            "--class가 없어 폴백으로 적었다. 바로 맡길 과제면 다음을 실행한다: `fullops route {key} --force {request} --class direct --role <역할>{reason}`"
+        ));
+    }
     Ok(EXIT_OK)
 }
 

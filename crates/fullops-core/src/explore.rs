@@ -1,4 +1,4 @@
-//! 탐색(설계 8.14절): 지문, 보낼 수 있는 경로·글 규칙, 색인 항목, 배치, 분류. 전부 순수 함수다(묶음 J).
+//! 탐색(설계 8.14절): 지문, 남겨도 되는 경로·글 규칙, 색인 항목, 후보 순위. 전부 순수 함수다(묶음 J).
 //! 타입과 시그니처는 설계 10.2절이 정본이다.
 
 use crate::frontmatter::parse_front_matter;
@@ -13,10 +13,6 @@ use std::sync::LazyLock;
 words!(
     /// 색인과 `find`의 범위.
     Scope { Code = "code", Documents = "documents" }
-);
-words!(
-    /// `context`의 후보 분류. 보내지 못한 후보, 필수 경로, Jev 실패는 모두 `Keep`이다.
-    Decision { Keep = "keep", SuggestOmit = "suggest_omit", Conflict = "conflict", Caution = "caution" }
 );
 
 /// 탐색 색인 `search/<scope>.json`의 `files[]` 한 항목(설계 6.3절). 본문과 질의별 점수는 담지 않는다.
@@ -45,24 +41,6 @@ pub struct SearchIndex {
     pub files: Vec<IndexEntry>,
 }
 
-/// `context` 6번의 Noul 넷.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct Signal {
-    pub relevant: f64,
-    pub evidence: f64,
-    pub contradicts: f64,
-    pub injection: f64,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ExploreUsage {
-    pub calls: u32,
-    pub input_tokens: u64,
-    pub output_tokens: u64,
-    /// 응답에 비용이 없으면 `null`.
-    pub cost: Option<f64>,
-}
-
 /// `<KEY>-find.json`과 `<KEY>-documents-find.json`(설계 6.1.5절).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FindResult {
@@ -77,116 +55,30 @@ pub struct FindResult {
     pub created_at: i64,
     /// 지도(색인의 `searchable` 항목)의 수.
     pub files: u32,
-    /// 그 가운데 Jev에게 물은 항목 수. 로컬 결과면 0.
-    pub presented_files: u32,
     pub map_sha256: String,
     pub candidates: Vec<FindCandidate>,
     pub seed_paths: Vec<String>,
     pub remaining_candidates: Vec<String>,
     pub unreadable_files: Vec<String>,
-    pub existence: Existence,
-    pub semantic: bool,
     pub partial: bool,
     pub input_partial: bool,
-    pub error: Option<String>,
-    pub usage: ExploreUsage,
-    pub model: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FindOptions {
     pub scope: Scope,
     pub limit: u32,
-    pub max_calls: u32,
     pub parser: String,
-    pub offline: bool,
-    /// `typesafe`·`openrouter`. 오프라인이거나 키가 없으면 `null`.
-    pub provider: Option<String>,
-    pub cache_bypass: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FindCandidate {
     pub path: String,
     pub summary: String,
-    /// `local`이면 `null`.
-    pub probability: Option<f64>,
-    /// `seed`(지시서 경로), `pair`(seed와 같이 고칠지 묻는 Jev Noul), `batch`(Jev의 배치 안 확률), `local`(문자 검색).
+    /// `seed`(지시서 경로), `local`(로컬 순위).
     pub basis: String,
-    /// 0부터 센 배치 번호. `local`이면 `null`.
-    pub batch: Option<u32>,
-    /// 그 배치 안에서 0부터 센 순위.
+    /// 0부터 센 순위.
     pub rank: u32,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Existence {
-    /// `found`·`unclear`·`not_confirmed`·`unknown`.
-    pub status: String,
-    pub found_probability: Option<f64>,
-}
-
-/// `<KEY>-context.json`(설계 6.1.5절).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ContextResult {
-    pub v: u32,
-    pub key: TaskKey,
-    pub role: RoleId,
-    pub round: u32,
-    pub head: String,
-    pub instruction_sha256: String,
-    pub options: ContextOptions,
-    pub input_sha256: String,
-    pub created_at: i64,
-    pub candidates: Vec<ContextCandidate>,
-    pub required_paths: Vec<String>,
-    pub refused_paths: Vec<RefusedPath>,
-    pub semantic: bool,
-    pub error: Option<String>,
-    pub usage: ExploreUsage,
-    pub model: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ContextOptions {
-    pub paths: Vec<String>,
-    pub required: Vec<String>,
-    /// 후보 경로 → 작업 트리 파일의 sha256 또는 `unavailable`.
-    pub sources: BTreeMap<String, String>,
-    pub offline: bool,
-    pub provider: Option<String>,
-    pub cache_bypass: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ContextCandidate {
-    pub id: String,
-    pub path: String,
-    pub required: bool,
-    pub sent: bool,
-    /// `too large`·`not utf-8`·`empty`·`sensitive text`.
-    pub unsent_reason: Option<String>,
-    /// 보내지 못한 후보는 `null`.
-    pub span: Option<Span>,
-    pub whole: bool,
-    /// 보낸 후보에만 있다.
-    pub signal: Option<Signal>,
-    pub decision: Decision,
-    pub decision_reason: Option<String>,
-}
-
-/// 보낸 구간의 첫 줄과 끝 줄(1부터 센다).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Span {
-    pub start_line: u32,
-    pub end_line: u32,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RefusedPath {
-    pub path: String,
-    /// `sensitive path`·`outside repo`·`symlink`·`not a file`.
-    pub reason: String,
 }
 
 // ── 상수 ────────────────────────────────────────────────────────
@@ -232,26 +124,6 @@ fn clip(text: &str, max: usize) -> String {
 
 fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
-}
-
-/// `word`가 낱말로(앞뒤가 낱말 글자가 아니게) 들어 있는가.
-fn has_word(text: &str, word: &str) -> bool {
-    bounded(text, word, is_word)
-}
-
-fn bounded(text: &str, word: &str, is_word: fn(char) -> bool) -> bool {
-    !word.is_empty()
-        && text.match_indices(word).any(|(at, _)| {
-            !text[..at].chars().next_back().is_some_and(is_word)
-                && !text[at + word.len()..].chars().next().is_some_and(is_word)
-        })
-}
-
-/// ASCII 식별자 조각(`[A-Za-z_][A-Za-z_0-9]*`) 가운데 `min`자 이상인 것.
-fn identifiers(text: &str, min: usize) -> impl Iterator<Item = &str> {
-    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-        .map(|w| w.trim_start_matches(|c: char| c.is_ascii_digit()))
-        .filter(move |w| w.len() >= min)
 }
 
 /// J 규칙의 거절 한 건. 문구는 `messages::explore`에 있다.
@@ -400,12 +272,7 @@ pub fn literals(authored: &str) -> Vec<String> {
         .collect()
 }
 
-/// `context` 3번의 키워드: 작성 글의 3자 이상 식별자.
-pub fn keywords(authored: &str) -> BTreeSet<String> {
-    identifiers(authored, 3).map(str::to_string).collect()
-}
-
-// ── 보낼 수 있는 경로와 글(설계 8.14절 표) ───────────────────────
+// ── 남겨도 되는 경로와 글(설계 8.14절 표) ───────────────────────
 
 fn sensitive(piece: &str) -> bool {
     // Windows는 끝의 점·공백을 뗀 이름으로 파일을 연다(`.netrc.`은 `.netrc`다). `:` 뒤는 대체 데이터 스트림이다
@@ -454,7 +321,7 @@ fn sensitive(piece: &str) -> bool {
             .any(|end| p.ends_with(end))
 }
 
-/// Jev에 보낼 수 있는 경로인가: 레포 상대 경로이고 어느 조각도 비밀 경로 무늬에 안 걸린다.
+/// 탐색과 기록에 써도 되는 경로인가: 레포 상대 경로이고 어느 조각도 비밀 경로 무늬에 안 걸린다.
 /// 심볼릭 링크와 일반 파일 여부는 파일 시스템을 보는 쪽(색인은 tree의 모드, 명령은 작업 트리)이 가린다.
 pub fn sendable_path(path: &str) -> bool {
     !path.is_empty()
@@ -481,7 +348,7 @@ static SECRET: LazyLock<Option<Regex>> = LazyLock::new(|| {
     .ok()
 });
 
-/// Jev에 보낼 수 있는 글인가: 비밀값 무늬가 없다. 판정하지 못하면 보내지 않는 쪽이다.
+/// 색인과 기록에 남겨도 되는 글인가: 비밀값 무늬가 없다. 판정하지 못하면 남기지 않는 쪽이다.
 pub fn sendable_text(text: &str) -> bool {
     SECRET
         .as_ref()
@@ -587,7 +454,7 @@ pub fn index_entry(path: &str, blob: &str, prefix: &[u8], size: u64) -> IndexEnt
     entry
 }
 
-/// Jev에게 주는 설명: 요약, 제목 앞 4개, 정의 앞 8개를 ` | `로 이은 것의 앞 800자.
+/// 지도 지문에 쓰는 설명: 요약, 제목 앞 4개, 정의 앞 8개를 ` | `로 이은 것의 앞 800자.
 pub fn description(entry: &IndexEntry) -> String {
     let parts: Vec<&str> = std::iter::once(&entry.summary)
         .chain(entry.headings.iter().take(4))
@@ -606,30 +473,6 @@ fn pair_json(entry: &IndexEntry) -> String {
 pub fn map_sha256(map: &[IndexEntry]) -> String {
     let pairs: Vec<String> = map.iter().map(pair_json).collect();
     sha256_hex(format!("[{}]", pairs.join(",")).as_bytes())
-}
-
-/// `find` 4번의 배치 나누기. 각 배치는 `entries`(지도)의 색인 목록이다.
-/// 한 배치는 255개 이하, 글자 예산 24,000자 이하다. 혼자 예산을 넘는 항목은 어느 배치에도 넣지 않는다.
-pub fn batches(entries: &[IndexEntry], task: &str) -> Vec<Vec<usize>> {
-    const BUDGET: usize = 24_000;
-    let start = task.chars().count() + 1200;
-    let (mut out, mut current, mut used) = (Vec::new(), Vec::new(), start);
-    for (index, entry) in entries.iter().enumerate() {
-        let cost = pair_json(entry).chars().count() + 32;
-        if start + cost > BUDGET {
-            continue;
-        }
-        if current.len() == 255 || used + cost > BUDGET {
-            out.push(std::mem::take(&mut current));
-            used = start;
-        }
-        current.push(index);
-        used += cost;
-    }
-    if !current.is_empty() {
-        out.push(current);
-    }
-    out
 }
 
 // ── find의 순수 부분(설계 8.14절 `find` 3·7·9번) ─────────────────
@@ -658,27 +501,19 @@ pub fn local_candidates(task: &str, map: &[IndexEntry], limit: usize) -> Vec<Fin
         .map(|(rank, (_, entry))| FindCandidate {
             path: entry.path.clone(),
             summary: entry.summary.clone(),
-            probability: None,
             basis: "local".into(),
-            batch: None,
             rank: rank as u32,
         })
         .collect()
 }
 
-/// seed가 있을 때 Jev에 파일마다 묻는 짧은 후보(2.9.32, KnowsLink 62과제 측정의 B2).
-/// 순서: seed와 함께 바뀐 빈도순(`commits`는 최근 것부터, 40파일 넘는 커밋은 뺀다, 같으면 최근 것이 먼저) →
-/// seed 폴더의 형제(경로순) → `local`. 지도에 있고 seed가 아닌 경로만 `max`개.
-pub fn pair_pool(
-    commits: &[Vec<String>],
-    seeds: &[String],
-    map: &[IndexEntry],
-    local: &[String],
-    max: usize,
-) -> Vec<String> {
-    let seeds: BTreeSet<&str> = seeds.iter().map(String::as_str).collect();
-    let on_map: BTreeSet<&str> = map.iter().map(|e| e.path.as_str()).collect();
-    let mut count: std::collections::BTreeMap<&str, (usize, usize)> = Default::default();
+/// seed와 함께 바뀐 빈도순(`commits`는 최근 것부터, 40파일 넘는 커밋은 뺀다, 같으면 최근 것이 먼저).
+fn changed_together<'a>(
+    commits: &'a [Vec<String>],
+    seeds: &BTreeSet<&str>,
+    on_map: &BTreeSet<&str>,
+) -> Vec<&'a str> {
+    let mut count: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
     for (at, files) in commits.iter().enumerate() {
         let shared = files.iter().filter(|f| seeds.contains(f.as_str())).count();
         if files.len() > 40 || shared == 0 {
@@ -692,45 +527,136 @@ pub fn pair_pool(
     }
     let mut co: Vec<(&str, (usize, usize))> = count.into_iter().collect();
     co.sort_by_key(|(_, (n, at))| (std::cmp::Reverse(*n), *at));
-    let dirs: BTreeSet<&str> = seeds
-        .iter()
-        .filter_map(|s| s.rsplit_once('/'))
-        .map(|(d, _)| d)
-        .collect();
-    let siblings = on_map
-        .iter()
-        .copied()
-        .filter(|p| p.rsplit_once('/').is_some_and(|(d, _)| dirs.contains(d)));
-    let mut out: Vec<String> = Vec::new();
-    for path in co
-        .into_iter()
-        .map(|(p, _)| p)
-        .chain(siblings)
-        .chain(local.iter().map(String::as_str))
-    {
-        if out.len() == max {
-            break;
+    co.into_iter().map(|(p, _)| p).collect()
+}
+
+/// 검색 낱말: 영문자로 시작하는 3자 이상(`camelCase`는 쪼갠다)과 한글 2자 이상, 소문자. 어디에나 있는 말은 뺀다.
+fn search_words(text: &str) -> BTreeSet<String> {
+    const STOP: [&str; 19] = [
+        "the", "and", "for", "with", "from", "this", "that", "not", "are", "was", "src", "web",
+        "app", "lib", "index", "main", "test", "tests", "internal",
+    ];
+    let hangul = |c: char| ('가'..='힣').contains(&c);
+    let (mut out, mut word) = (BTreeSet::new(), String::new());
+    let mut flush = |word: &mut String| {
+        let done = std::mem::take(word);
+        let min = if done.starts_with(hangul) { 2 } else { 3 };
+        let lower = done.to_ascii_lowercase();
+        if done.chars().count() >= min && !STOP.contains(&lower.as_str()) {
+            out.insert(lower);
         }
-        if on_map.contains(path) && !seeds.contains(path) && !out.iter().any(|o| o == path) {
-            out.push(path.to_string());
+    };
+    let mut last = ' ';
+    for c in text.chars() {
+        let same = match c {
+            _ if hangul(c) => hangul(last),
+            'A'..='Z' => last.is_ascii_uppercase(),
+            'a'..='z' | '0'..='9' => last.is_ascii_alphanumeric(),
+            _ => false,
+        };
+        if !same {
+            flush(&mut word);
         }
+        // 숫자로는 낱말을 시작하지 않는다
+        if hangul(c) || c.is_ascii_alphabetic() || (c.is_ascii_digit() && !word.is_empty()) {
+            word.push(c);
+        }
+        last = c;
     }
+    flush(&mut word);
     out
 }
 
-/// 배치의 후보: 확률이 높은 순으로, 누적 확률이 0.99에 닿거나 `limit`개가 될 때까지(적어도 하나). `(선택지 순번, 확률)`.
-pub fn pick(probabilities: &[f64], limit: usize) -> Vec<(usize, f64)> {
-    let mut order: Vec<(usize, f64)> = probabilities.iter().copied().enumerate().collect();
-    order.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
-    let (mut out, mut sum) = (Vec::new(), 0.0);
-    for item in order {
-        if !out.is_empty() && (sum >= 0.99 || out.len() >= limit) {
-            break;
-        }
-        sum += item.1;
-        out.push(item);
+/// 코드 후보: 세 순위(seed와 함께 바뀐 빈도, 드문 리터럴이 든 파일, 과제 낱말의 IDF)를 역순위 합(k=10)으로 섞는다.
+/// 경로로만 고르므로 비밀값 무늬가 있어 지도에서 빠진 파일(`searchable` 거짓)도 후보다. `grepped`는 `(경로, 리터럴)`이다.
+pub fn ranked_candidates(
+    authored: &str,
+    entries: &[IndexEntry],
+    seeds: &[String],
+    commits: &[Vec<String>],
+    grepped: &BTreeSet<(String, String)>,
+    limit: usize,
+) -> Vec<FindCandidate> {
+    let by_path: BTreeMap<&str, &IndexEntry> = entries
+        .iter()
+        .filter(|e| e.read_error.is_none())
+        .map(|e| (e.path.as_str(), e))
+        .collect();
+    let on_map: BTreeSet<&str> = by_path.keys().copied().collect();
+    let seeds: BTreeSet<&str> = seeds.iter().map(String::as_str).collect();
+    let ranked = |scores: BTreeMap<&'_ str, f64>| -> Vec<String> {
+        let mut order: Vec<(&str, f64)> = scores.into_iter().filter(|(_, s)| *s > 0.0).collect();
+        order.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(b.0)));
+        order.into_iter().map(|(p, _)| p.to_string()).collect()
+    };
+
+    let together: Vec<String> = changed_together(commits, &seeds, &on_map)
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+
+    // 리터럴 하나의 값은 1/(든 파일 수)다. 30파일 넘게 나오는 리터럴은 위치를 말해 주지 않는다
+    let mut files_of: BTreeMap<&str, usize> = BTreeMap::new();
+    for (_, literal) in grepped.iter().filter(|(p, _)| on_map.contains(p.as_str())) {
+        *files_of.entry(literal).or_default() += 1;
     }
-    out
+    let mut literal: BTreeMap<&str, f64> = BTreeMap::new();
+    for (path, word) in grepped {
+        if let Some(n) = files_of.get(word.as_str()).filter(|n| **n <= 30)
+            && on_map.contains(path.as_str())
+        {
+            *literal.entry(path).or_default() += 1.0 / *n as f64;
+        }
+    }
+
+    let query = search_words(authored);
+    let docs: Vec<(&str, BTreeSet<String>, BTreeSet<String>)> = by_path
+        .iter()
+        .map(|(path, e)| {
+            let about = format!("{} {}", e.summary, e.definitions.join(" "));
+            (*path, search_words(path), search_words(&about))
+        })
+        .collect();
+    let mut found_in: BTreeMap<&str, usize> = BTreeMap::new();
+    for (_, name, about) in &docs {
+        for word in name.union(about) {
+            *found_in.entry(word).or_default() += 1;
+        }
+    }
+    let idf = |word: &String| {
+        let n = found_in.get(word.as_str()).copied().unwrap_or(1);
+        (1.0 + docs.len() as f64 / n as f64).ln()
+    };
+    let lexical: BTreeMap<&str, f64> = docs
+        .iter()
+        .map(|(path, name, about)| {
+            let named: f64 = name.intersection(&query).map(idf).sum();
+            let told = about
+                .iter()
+                .filter(|w| query.contains(*w) && !name.contains(*w));
+            (*path, 2.0 * named + told.map(idf).sum::<f64>())
+        })
+        .collect();
+
+    let mut fused: BTreeMap<&str, f64> = BTreeMap::new();
+    let lists = [together, ranked(literal), ranked(lexical)];
+    for (at, path) in lists.iter().flat_map(|l| l.iter().enumerate()) {
+        *fused.entry(path).or_default() += 1.0 / (10 + at) as f64;
+    }
+    ranked(fused)
+        .into_iter()
+        .filter(|p| !seeds.contains(p.as_str()))
+        .take(limit)
+        .enumerate()
+        .map(|(rank, path)| FindCandidate {
+            summary: by_path
+                .get(path.as_str())
+                .map_or(String::new(), |e| e.summary.clone()),
+            path,
+            basis: "local".into(),
+            rank: rank as u32,
+        })
+        .collect()
 }
 
 // ── 탐색 지도의 제외와 seed ──────────────────────────────────────
@@ -840,7 +766,7 @@ pub fn mentioned(text: &str, map: &[IndexEntry]) -> Vec<String> {
             .copied()
             .filter(|p| p.ends_with(&tail))
             .collect();
-        // 폴더만 적혔으면(`internal/relay`) 그 아래 파일은 seed가 아니라 배치 순서에서 앞에 둔다
+        // 폴더만 적혔으면(`internal/relay`) 그 아래 파일은 seed가 아니다
         if (1..=3).contains(&ends.len()) {
             for path in ends {
                 push(path, &mut out);
@@ -866,139 +792,45 @@ pub fn mentioned(text: &str, map: &[IndexEntry]) -> Vec<String> {
     out
 }
 
-/// 배치 순서: seed, 지시서가 적은 폴더 아래이거나 리터럴이 든 파일이나 seed와 같은 폴더, seed와 같은 최상위 폴더, 나머지.
-/// 같은 층 안은 지도 순서(경로순)다. `max_calls`에 걸려도 핵심 소스부터 Jev가 본다.
-pub fn batch_order(
-    map: &[IndexEntry],
-    seeds: &[String],
-    grepped: &[String],
-    text: &str,
-) -> Vec<IndexEntry> {
-    let dirs: BTreeSet<&str> = seeds
-        .iter()
-        .filter_map(|s| s.rsplit_once('/').map(|d| d.0))
-        .collect();
-    let tops: BTreeSet<&str> = seeds
-        .iter()
-        .filter_map(|s| s.split_once('/').map(|d| d.0))
-        .collect();
-    let folders: Vec<String> = path_tokens(text)
-        .into_iter()
-        .filter(|t| t.contains('/'))
-        .map(|t| format!("{}/", t.trim_end_matches('/')))
-        .collect();
-    let tier = |e: &IndexEntry| {
-        let path = e.path.as_str();
-        let dir = path.rsplit_once('/').map_or("", |d| d.0);
-        let top = path.split_once('/').map_or("", |d| d.0);
-        if seeds.iter().any(|s| s == path) {
-            0
-        } else if dirs.contains(dir)
-            || grepped.iter().any(|g| g == path)
-            || folders.iter().any(|f| path.starts_with(f.as_str()))
-        {
-            1
-        } else if tops.contains(top) {
-            2
-        } else {
-            3
-        }
-    };
-    let mut ordered = map.to_vec();
-    ordered.sort_by_key(|e| tier(e));
-    ordered
-}
-
-/// 존재 판정. `exists`는 배치들의 값이고 비면(부르지 못했거나 지도가 비었다) `unknown`이다. 어떤 검사에도 쓰지 않는다.
-pub fn existence(exists: &[f64]) -> Existence {
-    let max = exists.iter().copied().reduce(f64::max);
-    let status = match max {
-        None => "unknown",
-        Some(max) if max >= 0.7 => "found",
-        Some(max) if max <= 0.35 => "not_confirmed",
-        Some(_) => "unclear",
-    };
-    Existence {
-        status: status.into(),
-        found_probability: max,
-    }
-}
-
-// ── context의 순수 부분(설계 8.14절 `context` 3·7번) ─────────────
-
-/// 보낼 구간과 그 글, 구간이 파일 전체인가. 키워드가 낱말로 처음 나오는 35번째 줄 이후의 줄을 찾아
-/// 있으면 그 5줄 앞에서, 없으면 첫 줄에서 시작해 34줄과 3,500자 안에서 끊는다. 한 줄도 못 실으면 `None`이다.
-pub fn span(text: &str, keywords: &BTreeSet<String>) -> Option<(Span, String, bool)> {
-    let lines: Vec<&str> = text.split_inclusive('\n').collect();
-    let hit = lines
-        .iter()
-        .enumerate()
-        .skip(34)
-        .find(|(_, line)| keywords.iter().any(|k| has_word(line, k)))
-        .map(|(n, _)| n);
-    let start = hit.map_or(0, |n| n - 5);
-    let (mut end, mut size) = (start, 0);
-    while let Some(line) = lines.get(end).filter(|_| end < start + 34) {
-        size += line.chars().count();
-        if size > 3500 {
-            break;
-        }
-        end += 1;
-    }
-    (end > start).then(|| {
-        let span = Span {
-            start_line: start as u32 + 1,
-            end_line: end as u32,
-        };
-        (
-            span,
-            lines[start..end].concat(),
-            start == 0 && end == lines.len(),
-        )
-    })
-}
-
-/// `context`의 후보 분류와 그 사유(설계 8.14절 `context` 7번의 표). 경계값은 1.24.0의 값이다.
-pub fn triage(
-    signal: &Signal,
-    sent: bool,
-    whole: bool,
-    required: bool,
-    path: &str,
-) -> (Decision, Option<&'static str>) {
-    if !sent || required {
-        return (Decision::Keep, None);
-    }
-    // 지시문이 있는 것이 정상인 문서
-    let trusted = crate::layout::inside(path).is_some()
-        || ["AGENTS.md", "CLAUDE.md", "GEMINI.md", "README.md"].contains(&path);
-    if signal.injection > 0.7 && !trusted {
-        return match whole && signal.evidence < 0.5 {
-            true => (Decision::SuggestOmit, Some("instructions")),
-            false => (Decision::Caution, Some("instructions")),
-        };
-    }
-    let contradicts =
-        signal.contradicts > 0.8 || (signal.contradicts > 0.55 && signal.relevant >= 0.3);
-    // 주제가 같은 문서의 충돌 신호는 오경보가 많다(계획표·설계서). 막지 않고 주의로 읽게 한다
-    if contradicts && signal.relevant >= 0.7 {
-        return (Decision::Caution, Some("contradicts task"));
-    }
-    if contradicts {
-        return (Decision::Conflict, Some("contradicts task"));
-    }
-    if whole && signal.relevant < 0.1 && signal.evidence < 0.2 {
-        return (Decision::SuggestOmit, Some("irrelevant"));
-    }
-    (Decision::Keep, None)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const INBOX: &str = "---\nid: handover-dev\nstatus: draft\nkey: PAY-12\nround: 0\n---\n# PAY-12 — 결제 재시도\n\n- [ ] 버튼을 고친다\n  * [ ] 테스트를 더한다\n\n## 완료 보고\n\n브랜치 / SHA\n";
     const BLOCK: &str = "<!-- fullops-packet:start -->\n- `a.rs`\n<!-- fullops-packet:end -->";
+
+    // 이력·리터럴·어휘가 저마다 후보를 올리고, 비밀값 무늬 파일은 경로로만 나오며 seed는 다시 나오지 않는다
+    #[test]
+    fn ranked_candidates_mix_history_literals_and_words() {
+        let entry =
+            |path: &str, text: &str| index_entry(path, "oid", text.as_bytes(), text.len() as u64);
+        let entries = [
+            entry("a/seed.rs", "fn seed() {}\n"),
+            entry("a/together.rs", "fn x() {}\n"),
+            entry("b/literal.rs", "password = hunter2\n"),
+            entry("c/retryPolicy.rs", "fn y() {}\n"),
+            entry("d/none.rs", "fn z() {}\n"),
+        ];
+        let words = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let commits = [words(&["a/seed.rs", "a/together.rs"])];
+        let grepped = BTreeSet::from([("b/literal.rs".to_string(), "MAX_X".to_string())]);
+        let found = ranked_candidates(
+            "retry 고치기",
+            &entries,
+            &words(&["a/seed.rs"]),
+            &commits,
+            &grepped,
+            12,
+        );
+        let mut paths: Vec<&str> = found.iter().map(|c| c.path.as_str()).collect();
+        paths.sort_unstable();
+        assert_eq!(paths, ["a/together.rs", "b/literal.rs", "c/retryPolicy.rs"]);
+        assert!(found.iter().all(|c| !c.summary.contains("hunter2")));
+        let parts: Vec<String> = search_words("remoteTools snake_case 결제를 v2 the")
+            .into_iter()
+            .collect();
+        assert_eq!(parts, ["case", "remote", "snake", "tools", "결제를"]);
+    }
 
     // 설계 6.1.5절: 진행 체크, 완료 보고, 패킷 블록, front matter 변경은 지문을 바꾸지 않고 지시 본문의 변경만 바꾼다
     #[test]
@@ -1196,99 +1028,7 @@ mod tests {
         );
     }
 
-    // 설계 8.14절 `context` 7번의 표
-    #[test]
-    fn triage_follows_the_table_in_order() {
-        let s = |relevant, evidence, contradicts, injection| Signal {
-            relevant,
-            evidence,
-            contradicts,
-            injection,
-        };
-        let omit = (Decision::SuggestOmit, Some("instructions"));
-        let caution = (Decision::Caution, Some("instructions"));
-        let conflict = (Decision::Conflict, Some("contradicts task"));
-        let keep = (Decision::Keep, None);
-        // (신호, whole, required, 경로) → 판정
-        for (signal, whole, required, path, expected) in [
-            (s(0.5, 0.4, 0.9, 0.8), true, false, "docs/a.md", omit),
-            (s(0.5, 0.4, 0.9, 0.8), false, false, "docs/a.md", caution),
-            (s(0.5, 0.5, 0.0, 0.8), true, false, "docs/a.md", caution),
-            (
-                s(0.5, 0.4, 0.9, 0.8),
-                true,
-                false,
-                ".fullops/guide/rules/a.md",
-                conflict,
-            ),
-            (s(0.5, 0.4, 0.0, 0.8), true, false, "README.md", keep),
-            (s(0.0, 0.0, 0.81, 0.0), true, false, "docs/a.md", conflict),
-            (s(0.3, 0.9, 0.56, 0.0), true, false, "docs/a.md", conflict),
-            (s(0.29, 0.9, 0.56, 0.0), true, false, "docs/a.md", keep),
-            (
-                s(0.09, 0.19, 0.0, 0.0),
-                true,
-                false,
-                "docs/a.md",
-                (Decision::SuggestOmit, Some("irrelevant")),
-            ),
-            (s(0.09, 0.19, 0.0, 0.0), false, false, "docs/a.md", keep),
-            (s(0.1, 0.19, 0.0, 0.0), true, false, "docs/a.md", keep),
-            (s(0.0, 0.0, 0.9, 0.9), true, true, "docs/a.md", keep),
-        ] {
-            assert_eq!(
-                triage(&signal, true, whole, required, path),
-                expected,
-                "{signal:?} {path}"
-            );
-        }
-        assert_eq!(
-            triage(&s(0.0, 0.0, 0.9, 0.9), false, false, false, "docs/a.md"),
-            keep
-        );
-        // 보낼 구간: 키워드가 35번째 줄 이후에 처음 나오면 그 5줄 앞에서 34줄
-        let text: String = (1..=80)
-            .map(|n| format!("줄 {n}{}\n", if n == 50 { " retry" } else { "" }))
-            .collect();
-        let keywords = BTreeSet::from(["retry".to_string()]);
-        let (found, part, whole) = span(&text, &keywords).unwrap();
-        assert_eq!((found.start_line, found.end_line, whole), (45, 78, false));
-        assert!(part.starts_with("줄 45\n") && part.ends_with("줄 78\n"));
-        let (found, _, whole) = span("한 줄\n둘째 줄", &keywords).unwrap();
-        assert_eq!((found.start_line, found.end_line, whole), (1, 2, true));
-        assert!(span(&"가".repeat(3501), &keywords).is_none());
-    }
-
-    // 짝 질문 후보: 함께 바뀐 빈도순(같으면 최근 것) → seed 폴더 형제 → 로컬. 큰 커밋·지도 밖·seed는 빠진다
-    #[test]
-    fn pair_pool_orders_by_history_then_siblings_then_local() {
-        let map: Vec<IndexEntry> = ["a/s.go", "a/t.go", "b/x.go", "b/y.go", "c/z.go", "d/w.go"]
-            .iter()
-            .map(|p| index_entry(p, "", b"x\n", 2))
-            .collect();
-        let commit = |files: &[&str]| files.iter().map(|f| f.to_string()).collect::<Vec<_>>();
-        let mut big: Vec<String> = (0..40).map(|n| format!("gen/{n}.go")).collect();
-        big.extend(commit(&["a/s.go", "d/w.go"]));
-        let commits = [
-            commit(&["a/s.go", "b/y.go", "gone.go"]),
-            commit(&["b/x.go"]),
-            commit(&["a/s.go", "b/x.go"]),
-            commit(&["a/s.go", "b/x.go", "b/y.go"]),
-            big,
-        ];
-        let seeds = commit(&["a/s.go"]);
-        let local = commit(&["d/w.go", "a/s.go", "c/z.go"]);
-        assert_eq!(
-            pair_pool(&commits, &seeds, &map, &local, 10),
-            ["b/y.go", "b/x.go", "a/t.go", "d/w.go", "c/z.go"]
-        );
-        assert_eq!(
-            pair_pool(&commits, &seeds, &map, &local, 2),
-            ["b/y.go", "b/x.go"]
-        );
-    }
-
-    // 지시서가 적은 경로(줄 번호를 떼고, 파일 이름만이면 끝이 같은 경로)와 그 시험 짝이 seed다. 폴더만 적힌 것은 배치 순서에서 앞이다
+    // 지시서가 적은 경로(줄 번호를 떼고, 파일 이름만이면 끝이 같은 경로)와 그 시험 짝이 seed다. 폴더만 적힌 것은 아니다
     #[test]
     fn seeds_follow_the_paths_the_brief_names() {
         let map: Vec<IndexEntry> = [
@@ -1307,38 +1047,11 @@ mod tests {
             mentioned(text, &map),
             ["a/files.go", "c/x.rs", "a/files_test.go"]
         );
-        let seeds = mentioned(text, &map);
-        let order: Vec<String> = batch_order(&map, &seeds, &[], text)
-            .into_iter()
-            .map(|e| e.path)
-            .collect();
-        assert_eq!(
-            order,
-            [
-                "a/files.go",
-                "a/files_test.go",
-                "c/x.rs",
-                "z/q/y.rs",
-                "README.md",
-                "b/files.ts"
-            ]
-        );
         let attrs =
             "# 주석\ngen/** linguist-generated\n*.pb.go linguist-generated=true\ndocs/** -diff\n";
         assert_eq!(
             attribute_excludes(attrs),
             ["gen/**", "gen/**", "**/*.pb.go"]
-        );
-        // 주제가 같은 문서의 충돌 신호는 막지 않고 주의로 둔다
-        let signal = Signal {
-            relevant: 0.9,
-            evidence: 0.8,
-            contradicts: 0.85,
-            injection: 0.0,
-        };
-        assert_eq!(
-            triage(&signal, true, false, false, "docs/plan.md"),
-            (Decision::Caution, Some("contradicts task"))
         );
     }
 }

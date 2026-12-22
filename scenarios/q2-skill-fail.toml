@@ -43,7 +43,7 @@ path = "../home/.fullops/install.json"
 content = "{\"version\":\"0.0.1\",\"sha256\":\"\",\"source\":\"../pkg\",\"at\":0,\"previous\":null}\n"
 [[step]]
 act = "host_replies"
-when = ["npx", "add", "typesafe-ai/skills"]
+when = ["npx", "add", "cathrynlavery/diagram-design"]
 exit = 1
 stderr = "스킬 저장소를 받지 못했다\n"
 # 그 묶음의 대상 호스트 모두가 실패로 적히고 다음 묶음은 계속한다
