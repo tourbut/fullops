@@ -149,7 +149,11 @@ fn leftovers_of_jev_are_read_and_never_called() {
     let lead = sb.path("lead");
     let toml = lead.join(".fullops/fullops.toml");
     let text = std::fs::read_to_string(&toml).unwrap();
-    std::fs::write(&toml, format!("{text}\n[jev]\nenabled = true\n\n[find]\nlimit = 5\n")).unwrap();
+    std::fs::write(
+        &toml,
+        format!("{text}\n[jev]\nenabled = true\n\n[find]\nlimit = 5\n"),
+    )
+    .unwrap();
     let env_file = "TYPESAFE_API_KEY=old-file-key\n";
     sb.write(&lead.join(".fullops/.env"), env_file);
     let old = json!({

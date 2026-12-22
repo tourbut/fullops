@@ -188,7 +188,7 @@ pub struct FileStat {
     pub binary: bool,
 }
 
-/// `git ls-tree -r`의 한 줄(설계 10.2절). `fullops-store::update_index`도 받으므로 core에 둔다.
+/// `git ls-tree -r`의 한 줄(설계 10.2절).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreeEntry {
     /// `100644` 등.

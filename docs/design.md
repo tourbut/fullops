@@ -2361,10 +2361,6 @@ pub fn read_lint_pass(repo: &Repo) -> Known<Option<LintPass>>;
 // 뼈대가 더 둔 것(시그니처는 코드와 docs/formats.md가 정본이다): create_session, read_archive·append_archive·archive_keys,
 // read_current·write_current, quarantine_state, read_json·write_json·write_atomic·append_line·read_text, now, lock::acquire,
 // path_text·same_path(6.2.1절의 경로 표기와 비교), Repo의 경로 메서드. append_turn·append_trace의 구현은 B가 채운다
-pub fn write_explore_result<T: Serialize>(repo: &Repo, file_name: &str, value: &T, keep_history: bool) -> io::Result<PathBuf>;   // <git-common-dir>/fullops/explore/<file_name>
-pub fn update_index(repo: &Repo, scope: Scope, config_sha256: &str, tree: &[TreeEntry],
-                    read: &mut dyn FnMut(&[String]) -> Known<Vec<Option<(u64, Vec<u8>)>>>) -> Vec<IndexEntry>;
-        // 6.3절·6.5절. 잠금을 못 얻거나 색인이 깨졌으면 전부 다시 읽어 돌려주고, 쓰지 못해도 결과는 돌려준다
 pub fn load_deps(plugin_root: Option<&Path>, builtin: &str) -> Result<(Deps, PathBuf), DepsError>;
         // 10.7절의 찾는 순서. TOML 해석과 필드 규칙 검증을 여기서 한다. builtin은 내장 사본의 글(assets::DEPS_TOML)이다:
         // store는 바이너리의 자산을 모르므로 부르는 쪽(F)이 넘긴다. 내장 사본을 썼으면 돌려주는 경로는 빈 PathBuf다.
