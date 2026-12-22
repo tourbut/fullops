@@ -2209,7 +2209,7 @@ package.json  npx/             # npx 실행기(fullops.cjs)와 그 시험. Node 
 dist/native/fullops/           # 릴리스 커밋만 바꾸는 통합 패키지. 루트의 카탈로그 둘이 가리킨다(10.5절, 17절 H16)
 ```
 
-의존 방향: `fullops-core` ← `fullops-store`, `fullops-core` ← `fullops-ext`, 둘 ← `fullops`. `core`는 `serde`·`serde_json`·`fancy-regex`·`globset`·`sha2`만 쓴다(`serde_json`과 `sha2`는 지시서 지문과 `input_sha256`의 키 정렬 JSON 계산 때문에 이번 개정에서 더했다. 파일과 프로세스에는 여전히 닿지 않는다). `store`와 `ext`는 서로 모른다. 외부 크레이트: `serde`, `serde_json`, `toml`, `fancy-regex`, `globset`, `sha2`, `lexopt`(인자 해석). 비동기 런타임, HTTP·TLS, SQLite, git 라이브러리, 날짜 라이브러리는 쓰지 않는다. 시각은 에폭 초다(날짜 문자열은 자체 변환).
+의존 방향: `fullops-core` ← `fullops-store`, `fullops-core` ← `fullops-ext`, 둘 ← `fullops`. `core`는 `serde`·`serde_json`·`fancy-regex`·`globset`·`sha2`만 쓴다(`serde_json`과 `sha2`는 lint 설정 지문 등 JSON과 해시 계산에 쓴다. 파일과 프로세스에는 여전히 닿지 않는다). `store`와 `ext`는 서로 모른다. 외부 크레이트: `serde`, `serde_json`, `toml`, `fancy-regex`, `globset`, `sha2`, `lexopt`(인자 해석). 비동기 런타임, HTTP·TLS, SQLite, git 라이브러리, 날짜 라이브러리는 쓰지 않는다. 시각은 에폭 초다(날짜 문자열은 자체 변환).
 
 내장 자산의 상수는 `fullops::assets`(`crates/fullops/src/assets.rs`) 한 모듈에 둔다. 뼈대(A)가 이 모듈과, 다른 묶음이 첫날부터 읽는 네 파일을 둔다.
 
@@ -2447,8 +2447,8 @@ pub fn run_step(step: &Step, timeout: Duration) -> ProcResult;
 
 | 함수 | 자리 | 구현 | 부르는 쪽 | 뼈대의 임시 구현 |
 |---|---|---|---|---|
-| `header_summary` | `fullops-core::lint_rules` | D | J(색인) | 항상 빈 글 |
-| `lint_excludes` | `fullops-core::lint_rules` | D | B(`changed()`의 `is_code`), C(`done`), E(`review_need`), J(색인) | 항상 빈 `GlobSet` |
+| `header_summary` | `fullops-core::lint_rules` | D | D(DOC-001) | 항상 빈 글 |
+| `lint_excludes` | `fullops-core::lint_rules` | D | B(`changed()`의 `is_code`), C(`done`), E(`review_need`) | 항상 빈 `GlobSet` |
 | `parse_deliverable_index` | `fullops-core::lint_rules` | D | C(`route`의 산출물 질문) | 항상 빈 목록 |
 | `orca_wakes`, `ack_by` | `fullops-core::model` | A(각각 비교 한 줄, 8.6절의 표 한 장이다) | B(X-05), C(`wait`·`dispatch`), E(`merge`의 M-13) | 임시가 아니라 완성본 |
 | `skill_roots` | `fullops-ext::hosts` | A(환경 변수와 홈에서 경로를 잇는 것뿐이다. 9.5절 표) | B(`facts_real`의 `user_skill`, S-06), F(`install --check`·`doctor`) | 임시가 아니라 완성본 |
@@ -2480,7 +2480,7 @@ pub fn run_step(step: &Step, timeout: Duration) -> ProcResult;
 | `GitGate`, `start_candidate`, `start_point`, `merged_in`, `changed`, `pass_covers` | `fullops::hook::changes` | B | B(`facts_real`의 X-01), C(`done`의 R-03), D(`lint`의 `--from` 기본값) |
 | `runtime_stage` | `fullops::cmd` | F | B(S-04의 효과. 프로세스를 띄우지 않는다), F(`install --only runtime`) |
 | `config_sha256` | `fullops-core::lint_rules` | D | D(`lint`), E(`review check` 9번) |
-| `sendable_text` | `fullops-core::explore` | J | J, C(`route`의 요청 글) |
+| `sendable_text` | `fullops-core::explore` | J | C(`route`의 요청 글) |
 | `mark_landed`, `archive_done` | `fullops::cmd::hold`(`pub(super)`) | E | E(`settle`, `merge`), C(`status`가 통합이 확인된 보고에 `landed_at`과 `drift`를 쓸 때) |
 | `start_skill` | `fullops-core::rules` | B | B(S-06, hook 진입의 비활성 레포 SessionStart. 7.1절) |
 
@@ -3048,7 +3048,7 @@ expect = { verdict = "pass", flow = "continues" }
 - `lead_routes`·`lead_writes_task`·`lead_dispatches`·`lead_waits`·`worker_subdispatches`·`worker_reports`가 단계의 `env`를 받는다(위의 '넘기지 않는다'는 통합 전의 서술이다). `worker_reports`는 인박스의 완료 보고 절을 채워 커밋한다. 환경 변수 `FULLOPS_TESTKIT_BIN_DIR`로 바이너리 폴더를 줄 수 있다.
 - 하위 worker는 부모와 같은 워크트리의 다른 호스트 세션이다. CLI의 호출자 판정은 `current.json`의 세션을 먼저 보므로 하위 worker의 CLI는 그 세션의 hook이 지나간 뒤에 하위 worker로 읽힌다(R3·R4). R4의 '세션 핸들이 없다'는 세션 파일의 `terminal`이 `null`이라는 뜻이다.
 - J5: `done` 없이 온 보고는 SHA를 브랜치 tip으로 채우지만 병합까지 가려면 M-05 때문에 worker 워크트리에 lint 통과 기록이 있어야 한다. `done --no-checks`만으로 끝낸 보고도 `merge --accept-missing-lint` 없이는 M-05에 걸린다. '사람 손 없이 병합까지'는 lint를 통과시킨 경우에만 성립한다.
-- 시나리오 형식으로 적지 못해 Rust 통합 시험이 잇는 것: I2의 셋째 경우(백그라운드 대기), B4의 리뷰 사본 세션과 S-03, I4의 리뷰 보고와 '구현 보고와 수락 리뷰 보고가 함께 있을 때 `merge` 뒤 Stop'. P2·P8·P11·P13의 파일 내용과 P7의 fake-curl 호출 수(`tests/explore.rs`). P3의 '대상 워크트리에서 전달 항목의 원문이 바뀜'은 '그 변경이 기본 브랜치에 들어가 동기화로 대상 워크트리에 닿음'으로 구현했다.
+- 시나리오 형식으로 적지 못해 Rust 통합 시험이 잇는 것: I2의 셋째 경우(백그라운드 대기), B4의 리뷰 사본 세션과 S-03, I4의 리뷰 보고와 '구현 보고와 수락 리뷰 보고가 함께 있을 때 `merge` 뒤 Stop'. P3의 '대상 워크트리에서 전달 항목의 원문이 바뀜'은 '그 변경이 기본 브랜치에 들어가 동기화로 대상 워크트리에 닿음'으로 구현했다.
 
 ### 12.2 시나리오 목록
 
