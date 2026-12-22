@@ -99,16 +99,6 @@ pub const fn local_dir() -> &'static str {
     ".fullops/local"
 }
 
-/// `find`의 필수 문서(고정 여섯. 설계 8.14절).
-pub const REQUIRED_DOCS: [&str; 6] = [
-    ".fullops/guide/FULLOPS.md",
-    ".fullops/guide/project.md",
-    ".fullops/guide/rules/common/README.md",
-    ".fullops/guide/rules/common/coding-style.md",
-    ".fullops/guide/rules/common/security.md",
-    ".fullops/guide/rules/common/testing.md",
-];
-
 /// 흐름 기록인가: `PLANS.md`, `inbox/`, `tasks/` 아래. `changed()`의 대상에서 빼고 기록 전용 커밋을 가릴 때 쓴다.
 pub fn is_record(path: &str) -> bool {
     path == RECORDS[0] || RECORDS[1..].iter().any(|dir| path.starts_with(dir))

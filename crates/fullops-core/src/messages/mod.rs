@@ -1,7 +1,6 @@
 //! 사용자에게 보이는 문구. 한국어이고 이 모듈에 둔다(설계 7.2절, 10.1절).
 //! 이 파일은 공통 조립 함수와 `parallel_brief`만 가진다(묶음 A). 규칙별 사유 문구는 묶음마다 자기 파일에 둔다(설계 18.2절).
 
-pub mod explore;
 pub mod flow;
 pub mod hook;
 pub mod install;
@@ -21,7 +20,6 @@ pub fn reason(id: MsgId, args: &[String]) -> String {
         .or_else(|| flow::reason(id.0, args))
         .or_else(|| merge::reason(id.0, args))
         .or_else(|| lint::reason(id.0, args))
-        .or_else(|| explore::reason(id.0, args))
         .or_else(|| install::reason(id.0, args))
         .unwrap_or_else(|| args.join(" "))
 }

@@ -244,14 +244,6 @@ fn mistakes_line() -> String {
     format!("- `{}`의 `{MISTAKES_HEADING}`", layout::guide("project.md"))
 }
 
-/// `inbox_lines`가 넣은 줄인가. 탐색(`find`·`context`)은 이 줄을 작성 글로 세지 않는다(검색어가 되지 않게).
-pub fn is_inbox_line(line: &str) -> bool {
-    let line = line.trim_end();
-    line == mistakes_line()
-        || (line.starts_with(&format!("- `{}/", layout::roles_dir()))
-            && line.ends_with(NOTE_LINE_TAIL))
-}
-
 /// 알릴 것이 있으면 `PLANS.md`에 더할 정리 과제 행 `(키, 담당, 목표)`. 열린 정리 행이 이미 있으면 `None`이다.
 /// 담당은 메모 주인 역할 가운데 첫째, 없으면 `fallback`(dev 모드의 주 담당이나 coordinator)이다.
 pub fn tidy_row(
@@ -398,7 +390,7 @@ mod tests {
     }
 
     #[test]
-    fn inbox_lines_are_recognised_for_search_exclusion() {
+    fn inbox_lines_name_the_note_and_the_mistakes() {
         let dev = RoleId::new("dev").unwrap();
         assert!(inbox_lines(&dev, "", "").is_empty());
         let lines = inbox_lines(
@@ -410,8 +402,6 @@ mod tests {
 ",
         );
         assert_eq!(lines.len(), 2);
-        assert!(lines.iter().all(|l| is_inbox_line(l)));
-        assert!(!is_inbox_line("- `.fullops/guide/roles/dev.md`를 고친다"));
     }
 
     #[test]

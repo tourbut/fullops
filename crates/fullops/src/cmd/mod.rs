@@ -9,7 +9,6 @@ mod doc;
 mod doctor;
 mod done;
 mod env;
-mod find;
 mod gc;
 pub mod help;
 mod hold;
@@ -74,7 +73,6 @@ const fn anywhere(mut c: Command) -> Command {
 
 pub static COMMANDS: &[Command] = &[
     command("route", "분류와 tuple 기록", route::run),
-    command("find", "지시서에 맞는 코드·문서 후보 찾기(추천)", find::run),
     command(
         "task",
         "인박스 생성(new), 재오픈(reopen), 끊긴 worker 복구(recover)",
@@ -160,6 +158,12 @@ pub static COMMANDS: &[Command] = &[
     )),
     anywhere(command("doctor", "설치와 레포 상태 점검", doctor::run)),
 ];
+
+/// 없어진 명령과 대신 할 일. `cli`가 모르는 명령 대신 이 글을 낸다.
+pub const REMOVED: &[(&str, &str)] = &[(
+    "find",
+    "코드와 문서는 에이전트의 검색 도구(`rg`, `git grep` 등)로 찾습니다.",
+)];
 
 /// 실행본 단계(설계 10.3절). hook의 `SelfInstall` 효과(S-04의 자동 설치)가 `install --only runtime`과 같은 함수를 부른다.
 pub(crate) use decision::{

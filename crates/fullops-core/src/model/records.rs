@@ -298,9 +298,6 @@ pub struct TaskNewRequest {
     pub reopen: bool,
 }
 
-/// 형식 버전. 이 값이 아닌 탐색 결과 파일은 없는 것으로 본다.
-pub const EXPLORE_V: u32 = 2;
-
 // ── 의존 목록과 설치 기록(설계 10.3·10.7절) ─────────────────────
 
 /// `deps.toml`. 읽기와 필드 규칙 검증은 `fullops-store::load_deps`가 한다. 모르는 표와 필드는 무시한다.
