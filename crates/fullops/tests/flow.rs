@@ -5228,3 +5228,70 @@ fn an_ungated_merge_uses_the_committed_base() {
     let ledger = read(&lead.join(".git/fullops/rsi/ledger.jsonl"));
     assert!(!ledger.contains("\"landed\""), "{ledger}");
 }
+
+/// 적은 뒤에 올린 같은 과제의 커밋은 다시 적기 전까지 채택을 막는다. 본문에서 언급만 한 커밋은 막지 않는다.
+#[test]
+fn a_later_commit_of_the_task_reopens_an_ungated_merge() {
+    let sb = rsi_repo(1, false);
+    let lead = sb.path("lead");
+    let push = || sb.git_ok(&lead, &["push", "-q", "origin", "HEAD"]);
+    let land = |sha: &str| sb.cli(&lead, &["rsi", "land", "RSI-1", "--sha", sha]);
+    let adopt = || {
+        let args = [
+            "rsi",
+            "set",
+            "RSI-1",
+            "--status",
+            "adopted",
+            "--evidence",
+            "확인함",
+        ];
+        said(&sb.cli(&lead, &args))
+    };
+    let first = trunk_commit(&sb, "src/a.py", "RSI-1: 무해한 커밋");
+    let note = trunk_commit(&sb, "src/note.py", "릴리스\n\nRSI-1을 담았다");
+    push();
+    assert_eq!(land(&first).code, Some(0));
+    let second = trunk_commit(&sb, ".github/workflows/ci.yml", "RSI-1: 뒤의 커밋");
+    push();
+    let text = adopt();
+    assert!(
+        text.contains("outdated") && text.contains(&second),
+        "{text}"
+    );
+    let run = land(&second);
+    assert_eq!(run.code, Some(0), "{}", said(&run));
+    assert!(
+        !run.stdout.contains(&note[..12]),
+        "사이의 커밋은 검사 범위에 든다: {}",
+        run.stdout
+    );
+    assert!(adopt().contains("violation"));
+}
+
+/// 위반이 있는 병합을 적은 뒤 깨끗한 보고가 생겨도 앞의 위반이 `rsi check`에 따로 보인다.
+#[test]
+fn a_later_report_keeps_the_violations_of_an_ungated_merge() {
+    let sb = rsi_repo(1, false);
+    let lead = sb.path("lead");
+    let sha = trunk_commit(&sb, ".github/workflows/ci.yml", "RSI-1: 병합");
+    sb.git_ok(&lead, &["push", "-q", "origin", "HEAD"]);
+    assert_eq!(
+        sb.cli(&lead, &["rsi", "land", "RSI-1", "--sha", &sha]).code,
+        Some(0)
+    );
+    let dev = sb.path("dev");
+    sb.write(&dev.join("src/b.py"), "print(1)\n");
+    sb.git_ok(&dev, &["add", "-A"]);
+    sb.git_ok(&dev, &["commit", "-qm", "RSI-1: 뒤의 수정"]);
+    let state = json!({"v": 1, "completions": [{"id": "msg_1", "dispatch": null, "key": "RSI-1", "role": "dev",
+        "branch": "fullops/dev", "sha": head(&sb, "dev"), "sha_source": "done", "outcome": "succeeded", "received_at": 20}]});
+    sb.write(&lead.join(".git/fullops/state.json"), &state.to_string());
+    let run = sb.cli(&lead, &["rsi", "check", "RSI-1"]);
+    assert_eq!(run.code, Some(2), "{}", said(&run));
+    let want = format!(
+        "앞서 적은 병합 {}: 보호 경로 변경: .github/workflows/ci.yml",
+        &sha[..12]
+    );
+    assert!(run.stdout.contains(&want), "{}", run.stdout);
+}

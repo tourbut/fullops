@@ -1650,7 +1650,8 @@ fn ungated<'a>(item: &'a Item, state: &State) -> Option<&'a Landed> {
     item.landed.as_ref().filter(|_| !reported(state, &item.id))
 }
 
-/// 그 과제의 가장 최근 완료 보고 SHA를 기준과 비교한다. 병합 뒤에는 리뷰 기록의 base, 없으면 `merge`가 레저에 적은 기준으로 본다. 못 보면 `None`.
+/// 그 과제의 범위 검사: 완료 보고가 있으면 그 보고, 없으면 `rsi land --sha`로 적은 병합을 본다.
+/// 적은 뒤에 보고가 생겼으면 적은 병합의 위반도 따로 이어 낸다(뒤의 보고로 덮이지 않고, 사람이 함께 보고 면제한다).
 fn check(
     repo: &Repo,
     config: &Config,
@@ -1658,11 +1659,32 @@ fn check(
     plan_keys: &BTreeSet<String>,
     item: &Item,
 ) -> Option<Check> {
-    let id = item.id.as_str();
     if let Some(l) = ungated(item, state) {
         return check_range(repo, state, plan_keys, item, &l.base, &l.sha)
             .map(|c| carry_waiver(repo, item, c));
     }
+    let mut c = check_report(repo, config, state, plan_keys, item)?;
+    if let Some(l) = &item.landed {
+        let past = check_range(repo, state, plan_keys, item, &l.base, &l.sha)?;
+        let approved = |v: &String| item.waiver.as_ref().is_some_and(|(_, w)| w.contains(v));
+        for v in past.violations {
+            let v = format!("앞서 적은 병합 {}: {v}", &l.sha[..l.sha.len().min(12)]);
+            c.waived &= approved(&v);
+            c.violations.push(v);
+        }
+    }
+    Some(c)
+}
+
+/// 그 과제의 가장 최근 완료 보고 SHA를 기준과 비교한다. 병합 뒤에는 리뷰 기록의 base, 없으면 `merge`가 레저에 적은 기준으로 본다. 못 보면 `None`.
+fn check_report(
+    repo: &Repo,
+    config: &Config,
+    state: &State,
+    plan_keys: &BTreeSet<String>,
+    item: &Item,
+) -> Option<Check> {
+    let id = item.id.as_str();
     let c = state
         .completions
         .iter()
@@ -3556,6 +3578,11 @@ fn set_cmd(ctx: &Ctx, now: i64, id: String, opts: &BTreeMap<&str, String>) -> Re
             );
         }
         if status == "adopted" {
+            if t.ungated
+                && let Some(why) = item.landed.as_ref().and_then(|l| outdated(&v, &id, l))
+            {
+                return refuse("outdated", why);
+            }
             // 검사하지 못한 변경은 채택하지 않는다
             let Some(bad) = t.check.as_ref().map(Check::blocking) else {
                 return refuse(
@@ -3565,18 +3592,6 @@ fn set_cmd(ctx: &Ctx, now: i64, id: String, opts: &BTreeMap<&str, String>) -> Re
                     ),
                 );
             };
-            // 완료 보고 전에 `rsi land --sha`로 적은 병합의 위반도 남는다(뒤의 보고로 덮이지 않는다)
-            let left = |l: &Landed| {
-                let waived = |v: &String| item.waiver.as_ref().is_some_and(|(_, w)| w.contains(v));
-                check_range(&v.repo, &v.state, &v.plan_keys, item, &l.base, &l.sha)
-                    .map_or(1, |c| c.violations.iter().filter(|v| !waived(v)).count())
-            };
-            let bad = bad
-                + if t.ungated {
-                    0
-                } else {
-                    item.landed.as_ref().map_or(0, left)
-                };
             if bad > 0 {
                 return refuse(
                     "violation",
@@ -4299,7 +4314,8 @@ fn land_sha_cmd(ctx: &Ctx, now: i64, id: String, sha: &str) -> Result<u8, CliErr
         );
     };
     let target = format!("refs/remotes/{remote}/{}", config.base);
-    // 작업 트리의 설정으로 다른 원격이나 브랜치를 기본 브랜치라고 하지 못하게, 그 브랜치에 커밋된 설정과 맞춘다
+    // 작업 트리의 설정으로 다른 원격이나 브랜치를 기본 브랜치라고 하지 못하게, 그 브랜치에 커밋된 설정과 맞춘다.
+    // shortcut: 다른 브랜치에 바꾼 설정까지 커밋해 push한 것은 못 가른다, 그런 일이 보이면 원격의 HEAD 브랜치와도 맞춘다
     let same = GitCli::cli(repo.root.clone())
         .show_blobs(&[(
             target.clone(),
@@ -4350,16 +4366,16 @@ fn land_sha_cmd(ctx: &Ctx, now: i64, id: String, sha: &str) -> Result<u8, CliErr
             format!("{sha}는 {id}를 시작하기 전의 커밋입니다. 이 과제의 병합이 아닙니다."),
         );
     }
-    if !trunk[at].names(&id) {
+    if !names(&trunk[at].message, &id) {
         return refuse(
             "no_key",
             format!(
-                "{sha}의 커밋 메시지에 과제 키 {id}가 없어 이 과제의 병합인지 확인하지 못합니다."
+                "{sha}의 커밋 메시지에 과제 키 {id}가 없어 이 과제의 병합인지 확인하지 못합니다. PR 제목이나 병합 커밋 메시지에 과제 키를 넣어야 적을 수 있습니다."
             ),
         );
     }
     // 뒤에 올린 같은 과제의 커밋을 빼고 적지 못한다
-    if let Some(newer) = trunk[..at].iter().find(|c| c.names(&id)) {
+    if let Some(newer) = trunk[..at].iter().find(|c| c.titled(&id)) {
         return refuse(
             "newer",
             format!(
@@ -4411,7 +4427,7 @@ fn land_sha_cmd(ctx: &Ctx, now: i64, id: String, sha: &str) -> Result<u8, CliErr
     human.extend(c.violations.iter().map(|x| format!("- {x}")));
     if !outside.is_empty() {
         human.push(format!(
-            "과제를 시작한 뒤 들어왔지만 메시지에 {id}가 없어 검사하지 않은 커밋 {}건: {}. 이 과제의 커밋이 있으면 직접 확인합니다.",
+            "과제를 시작한 뒤 들어왔지만 제목에 {id}가 없어 검사하지 않은 커밋 {}건: {}. 이 과제의 커밋이 있으면 직접 확인합니다.",
             outside.len(),
             outside.join(", ")
         ));
@@ -4428,6 +4444,31 @@ fn land_sha_cmd(ctx: &Ctx, now: i64, id: String, sha: &str) -> Result<u8, CliErr
     Ok(EXIT_OK)
 }
 
+/// `rsi land --sha`로 적은 뒤 기본 브랜치가 달라져 그 기록으로 채택할 수 없는 이유. 적은 뒤에 올린 같은 과제의 커밋을 놓치지 않는다.
+fn outdated(v: &Seen, id: &str, l: &Landed) -> Option<String> {
+    let again = format!("`fullops rsi land {id} --sha <병합 커밋>`으로 다시 적습니다.");
+    let seen = v.config.remote.as_ref().and_then(|remote| {
+        let trunk = trunk(&v.repo, &format!("refs/remotes/{remote}/{}", v.config.base))?;
+        let at = trunk.iter().position(|c| c.sha == l.sha)?;
+        Some(
+            trunk[..at]
+                .iter()
+                .find(|c| c.titled(id))
+                .map(|c| c.sha.clone()),
+        )
+    });
+    match seen {
+        None => Some(format!(
+            "{id}의 병합으로 적은 {}를 원격 기본 브랜치에서 찾지 못했습니다. {again}",
+            l.sha
+        )),
+        Some(Some(newer)) => Some(format!(
+            "{id}의 병합을 적은 뒤에 올린 커밋이 있습니다: {newer}. {again}"
+        )),
+        Some(None) => None,
+    }
+}
+
 /// 기본 브랜치 첫 부모 줄기의 커밋 하나.
 struct TrunkCommit {
     sha: String,
@@ -4435,12 +4476,20 @@ struct TrunkCommit {
     message: String,
 }
 
+/// 글에 과제 키가 낱말로 있는가(`RSI-1`은 `RSI-11`과 다르다).
+fn names(text: &str, id: &str) -> bool {
+    text.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '-'))
+        .any(|w| w == id)
+}
+
 impl TrunkCommit {
-    /// 커밋 메시지에 과제 키가 낱말로 있는가(`RSI-1`은 `RSI-11`과 다르다).
-    fn names(&self, id: &str) -> bool {
-        self.message
-            .split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '-'))
-            .any(|w| w == id)
+    /// 제목에 과제 키가 있는가. merge 커밋은 본문 첫 줄(GitHub의 PR 제목)도 제목으로 본다.
+    /// 본문에서 언급만 한 커밋(릴리스 노트, 후속 과제)은 세지 않는다.
+    fn titled(&self, id: &str) -> bool {
+        let mut lines = self.message.lines().filter(|l| !l.trim().is_empty());
+        let subject = lines.next().unwrap_or_default();
+        names(subject, id)
+            || (subject.starts_with("Merge ") && lines.next().is_some_and(|l| names(l, id)))
     }
 }
 
@@ -4449,8 +4498,9 @@ fn trunk(repo: &Repo, target: &str) -> Option<Vec<TrunkCommit>> {
     let argv = [
         "git",
         "log",
+        "--no-show-signature",
         "--first-parent",
-        "--format=%H %ct %B%x1e",
+        "--format=%H %ct %B%x00",
         target,
     ]
     .map(str::to_string);
@@ -4463,22 +4513,19 @@ fn trunk(repo: &Repo, target: &str) -> Option<Vec<TrunkCommit>> {
             message: parts.next().unwrap_or_default().into(),
         })
     };
-    out.ok().then(|| {
-        out.stdout_text()
-            .split('\u{1e}')
-            .filter_map(parse)
-            .collect()
-    })
+    out.ok()
+        .then(|| out.stdout_text().split('\0').filter_map(parse).collect())
 }
 
 /// 이 과제의 변경이 시작하는 기준과, 거기까지의 커밋 가운데 가장 앞의 자리: 병합 커밋의 첫 부모.
-/// 커밋 여럿을 fast-forward로 올렸으면 과제를 시작한 뒤의, 메시지에 과제 키가 있는 가장 앞 커밋까지 넓힌다.
+/// 커밋 여럿을 fast-forward로 올렸으면 과제를 시작한 뒤의, 제목에 과제 키가 있는 가장 앞 커밋까지 넓힌다.
 /// 그 사이의 다른 커밋도 함께 검사한다(범위는 넓어지기만 한다).
 /// shortcut: 키가 없는 앞 커밋은 못 보고 `outside`로 알리기만 한다, 그런 누락이 실제로 보이면 기준을 인자로 받는다
 fn task_base<'a>(commits: &'a [TrunkCommit], id: &str, started: i64) -> Option<(usize, &'a str)> {
     let first = commits
         .iter()
-        .rposition(|c| c.time >= started && c.names(id))?;
+        .rposition(|c| c.time >= started && c.titled(id))
+        .unwrap_or(0);
     commits.get(first + 1).map(|c| (first, c.sha.as_str()))
 }
 
@@ -6274,14 +6321,20 @@ mod tests {
             commit("f", 14, "뒤 커밋 (RSI-1)"),
             commit("e", 13, "RSI-11: 다른 과제"),
             commit("d", 3, "시계가 어긋난 커밋"),
-            commit("c", 12, "앞 커밋\n\nRSI-1의 첫 부분"),
+            commit("c", 12, "Merge pull request #1 from x\n\nRSI-1: 앞 커밋"),
             commit("b", 9, "RSI-1: 시작 전 제안 문서"),
             commit("a", 1, "처음"),
         ];
         assert_eq!(task_base(&log, "RSI-1", 10), Some((3, "b")));
         assert_eq!(task_base(&log[1..], "RSI-11", 10), Some((0, "d")));
-        // 키가 있는 커밋이 시작 뒤에 없거나 부모가 없으면 범위를 정하지 못한다
-        assert_eq!(task_base(&log, "RSI-2", 10), None);
+        // 제목에 키가 있는 앞 커밋이 없으면 첫 부모다. 본문의 언급으로는 넓히지 않는다
+        let release = [
+            commit("h", 15, "RSI-1: 병합"),
+            commit("g", 14, "릴리스\n\nRSI-1을 담았다"),
+            commit("f", 13, "앞"),
+        ];
+        assert_eq!(task_base(&release, "RSI-1", 10), Some((0, "g")));
+        // 부모가 없으면 범위를 정하지 못한다
         assert_eq!(task_base(&[commit("a", 11, "RSI-1")], "RSI-1", 10), None);
     }
 
