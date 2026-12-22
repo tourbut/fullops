@@ -134,6 +134,9 @@ pub fn notice(key: &str) -> &'static str {
 /// 역할 규칙이 없는 체크아웃(rsi 워크트리 같은 분리 HEAD)의 안내. 완료 보고가 없다는 것까지 적는다.
 pub const OTHER_SEAT: &str = "이 체크아웃에는 역할 규칙이 적용되지 않는다. 완료 보고(`fullops done`·`worker_done`)는 없고, RSI 회차는 `fullops rsi record`로 끝낸다";
 
+/// 같은 체크아웃이라도 배정이 묶인 세션의 안내: `fullops done`은 R-01로 거절되고 보고는 preamble의 `worker_done`이다.
+pub const OTHER_SEAT_DISPATCHED: &str = "이 체크아웃에는 역할 규칙이 적용되지 않는다. 배정(dispatch)을 받은 세션이라 끝나면 `fullops done` 없이 preamble의 `worker_done`을 바로 보낸다. RSI 회차는 그 전에 `fullops rsi record`로 적는다";
+
 /// 역할 안내(설계 7.7절의 5종과 좌석 `Other`·`Reviewer`의 한 줄).
 pub enum RoleGuide<'a> {
     DevPrimary,

@@ -30,7 +30,9 @@ fn report_lines(text: &str) -> Vec<&str> {
 }
 
 /// R-12가 디자인 스킬 사용 기록을 요구하는 UI 파일 확장자. 코드 확장자(`[code]`)를 거친 변경 파일에만 댄다.
-const UI_EXTENSIONS: [&str; 8] = [".tsx", ".jsx", ".vue", ".svelte", ".css", ".scss", ".less", ".html"];
+const UI_EXTENSIONS: [&str; 8] = [
+    ".tsx", ".jsx", ".vue", ".svelte", ".css", ".scss", ".less", ".html",
+];
 
 /// `HEAD` 커밋의 제목이 `fullops: 완료 기록 <KEY> (<R>)`이면 그 키와 역할.
 /// 최근 `depth`개 커밋 가운데 가장 새 완료 기록 커밋의 과제와 역할.
@@ -111,7 +113,11 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         return Err(CliError::Refused(vec![refusal(
             "R-01",
             &["seat"],
-            "배정받은 역할 워크트리에서 실행한다",
+            // 배정이 묶인 세션은 옮겨 갈 역할 워크트리가 없다. 정산은 `worker_done`이 한다
+            match actor.dispatch {
+                Some(_) => "`fullops done` 없이 preamble의 `worker_done`을 바로 보낸다",
+                None => "배정받은 역할 워크트리에서 실행한다",
+            },
             2,
         )]));
     };
