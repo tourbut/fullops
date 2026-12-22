@@ -2396,3 +2396,30 @@ fn a_dispatched_session_without_a_role_is_told_to_send_worker_done() {
         "{status}"
     );
 }
+
+/// 역할 없는 체크아웃에서 배정이 묶인 세션의 Stop(X-03)은 늘 거절되는 `fullops done`을 권하지 않는다. 역할 워크트리의 문구는 그대로다.
+#[test]
+fn x03_without_a_role_points_to_worker_done() {
+    let h = Hooks::new(&Setup::default());
+    let live = |id: &str| orca_shapes::worker("run_1", id, "task", "term", false, "live");
+    h.sb.orca_rule(
+        json!({"when": ["worker-show"], "stdout": {"ok": true, "result": live("ctx_9")}}),
+    );
+    let direct = "`fullops done` 없이 preamble의 `worker_done`을 바로 보낸다";
+    let own = "`fullops done`을 실행하고 출력된 본문으로";
+    h.prompt("dev", "role", PREAMBLE);
+    let out = h.stop("dev", "role", &[]);
+    assert!(
+        reason(&out).starts_with("FullOps[X-03]: ") && reason(&out).contains(own),
+        "{out}"
+    );
+    h.sb.git_ok(&h.sb.path("dev"), &["checkout", "-q", "--detach"]);
+    h.prompt("dev", "none", PREAMBLE);
+    let out = h.stop("dev", "none", &[]);
+    assert!(
+        reason(&out).starts_with("FullOps[X-03]: ")
+            && reason(&out).contains(direct)
+            && !reason(&out).contains(own),
+        "{out}"
+    );
+}
