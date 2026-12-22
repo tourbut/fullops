@@ -1636,6 +1636,20 @@ fn violations(
     (out, net)
 }
 
+/// 성공했고 닫히지 않은 완료 보고가 있는가.
+fn reported(state: &State, id: &str) -> bool {
+    state.completions.iter().any(|c| {
+        c.key.as_ref().is_some_and(|k| k.as_str() == id)
+            && c.outcome == WorkOutcome::Succeeded
+            && !c.extra.contains_key("closed")
+    })
+}
+
+/// 판정에 쓰는 `rsi land --sha`의 기록. 그 뒤에 완료 보고가 생겼으면 보고가 정본이다(`land`는 보고가 있으면 적지 않는다).
+fn ungated<'a>(item: &'a Item, state: &State) -> Option<&'a Landed> {
+    item.landed.as_ref().filter(|_| !reported(state, &item.id))
+}
+
 /// 그 과제의 가장 최근 완료 보고 SHA를 기준과 비교한다. 병합 뒤에는 리뷰 기록의 base, 없으면 `merge`가 레저에 적은 기준으로 본다. 못 보면 `None`.
 fn check(
     repo: &Repo,
@@ -1645,7 +1659,7 @@ fn check(
     item: &Item,
 ) -> Option<Check> {
     let id = item.id.as_str();
-    if let Some(l) = &item.landed {
+    if let Some(l) = ungated(item, state) {
         return check_range(repo, state, plan_keys, item, &l.base, &l.sha)
             .map(|c| carry_waiver(repo, item, c));
     }
@@ -2080,7 +2094,7 @@ fn track(item: &Item, v: &Seen, now: i64) -> Track {
     let landed = completions
         .iter()
         .filter_map(|c| landed_time(&v.repo, &v.config.base, c))
-        .chain(item.landed.as_ref().map(|l| l.at))
+        .chain(ungated(item, &v.state).map(|l| l.at))
         .max();
     let failed = completions
         .iter()
@@ -2099,7 +2113,7 @@ fn track(item: &Item, v: &Seen, now: i64) -> Track {
         title: item.title.clone(),
         phase,
         landed_at: landed,
-        ungated: item.landed.is_some(),
+        ungated: ungated(item, &v.state).is_some(),
         judge: landed.map(|t| verdict(&v.signals, item, t, now)),
         check: check(&v.repo, &v.config, &v.state, &v.plan_keys, item),
         signal: item.signal.clone(),
@@ -3228,7 +3242,7 @@ fn handoff_cmd(
     let state = read_records(repo).0;
     let base = ctx.config()?.base.clone();
     let landed = |i: &Item| {
-        i.landed.is_some()
+        ungated(i, &state).is_some()
             || state.completions.iter().any(|c| {
                 c.key.as_ref().is_some_and(|k| k.as_str() == i.id)
                     && landed_time(repo, &base, c).is_some()
@@ -3551,6 +3565,18 @@ fn set_cmd(ctx: &Ctx, now: i64, id: String, opts: &BTreeMap<&str, String>) -> Re
                     ),
                 );
             };
+            // 완료 보고 전에 `rsi land --sha`로 적은 병합의 위반도 남는다(뒤의 보고로 덮이지 않는다)
+            let left = |l: &Landed| {
+                let waived = |v: &String| item.waiver.as_ref().is_some_and(|(_, w)| w.contains(v));
+                check_range(&v.repo, &v.state, &v.plan_keys, item, &l.base, &l.sha)
+                    .map_or(1, |c| c.violations.iter().filter(|v| !waived(v)).count())
+            };
+            let bad = bad
+                + if t.ungated {
+                    0
+                } else {
+                    item.landed.as_ref().map_or(0, left)
+                };
             if bad > 0 {
                 return refuse(
                     "violation",
@@ -4259,19 +4285,8 @@ fn land_sha_cmd(ctx: &Ctx, now: i64, id: String, sha: &str) -> Result<u8, CliErr
             ),
         );
     };
-    if let Some(l) = &item.landed {
-        return refuse(
-            "landed",
-            format!("{id}의 병합은 이미 {}로 적었습니다.", l.sha),
-        );
-    }
     // 완료 보고가 있으면 게이트를 거치는 길이 있다
-    let reported = v.state.completions.iter().any(|c| {
-        c.key.as_ref().is_some_and(|k| k.as_str() == id)
-            && c.outcome == WorkOutcome::Succeeded
-            && !c.extra.contains_key("closed")
-    });
-    if reported {
+    if reported(&v.state, &id) {
         return refuse(
             "reported",
             format!("{id}에는 완료 보고가 있습니다. `fullops merge {id}`로 통합을 기록합니다."),
@@ -4284,6 +4299,25 @@ fn land_sha_cmd(ctx: &Ctx, now: i64, id: String, sha: &str) -> Result<u8, CliErr
         );
     };
     let target = format!("refs/remotes/{remote}/{}", config.base);
+    // 작업 트리의 설정으로 다른 원격이나 브랜치를 기본 브랜치라고 하지 못하게, 그 브랜치에 커밋된 설정과 맞춘다
+    let same = GitCli::cli(repo.root.clone())
+        .show_blobs(&[(
+            target.clone(),
+            fullops_core::layout::config_toml().to_string(),
+        )])
+        .yes()
+        .and_then(|mut blobs| blobs.pop()?)
+        .and_then(|text| fullops_store::parse_config(&String::from_utf8_lossy(&text)).ok())
+        .is_some_and(|c| c.base == config.base && c.remote == config.remote);
+    if !same {
+        return refuse(
+            "base_differs",
+            format!(
+                "작업 트리의 `[git]` base·remote가 {remote}/{}에 커밋된 설정과 다르거나 그 설정을 읽지 못했습니다.",
+                config.base
+            ),
+        );
+    }
     let absent = || {
         format!(
             "{sha}가 {remote}/{}의 첫 부모 줄기에 없습니다. `git fetch` 뒤 PR의 병합 커밋(squash 커밋이나 merge 커밋)을 줍니다.",
@@ -4306,6 +4340,9 @@ fn land_sha_cmd(ctx: &Ctx, now: i64, id: String, sha: &str) -> Result<u8, CliErr
     let Some(at) = trunk.iter().position(|c| c.sha == full.as_str()) else {
         return refuse("not_on_base", absent());
     };
+    if item.landed.as_ref().is_some_and(|l| l.sha == full.as_str()) {
+        return refuse("landed", format!("{id}의 병합은 이미 {sha}로 적었습니다."));
+    }
     let landed_at = trunk[at].time;
     if landed_at < started {
         return refuse(
@@ -4313,13 +4350,39 @@ fn land_sha_cmd(ctx: &Ctx, now: i64, id: String, sha: &str) -> Result<u8, CliErr
             format!("{sha}는 {id}를 시작하기 전의 커밋입니다. 이 과제의 병합이 아닙니다."),
         );
     }
-    let Some(base) = task_base(&trunk[at..], &id, started) else {
+    if !trunk[at].names(&id) {
+        return refuse(
+            "no_key",
+            format!(
+                "{sha}의 커밋 메시지에 과제 키 {id}가 없어 이 과제의 병합인지 확인하지 못합니다."
+            ),
+        );
+    }
+    // 뒤에 올린 같은 과제의 커밋을 빼고 적지 못한다
+    if let Some(newer) = trunk[..at].iter().find(|c| c.names(&id)) {
+        return refuse(
+            "newer",
+            format!(
+                "{id}의 더 새 커밋이 있습니다: {}. 그 커밋으로 적으면 앞 커밋까지 함께 검사합니다.",
+                &newer.sha[..12]
+            ),
+        );
+    }
+    let Some((first, base)) = task_base(&trunk[at..], &id, started) else {
         return refuse(
             "not_checked",
             format!("{sha}의 부모 커밋이 없어 범위를 검사하지 못했습니다."),
         );
     };
-    let Some(c) = check_range(repo, &v.state, &v.plan_keys, item, base, full.as_str()) else {
+    // 과제를 시작한 뒤 들어왔지만 키가 없어 검사하지 않은 커밋
+    let outside: Vec<&str> = trunk[..at]
+        .iter()
+        .chain(&trunk[at + first + 1..])
+        .filter(|c| c.time >= started)
+        .map(|c| &c.sha[..12])
+        .collect();
+    let checked = check_range(repo, &v.state, &v.plan_keys, item, base, full.as_str());
+    let Some(c) = checked.map(|c| carry_waiver(repo, item, c)) else {
         return refuse(
             "not_checked",
             format!("{id}의 범위 검사를 하지 못했습니다(git diff 실패). 적지 않습니다."),
@@ -4333,7 +4396,7 @@ fn land_sha_cmd(ctx: &Ctx, now: i64, id: String, sha: &str) -> Result<u8, CliErr
             id: Some(id.clone()),
             note: Some(UNGATED.into()),
             metrics: Some(json!({
-                "sha": c.sha, "base": c.base, "at": landed_at, "violations": c.violations, "ungated": true,
+                "sha": c.sha, "base": c.base, "at": landed_at, "violations": c.violations, "ungated": true, "outside": outside,
             })),
             autonomy: (!lead).then(|| "agent".into()),
             ..Line::default()
@@ -4346,14 +4409,21 @@ fn land_sha_cmd(ctx: &Ctx, now: i64, id: String, sha: &str) -> Result<u8, CliErr
         c.violations.len()
     )];
     human.extend(c.violations.iter().map(|x| format!("- {x}")));
-    if !c.violations.is_empty() {
+    if !outside.is_empty() {
+        human.push(format!(
+            "과제를 시작한 뒤 들어왔지만 메시지에 {id}가 없어 검사하지 않은 커밋 {}건: {}. 이 과제의 커밋이 있으면 직접 확인합니다.",
+            outside.len(),
+            outside.join(", ")
+        ));
+    }
+    if c.blocking() > 0 {
         human.push(format!(
             "위반이 있어 `adopted`로 닫지 못합니다. 사람이 승인한 결정이 있으면 `fullops rsi check {id} --decision <결정 ID>`로 면제를 적습니다."
         ));
     }
     ctx.print(
         &human.join("\n"),
-        json!({ "id": id, "sha": c.sha, "ungated": true, "check": c }),
+        json!({ "id": id, "sha": c.sha, "ungated": true, "outside": outside, "check": c }),
     );
     Ok(EXIT_OK)
 }
@@ -4362,42 +4432,54 @@ fn land_sha_cmd(ctx: &Ctx, now: i64, id: String, sha: &str) -> Result<u8, CliErr
 struct TrunkCommit {
     sha: String,
     time: i64,
-    subject: String,
+    message: String,
+}
+
+impl TrunkCommit {
+    /// 커밋 메시지에 과제 키가 낱말로 있는가(`RSI-1`은 `RSI-11`과 다르다).
+    fn names(&self, id: &str) -> bool {
+        self.message
+            .split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '-'))
+            .any(|w| w == id)
+    }
 }
 
 /// 첫 부모 줄기의 커밋(새것부터). 읽지 못하면 `None`.
 fn trunk(repo: &Repo, target: &str) -> Option<Vec<TrunkCommit>> {
-    let argv = ["git", "log", "--first-parent", "--format=%H %ct %s", target].map(str::to_string);
+    let argv = [
+        "git",
+        "log",
+        "--first-parent",
+        "--format=%H %ct %B%x1e",
+        target,
+    ]
+    .map(str::to_string);
     let out = fullops_ext::run(&argv, &repo.root, Duration::from_secs(30), &[], None);
-    let parse = |line: &str| {
-        let mut parts = line.splitn(3, ' ');
+    let parse = |entry: &str| {
+        let mut parts = entry.trim_start().splitn(3, ' ');
         Some(TrunkCommit {
-            sha: parts.next()?.into(),
+            sha: parts.next().filter(|s| s.len() >= 12)?.into(),
             time: parts.next()?.parse().ok()?,
-            subject: parts.next().unwrap_or_default().into(),
+            message: parts.next().unwrap_or_default().into(),
         })
     };
-    out.ok()
-        .then(|| out.stdout_text().lines().filter_map(parse).collect())
+    out.ok().then(|| {
+        out.stdout_text()
+            .split('\u{1e}')
+            .filter_map(parse)
+            .collect()
+    })
 }
 
-/// 이 과제의 변경이 시작하는 기준: 병합 커밋의 첫 부모. 커밋 여럿을 fast-forward로 올렸으면 과제를 시작한 뒤의,
-/// 제목에 과제 키가 있는 가장 앞 커밋까지 넓힌다. 그 사이의 다른 커밋도 함께 검사한다(범위는 넓어지기만 한다).
-/// shortcut: 제목에 키가 없는 앞 커밋은 못 본다, 그런 누락이 실제로 보이면 기준을 인자로 받는다
-fn task_base<'a>(commits: &'a [TrunkCommit], id: &str, started: i64) -> Option<&'a str> {
-    let named = |c: &TrunkCommit| {
-        c.subject
-            .split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '-'))
-            .any(|w| w == id)
-    };
+/// 이 과제의 변경이 시작하는 기준과, 거기까지의 커밋 가운데 가장 앞의 자리: 병합 커밋의 첫 부모.
+/// 커밋 여럿을 fast-forward로 올렸으면 과제를 시작한 뒤의, 메시지에 과제 키가 있는 가장 앞 커밋까지 넓힌다.
+/// 그 사이의 다른 커밋도 함께 검사한다(범위는 넓어지기만 한다).
+/// shortcut: 키가 없는 앞 커밋은 못 보고 `outside`로 알리기만 한다, 그런 누락이 실제로 보이면 기준을 인자로 받는다
+fn task_base<'a>(commits: &'a [TrunkCommit], id: &str, started: i64) -> Option<(usize, &'a str)> {
     let first = commits
         .iter()
-        .take_while(|c| c.time >= started)
-        .enumerate()
-        .filter(|(n, c)| *n == 0 || named(c))
-        .map(|(n, _)| n)
-        .last()?;
-    commits.get(first + 1).map(|c| c.sha.as_str())
+        .rposition(|c| c.time >= started && c.names(id))?;
+    commits.get(first + 1).map(|c| (first, c.sha.as_str()))
 }
 
 fn pause_cmd(ctx: &Ctx, now: i64, opts: &BTreeMap<&str, String>) -> Result<u8, CliError> {
@@ -6182,25 +6264,25 @@ mod tests {
 
     #[test]
     fn an_ungated_range_only_widens_to_keyed_commits_after_the_start() {
-        let commit = |sha: &str, time: i64, subject: &str| TrunkCommit {
+        let commit = |sha: &str, time: i64, message: &str| TrunkCommit {
             sha: sha.into(),
             time,
-            subject: subject.into(),
+            message: message.into(),
         };
-        // 새것부터. RSI-1은 10에 시작했다
+        // 새것부터. RSI-1은 10에 시작했다. 시각이 뒤섞인 커밋(d)이 끼어도 그 앞을 본다
         let log = [
-            commit("e", 14, "뒤 커밋"),
-            commit("d", 13, "RSI-11: 다른 과제"),
-            commit("c", 12, "feat(RSI-1): 앞 커밋"),
+            commit("f", 14, "뒤 커밋 (RSI-1)"),
+            commit("e", 13, "RSI-11: 다른 과제"),
+            commit("d", 3, "시계가 어긋난 커밋"),
+            commit("c", 12, "앞 커밋\n\nRSI-1의 첫 부분"),
             commit("b", 9, "RSI-1: 시작 전 제안 문서"),
             commit("a", 1, "처음"),
         ];
-        assert_eq!(task_base(&log, "RSI-1", 10), Some("b"));
-        // 키가 있는 앞 커밋이 없으면 첫 부모다
-        assert_eq!(task_base(&log, "RSI-2", 10), Some("d"));
-        // 부모가 없는 커밋과 시작 전의 커밋은 범위를 정하지 못한다
-        assert_eq!(task_base(&log[4..], "RSI-1", 0), None);
-        assert_eq!(task_base(&log[3..], "RSI-1", 10), None);
+        assert_eq!(task_base(&log, "RSI-1", 10), Some((3, "b")));
+        assert_eq!(task_base(&log[1..], "RSI-11", 10), Some((0, "d")));
+        // 키가 있는 커밋이 시작 뒤에 없거나 부모가 없으면 범위를 정하지 못한다
+        assert_eq!(task_base(&log, "RSI-2", 10), None);
+        assert_eq!(task_base(&[commit("a", 11, "RSI-1")], "RSI-1", 10), None);
     }
 
     #[test]
