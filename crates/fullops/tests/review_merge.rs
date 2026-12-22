@@ -930,6 +930,35 @@ fn review_of_old_sha_does_not_cover_fix_commit() {
     assert!(w.contains(new.as_str(), "origin/main"));
 }
 
+/// 키와 범위를 함께 주면 그 범위를 본다. `--to`가 없으면 보고된 SHA, 보고가 없으면 HEAD다.
+#[test]
+fn need_takes_a_range_with_a_key() {
+    let mut w = World::new();
+    let sha = w.work("src/big.py", 400);
+    let dev = w.sb.path("dev");
+    let need = |w: &World, dir: &Path, args: &[&str]| {
+        let run =
+            w.sb.cli(dir, &[&["review", "need", "--json"], args].concat());
+        expect(&run, 0, &[]);
+        out(&run)
+    };
+    let range = ["--from", "origin/main", "--to", sha.as_str()];
+    let plain = need(&w, &dev, &range);
+    assert_eq!(plain["code_lines"], json!(400));
+    // 보고가 없는 키
+    assert_eq!(need(&w, &dev, &[&["A-1"][..], &range].concat()), plain);
+    let from = ["A-1", "--from", "origin/main"];
+    assert_eq!(need(&w, &dev, &from), plain);
+    // 보고가 있으면 다른 체크아웃의 HEAD가 아니라 보고된 SHA를 본다
+    w.report("A-1", &sha);
+    assert_eq!(need(&w, &w.sb.path("lead"), &from), plain);
+    expect(
+        &w.cli(&["review", "need", "A-1", "--to", "없는-ref"]),
+        1,
+        &["--to"],
+    );
+}
+
 /// 2.4.0: 수락된 리뷰 뒤의 작은 수정은 그 수정분 크기로 다시 잰다(증분 판정). 새 리뷰 없이 병합한다.
 #[test]
 fn small_fix_after_accepted_review_merges_without_new_review() {

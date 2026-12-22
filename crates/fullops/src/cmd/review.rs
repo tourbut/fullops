@@ -382,15 +382,26 @@ fn need(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
                 rev("to", to.unwrap_or("HEAD"))?,
             )
         }
-        (Some(_), None, None) => {
+        (Some(_), from, to) => {
             let key = task_key(parsed.key.clone())?;
-            let subject = subject(ctx, &git, &load_state(ctx)?, &key, None)?;
-            (subject.base, subject.head)
-        }
-        _ => {
-            return Err(CliError::Usage(
-                "사용법: fullops review need <KEY> | [--from <ref>] [--to <ref>]".into(),
-            ));
+            let state = load_state(ctx)?;
+            let from = from.map(|r| rev("from", r)).transpose()?;
+            let to = to.map(|r| rev("to", r)).transpose()?;
+            // 통합 대기 보고가 있으면 `--to`의 기본값은 그 SHA다. 보고 없는 직접 작업에 `--from`만 주면 HEAD를 본다
+            let reported = state
+                .completions
+                .iter()
+                .any(|c| c.key.as_ref() == Some(&key) && !c.direct && c.landed_at.is_none());
+            let head = match &to {
+                Some(sha) => Some(sha.as_str()),
+                None if from.is_some() && !reported => {
+                    ctx.note("범위: --to HEAD(이 과제의 완료 보고가 없다)");
+                    Some("HEAD")
+                }
+                None => None,
+            };
+            let subject = subject(ctx, &git, &state, &key, head)?;
+            (from.unwrap_or(subject.base), subject.head)
         }
     };
     let (mut need, fell_back) = need_for(&git, &base, &head)?;
