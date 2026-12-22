@@ -98,10 +98,21 @@ fullops doc stamp --path <경로> [--owner <담당>] [--summary \"<요약>\"] [-
     ("gc", "fullops gc"),
     (
         "rsi",
-        "fullops rsi gate|tick|observe|add|set|record|release|land|pause|resume|handoff|check|dream|lesson [<ID>] [옵션]
-옵션(하위 명령마다 받는 것이 다르다): --kind --component --title --hypothesis --done-when --signal --status
-        --note --evidence --text --decision --to --minutes --reason --why --autonomy --summary --next --end --version --tag --sha
-        (모두 값을 받는다) --self --all --supersede",
+        "fullops rsi gate
+fullops rsi tick [--all]
+fullops rsi observe [<ID>] [--all]
+fullops rsi add --kind <improve|feature|prune|upstream> --title \"<제목>\" --hypothesis \"<가설>\" --done-when \"<완료 조건>\" [--signal <신호>] [--component <구성요소>]
+fullops rsi handoff <ID> [--to <주소> | --self] [--why \"<고른 근거>\"]
+fullops rsi check <ID> [--decision <결정 ID>]
+fullops rsi set <ID> --status <adopted|no_effect|regressed|rejected|refuted|dropped|reverted> [--note \"<왜>\"] [--evidence \"<명령과 결과>\"] [--supersede]
+fullops rsi set <ID> --note \"<메모>\"
+fullops rsi land [<ID> --sha <병합 커밋>]
+fullops rsi release <ID> --version <판> --tag <태그>
+fullops rsi record --summary \"<이번 회차에 한 일>\" --next \"<다음 회차에 볼 것>\" --end \"<끝난 이유>\"
+fullops rsi dream
+fullops rsi lesson [<L-ID>] [--text \"<한 줄, 200자까지>\"] [--evidence <ID,ID>] [--status <active|retired>] [--note \"<왜>\"]
+fullops rsi pause --minutes <N> [--reason <limit|credit>]
+fullops rsi resume [--autonomy agent]   (사람이 터미널에서 직접)",
     ),
     ("status", "fullops status [--fetch] [--summary]"),
     (
@@ -133,6 +144,17 @@ fullops install --retire-python --restore <시각> [--apply]",
     ),
     ("doctor", "fullops doctor"),
 ];
+
+/// 하위 명령 `sub`의 사용법 줄들.
+pub fn forms(command: &str, sub: &str) -> Vec<&'static str> {
+    let head = ["fullops", command, sub];
+    USAGE
+        .iter()
+        .filter(|(name, _)| *name == command)
+        .flat_map(|(_, usage)| usage.lines())
+        .filter(|line| line.split_whitespace().take(3).eq(head))
+        .collect()
+}
 
 /// 명령 하나의 도움말: 한 줄 설명, 사용법, 공통 옵션.
 pub fn text(command: &Command) -> String {

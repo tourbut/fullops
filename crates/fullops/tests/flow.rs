@@ -5295,3 +5295,68 @@ fn a_later_report_keeps_the_violations_of_an_ungated_merge() {
     );
     assert!(run.stdout.contains(&want), "{}", run.stdout);
 }
+
+/// `rsi`의 사용법 오류가 권하는 명령을 그대로 실행하면 이어진다. 잘못 적은 ID를 고쳐 실행하지는 않는다.
+#[test]
+fn rsi_usage_errors_give_a_command_that_runs() {
+    let sb = Sandbox::with(&Setup::default());
+    let lead = sb.path("lead");
+    let run = |args: &[&str]| sb.cli(&lead, &[&["rsi"], args].concat());
+    // 거절 글에서 "바로 실행" 명령을 꺼내 그대로 실행한다
+    let follow = |args: &[&str]| {
+        let refused = run(args);
+        assert_eq!(refused.code, Some(1), "{args:?}: {}", refused.stdout);
+        let command = refused
+            .stderr
+            .split("바로 실행: `fullops rsi ")
+            .nth(1)
+            .and_then(|rest| rest.split('`').next())
+            .unwrap_or_else(|| panic!("{args:?}: {}", refused.stderr))
+            .to_string();
+        let next = run(&command.split(' ').collect::<Vec<_>>());
+        // 검사할 것이 없으면(2) `check`는 까닭을 답한다. 사용법 오류(1)로 되돌아가지 않는다
+        assert_ne!(next.code, Some(1), "{command}: {}", next.stderr);
+        (command, refused.stderr)
+    };
+    assert_eq!(follow(&["check", "A-1"]).0, "observe");
+    let added = run(&[
+        "add",
+        "--kind",
+        "improve",
+        "--title",
+        "t",
+        "--hypothesis",
+        "h",
+        "--done-when",
+        "d",
+    ]);
+    assert_eq!(added.code, Some(0), "{}", added.stderr);
+
+    for wrong in ["rsi-1", "RSI1", "1"] {
+        assert_eq!(follow(&["check", wrong]).0, "check RSI-1");
+    }
+    assert_eq!(
+        follow(&["check", "RSI-1", "--sha", "abc", "extra"]).0,
+        "check RSI-1"
+    );
+    let (command, text) = follow(&["check", "A-1"]);
+    assert_eq!(command, "observe RSI-1");
+    assert!(text.contains("범위 검사 대상이 아닙니다"), "{text}");
+    assert!(
+        text.contains("사용법: fullops rsi check <ID>") && !text.contains("fullops rsi set"),
+        "{text}"
+    );
+    assert_eq!(follow(&["check"]).0, "observe RSI-1");
+    assert_eq!(follow(&["list"]).0, "observe");
+    assert_eq!(follow(&["RSI-1"]).0, "observe RSI-1");
+    // 상태를 바꾸는 명령은 ID를 채운 사용법만 준다
+    let run = run(&["set", "RSI-1", "--status", "started"]);
+    assert_eq!(run.code, Some(1));
+    assert!(
+        run.stderr
+            .contains("사용법: fullops rsi set RSI-1 --status <adopted|")
+            && !run.stderr.contains("바로 실행"),
+        "{}",
+        run.stderr
+    );
+}

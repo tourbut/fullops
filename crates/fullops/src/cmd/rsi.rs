@@ -2438,10 +2438,86 @@ fn write_lessons(repo: &Repo) {
 
 // ---- 명령 ----
 
-const USAGE: &str = "사용법: fullops rsi gate | tick | observe [--all] | add --kind improve|feature|prune|upstream --title \"…\" --hypothesis \"…\" --done-when \"…\" [--signal <신호>] [--component <구성요소>] | handoff <ID> [--to <주소>|--self] [--why \"…\"] | check <ID> [--decision <결정 ID>] | set <ID> --status <상태> [--note \"…\"] [--evidence \"…\"] | dream | lesson [<L-ID>] [--text \"<한 줄, 200자까지>\"] [--evidence <ID,ID>] [--status active|retired] [--note \"…\"] | release <ID> --version <판> --tag <태그> | record --summary \"…\" --next \"…\" --end \"…\" | land [<ID> --sha <병합 커밋>] | pause --minutes <N> [--reason limit|credit] | resume [--autonomy agent]";
+/// 레저의 과제를 가리키는 하위 명령.
+const ID_VERBS: &[&str] = &["check", "observe", "handoff", "set", "release", "land"];
 
-pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
-    let (mut verb, mut id) = (None, None);
+/// 사용법 오류에 붙이는 다음 할 일: 그 하위 명령의 사용법과, 레저의 ID를 채워 그대로 실행되는 읽기 명령.
+/// 상태를 바꾸는 명령은 채워 주지 않는다. 잘못 적은 ID를 고쳐 실행하지도 않는다.
+fn usage_hint(ctx: &Ctx, verb: Option<&str>, id: Option<&str>) -> String {
+    let items = ctx.repo().map(|r| read_ledger(r).items).unwrap_or_default();
+    let plain = |s: &str| {
+        let s = s.chars().filter(char::is_ascii_alphanumeric);
+        s.collect::<String>().to_ascii_lowercase()
+    };
+    // `rsi-7`·`RSI7`·`7`은 RSI-7을 뜻한 것이다
+    let near = |x: &str| {
+        let x = plain(x);
+        let same = |i: &&Item| plain(&i.id) == x || plain(&i.id) == format!("rsi{x}");
+        items.iter().find(same).map(|i| i.id.as_str())
+    };
+    let forms = verb.map_or(Vec::new(), |v| super::help::forms("rsi", v));
+    let known = id.filter(|id| items.iter().any(|i| i.id == *id));
+    let mut out = Vec::new();
+    let Some(verb) = verb.filter(|_| !forms.is_empty()) else {
+        let run = match verb.and_then(near) {
+            Some(id) => format!("fullops rsi observe {id}"),
+            None => "fullops rsi observe".into(),
+        };
+        out.push(format!("바로 실행: `{run}`(레저와 후보를 읽기만 한다)"));
+        out.push("하위 명령 전부: `fullops help rsi`".into());
+        return out.join("\n");
+    };
+    let form = forms.join("\n        ");
+    out.push(format!(
+        "사용법: {}",
+        known.map_or(form.clone(), |id| form.replace("<ID>", id))
+    ));
+    if !ID_VERBS.contains(&verb) {
+        return out.join("\n");
+    }
+    let reads = matches!(verb, "check" | "observe");
+    match (known, id.and_then(near)) {
+        (Some(id), _) if reads => out.push(format!("바로 실행: `fullops rsi {verb} {id}`")),
+        (Some(_), _) => {}
+        (None, Some(id)) if reads => out.push(format!("바로 실행: `fullops rsi {verb} {id}`")),
+        (None, Some(id)) => out.push(format!("ID는 `{id}`로 적습니다.")),
+        (None, None) => {
+            if verb == "check" && id.is_some() {
+                out.push(
+                    "레저에 없는 과제는 범위 검사 대상이 아닙니다(병합도 이 검사로 막지 않습니다)."
+                        .into(),
+                );
+            }
+            let recent: Vec<&str> = items.iter().rev().take(5).map(|i| i.id.as_str()).collect();
+            out.push(match recent.first() {
+                Some(last) => format!(
+                    "레저의 최근 ID: {}. 바로 실행: `fullops rsi observe {last}`",
+                    recent.join(", ")
+                ),
+                None => "레저에 과제가 없습니다. 바로 실행: `fullops rsi observe`".into(),
+            });
+        }
+    }
+    out.join("\n")
+}
+
+pub fn run(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
+    let mut seen = (None, None);
+    run_verb(ctx, args, &mut seen).map_err(|e| match e {
+        CliError::Usage(why) => CliError::Usage(format!(
+            "{why}\n{}",
+            usage_hint(ctx, seen.0.as_deref(), seen.1.as_deref())
+        )),
+        other => other,
+    })
+}
+
+/// `seen`에는 읽은 하위 명령과 ID를 남긴다(사용법 오류의 안내가 쓴다).
+fn run_verb(
+    ctx: &Ctx,
+    mut args: lexopt::Parser,
+    (verb, id): &mut (Option<String>, Option<String>),
+) -> Result<u8, CliError> {
     let mut opts: BTreeMap<&'static str, String> = BTreeMap::new();
     let (mut myself, mut all) = (false, false);
     while let Some(arg) = args.next()? {
@@ -2481,11 +2557,11 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                 continue;
             }
             Value(v) if verb.is_none() => {
-                verb = Some(v.string()?);
+                *verb = Some(v.string()?);
                 continue;
             }
             Value(v) if id.is_none() => {
-                id = Some(v.string()?);
+                *id = Some(v.string()?);
                 continue;
             }
             other => return Err(other.unexpected().into()),
@@ -2494,7 +2570,10 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     }
     let now = fullops_store::now();
     let lesson = id.clone();
-    let id = || id.clone().ok_or_else(|| CliError::Usage(USAGE.into()));
+    let id = || {
+        id.clone()
+            .ok_or_else(|| CliError::Usage("과제 ID가 없습니다.".into()))
+    };
     match verb.as_deref() {
         Some("gate") => gate_cmd(ctx, now),
         Some("tick") => observe_cmd(ctx, now, true, all),
@@ -2509,9 +2588,8 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         Some("lesson") => lesson_cmd(ctx, now, lesson, &opts),
         Some("record") => record_cmd(ctx, now, &opts),
         Some("land") if lesson.is_some() || opts.contains_key("sha") => {
-            let sha = opt(&opts, "sha").ok_or_else(|| {
-                CliError::Usage("사용법: fullops rsi land <ID> --sha <병합 커밋>".into())
-            })?;
+            let sha = opt(&opts, "sha")
+                .ok_or_else(|| CliError::Usage("병합 커밋 `--sha`가 없습니다.".into()))?;
             land_sha_cmd(ctx, now, id()?, sha)
         }
         Some("land") => land_cmd(ctx),
@@ -2556,7 +2634,8 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             );
             Ok(EXIT_OK)
         }
-        _ => Err(CliError::Usage(USAGE.into())),
+        Some(other) => Err(CliError::Usage(format!("모르는 하위 명령입니다: {other}"))),
+        None => Err(CliError::Usage("하위 명령이 없습니다.".into())),
     }
 }
 
@@ -3048,7 +3127,7 @@ fn opt<'a>(opts: &'a BTreeMap<&str, String>, name: &str) -> Option<&'a str> {
 
 fn add_cmd(ctx: &Ctx, now: i64, opts: &BTreeMap<&str, String>) -> Result<u8, CliError> {
     let need = |name: &str| {
-        opt(opts, name).ok_or_else(|| CliError::Usage(format!("--{name}가 없습니다. {USAGE}")))
+        opt(opts, name).ok_or_else(|| CliError::Usage(format!("--{name}가 없습니다.")))
     };
     let (kind, title, hypothesis, done_when) = (
         need("kind")?,
@@ -3695,7 +3774,7 @@ fn release_cmd(
 ) -> Result<u8, CliError> {
     let (Some(version), Some(tag)) = (opt(opts, "version"), opt(opts, "tag")) else {
         return Err(CliError::Usage(
-            "사용법: fullops rsi release <ID> --version <판> --tag <태그>".into(),
+            "--version과 --tag가 모두 필요합니다.".into(),
         ));
     };
     let (repo, cfg) = (ctx.repo()?, &rsi_config(ctx)?);
@@ -3868,7 +3947,7 @@ fn lesson_cmd(
             .collect();
         ids.into_iter().collect()
     });
-    let usage = |why: &str| Err(CliError::Usage(format!("{why} {USAGE}")));
+    let usage = |why: &str| Err(CliError::Usage(why.to_string()));
     if old.is_none() && (text.is_none() || evidence.is_none()) {
         return usage("새 교훈에는 --text와 --evidence가 필요합니다.");
     }
@@ -4077,11 +4156,7 @@ fn record_cmd(ctx: &Ctx, now: i64, opts: &BTreeMap<&str, String>) -> Result<u8, 
     let need = |name: &str| {
         opt(opts, name)
             .map(|v| v.split_whitespace().collect::<Vec<_>>().join(" "))
-            .ok_or_else(|| {
-                CliError::Usage(format!(
-                    "`--{name}`이 필요합니다. 사용법: fullops rsi record --summary \"<이번 회차에 한 일>\" --next \"<다음 회차에 볼 것>\" --end \"<끝난 이유: tick의 next나 멈춘 이유>\""
-                ))
-            })
+            .ok_or_else(|| CliError::Usage(format!("`--{name}`이 필요합니다.")))
     };
     let (summary, next, end) = (need("summary")?, need("next")?, need("end")?);
     let (repo, cfg) = (ctx.repo()?, &rsi_config(ctx)?);
@@ -4544,7 +4619,7 @@ fn pause_cmd(ctx: &Ctx, now: i64, opts: &BTreeMap<&str, String>) -> Result<u8, C
     let minutes: i64 = opt(opts, "minutes")
         .and_then(|m| m.parse().ok())
         .filter(|m| *m > 0)
-        .ok_or_else(|| CliError::Usage(USAGE.into()))?;
+        .ok_or_else(|| CliError::Usage("--minutes에 1 이상의 분을 적습니다.".into()))?;
     let repo = ctx.repo()?;
     let _lock = lock(repo)?;
     let until = now + minutes * 60;
