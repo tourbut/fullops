@@ -2209,6 +2209,33 @@ fn migrate_finalize_edge_cases() {
     }
 }
 
+/// 플러그인 목록을 읽지 못한 호스트는 빠졌다고도 정상이라고도 하지 않는다. 목록을 읽으면 그 알림이 없다.
+#[test]
+fn unread_plugin_lists_are_told_apart_from_missing_plugins() {
+    for (code, unread) in [(1, true), (0, false)] {
+        let sb = fullops_testkit::Sandbox::empty();
+        let cwd = sb.path("work");
+        std::fs::create_dir_all(&cwd).unwrap();
+        sb.install_fakes(&["codex"]);
+        sb.host_rule(serde_json::json!({
+            "when": ["codex", "plugin", "list"], "stdout": { "installed": [] }, "exit": code,
+        }));
+        let run = |args: &[&str]| {
+            let env = [("PATH", "../bin"), ("FULLOPS_OFFLINE", "0")];
+            sb.fullops(&cwd, args, &env, b"")
+        };
+        let note = "codex: 플러그인 목록을 읽지 못해 플러그인이 빠졌는지 모른다. `codex plugin list --json`";
+        let lost = "codex: plugin fullops@fullops";
+        let check = run(&["install", "--check", "--hosts", "codex"]);
+        // 설치 기록이 없어 어느 쪽이든 2다. 읽지 못한 것은 종료 코드를 바꾸지 않는다
+        assert_eq!(check.code, Some(2), "{}{}", check.stdout, check.stderr);
+        for text in [check.stdout, run(&["doctor"]).stdout] {
+            assert_eq!(text.contains(note), unread, "{text}");
+            assert_eq!(text.contains(lost), !unread, "{text}");
+        }
+    }
+}
+
 /// grok의 `trusted_folders.toml`이 TOML로 읽히지 않으면(옛 판이 같은 폴더를 두 번 적은 경우) doctor가 "신뢰 없음"이 아니라 그 원인을 알린다.
 #[test]
 fn doctor_names_a_broken_grok_trust_file() {

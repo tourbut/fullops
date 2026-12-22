@@ -171,7 +171,7 @@ fn deps_row(report: &mut Report, root: Option<&Path>, present: &[HostId]) -> Vec
             if !found.optional.is_empty() {
                 detail.push_str(&format!("\n    {}", found.optional.join("\n    ")));
             }
-            report.item("의존", detail, found.missing);
+            report.item("의존", detail, [found.missing, found.unread].concat());
             return found.python;
         }
         Err(CliError::Internal(why)) => report.item("의존", "deps.toml".into(), vec![why]),
