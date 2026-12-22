@@ -37,7 +37,7 @@ pub(super) fn role_text(facts: &mut dyn Facts, actor: &Actor) -> String {
                         split,
                     );
                 }
-                None => RoleGuide::Other,
+                None => RoleGuide::OtherDispatched,
             }
         }
         Seat::Lead if dev => RoleGuide::DevPrimary,
@@ -47,6 +47,7 @@ pub(super) fn role_text(facts: &mut dyn Facts, actor: &Actor) -> String {
             kind: *kind,
         },
         Seat::Reviewer => RoleGuide::Reviewer,
+        Seat::Other if actor.dispatch.is_some() => RoleGuide::OtherDispatched,
         Seat::Other => RoleGuide::Other,
     };
     hook::role_guide(&guide, actor.sub, split)

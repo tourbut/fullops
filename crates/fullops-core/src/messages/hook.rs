@@ -137,13 +137,19 @@ pub const OTHER_SEAT: &str = "이 체크아웃에는 역할 규칙이 적용되�
 /// 같은 체크아웃이라도 배정이 묶인 세션의 안내: `fullops done`은 R-01로 거절되고 보고는 preamble의 `worker_done`이다.
 pub const OTHER_SEAT_DISPATCHED: &str = "이 체크아웃에는 역할 규칙이 적용되지 않는다. 배정(dispatch)을 받은 세션이라 끝나면 `fullops done` 없이 preamble의 `worker_done`을 바로 보낸다. RSI 회차는 그 전에 `fullops rsi record`로 적는다";
 
+/// 세션 시작 때의 안내. 배정은 첫 프롬프트에서 묶이기도 해서 이때는 배정이 없다고 단정하지 않는다.
+const OTHER_SEAT_START: &str = "이 체크아웃에는 역할 규칙이 적용되지 않는다. 배정(preamble)을 받았으면 `fullops done` 없이 preamble의 `worker_done`을 바로 보낸다. 배정이 없으면 완료 보고(`fullops done`·`worker_done`)는 없고, RSI 회차는 `fullops rsi record`로 끝낸다";
+
 /// 역할 안내(설계 7.7절의 5종과 좌석 `Other`·`Reviewer`의 한 줄).
 pub enum RoleGuide<'a> {
     DevPrimary,
     Coordinator,
     Role { id: &'a str, kind: RoleKind },
     Reviewer,
+    /// 역할 없는 자리. 배정이 묶였는지 아직 모른다.
     Other,
+    /// 역할 없는 자리에 배정이 묶였다.
+    OtherDispatched,
 }
 
 /// 묻는 기준(1.24.0 BRIEF). 설계 역할·worker가 함께 쓴다.
@@ -186,7 +192,8 @@ pub fn role_guide(guide: &RoleGuide, sub: bool, split: bool) -> String {
             }
         ),
         RoleGuide::Reviewer => "FullOps: 읽기 전용 리뷰 사본이다. 파일을 고치지 않고 리뷰 결과만 남긴다.".to_string(),
-        RoleGuide::Other => format!("FullOps: {OTHER_SEAT}."),
+        RoleGuide::Other => format!("FullOps: {OTHER_SEAT_START}."),
+        RoleGuide::OtherDispatched => format!("FullOps: {OTHER_SEAT_DISPATCHED}."),
     };
     if sub {
         out.push_str(" 하위 worker다. 커밋·lint·`fullops done`은 부모가 한다. 맡은 범위를 끝내면 preamble의 `worker_done`을 보낸다.");

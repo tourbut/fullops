@@ -2423,3 +2423,29 @@ fn x03_without_a_role_points_to_worker_done() {
         "{out}"
     );
 }
+
+/// 시작 안내: 배정이 이미 묶였으면 `worker_done`을 알려 주고, 모르면 배정이 없다고 단정하지 않는다.
+#[test]
+fn session_start_without_a_role_tells_how_to_report() {
+    let h = Hooks::new(&Setup::default());
+    let dev = h.sb.path("dev");
+    h.sb.git_ok(&dev, &["checkout", "-q", "--detach"]);
+    let start = |sid: &str, env: &[(&str, &str)]| {
+        let out = h.claude("dev", sid, "SessionStart", json!({"source": "startup"}), env);
+        out["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let direct = "`fullops done` 없이 preamble의 `worker_done`을 바로 보낸다";
+    let text = start("unknown", &[]);
+    assert!(
+        text.contains(&format!("배정(preamble)을 받았으면 {direct}"))
+            && text.contains("배정이 없으면 완료 보고"),
+        "{text}"
+    );
+    h.set_state(json!({"v": 1, "runs": [run_of("run_1", "lead", None)],
+        "dispatches": [dispatch("ctx_1", "run_1", "term_1", &dev, json!({}))]}));
+    let text = start("bound", &[("ORCA_TERMINAL_HANDLE", "term_1")]);
+    assert!(text.contains(direct) && !text.contains("는 없고"), "{text}");
+}

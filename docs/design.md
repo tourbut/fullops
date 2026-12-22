@@ -1241,7 +1241,7 @@ F-01의 `<오류 글>`은 `HookInput.error`(종류 이름)와 `HookInput.error_d
 
 | 받는 쪽 | 내용 |
 |---|---|
-| 전부 | 역할 안내 5종 가운데 하나(dev 주 담당, coordinator, 설계 역할 또는 split의 제품 기획자, tester, worker). 담는 항목은 아래 "역할 안내의 항목" 표다. 좌석 `Other`·`Reviewer`는 한 줄(이 체크아웃에는 역할 규칙이 적용되지 않는다 / 읽기 전용 리뷰 사본이다) |
+| 전부 | 역할 안내 5종 가운데 하나(dev 주 담당, coordinator, 설계 역할 또는 split의 제품 기획자, tester, worker). 담는 항목은 아래 "역할 안내의 항목" 표다. 좌석 `Other`·`Reviewer`는 한 줄(이 체크아웃에는 역할 규칙이 적용되지 않는다 / 읽기 전용 리뷰 사본이다). `Other`의 줄은 보고 방법도 적는다: 배정이 묶였으면 preamble의 `worker_done`, 아직 모르면 배정을 받은 경우와 받지 않은 경우를 함께 |
 | 전부 | 테스트 레벨의 범위 한 문단(1.24.0 `TEST_BRIEF`의 레벨별 글)과 모든 레벨에 붙는 문장(보안·데이터 손실 방지와 프로젝트 필수 검사는 유지, 통과하면 인계하고 새 변경·실패가 있을 때만 재검증, 같은 과제의 재검증은 기존 `report.md`에 덧붙이고 커밋하는 캡처는 보고서가 링크하는 것만). 병렬 방침 문구(`parallel_brief(parallel, 이 호스트, Session)`. 8.15절). 인박스 규칙 한 문단(현재 과제는 인박스 하나, 다음 과제는 `PLANS.md` 대기, 끝나면 `fullops done`) |
 | 하위 worker(`sub`) | worker 안내 뒤에 한 문장: "하위 worker다. 커밋·lint·`fullops done`은 부모가 한다. 맡은 범위를 끝내면 preamble의 `worker_done`을 보낸다" |
 | 전부 | lint 게이트: 코드를 바꾸면 커밋하고 `fullops lint --from <기준>`을 통과시킨다. 통과 기록이 없으면 종료가 한 번 막힌다(dev 직접 작업은 계속 막힌다) |
@@ -1256,7 +1256,7 @@ F-01의 `<오류 글>`은 `HookInput.error`(종류 이름)와 `HookInput.error_d
 | lead | 설치 버전과 `applied_version`의 major·minor가 다르거나 마지막 필수 적용 판(`LAST_REQUIRED_APPLY`)보다 낮으면 한 문장. 같은 minor 안의 패치 차이는 알리지 않는다. 묻지 않는다 |
 | 전부 | PATH에 `git`·`orca`가 없으면 한 문장 |
 | lead | `state.json`을 못 읽었거나 `PLANS.md`에 문법 오류가 있으면 한 문장(7.8절의 세션당 한 번 알림) |
-| coor 모드에서 dispatch가 묶인 기본 브랜치 세션 | 맡은 역할을 알 수 없으므로 역할 안내 대신 '역할 규칙이 적용되지 않는다' 한 줄 |
+| coor 모드에서 dispatch가 묶인 기본 브랜치 세션 | 맡은 역할을 알 수 없으므로 역할 안내 대신 '역할 규칙이 적용되지 않는다' 한 줄(보고는 preamble의 `worker_done`) |
 
 효과로 하던 `.env*` 연결은 `dispatch`와 `task recover`가 한다(8.5절). 손으로 연결할 때는 그 워크트리에서 `fullops env link`를 쓴다(스킬 `fullops-orca`의 bootstrap 절).
 
