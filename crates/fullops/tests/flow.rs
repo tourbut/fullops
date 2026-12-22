@@ -1199,124 +1199,59 @@ fn review_dispatch_goes_to_the_snapshot_in_a_separate_session() {
     );
 }
 
+/// `--class` 없는 route는 폴백으로 적고 다음에 칠 명령을 알린다. 그 명령은 그대로 통한다.
 #[test]
-fn route_classifies_through_curl_and_falls_back() {
-    let mut d = Driver::new(&Setup {
+fn route_without_class_falls_back_and_names_the_next_command() {
+    let design = || Setup {
         roles: [("dev", "worker"), ("architecture", "design")]
             .map(|(a, b)| (a.to_string(), b.to_string()))
             .into(),
         ..Setup::default()
-    });
-    steps(&mut d, "[[step]]\nact = \"fakes\"\nnames = [\"curl\"]\n");
-    let sb = &d.sb;
-    let lead = sb.path("lead");
-    let reply = |simple: f64, design: f64| {
-        json!({"model": "jev-1.14.0", "usage": {"input_tokens": 120, "output_tokens": 9},
-               "answers": {"scope": {"type": "choice", "choice": "simple", "probabilities": {"simple": simple, "design": design}, "confidence": 0.8},
-                           "role": {"type": "choice", "choice": "dev", "probabilities": {"dev": 1.0}, "confidence": 1.0}}})
     };
-    for stdout in [reply(0.9, 0.1), reply(0.5, 0.5), reply(0.9, 0.6)] {
-        sb.curl_rule(json!({"when": ["--config", "-"], "times": 1, "stdout": stdout}));
-    }
-    // 가짜 curl이 PATH 맨 앞에 있어야 한다(실제 curl로 나가지 않는다)
-    assert!(
-        sb.bin_dir
-            .join(format!("curl{}", std::env::consts::EXE_SUFFIX))
-            .is_file()
-    );
-    let online = [("FULLOPS_OFFLINE", "0"), ("TYPESAFE_API_KEY", "test-key")];
-    let route = |key: &str, request: &str, env: &[(&str, &str)], more: &[&str]| {
-        let mut args = vec!["route", key, "--request", request, "--json"];
-        args.extend(more);
-        let run = sb.fullops(&lead, &args, env, b"");
-        (out(&run), run.stderr)
-    };
-
-    // 확신이 높으면 그 역할에 바로 간다
-    let (direct, _) = route("A-1", "로그인 버튼의 색을 바꾼다", &online, &[]);
-    assert_eq!(
-        (
-            direct["class"].clone(),
-            direct["role"].clone(),
-            direct["decided_by"].clone()
-        ),
-        (json!("direct"), json!("dev"), json!("jev"))
-    );
-    assert_eq!(direct["probabilities"], json!({"scope": 0.9, "role": 1.0}));
-    let sent = &sb.curl_calls()[0];
-    let argv = sent["argv"].to_string();
-    assert!(
-        argv.contains("--config") && !argv.contains("test-key") && !argv.contains("로그인"),
-        "키와 본문은 인자에 없다: {argv}"
-    );
-    let config = sent["stdin"].as_str().unwrap();
-    assert!(
-        config.contains("url = \"https://api.typesafe.ai/v1/systemone\"")
-            && config.contains("header = \"Authorization: Bearer test-key\"")
-    );
-    assert!(
-        config.contains("\\\"model\\\":\\\"jev-latest\\\"")
-            && config.contains("로그인 버튼의 색을 바꾼다")
-            && config.contains("\\\"criteria\\\":{\\\"design\\\":null,\\\"simple\\\":null}"),
-        "{config}"
-    );
-
-    // 같은 요청은 캐시에서 읽는다
-    let (cached, _) = route("A-1", "로그인 버튼의 색을 바꾼다", &online, &["--force"]);
-    assert_eq!(
-        (
-            cached["decided_by"].clone(),
-            cached["history"].as_array().map(Vec::len)
-        ),
-        (json!("jev"), Some(1))
-    );
-    assert_eq!(sb.curl_calls().len(), 1);
-
-    // 확신이 낮으면 설계 역할로 간다
-    let (design, _) = route("B-2", "결제 구조를 다시 잡는다", &online, &[]);
-    assert_eq!(
-        (design["class"].clone(), design["role"].clone()),
-        (json!("design"), json!("architecture"))
-    );
-
-    // 잘못된 분포, 키 없음, 오프라인, 비밀값이 든 요청은 모두 폴백이고 종료 코드 0이다
-    let (wrong, warned) = route("C-3", "분포가 틀린 답을 받는다", &online, &[]);
-    assert_eq!(
-        (wrong["class"].clone(), wrong["decided_by"].clone()),
-        (json!("design"), json!("fallback"))
-    );
-    assert!(warned.contains("폴백"), "{warned}");
-    assert_eq!(sb.curl_calls().len(), 3);
-    for (key, request, env) in [
-        ("D-4", "키가 없다", &[("FULLOPS_OFFLINE", "0")][..]),
-        ("E-5", "오프라인이다", &[][..]),
-        ("F-6", "password: hunter2 를 고친다", &online[..]),
+    for (setup, class, role) in [
+        (design(), "design", json!("architecture")),
+        (Setup::default(), "unresolved", Value::Null),
     ] {
-        let (fallback, _) = route(key, request, env, &[]);
-        assert_eq!(fallback["decided_by"], "fallback", "{key}");
+        let sb = Sandbox::with(&setup);
+        let lead = sb.path("lead");
+        let route = |args: &[&str]| sb.cli(&lead, args);
+        let run = route(&["route", "A-1", "--request", "버튼 색을 바꾼다", "--json"]);
+        let routed = out(&run);
+        assert_eq!(
+            (&routed["class"], &routed["role"], &routed["decided_by"]),
+            (&json!(class), &role, &json!("fallback"))
+        );
+        let file = routed["request_file"].as_str().unwrap();
+        let next = format!("fullops route A-1 --force --request-file {file} --class direct --role");
+        assert!(run.stderr.contains(&next), "{}", run.stderr);
+        assert_eq!(run.stderr.contains("--reason"), !role.is_null());
+        let args = [
+            "route",
+            "A-1",
+            "--force",
+            "--request-file",
+            file,
+            "--class",
+            "direct",
+            "--role",
+            "dev",
+            "--reason",
+            "바로 맡긴다",
+            "--json",
+        ];
+        let direct = out(&route(&args));
+        assert_eq!(
+            (&direct["class"], &direct["role"], &direct["decided_by"]),
+            (&json!("direct"), &json!("dev"), &json!("manual"))
+        );
+        // 비밀값 무늬가 있어 레포 밖에 둔 글은 다시 `--request`로 준다
+        let run = route(&["route", "B-2", "--request", "password: hunter2 를 고친다"]);
+        assert!(
+            run.stderr.contains("--force --request \"<글>\""),
+            "{}",
+            run.stderr
+        );
     }
-    assert_eq!(sb.curl_calls().len(), 3, "폴백은 curl을 부르지 않는다");
-
-    // 레포의 .fullops/.env에서 찾은 키는 그 제공자의 엔드포인트로 간다
-    sb.write(
-        &lead.join(".fullops/.env"),
-        "# 키\nOPENROUTER_API_KEY=\"or-key\"\n",
-    );
-    sb.curl_rule(json!({"when": ["--config", "-"], "times": 1, "stdout": reply(0.95, 0.05)}));
-    let (routed, _) = route(
-        "G-7",
-        "레포의 키로 묻는다",
-        &[("FULLOPS_OFFLINE", "0")],
-        &[],
-    );
-    assert_eq!(routed["decided_by"], "jev");
-    let config = sb.curl_calls()[3]["stdin"].as_str().unwrap().to_string();
-    assert!(
-        config.contains("https://openrouter.ai/api/v1/systemone")
-            && config.contains("Bearer or-key")
-            && config.contains("~typesafe/jev-latest"),
-        "{config}"
-    );
 }
 
 #[test]

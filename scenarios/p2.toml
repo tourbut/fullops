@@ -115,7 +115,7 @@ act = "runs_fullops"
 args = ["find", "OTHER-9", "--role", "dev"]
 expect = { verdict = "deny", rule = "J-01", flow = "stopped", escape = "task new" }
 
-# J-01에 안 걸린다. 오프라인이라 로컬 후보다
+# J-01에 안 걸린다. 코드와 문서 범위의 후보를 낸다
 [[step]]
 act = "runs_fullops"
 args = ["find", "PAY-12", "--role", "dev"]
@@ -124,11 +124,6 @@ expect = { verdict = "pass", exit = 0, flow = "continues" }
 [[step]]
 act = "runs_fullops"
 args = ["find", "PAY-12", "--role", "dev", "--scope", "documents"]
-expect = { verdict = "pass", exit = 0, flow = "continues" }
-
-[[step]]
-act = "runs_fullops"
-args = ["context", "PAY-12", "--role", "dev", "--paths", "docs/pay.md"]
 expect = { verdict = "pass", exit = 0, flow = "continues" }
 
 # 진행 체크(들여쓴 `* [X]` 포함)와 front matter status만 고친다
@@ -175,4 +170,3 @@ df = "DF-16"
 key = "PAY-12"
 role = "dev"
 expect = { verdict = "pass", flow = "continues" }
-

@@ -43,10 +43,6 @@ path = "../home/.fullops/install.json"
 content = "{\"version\":\"0.0.1\",\"sha256\":\"\",\"source\":\"../pkg\",\"at\":0,\"previous\":null}\n"
 [[step]]
 act = "file"
-path = "../home/.claude/skills/typesafe-ai/SKILL.md"
-content = "---\nname: typesafe-ai\n---\n"
-[[step]]
-act = "file"
 path = "../home/.claude/skills/diagram-design/SKILL.md"
 content = "---\nname: diagram-design\n---\n"
 [[step]]

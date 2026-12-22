@@ -1191,3 +1191,13 @@ PR #97. 재검토 기록은 `docs/rsi-review.md`.
 - `rsi release <ID> --version <판> --tag <태그>`와 레저 사건 `release`. `observe --all`의 닫힌 과제 줄, JSON `items[].released`, 회차 기록의 한 일에 나온다.
 - 그대로인 것: 운영 배포, 외부 공개 채널 게시, 범위 검사 위반의 면제, 브레이크, 리뷰 판정·lint·범위 검사의 병합 게이트. hook 규칙은 더하지 않았다(릴리스를 막는 규칙이 없었다).
 - 이 레포의 릴리스 절차(`docs/build.md`, `docs/install-and-retire.md` 1.8절 D10): 릴리스 PR의 머지는 사람 승인이되, 과제 선택 권한이 켜진 RSI 과제의 릴리스는 lead가 같은 확인을 하고 머지한다.
+
+## 29. 2.10.0: Jev 제거 (2026-12-22)
+
+레포 주인의 결정: Jev(TypeSafe) 호출을 모두 걷어낸다. 효과에 견줘 토큰 비용이 든다. 2026-12-18의 "find는 질문 변경 방식으로 Jev 유지"를 대신한다. 이 문서의 앞 절과 설계 16·18절에 남은 Jev 이야기는 그때의 기록이다.
+
+- `find`. 배치와 짝 질문을 지우고 로컬 순위 하나로 바꿨다: seed 먼저, 나머지는 함께 바뀐 이력·드문 리터럴·낱말의 역순위 합이다(8.14절). 문서 범위는 있던 로컬 순위를 쓴다. `--max-calls`·`--env-file`과 결과의 `existence`·`semantic`·`probability`·`batch`·`presented_files`·`error`·`usage`·`model`을 지웠다. 결과 형식은 `v` 2이고 2.9.x의 결과는 없는 것으로 본다(J-04 없이 새로 만든다).
+- `route`. Jev 분류와 `--env-file`을 지웠다. `--class`가 없으면 전과 같은 폴백으로 적고 다음에 칠 명령을 stderr에 알린다. 자동 분류 규칙은 새로 만들지 않았다. 스킬은 처음부터 `--class`·`--role`을 준다.
+- `context`를 지웠다. Jev 없이는 모든 후보에 `keep`을 붙여 돌려주는 빈 명령이다. J-02도 뗐다.
+- 함께 지운 것: `Judge` trait와 `JevCurl`, 응답 캐시, `FULLOPS_JEV_ENABLED`·`FULLOPS_JEV_CACHE_BYPASS`, doctor의 curl 검사, 의존 스킬 typesafe-ai, 시나리오 P9·P10.
+- 남긴 것: route 기록의 `decided_by: jev`·`probabilities`·`thresholds` 읽기, 1.24.0 Jev 캐시 정리(`install --retire-python`), 1.24.0 기준선과 견주는 시험 도구의 `fake-curl`. 사용자의 키, `.env`, 이미 설치된 스킬, 옛 캐시·결과 파일은 건드리지 않는다.

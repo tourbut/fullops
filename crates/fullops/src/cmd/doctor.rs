@@ -132,11 +132,6 @@ fn tools(report: &mut Report) {
             "orca(`{orca}`)의 버전을 읽지 못했다(1.4.256 이상이 필요하다)."
         ));
     }
-    if hosts::find_program("curl").is_some() {
-        parts.push("curl 있음".into());
-    } else {
-        notes.push("curl이 없다. Jev 분류와 탐색이 로컬 후보로만 돈다.".to_string());
-    }
     report.item("바깥 도구", parts.join(", "), notes);
 }
 
@@ -793,7 +788,7 @@ pub fn run(ctx: &Ctx, mut parser: lexopt::Parser) -> Result<u8, CliError> {
     let offline = install::offline();
     let note = if offline {
         vec![
-            "Jev와 설치의 네트워크 단계를 건너뛴다. 호스트 CLI의 버전과 플러그인 목록도 조회하지 않았다."
+            "설치의 네트워크 단계를 건너뛴다. 호스트 CLI의 버전과 플러그인 목록도 조회하지 않았다."
                 .to_string(),
         ]
     } else {

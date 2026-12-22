@@ -399,7 +399,6 @@ fn cli_follows_common_contract() {
     for command in [
         "route",
         "find",
-        "context",
         "task",
         "plan",
         "dispatch",

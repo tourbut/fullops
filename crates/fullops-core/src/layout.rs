@@ -99,7 +99,7 @@ pub const fn local_dir() -> &'static str {
     ".fullops/local"
 }
 
-/// `context`의 필수 문서(고정 여섯. 설계 8.14절).
+/// `find`의 필수 문서(고정 여섯. 설계 8.14절).
 pub const REQUIRED_DOCS: [&str; 6] = [
     ".fullops/guide/FULLOPS.md",
     ".fullops/guide/project.md",

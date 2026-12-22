@@ -29,10 +29,6 @@ source = "JuliusBrussee/caveman"
 names = ["caveman"]
 
 [[skills]]
-source = "typesafe-ai/skills"
-names = ["typesafe-ai"]
-
-[[skills]]
 source = "cathrynlavery/diagram-design"
 names = ["diagram-design"]
 

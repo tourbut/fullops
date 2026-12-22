@@ -4,6 +4,7 @@
 use crate::ExtError;
 use crate::proc::{ProcResult, ProcStatus, run};
 use fullops_core::model::{FileStat, Known, Sha, TreeEntry};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -72,6 +73,8 @@ pub trait Git {
     fn blob_prefixes(&self, oids: &[String], max: usize) -> Known<Vec<Option<(u64, Vec<u8>)>>>;
     /// 탐색. `grep -F -l -z --full-name`. 리터럴 가운데 하나라도 든 파일의 경로.
     fn grep_files(&self, rev: &str, literals: &[String]) -> Known<Vec<String>>;
+    /// 탐색. 리터럴마다 그것이 든 파일(`grep -F -o`), `(경로, 리터럴)`의 집합이다. FullOps 폴더는 보지 않는다.
+    fn grep_pairs(&self, rev: &str, literals: &[String]) -> Known<BTreeSet<(String, String)>>;
     /// 탐색. `rev`에서 거슬러 병합이 아닌 커밋 `max`개의 바뀐 경로(`log --name-only`), 최근 것부터.
     fn log_files(&self, rev: &str, max: usize) -> Known<Vec<Vec<String>>>;
     /// 바뀐 경로만 골라 `git commit --only`. 바뀐 것이 없으면 `None`.
@@ -181,7 +184,7 @@ impl GitCli {
             ("LC_ALL", "C"),
         ];
         // 오프라인에서는 탐색이 부르는 git이 Git 프로토콜로 나가지 않게 한다(설계 9.3절)
-        if offline_guard && crate::jev::offline() {
+        if offline_guard && std::env::var("FULLOPS_OFFLINE").is_ok_and(|v| v == "1") {
             env.push(("GIT_ALLOW_PROTOCOL", ""));
         }
         run(&argv, cwd, timeout, &env, stdin)
@@ -587,6 +590,37 @@ impl Git for GitCli {
                     .collect(),
             ),
             ProcStatus::Exited(1) => Known::Yes(Vec::new()),
+            _ => Known::Unknown("git"),
+        }
+    }
+
+    fn grep_pairs(&self, rev: &str, literals: &[String]) -> Known<BTreeSet<(String, String)>> {
+        if literals.is_empty() {
+            return Known::Yes(BTreeSet::new());
+        }
+        if !plain(&[rev]) {
+            return Known::Unknown("git_arg");
+        }
+        let mut args = vec!["grep", "-I", "-F", "-o", "-z", "--full-name"];
+        for literal in literals {
+            args.extend(["-e", literal]);
+        }
+        let skip = format!(":(exclude){}", fullops_core::layout::DIR);
+        args.extend([rev, "--", &skip]);
+        let out = self.call(&self.repo_root, &args, self.timeout, None, true);
+        match out.status {
+            // 한 줄은 `<rev>:<경로>\0<맞은 글>`이다
+            ProcStatus::Exited(0) => Known::Yes(
+                text(&out.stdout)
+                    .lines()
+                    .filter_map(|line| {
+                        let (path, found) = line.split_once('\0')?;
+                        let path = path.strip_prefix(rev)?.strip_prefix(':')?;
+                        Some((path.to_string(), found.to_string()))
+                    })
+                    .collect(),
+            ),
+            ProcStatus::Exited(1) => Known::Yes(BTreeSet::new()),
             _ => Known::Unknown("git"),
         }
     }
