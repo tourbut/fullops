@@ -107,6 +107,9 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             format!("역할: {id}({kind}). 현재 과제는 인박스 하나이고 끝나면 `fullops done`")
         }
         Some(Seat::Reviewer) => "역할: 읽기 전용 리뷰 사본이다".into(),
+        Some(Seat::Other) if actor.is_some_and(|a| a.dispatch.is_some()) => {
+            format!("역할: {}", messages::hook::OTHER_SEAT_DISPATCHED)
+        }
         Some(Seat::Other) => format!("역할: {}", messages::hook::OTHER_SEAT),
         None => "역할: 설정을 읽지 못해 정하지 못했다(`fullops doctor`)".into(),
     });

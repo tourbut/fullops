@@ -2289,3 +2289,70 @@ fn a_prompt_notes_a_newer_plugin_once_per_session() {
     // 같은 세션에는 한 번만
     assert!(!prompt("b", &cache.join("2.0.0")).contains("FullOps 알림"));
 }
+
+/// 역할 없는 체크아웃에서 배정을 받은 세션은 `status`와 `done`의 거절만 보고 다음 할 일(`worker_done`)을 안다.
+/// 배정이 없는 세션과 역할 워크트리의 문구는 그대로다.
+#[test]
+fn a_dispatched_session_without_a_role_is_told_to_send_worker_done() {
+    let h = Hooks::new(&Setup::default());
+    let plain = h.sb.path("lead").parent().unwrap().join("plain");
+    let at = plain.to_string_lossy().to_string();
+    let args = ["worktree", "add", "-q", "--detach", at.as_str()];
+    h.sb.git_ok(&h.sb.path("lead"), &args);
+    let event = |name: &str, prompt: &str| {
+        let input = json!({"hook_event_name": name, "session_id": "w", "cwd": plain, "source": "startup", "prompt": prompt});
+        h.call(&["claude"], &[], &input)
+    };
+    // 실제 세션처럼 셸 도구 hook이 CLI보다 먼저 돈다(CLI가 자기 세션을 찾는 `current.json`을 쓴다)
+    let shell = |cwd: &Path, sid: &str| {
+        let input = json!({"hook_event_name": "PreToolUse", "session_id": sid, "cwd": cwd, "tool_name": "Bash", "tool_input": {"command": "fullops status"}});
+        assert_eq!(h.call(&["claude"], &[], &input), json!({}));
+    };
+    let says = |dir: &Path, command: &str| {
+        let run = h.sb.cli(dir, &[command]);
+        format!("{}{}", run.stdout, run.stderr)
+    };
+    let next = "`fullops done` 없이 preamble의 `worker_done`을 바로 보낸다";
+
+    // 배정이 없으면 전과 같다
+    event("SessionStart", "");
+    event("UserPromptSubmit", "안녕");
+    shell(&plain, "w");
+    let (status, done) = (says(&plain, "status"), says(&plain, "done"));
+    assert!(
+        status.contains("완료 보고(`fullops done`·`worker_done`)는 없고") && !status.contains(next),
+        "{status}"
+    );
+    assert!(
+        done.contains("FullOps[R-01]") && done.contains("배정받은 역할 워크트리에서 실행한다"),
+        "{done}"
+    );
+    assert!(!done.contains(next), "{done}");
+
+    // 배정이 묶이면 둘 다 `worker_done`을 가리키고, 판정(R-01 거절)은 그대로다
+    event("UserPromptSubmit", PREAMBLE);
+    shell(&plain, "w");
+    let status = says(&plain, "status");
+    assert!(
+        status.contains(next) && status.contains("`fullops rsi record`"),
+        "{status}"
+    );
+    assert!(!status.contains("는 없고"), "{status}");
+    let run = h.sb.cli(&plain, &["done"]);
+    assert_eq!(run.code, Some(2));
+    assert!(
+        run.stderr.contains("FullOps[R-01]") && run.stderr.contains(next),
+        "{}{}",
+        run.stdout,
+        run.stderr
+    );
+
+    // 역할 워크트리는 배정을 받아도 `fullops done`을 안내한다
+    h.prompt("dev", "d", PREAMBLE);
+    shell(&h.sb.path("dev"), "d");
+    let status = says(&h.sb.path("dev"), "status");
+    assert!(
+        status.contains("끝나면 `fullops done`") && !status.contains(next),
+        "{status}"
+    );
+}

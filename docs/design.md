@@ -1633,7 +1633,7 @@ worker·설계 역할·dev 주 담당이 자기 워크트리에서 실행한다.
 
 | 단계 | 내용 | 실패 |
 |---|---|---|
-| R-01 | 호출자의 좌석이 `Role` 또는 dev 직접 작업의 `Lead`이고 하위 worker(`sub`)가 아니다. `sub`는 세션에 묶인 dispatch로만 안다(7.3절). 묶이지 않은 하위 worker 세션은 R-11이 거절한다 | 거절. 하위 worker의 탈출구: `fullops done` 없이 preamble의 `worker_done`을 보낸다 |
+| R-01 | 호출자의 좌석이 `Role` 또는 dev 직접 작업의 `Lead`이고 하위 worker(`sub`)가 아니다. `sub`는 세션에 묶인 dispatch로만 안다(7.3절). 묶이지 않은 하위 worker 세션은 R-11이 거절한다 | 거절. 하위 worker와, 배정이 묶였지만 역할이 없는 세션의 탈출구: `fullops done` 없이 preamble의 `worker_done`을 보낸다 |
 | R-02 | 작업 트리가 깨끗하다(미추적 포함, 무시 파일 제외) | 거절. 탈출구: 커밋 |
 | R-03 | `changed()`가 비어 있지 않으면 `pass_covers(HEAD)`가 참이다 | 거절. 탈출구: `fullops lint --from <시작점>`. 적용할 검사가 없으면 `--no-checks "<사유>"`(사유는 완료 기록 커밋 본문에 남는다) |
 | R-04 | 자기 인박스가 있으면 `## 완료 보고` 절에 템플릿 안내 문장이 아닌 줄이 하나 이상 있다. 인박스 front matter를 읽지 못하면(문법 오류) 없는 것으로 보지 않고 거절한다(`syntax`. R4-5. `--failed`는 그대로 보낸다) | 거절. `syntax`의 탈출구: front matter를 `fullops task new`가 쓴 형식으로 되돌리고 커밋 |
