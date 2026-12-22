@@ -95,6 +95,7 @@ pub struct CheckResult {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkerView {
     pub dispatch: DispatchId,
+    pub run: Option<RunId>,
     pub state: String,
     /// `worker-list`에는 없다.
     pub stage: Option<String>,
@@ -235,6 +236,7 @@ fn message(value: &Value) -> Result<OrcaMessage, ExtError> {
 fn worker(value: &Value) -> Result<WorkerView, ExtError> {
     Ok(WorkerView {
         dispatch: id(value, "dispatchId")?,
+        run: text(value, "runId").and_then(|r| r.parse().ok()),
         state: need(value, "state")?,
         stage: text(value, "stage"),
         outcome: text(value, "outcome"),
@@ -277,6 +279,60 @@ impl OrcaCli {
 
     fn ask(&self, args: &[&str]) -> Result<Value, ExtError> {
         result(&self.call(args, self.timeout, None))
+    }
+
+    /// 그 배정이 자기 Run의 coordinator에게 올린 가장 최근 질문이 아직 답을 받지 않았는가.
+    /// `mine`은 그 worker가 메일을 받는 주소들이다. 질문보다 뒤에 온 메일은 스레드가 달라도 답으로 본다(답을 받고 일을 이어 간 세션을 기다리는 것으로 오인하지 않는다).
+    /// shortcut: 메일만 본다(사람이 worker 세션에 직접 입력한 답은 모른다), 그렇게 답을 받고 보고 없이 끝나는 일이 보이면 질문 뒤의 입력도 답으로 센다
+    /// shortcut: 그 Run의 최근 메일 200건만 본다, 그보다 오래 기다리는 질문을 못 보는 일이 생기면 건수를 늘린다
+    pub fn question_open(
+        &self,
+        run: &RunId,
+        dispatch: &DispatchId,
+        mine: &[String],
+    ) -> Result<bool, ExtError> {
+        plain(&[run.as_str()])?;
+        // `thread_id`와 받는 주소의 원본은 `--full`에만 있다
+        let result = self.ask(&[
+            "orchestration",
+            "inbox",
+            "--run",
+            run.as_str(),
+            "--limit",
+            "200",
+            "--full",
+        ])?;
+        let items = result["messages"]
+            .as_array()
+            .ok_or_else(|| ExtError::Parse("messages 필드가 없습니다".into()))?;
+        let mut mail = items
+            .iter()
+            .map(|m| {
+                let seq = m["sequence"].as_i64();
+                seq.map(|seq| (seq, m))
+                    .ok_or_else(|| ExtError::Parse("sequence 필드가 없습니다".into()))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        mail.sort_by_key(|(seq, _)| std::cmp::Reverse(*seq));
+        let mut answered = Vec::new();
+        for (_, m) in mail {
+            let to = need(m, "to_handle")?;
+            if !to.starts_with("run:") {
+                if mine.contains(&to) {
+                    return Ok(false);
+                }
+                answered.extend(text(m, "thread_id"));
+                continue;
+            }
+            // `--full`의 payload는 JSON 글이다
+            let asker = text(m, "payload")
+                .and_then(|p| serde_json::from_str::<Value>(&p).ok())
+                .and_then(|p| text(&p, "dispatchId"));
+            if m["type"] == "question" && asker.as_deref() == Some(dispatch.as_str()) {
+                return Ok(!answered.contains(&need(m, "id")?));
+            }
+        }
+        Ok(false)
     }
 
     /// 터미널이 지금 그리는 화면(`terminal read --screen`)의 끝 `rows`줄. 빈 끝 줄은 뺀다.

@@ -2396,3 +2396,156 @@ fn a_dispatched_session_without_a_role_is_told_to_send_worker_done() {
         "{status}"
     );
 }
+
+/// 역할 없는 체크아웃에서 배정이 묶인 세션의 Stop(X-03)은 늘 거절되는 `fullops done`을 권하지 않는다. 역할 워크트리의 문구는 그대로다.
+#[test]
+fn x03_without_a_role_points_to_worker_done() {
+    let h = Hooks::new(&Setup::default());
+    let live = |id: &str| orca_shapes::worker("run_1", id, "task", "term", false, "live");
+    h.sb.orca_rule(
+        json!({"when": ["worker-show"], "stdout": {"ok": true, "result": live("ctx_9")}}),
+    );
+    let direct = "`fullops done` 없이 preamble의 `worker_done`을 바로 보낸다";
+    let own = "`fullops done`을 실행하고 출력된 본문으로";
+    h.prompt("dev", "role", PREAMBLE);
+    let out = h.stop("dev", "role", &[]);
+    assert!(
+        reason(&out).starts_with("FullOps[X-03]: ") && reason(&out).contains(own),
+        "{out}"
+    );
+    h.sb.git_ok(&h.sb.path("dev"), &["checkout", "-q", "--detach"]);
+    h.prompt("dev", "none", PREAMBLE);
+    let out = h.stop("dev", "none", &[]);
+    assert!(
+        reason(&out).starts_with("FullOps[X-03]: ")
+            && reason(&out).contains(direct)
+            && !reason(&out).contains(own),
+        "{out}"
+    );
+}
+
+/// 시작 안내: 배정이 이미 묶였으면 `worker_done`을 알려 주고, 모르면 배정이 없다고 단정하지 않는다.
+#[test]
+fn session_start_without_a_role_tells_how_to_report() {
+    let h = Hooks::new(&Setup::default());
+    let dev = h.sb.path("dev");
+    h.sb.git_ok(&dev, &["checkout", "-q", "--detach"]);
+    let start = |sid: &str, env: &[(&str, &str)]| {
+        let out = h.claude(
+            "dev",
+            sid,
+            "SessionStart",
+            json!({"source": "startup"}),
+            env,
+        );
+        out["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let direct = "`fullops done` 없이 preamble의 `worker_done`을 바로 보낸다";
+    let text = start("unknown", &[]);
+    assert!(
+        text.contains(&format!("배정(preamble)을 받았으면 {direct}"))
+            && text.contains("배정이 없으면 완료 보고"),
+        "{text}"
+    );
+    h.set_state(json!({"v": 1, "runs": [run_of("run_1", "lead", None)],
+        "dispatches": [dispatch("ctx_1", "run_1", "term_1", &dev, json!({}))]}));
+    let text = start("bound", &[("ORCA_TERMINAL_HANDLE", "term_1")]);
+    assert!(text.contains(direct) && !text.contains("는 없고"), "{text}");
+}
+
+/// X-03: Orca에서 이 배정의 질문이 답 없이 열려 있음을 확인했을 때만 기다리게 둔다. 그 밖에는 전처럼 막는다.
+#[test]
+fn x03_waits_only_for_a_question_orca_shows_unanswered() {
+    let h = Hooks::new(&Setup::default());
+    let live = orca_shapes::worker("run_9", "ctx_9", "task_9", "term_9", false, "live");
+    let mail = |seq: u32, kind: &str, to: &str, thread: Option<&str>, by: &str| {
+        json!({"id": format!("msg_{seq}"), "sequence": seq, "type": kind, "to_handle": to, "thread_id": thread,
+            "payload": json!({"dispatchId": by}).to_string()})
+    };
+    let ask = |seq, by: &str| mail(seq, "question", "run:run_9", None, by);
+    let stop = |sid: &str, inbox: Value| {
+        let _ = std::fs::remove_file(h.sb.orca_dir.join("script.json"));
+        h.sb.orca_rule(json!({"when": ["worker-show"], "stdout": {"ok": true, "result": live}}));
+        h.sb.orca_rule(inbox);
+        h.prompt("dev", sid, PREAMBLE);
+        reason(&h.stop("dev", sid, &[("ORCA_AGENT_SESSION_ID", "sess-1")])).to_string()
+    };
+    let shows = |messages: Value| json!({"when": ["inbox", "--run", "run_9", "--full"], "stdout": {"ok": true, "result": {"messages": messages}}});
+    let blocked = |text: &str| text.starts_with("FullOps[X-03]: ");
+
+    // 열린 질문: 순서가 뒤섞여 와도, 다른 worker의 질문과 답이 섞여 있어도 통과한다
+    let other = mail(8, "status", "dispatch:ctx_8", Some("msg_7"), "");
+    let open = json!([
+        ask(5, "ctx_9"),
+        other,
+        ask(7, "ctx_8"),
+        mail(3, "status", "dispatch:ctx_9", Some("msg_2"), ""),
+        ask(2, "ctx_9")
+    ]);
+    assert_eq!(stop("open", shows(open)), "");
+    // 막아야 하는 것
+    for (sid, inbox) in [
+        ("none", shows(json!([]))),
+        ("others", shows(json!([ask(7, "ctx_8")]))),
+        (
+            "status",
+            shows(json!([mail(5, "status", "run:run_9", None, "ctx_9")])),
+        ),
+        // 답: 배정 주소, 터미널 주소, 모르는 주소라도 그 질문의 스레드
+        (
+            "answered",
+            shows(json!([
+                mail(6, "status", "dispatch:ctx_9", Some("msg_5"), ""),
+                ask(5, "ctx_9")
+            ])),
+        ),
+        (
+            "terminal",
+            shows(json!([
+                mail(6, "status", "term_9", Some("msg_5"), ""),
+                ask(5, "ctx_9")
+            ])),
+        ),
+        (
+            "thread",
+            shows(json!([
+                mail(6, "status", "elsewhere", Some("msg_5"), ""),
+                ask(5, "ctx_9")
+            ])),
+        ),
+        // 스레드 없이 온 지시도 답으로 본다
+        (
+            "session",
+            shows(json!([
+                mail(6, "handoff", "orca_session_id:sess-1", None, ""),
+                ask(5, "ctx_9")
+            ])),
+        ),
+        (
+            "handoff",
+            shows(json!([
+                mail(6, "handoff", "dispatch:ctx_9", None, ""),
+                ask(5, "ctx_9")
+            ])),
+        ),
+        // 확인하지 못함: 오류, 형식이 다른 응답
+        (
+            "error",
+            json!({"when": ["inbox"], "exit": 1, "stdout": {"ok": false, "error": {"code": "x", "message": "y"}}}),
+        ),
+        (
+            "shape",
+            shows(json!([{"id": "msg_5", "type": "question", "to_handle": "run:run_9"}])),
+        ),
+        (
+            "missing",
+            json!({"when": ["inbox"], "stdout": {"ok": true, "result": {}}}),
+        ),
+    ] {
+        let text = stop(sid, inbox);
+        assert!(blocked(&text), "{sid}: {text}");
+    }
+}

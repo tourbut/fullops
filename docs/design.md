@@ -749,7 +749,7 @@ for f in sorted(glob.glob(sys.argv[1] + '/fullops/usage/*.jsonl')):  # 인자: g
 | SessionStart | 4초 | 10초 | 3 | 0 |
 | UserPromptSubmit | 1.5초 | 5초 | 0 | 0 |
 | PreToolUse | 4초 | 8초 | 1 | 1 (T-11만, 2.5초) |
-| Stop | 12초 | 20초 | 6 + 통합 대기 건수 × 2 | 1 (X-03만, 3초) |
+| Stop | 12초 | 20초 | 6 + 통합 대기 건수 × 2 | 1 (X-03만, 3초). X-03이 막기 직전에만 하나 더(열린 질문, 2초) |
 | StopFailure | 8초 | 15초 | 0 | 1 (6초) |
 
 상한을 넘는 사실 요청은 `Unknown`을 돌려준다.
@@ -990,7 +990,7 @@ pub static RULES: &[Rule];   // 표 순서가 평가 순서다
 ```
 
 
-`fullops rules --markdown`이 이 표를 내고, 시험이 그 출력과 아래 표의 ID·이벤트·강도가 같은지 확인한다. `check`가 `Unknown`을 내면 그 규칙은 걸리지 않은 것으로 본다. `applies`가 나타내지 못하는 대상 조건(S-01·S-05의 `source`, X-04의 "세션의 `routed`가 있다", 호스트 능력 조건)은 `check`가 본다. 거부·차단 문구는 `decide`가 `messages`의 사유(`MsgId`와 `args`)에 `escapes`에서 `case`로 고른 탈출구를 이어 만든다. 표의 "강도" 칸에 두 값이 적힌 규칙은 X-01 하나이고 `RULES`에는 `BlockOnce`로 넣는다. `Strength`에 `Warn`은 없다(`Warn`을 결과로 내는 규칙이 없다. 한 번 막은 뒤의 통과와 능력이 없는 호스트의 S-00·S-01이 `Warn`을 내는 것은 `decide`의 일이다). `Finding::Hit.case`를 쓰는 규칙은 T-05·T-08·X-05 셋이다. X-01(dev 직접 작업과 그 밖)과 X-03(하위 worker와 그 밖)은 경우를 나누지 않는다: `escapes`에 경우 이름이 `""`인 문장 하나를 두고 그 문장이 두 쪽을 함께 적는다.
+`fullops rules --markdown`이 이 표를 내고, 시험이 그 출력과 아래 표의 ID·이벤트·강도가 같은지 확인한다. `check`가 `Unknown`을 내면 그 규칙은 걸리지 않은 것으로 본다. `applies`가 나타내지 못하는 대상 조건(S-01·S-05의 `source`, X-04의 "세션의 `routed`가 있다", 호스트 능력 조건)은 `check`가 본다. 거부·차단 문구는 `decide`가 `messages`의 사유(`MsgId`와 `args`)에 `escapes`에서 `case`로 고른 탈출구를 이어 만든다. 표의 "강도" 칸에 두 값이 적힌 규칙은 X-01 하나이고 `RULES`에는 `BlockOnce`로 넣는다. `Strength`에 `Warn`은 없다(`Warn`을 결과로 내는 규칙이 없다. 한 번 막은 뒤의 통과와 능력이 없는 호스트의 S-00·S-01이 `Warn`을 내는 것은 `decide`의 일이다). `Finding::Hit.case`를 쓰는 규칙은 T-05·T-08·T-14·X-03·X-05다. X-03은 역할 좌석이 아닌 자리(`no_role`)만 가른다. X-01(dev 직접 작업과 그 밖)과 X-03의 하위 worker는 경우를 나누지 않는다: `escapes`에 경우 이름이 `""`인 문장 하나를 두고 그 문장이 두 쪽을 함께 적는다.
 
 #### SessionStart (안내와 효과)
 
@@ -1120,7 +1120,7 @@ RSI 기록과 브레이크(T-17·T-18. 2.7.0. 8.16절). 가변 하네스가 자�
 |---|---|---|---|---|---|---|
 | X-00 | 전부 | 정책 오류 | BlockOnce | 오류 종류 | - | 설정을 고치거나 새 세션 |
 | X-01 | 좌석이 `Lead`·`Role`이고 하위 worker(`sub`)가 아니다. 하위 worker의 변경은 부모의 워크트리에 있고 부모의 X-01이 본다 | 하위 작업 남음(6.6절)이 거짓이고, `changed()`가 비어 있지 않고, `pass_covers(HEAD)`가 거짓이거나 작업 트리에 대상 파일의 미커밋 변경이 있다. 하위 작업 남음이 참이면 건너뛴다(하위 worker가 아직 이 워크트리에 쓰고 있다. X-05가 그 Run을 맡는다) | dev 직접 작업은 BlockAlways, 그 밖은 BlockOnce | `HEAD` + 미커밋 대상 경로와 수정 시각 | 통과 | 커밋한 뒤 `fullops lint --from <시작점>`. dev 직접 작업이면 다시 끝내도 통과하지 않는다: 하위 에이전트가 아직 쓰고 있으면 끝날 때까지 기다린 뒤 커밋한다. 그 밖에는 적용할 검사가 없으면 이유를 말하고 다시 끝낸다 |
-| X-03 | dispatch가 묶인 세션 | 하위 작업 남음(6.6절)이 거짓이고, 그 dispatch의 처리 표시 안 된 질문(`question`)이 없고, `state.json`에서 그 dispatch의 `settled`가 없고(또는 dispatch가 `state.json`에 없고), Orca 조회(`orchestration worker-show --dispatch <ID>`, 3초)로도 정산이 확인되지 않는다. 조회로 확인되면 효과로 `settled`를 쓴다. 하위 작업 남음이 참이면 Orca 조회 없이 건너뛴다(그때의 탈출구 `fullops done`은 R-11이 거절한다. X-05가 그 Run을 맡는다) | BlockOnce | dispatch ID | 통과 | `fullops done`을 실행하고 출력된 본문으로 preamble의 `worker_done`을 보낸다. lint·CI·하위 에이전트 결과를 기다리는 중이면 턴을 끝내지 않고 포그라운드로 기다린다. 판단이 필요하면 preamble의 `ask`(답을 기다리는 동안은 막지 않는다), 막혔으면 `escalation`. 하위 worker(`sub`)는 `fullops done` 없이 preamble의 `worker_done`을 바로 보낸다(8.15절) |
+| X-03 | dispatch가 묶인 세션 | 하위 작업 남음(6.6절)이 거짓이고, 그 dispatch의 처리 표시 안 된 질문(`question`)이 없고, `state.json`에서 그 dispatch의 `settled`가 없고(또는 dispatch가 `state.json`에 없고), Orca 조회(`orchestration worker-show --dispatch <ID>`, 3초)로도 정산이 확인되지 않고, 막기 직전의 두 번째 조회(`orchestration inbox --run <그 배정의 Run> --limit 200 --full`, 2초)로 그 배정의 가장 최근 `question`이 답 없이 열려 있음도 확인되지 않는다. 질문 뒤에 그 worker에게 온 메일은 스레드가 달라도 답으로 보고, 두 번째 조회가 실패하거나 형식이 다르면 막는다. 메일이 아닌 길(세션에 직접 입력)로 온 답은 모르는 한계가 있다. 조회로 정산이 확인되면 효과로 `settled`를 쓴다. 하위 작업 남음이 참이면 Orca 조회 없이 건너뛴다(그때의 탈출구 `fullops done`은 R-11이 거절한다. X-05가 그 Run을 맡는다) | BlockOnce | dispatch ID | 통과 | `fullops done`을 실행하고 출력된 본문으로 preamble의 `worker_done`을 보낸다. lint·CI·하위 에이전트 결과를 기다리는 중이면 턴을 끝내지 않고 포그라운드로 기다린다. 판단이 필요하면 preamble의 `ask`(답을 기다리는 동안은 막지 않는다), 막혔으면 `escalation`. 하위 worker(`sub`)는 `fullops done` 없이 preamble의 `worker_done`을 바로 보낸다(8.15절). 역할 좌석이 아니면(`fullops done`이 늘 R-01로 거절되는 자리) `fullops done` 대신 preamble의 `worker_done`을 바로 보내라고 한다 |
 | X-04 | 세션의 `routed`가 있는 세션 | `routed`의 키 가운데, `state.json`에 dispatch가 없고, `archive.jsonl`에 `landed_at`이 있는 줄도 없고(병합으로 닫혀 배정 기록이 보관된 과제. 인박스 없는 설계·질문 전달 과제는 이것만 남는다), 이 체크아웃의 어떤 인박스의 `key`도 아니고, `PLANS.md` 과제 표의 키도 아니고, `tasks/<KEY>/`로 시작하는 파일도 없는 것이 있다 | BlockOnce | 그 키 목록 | 통과 | `fullops task new`와 `fullops dispatch`로 배정하거나 `fullops plan add <KEY> --status "보류(<사유>)"` |
 | X-05 | lead는 `owner == "lead"`인 열린 Run, dispatch가 묶인 세션은 `owner == "dispatch:<자기 ID>"`인 열린 Run | Run마다: (a) `acked_at`이 없는 메시지가 있다. 또는 (b) (a)가 아니고 `settled`가 없는 dispatch가 있는데 아래 "깨움 보장"이 거짓이다 | BlockOnce | Run ID + 미처리 메시지 ID + 미정산 dispatch ID + (a)/(b) | 통과 | (a) 미처리 메시지를 `ack_by`(8.6절. `state.json`만으로 계산한다)로 두 갈래로 나눠 ID와 함께 적는다. `merge`인 것(통합 대기인 Build·Fix 성공 보고): `fullops merge <KEY>`(또는 `hold`)가 처리 표시까지 한다. `ack`인 것(Review·Research 보고, `outcome`이 `failed`인 보고, `question`·`escalation`과 그 밖의 종류): 처리한 뒤 `fullops wait --run <R> --ack <메시지 ID> --no-wait` (b) `fullops wait --run <R>`. 세션 핸들이 있는 세션에서는 이 명령이 Run을 이 세션에 다시 묶고 받은 것만 돌려준 뒤 바로 끝난다(그 뒤로는 Orca가 깨운다). 세션 핸들이 없는 세션에서는 기다린다: `background_wake`가 참인 호스트(Claude Code)는 백그라운드로 한 번 걸고 끝낸다. 그 밖의 호스트는 포그라운드로 실행해 결과를 기다린다 |
 | X-06 | lead | 통합 대기 completion이 있다(그 과제에 정산되지 않은 `review` dispatch나 열린 결정이 있으면 대기로 세지 않는다). 평가 전에 `landed_at`이 없는 completion마다 `landing()`을 다시 계산해, `Landed`면 효과로 `landed_at`을 쓰고 hold를 `released_hold`로 옮기고 그 completion의 메시지에 `acked_at`이 없으면 쓴다(6.2.1절) | BlockAlways | 키와 SHA 목록 | 통과(그 건은 대기로 세지 않는다) | `fullops merge <KEY>`. 미룰 때는 `fullops hold <KEY> --reason … --owner … --resume …`. 키 없는 보고는 `fullops completion set-sha <메시지 ID> <SHA> --key <KEY>`로 키와 SHA를 적은 뒤 병합하거나 `fullops hold --completion <메시지 ID> --reason … --owner … --resume …`로 미룬다. 문구에 건마다 `병합 남음`·`push 남음`·`SHA 없음`을 적고, 키 없는 건은 `키 없음(메시지 <ID>, SHA 없음)` 또는 `키 없음(메시지 <ID>, <sha7>, 병합 남음\|push 남음)`으로 적는다(R3-1) |
@@ -1184,7 +1184,7 @@ F-01의 `<오류 글>`은 `HookInput.error`(종류 이름)와 `HookInput.error_d
 
 | 받는 쪽 | 내용 |
 |---|---|
-| 전부 | 역할 안내 5종 가운데 하나(dev 주 담당, coordinator, 설계 역할 또는 split의 제품 기획자, tester, worker). 담는 항목은 아래 "역할 안내의 항목" 표다. 좌석 `Other`·`Reviewer`는 한 줄(이 체크아웃에는 역할 규칙이 적용되지 않는다 / 읽기 전용 리뷰 사본이다) |
+| 전부 | 역할 안내 5종 가운데 하나(dev 주 담당, coordinator, 설계 역할 또는 split의 제품 기획자, tester, worker). 담는 항목은 아래 "역할 안내의 항목" 표다. 좌석 `Other`·`Reviewer`는 한 줄(이 체크아웃에는 역할 규칙이 적용되지 않는다 / 읽기 전용 리뷰 사본이다). `Other`의 줄은 보고 방법도 적는다: 배정이 묶였으면 preamble의 `worker_done`, 아직 모르면 배정을 받은 경우와 받지 않은 경우를 함께 |
 | 전부 | 테스트 레벨의 범위 한 문단(1.24.0 `TEST_BRIEF`의 레벨별 글)과 모든 레벨에 붙는 문장(보안·데이터 손실 방지와 프로젝트 필수 검사는 유지, 통과하면 인계하고 새 변경·실패가 있을 때만 재검증, 같은 과제의 재검증은 기존 `report.md`에 덧붙이고 커밋하는 캡처는 보고서가 링크하는 것만). 병렬 방침 문구(`parallel_brief(parallel, 이 호스트, Session)`. 8.15절). 인박스 규칙 한 문단(현재 과제는 인박스 하나, 다음 과제는 `PLANS.md` 대기, 끝나면 `fullops done`) |
 | 하위 worker(`sub`) | worker 안내 뒤에 한 문장: "하위 worker다. 커밋·lint·`fullops done`은 부모가 한다. 맡은 범위를 끝내면 preamble의 `worker_done`을 보낸다" |
 | 전부 | lint 게이트: 코드를 바꾸면 커밋하고 `fullops lint --from <기준>`을 통과시킨다. 통과 기록이 없으면 종료가 한 번 막힌다(dev 직접 작업은 계속 막힌다) |
@@ -1199,7 +1199,7 @@ F-01의 `<오류 글>`은 `HookInput.error`(종류 이름)와 `HookInput.error_d
 | lead | 설치 버전과 `applied_version`의 major·minor가 다르거나 마지막 필수 적용 판(`LAST_REQUIRED_APPLY`)보다 낮으면 한 문장. 같은 minor 안의 패치 차이는 알리지 않는다. 묻지 않는다 |
 | 전부 | PATH에 `git`·`orca`가 없으면 한 문장 |
 | lead | `state.json`을 못 읽었거나 `PLANS.md`에 문법 오류가 있으면 한 문장(7.8절의 세션당 한 번 알림) |
-| coor 모드에서 dispatch가 묶인 기본 브랜치 세션 | 맡은 역할을 알 수 없으므로 역할 안내 대신 '역할 규칙이 적용되지 않는다' 한 줄 |
+| coor 모드에서 dispatch가 묶인 기본 브랜치 세션 | 맡은 역할을 알 수 없으므로 역할 안내 대신 '역할 규칙이 적용되지 않는다' 한 줄(보고는 preamble의 `worker_done`) |
 
 효과로 하던 `.env*` 연결은 `dispatch`와 `task recover`가 한다(8.5절). 손으로 연결할 때는 그 워크트리에서 `fullops env link`를 쓴다(스킬 `fullops-orca`의 bootstrap 절).
 
@@ -1997,7 +1997,7 @@ fullops가 관리하는 세션(lead와 worker)은 나눌 수 있는 일을 서�
 | `rsi observe [--all \| <ID>]` | `tick`과 같은 관찰. 회차를 적지 않는다. `--all`은 닫힌 과제까지, `<ID>`는 닫힌 것을 포함해 그 과제와 사건 줄만 | 0 |
 | `rsi add --kind improve\|feature\|prune\|upstream --title --hypothesis --done-when [--signal] [--component]` | 레저에 제안 `RSI-<n>`(그대로 과제 키)을 적는다. 반증·악화·무효로 닫힌 가설과 같은 뜻의 글(글자 2-gram 자카드 0.6 이상), 레저가 잡고 있는 신호는 거절. `upstream`은 fullops 업스트림 제안이다: 원인이 실행본에 내장된 자산(지시서 양식, 기본 지침)이라 이 레포에서 고칠 수 없다. `--component`가 내장 양식의 레포 사본(`templates/handover.md`)이면 종류를 `upstream`으로 바꿔 적는다 | 0, 2 |
 | `rsi handoff <ID> [--to <주소>\|--self] [--why "…"]` | lead 세션(열린 lead Run의 세션 핸들, 없으면 `[rsi] lead`)에 `orchestration send --type handoff`로 과제 본문을 보내고 시작으로 적는다. 보내지 못하면 적지 않는다. 주소가 없으면 `no_lead`, 업스트림 제안이면 `upstream`으로 거절한다. `--why`는 선택 근거이고 과제 선택 권한이 켜져 있으면 필수다(없으면 종료 1) | 0, 1, 2, 4 |
-| `rsi check <ID> [--decision <결정 ID>]` | 그 과제의 최근 완료 보고 SHA를 기준(병합 전은 기본 브랜치와의 merge-base, 뒤는 리뷰 기록의 base, 없으면 `merge`가 레저에 적은 기준. dev 직접 작업은 아래 범위 검사 문단)과 비교해 범위·누출·복잡도 위반을 낸다. `--decision`은 그 과제와 그 SHA에 묶여 답이 난 결정으로 위반 면제를 레저에 적는다 | 0 깨끗·면제, 2 위반 |
+| `rsi check <ID> [--decision <결정 ID>]` | 그 과제의 최근 완료 보고 SHA를 기준(병합 전은 기본 브랜치와의 merge-base(로컬이 원격보다 뒤처졌으면 원격 줄기에서 과제를 시작하기 전에 들어간 커밋까지 기준을 옮긴다. 시작 뒤의 커밋과 과제 키가 있는 커밋은 이 과제의 것일 수 있어 건너뛰지 않는다), 뒤는 리뷰 기록의 base, 없으면 `merge`가 레저에 적은 기준. dev 직접 작업은 아래 범위 검사 문단)과 비교해 범위·누출·복잡도 위반을 낸다. `--decision`은 그 과제와 그 SHA에 묶여 답이 난 결정으로 위반 면제를 레저에 적는다 | 0 깨끗·면제, 2 위반 |
 | `rsi set <ID> --status adopted\|no_effect\|regressed\|rejected\|refuted\|dropped\|reverted [--note] [--evidence] [--supersede]` | 닫는다. 판정 값(ΔS·ΔC·δ·사건 수·커밋·위반)을 함께 적는다. 닫힌 과제는 `--supersede`와 `--note`·`--evidence`로만 다른 상태로 정정한다(원 사건은 남기고 정정 사건을 덧붙이며 판정 검사는 그대로) | 0, 2 |
 | `rsi release <ID> --version <판> --tag <태그>` | 과제를 병합한 뒤 낸 릴리스를 레저에 적는다(`release` 줄). lead가 부른다. 과제 선택 권한이 켜져 있으면 줄에 `autonomy: agent`가 붙는다. 레저에 없는 ID와 인자 누락은 종료 1 | 0, 1, 2 |
 | `rsi dream` | 드리밍의 결정적 부분(아래). 회차 하나를 쓴다 | 0, 2 멈춤 |
@@ -2107,6 +2107,7 @@ hook 규칙은 더하지 않았다. `fullops.toml` 편집을 hook으로 막는 �
 | 부르는 곳 | 명령 | 제한 시간 | 실패하면 |
 |---|---|---|---|
 | X-03 | `orchestration worker-show --dispatch <ID>` | 3초 | `Unknown` → 통과 |
+| X-03(막기 직전) | `orchestration inbox --run <R> --limit 200 --full` | 2초 | `Unknown` → 막는다 |
 | T-11 | `orchestration check [--run R] --peek` | 2.5초 | 효과를 건너뛴다 |
 | F-01 | `orchestration send --type escalation --subject … --body … --dispatch-id <id> [--task-id <task>]` | 6초 | 추적에 남긴다 |
 | `dispatch` | `orchestration run-create --objective <글>`, `orchestration worker-start …`(8.5절 8단계) | `ready_timeout_seconds` + 30초 | 종료 코드 4 |

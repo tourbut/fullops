@@ -6,7 +6,7 @@ use crate::facts::Facts;
 use crate::layout;
 use crate::model::{
     AckBy, Actor, DispatchId, HookInput, Known, Landing, MessageId, Plan, RoleId, RunId, RunOwner,
-    Sha, TaskKey, WorkOutcome, ack_by, orca_wakes,
+    Seat, Sha, TaskKey, WorkOutcome, ack_by, orca_wakes,
 };
 use crate::model::{DecisionStatus, Purpose};
 use std::collections::BTreeSet;
@@ -115,7 +115,16 @@ pub(super) fn x03(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
         }
         return Finding::None;
     }
-    hit(id.as_str(), vec![id.to_string()])
+    // 막기 직전에만 묻는다. 확인하지 못했거나 답이 왔으면 막는다
+    if facts.orca_question_open(&id) == Known::Yes(true) {
+        return Finding::None;
+    }
+    // 배정이 묶였는데 역할 좌석이 아니면 `fullops done`은 늘 R-01로 거절된다
+    let case = match actor.seat {
+        Seat::Role { .. } => "",
+        _ => "no_role",
+    };
+    hit_case(id.as_str(), vec![id.to_string()], case)
 }
 
 /// X-04
