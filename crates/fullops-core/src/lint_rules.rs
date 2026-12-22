@@ -346,7 +346,7 @@ pub fn is_test(path: &str) -> bool {
             .any(|p| ["test", "tests", "spec", "specs", "__tests__"].contains(p))
 }
 
-/// 파일 머리 설명(주석·docstring 1~3줄)의 첫 줄. 없으면 빈 글이다. DOC-001과 탐색 색인이 함께 쓴다.
+/// 파일 머리 설명(주석·docstring 1~3줄)의 첫 줄. 없으면 빈 글이다. DOC-001이 쓴다.
 /// `ext`는 점을 포함한 확장자다.
 pub fn header_summary(text: &str, ext: &str) -> String {
     let ext = ext.to_lowercase();

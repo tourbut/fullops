@@ -97,7 +97,7 @@ cargo xtask dist [--root <폴더>] [--target <타깃>]... [--prebuilt <폴더>] 
 4. `cargo build --release --offline -p fullops`로 빌드한다. 시험은 `cargo test --offline`이다. 교차 타깃의 표준 라이브러리(`rustup target add`)도 망이 열린 곳에서 미리 받아 둔다.
 5. `Cargo.lock`이 바뀌면 1번부터 다시 한다.
 
-실행할 때의 폐쇄망 동작은 따로다. `FULLOPS_OFFLINE=1`이면 `fullops install`은 실행본 단계만 한다. `route`와 `find`는 언제나 네트워크를 부르지 않는다. 통합 패키지는 바이너리를 싣고 있으므로 폐쇄망에서도 내려받기 없이 설치된다.
+실행할 때의 폐쇄망 동작은 따로다. `FULLOPS_OFFLINE=1`이면 `fullops install`은 실행본 단계만 한다. `route`는 언제나 네트워크를 부르지 않는다. 통합 패키지는 바이너리를 싣고 있으므로 폐쇄망에서도 내려받기 없이 설치된다.
 
 ## 릴리스 워크플로
 

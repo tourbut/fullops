@@ -98,7 +98,7 @@ fn git_cli_reads_and_writes_a_real_repo() {
             .contains("+print(2)")
     );
 
-    // blob 묶음 조회와 탐색용 읽기
+    // blob 묶음 조회와 tree 읽기
     let blobs = git
         .show_blobs(&[
             ("fullops/dev".to_string(), "src/a.py".to_string()),
@@ -119,27 +119,6 @@ fn git_cli_reads_and_writes_a_real_repo() {
         .yes()
         .unwrap();
     assert_eq!(prefixes, [Some((18, b"print".to_vec())), None]);
-    assert_eq!(
-        git.grep_files("fullops/dev", &strings(&["print(2)", "없는 글"])),
-        Known::Yes(strings(&["src/a.py"]))
-    );
-    assert_eq!(
-        git.grep_files("fullops/dev", &strings(&["없는 글"])),
-        Known::Yes(vec![])
-    );
-    assert_eq!(git.grep_files("fullops/dev", &[]), Known::Yes(vec![]));
-    let pairs = git.grep_pairs("fullops/dev", &strings(&["print(2)", "없는 글"]));
-    let files = git.grep_files("fullops/dev", &strings(&["print(2)"]));
-    let (Known::Yes(pairs), Known::Yes(files)) = (pairs, files) else {
-        panic!("grep");
-    };
-    assert!(
-        !pairs.is_empty()
-            && pairs
-                .iter()
-                .all(|(f, w)| files.contains(f) && w == "print(2)")
-    );
-
     // 이름 변경: 대상 폴더를 만들어 주고, 옛 경로와 새 경로를 함께 커밋한다
     dev_git.mv("src/a.py", "src/deep/b.py").unwrap();
     let moved = dev_git
@@ -278,11 +257,6 @@ fn git_cli_never_passes_values_as_options() {
         Known::Unknown("git_arg")
     );
     assert_eq!(git.ls_tree("--output=r2-marker"), Known::Unknown("git_arg"));
-    let literal = strings(&["README"]);
-    assert_eq!(
-        git.grep_files("--open-files-in-pager=touch r2-marker", &literal),
-        Known::Unknown("git_arg")
-    );
     // 쓰기는 거절한다
     assert!(git.merge(&lead, "--no-verify", MergeMode::NoEdit).is_err());
     assert!(git.reset_keep(&lead, "--hard").is_err());
@@ -294,11 +268,7 @@ fn git_cli_never_passes_values_as_options() {
     );
     assert!(!lead.join("r2-marker").exists() && !sb.root.join("r2-snapshot").exists());
 
-    // `-`로 시작해도 옵션이 아닌 자리: grep의 리터럴, `--` 뒤의 경로
-    assert_eq!(
-        git.grep_files("HEAD", &strings(&["--no-such-text"])),
-        Known::Yes(vec![])
-    );
+    // `-`로 시작해도 옵션이 아닌 자리: `--` 뒤의 경로
     sb.write(&lead.join("-dash.txt"), "이름이 -로 시작하는 파일\n");
     let paths = strings(&["-dash.txt"]);
     git.commit_only(&paths, "-m으로 시작하는 제목")

@@ -78,8 +78,6 @@ RSI 모드(`fullops-rsi`)는 lead와 따로 도는 RSI 세션이 개선점을 �
 
 `PLANS.md` 정리: `fullops plan compact [--days N] [--dry-run]`이 끝난 과제 행·오래된 배정 기록·닫힌 후속 요청을 `.fullops/archive/plans/<날짜>.md`로 옮깁니다. 전후로 `plan ready`·`status` 결과가 같을 때만 씁니다. `merge`는 원 과제가 통합된 후속 요청을 닫고, 파일이 400줄을 넘으면 한 줄로 알립니다.
 
-`fullops find`: 지시서에 적힌 경로와 그 시험 짝을 먼저 후보로 내고, 산출물·생성물·흐름 기록을 뺀 나머지를 로컬 순위로 붙입니다. 순위는 그 파일과 함께 바뀌어 온 이력, 지시서의 드문 식별자가 든 파일, 낱말 일치를 섞습니다. 네트워크와 모델을 부르지 않습니다. worker는 코드 위치를 찾을 때 이 명령을 먼저 씁니다.
-
 빠른 릴리스 경로: 판을 올린 PR이 main에 병합되면 ci가 release를 부릅니다. PR에서 같은 트리가 필수 시험(Windows 두 몫과 Linux)을 통과했으면 main에서 다시 시험하지 않고 바로 릴리스해, 병합에서 태그까지 5~6분입니다(전에는 17~28분). Windows 시험은 nextest로 두 러너에 나눠 돕니다. 배포본은 `cargo xtask verify-release v<판>`으로 VERSION과 SHA256SUMS를 확인합니다. 방법은 [docs/build.md](docs/build.md)에 있습니다.
 
 구현 묶음이 설계의 빈 곳을 어떻게 정했는지는 [docs/design-changes.md](docs/design-changes.md) 7절에, 통합과 검증 뒤 수정에서 바뀐 것은 8절에, 남은 확인과 사람이 정해야 하는 것은 [docs/design.md](docs/design.md) 16·17절에 있습니다.
@@ -91,7 +89,7 @@ RSI 모드(`fullops-rsi`)는 lead와 따로 도는 RSI 세션이 개선점을 �
 - 운영 배포, 운영 부하 테스트, 기존 데이터 보충(backfill), 운영 데이터 정리는 항상 사람 승인
 - 제품이 정한 사용자 선검토(예: 병합 전 ART 시안 검토)는 유지
 - 이슈 모드가 꺼져 있으면 보류 잡이 무관한 worker를 Orca 조회에 묶지 않음
-- 탐색 패킷은 선택. 패킷이 있는 과제만 검사 → 2.1.0에서 패킷 기능을 뗐다(`docs/design-changes.md` 9절). `find`는 남는다(`context`와 Jev 호출은 2.10.0에서 뗐다)
+- 탐색 패킷은 선택. 패킷이 있는 과제만 검사 → 2.1.0에서 패킷 기능을 뗐다(`docs/design-changes.md` 9절). 남아 있던 `context`는 2.10.0에서, `find`는 그 뒤에 뗐다(30절)
 - 모델 사용 한도로 worker가 끝나면 같은 모델을 기다리고, 과제당 재배정은 최대 2회. 다른 모델·호스트로 자동 전환하지 않음
 - 지표는 과제당 사람 턴 수, 사람 없이 이어진 과제 수. 본문은 저장하지 않음(`fullops-flow/human-turns.jsonl`)
 

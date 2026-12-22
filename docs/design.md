@@ -17,7 +17,7 @@
 7. v1에서 빼는 것: 이슈 자동 모드, 섀도 판정, 긴 출력 줄이기, `lint_tune`, HTML 현황판, 웹·Unity 조작 테스트 도구, OCR CLI와 그 delegate 스킬, `session_cache`.
 8. 호스트는 넷이다: Claude Code, Codex, Grok Build(`grok`), Antigravity CLI(`agy`). 네 호스트 모두 hook이 돈다. 계약이 달라 어댑터와 등록 파일이 호스트마다 따로 있고, 호스트가 못 하는 것(grok은 세션 시작과 프롬프트 때 모델에게 글을 줄 수 없다. agy는 프롬프트 이벤트가 없다)은 능력 표 `Caps`로 나타내 닿지 않는 안내를 내지 않는다(7.2절). `fullops install` 하나가 PATH에 있는 호스트마다 fullops 플러그인과 hook을 등록하고 의존 플러그인·스킬을 설치한다(10.3절). 문서와 설치본으로만 확인하고 세션에서 보지 못한 것은 미정-M10·M11이다.
 9. 의존 목록은 패키지에 실린 선언 파일 `deps.toml` 하나다(10.7절). 목록이 바뀌면 이 파일만 바뀐다.
-10. 로컬 탐색(`find`와 탐색 색인)은 v1에 있다(8.14절). 결과는 추천이고 게이트가 아니다. 탐색 패킷은 2.1.0에서(`docs/design-changes.md` 9절), Jev 호출과 `context`는 2.10.0에서(29절) 뗐다.
+10. 탐색 기능은 없다. 에이전트가 자기 검색 도구로 찾는다. 탐색 패킷은 2.1.0에서(`docs/design-changes.md` 9절), Jev 호출과 `context`는 2.10.0에서(29절), `find`와 탐색 색인은 그 뒤에(30절) 뗐다.
 11. 서브에이전트는 병렬 방침이 허용하는 만큼만 쓴다(8.15절). `fullops.toml`의 `parallel`이 방침이고 기본값은 `read`다(단일 에이전트 루프 원칙. `docs/decisions/single-agent-loop.md`). 구현 병렬(`on`)은 사람이 고를 때만 쓴다. 수단은 호스트의 서브에이전트 도구, Claude Code의 울트라코드(Workflow), Orca 하위 배정 셋이다. 서브에이전트가 만든 변경은 같은 워크트리에 쌓이므로 lint 통과·완료 보고·병합 전 검사는 그대로 걸린다. 리뷰와 테스트는 서브에이전트로 늘리지 않는다.
 12. 모션그래픽 스킬 `fullops-motion`은 v1에 있다(11.3절). 템플릿 카탈로그를 보여 주고 고른 템플릿으로 단일 HTML을 만들어 `render.mjs`로 렌더한다. hook·CLI와 무관하고 영상을 렌더할 때만 Node를 쓴다(14절).
 
@@ -64,7 +64,7 @@ Windows 11, 릴리스 빌드, p95 기준이다. 수치는 측정 전 목표이�
 | 운영 배포·부하 테스트·backfill·운영 데이터 정리는 항상 사람 승인 | S-01의 lead 안내에 매 세션 넣는다. `PLANS.md`의 `대기(사람: …)` 행은 준비된 행에서 빠지고 뒤 행을 막지 않는다(6.6절) |
 | 제품이 정한 사용자 선검토 유지 | 같은 `대기(사람: …)` 어휘와 `decision`의 SHA 고정 결정(8.10절) |
 | 이슈 모드가 꺼져 있으면 보류 잡이 무관한 worker를 Orca 조회에 묶지 않음 | v1에는 이슈 모드 코드가 없다. hook의 Orca 조회는 X-03·T-11·F-01 세 곳뿐이고 모두 이슈 상태와 무관하다. 이슈 모드를 넣을 때의 조건을 18.3절에 고정했다 |
-| 탐색 패킷은 선택. 패킷이 있는 과제만 검사 | 2.1.0에서 뗐다(`docs/design-changes.md` 9절). 레포 주인이 이 결정을 거두었다(2026-11-17): 패킷 파일과 처리 기록이 토큰만 쓰고, 새 판에는 패킷을 새로 켜는 길도 없었다. `dispatch`·`done`·`review check`는 패킷을 보지 않는다. 탐색 결과(find·context)는 추천이고 어떤 규칙의 조건으로도 쓰지 않는다 |
+| 탐색 패킷은 선택. 패킷이 있는 과제만 검사 | 2.1.0에서 뗐다(`docs/design-changes.md` 9절). 레포 주인이 이 결정을 거두었다(2026-11-17): 패킷 파일과 처리 기록이 토큰만 쓰고, 새 판에는 패킷을 새로 켜는 길도 없었다. `dispatch`·`done`·`review check`는 패킷을 보지 않는다 |
 | 한도로 worker가 끝나면 같은 모델을 기다리고 재배정은 과제당 2회. 다른 모델·호스트로 자동 전환하지 않음 | F-01이 escalation을 dispatch당 한 번 보낸다. `dispatch --reason limit`은 직전과 같은 tuple만 받고 3회째를 거절한다(D-07). `dispatch`에는 다른 호스트로 넘어가는 경로가 없다. Orca 기동 실패는 종료 코드 4로 끝난다 |
 | 지표는 과제당 사람 턴 수, 사람 없이 이어진 과제 수. 본문은 저장하지 않음 | P-02가 `turns.jsonl`에 시각·세션 ID·분류만 쓴다(6.2절). 계산식은 6.7절. 프롬프트·명령·메시지 본문은 어떤 상태 파일에도 쓰지 않는다 |
 
@@ -85,7 +85,6 @@ Windows 11, 릴리스 빌드, p95 기준이다. 수치는 측정 전 목표이�
 | 세션 핸들 | Orca가 세션을 가리키는 값. 환경 변수 `ORCA_AGENT_SESSION_ID`가 비어 있지 않으면 그 값, 아니면 `ORCA_TERMINAL_HANDLE`, 둘 다 없으면 없음(Orca CLI가 호출자를 정하는 순서와 같다) |
 | 통합 패키지 | Claude Code와 Codex가 함께 읽는 플러그인 폴더 하나(10.4절). 플러그인 루트는 그 폴더다. grok과 agy의 패키지는 `fullops install`이 이 폴더의 재료로 `~/.fullops/package/<버전>/` 아래에 조립한다(10.3절) |
 | 의존 목록 | `deps.toml`(10.7절). 함께 설치할 호스트 플러그인·사용자 스킬·MCP의 선언 |
-| 탐색 결과 | `<git-common-dir>/fullops/explore/<KEY>-find.json`·`-documents-find.json`. 추천 기록이다. 커밋하지 않는다(2.1.0부터. 그 전에는 `.fullops-squad/docs/evaluations/jev/`에 커밋했다) |
 | 탐색 패킷 | 2.1.0에서 뗐다(`docs/design-changes.md` 9절). worker가 읽고 확인할 파일 목록과 근거를 담던 `<KEY>-packet.json`이다 |
 | 병렬 방침 | `fullops.toml`의 `parallel`. `off`·`read`·`on`·`ultra` 넷이고 기본은 `read`다(8.15절). 1.24.0의 `subagent_level`을 대신한다 |
 | 호스트 서브에이전트 | 호스트 세션이 자기 도구로 띄우는 하위 에이전트. Claude Code의 `Agent`, Codex의 `spawn_agent`, grok의 `spawn_subagent`, agy의 `invoke_subagent`. 부모와 같은 워크트리에서 돈다 |
@@ -179,8 +178,7 @@ pub fn host_of_agent(orca_agent: &str) -> Option<HostId>;  // "claude"·"codex"�
 3. `Completion`은 목적이 Build·Fix인 dispatch(설계 역할의 dispatch 포함)의 성공 보고에서만 생긴다. Review·Research 보고에서는 생기지 않는다. Orca의 소비형 `check`(읽는 순간 처리됨이 된다)를 부르기 전에, 미리 보기(`--peek`)로 받은 것을 먼저 저장한다(8.6절).
 4. 보류(hold)는 사유·담당·재개 조건 셋을 다 가진다. 통합되면 지우지 않고 `released_hold`로 옮긴다.
 5. 리뷰·면제·보류 사유 기록은 덮어쓰지 않는다. 같은 과제를 다시 리뷰하면 SHA가 달라 폴더가 달라진다.
-6. 본문(프롬프트, 메시지, 명령 문자열)은 어떤 상태 파일에도 쓰지 않는다. 탐색 색인과 탐색 결과는 경로·요약·제목·정의 줄·해시만 담고 파일 본문과 지시서 발췌는 담지 않는다.
-7. 탐색 결과는 추천이다. 그 값(확률, 존재 판정, 분류)을 조건으로 쓰는 규칙이 없다.
+6. 본문(프롬프트, 메시지, 명령 문자열)은 어떤 상태 파일에도 쓰지 않는다.
 8. 하위 배정은 인박스, 준비 커밋, completion을 만들지 않는다. 하위 worker의 변경은 부모의 워크트리에 쌓이고, 커밋·lint·완료 보고는 부모가 한다(8.15절).
 
 ## 6. 상태 저장
@@ -196,7 +194,7 @@ pub fn host_of_agent(orca_agent: &str) -> Option<HostId>;  // "claude"·"codex"�
 | `.gitignore` | - | `init`, 사람 | `.env*`, `!.env.example`, `local/`, `**/raw/` |
 | `config/lint.json` | JSON (1.24.0 형식 그대로) | 사람 | lint 명령·크기·제외·정규식 규칙. 형식을 유지하는 이유: 레포 규칙을 변환 없이 읽어 결과 비교를 단순하게 한다 |
 | `config/review.json` | JSON (1.24.0 형식 그대로) | 사람 | 리뷰 대상 include·exclude와 경로별 규칙 문장 |
-| `guide/FULLOPS.md`, `guide/project.md`, `guide/lint.md`, `guide/rules/…`, `guide/roles/<역할>.md`, `guide/agents/…` | Markdown | 사람·에이전트 | 에이전트가 읽는 규칙과 안내. 기계는 메모 위생(6.1.6절)과 `task new`의 메모 경로(8.4절)만 본다(`find`의 필수 문서 여섯은 이 아래의 고정 경로다. 8.14절) |
+| `guide/FULLOPS.md`, `guide/project.md`, `guide/lint.md`, `guide/rules/…`, `guide/roles/<역할>.md`, `guide/agents/…` | Markdown | 사람·에이전트 | 에이전트가 읽는 규칙과 안내. 기계는 메모 위생(6.1.6절)과 `task new`의 메모 경로(8.4절)만 본다 |
 | `templates/handover.md`, `templates/review-report.md`, `templates/intent.md` | Markdown | 사람 | fullops가 복사해 쓰는 틀. 인박스 본문은 실행본에 내장한 틀로 만든다(레포의 사본은 사람이 읽는 것이다) |
 | `rsi/cycles/<YYYY-MM-DD>-<NN>.md` | front matter + Markdown | `rsi record`가 쓰고 `rsi land`가 커밋한다 | RSI 회차 기록(8.16절). 회차마다 하나. 손으로 고치지 않는다 |
 | `inbox/to_<역할>.md` | front matter + Markdown | `task new\|reopen`이 만들고 본문은 사람·에이전트 | 현재 지시서, 진행 체크, 완료 보고. 역할마다 하나 |
@@ -206,10 +204,10 @@ pub fn host_of_agent(orca_agent: &str) -> Option<HostId>;  // "claude"·"codex"�
 | `tasks/<KEY>/reviews/<head 12자>/` | JSON·Markdown | `review`, 리뷰어 | `targets.json`, `result.json`, `report.md`, `lint.json`, `accepted.json`, `waiver.json`, `abandoned.json`, `superseded.json` |
 | `tasks/<KEY>/qa/` | Markdown·이미지 | tester, worker | 검수 보고서 `report.md`(옮겨 온 역할별 보고서는 `<역할>.md`)와 판정 증거. `raw/`는 커밋하지 않는다. 압축·영상·trace는 lint가 막는다(QA-001. 8.11절) |
 | `docs/…` | Markdown | 사람·에이전트 | 제품 산출물(D01~D13의 원천과 인덱스). 구조는 레포가 정한다(`docs/deliverables/README.md`의 인덱스, `planning/`, `design-docs/`, `operations/`, `generated/`, `evaluations/{scenarios,evidence}/`). 기계는 인덱스와 문서 front matter만 읽는다 |
-| `archive/…` | - | `migrate --layout` | 1.24.0의 기록(날짜별 로그, 옛 QA·리뷰 폴더, `board/`, `contexts/archive/`). 읽기 전용이고 lint·탐색·리뷰의 대상이 아니다 |
+| `archive/…` | - | `migrate --layout` | 1.24.0의 기록(날짜별 로그, 옛 QA·리뷰 폴더, `board/`, `contexts/archive/`). 읽기 전용이고 lint·리뷰의 대상이 아니다 |
 | `.env*`, `local/`, `**/raw/` | - | 사람 | Git 제외. `local/legacy/`는 `migrate --layout`이 추적에서 뺀 파일과 자리가 없는 미추적 파일을 둔 곳이다 |
 
-흐름 기록(6.6절 5번)은 `PLANS.md`, `inbox/`, `tasks/` 아래다(`layout::is_record`). 탐색 결과는 커밋하지 않는다(6.2절의 `explore/`). 2.0.x까지 `docs/evaluations/jev/`에 커밋하던 탐색·패킷 파일은 읽지 않는 이력이고 `migrate --layout`이 추적에서 뺀다.
+흐름 기록(6.6절 5번)은 `PLANS.md`, `inbox/`, `tasks/` 아래다(`layout::is_record`). 2.0.x까지 `docs/evaluations/jev/`에 커밋하던 탐색·패킷 파일은 읽지 않는 이력이고 `migrate --layout`이 추적에서 뺀다.
 
 #### 6.1.1 `fullops.toml`
 
@@ -370,44 +368,9 @@ parallel: on
 - 재분류하면 이전 객체(자기 `history` 제외)를 `history` 끝에 넣는다.
 - `request_file`(검증 뒤 수정. R2-4·R6-1): `--request-file`로 준 파일이면 레포 상대 경로(슬래시 표기)다. 레포 안이고 8.14절의 경로 규칙을 통과한 일반 파일만 받는다. `--request "<글>"`이면 그 글을 `.fullops/tasks/<KEY>/request.md`에 저장하고 그 경로를 적는다. 글에 비밀값 무늬(8.14절 글 규칙)가 있으면 커밋되지 않는 `<git-common-dir>/fullops/requests/<KEY>.md`에 저장하고 그 절대 경로를 적는다. 요청 파일은 `dispatch`의 준비 커밋에 들어가 인박스 없이 배정되는 설계 역할이 할 일을 읽는다(8.5절 D-02의 예외). 옛 실행본이 만든 기록(`request_file` 없음)으로 인박스 없는 설계 배정을 하면 D-02의 `request` 경우로 거절한다.
 
-#### 6.1.5 탐색 결과 (`<git-common-dir>/fullops/explore/`)
+#### 6.1.5 탐색 결과
 
-2.1.0부터 탐색 결과는 2.0.x까지 커밋하던 `.fullops-squad/docs/evaluations/jev/`가 아니라 Git 공용 디렉터리의 `explore/`에 있다(6.2절. `Repo::explore_dir`). 모든 워크트리가 같은 파일을 보고 커밋되지 않는다. 절 번호는 다른 절의 참조 때문에 그대로 둔다. 패킷(`<KEY>-packet.json`)과 처리 기록(`<KEY>-packet-outcomes.json`)의 형식은 2.1.0에서 뗐다(`docs/design-changes.md` 9절).
-
-두 파일은 같은 머리 필드를 가진다. `input_sha256`이 같으면 다시 만들지 않고, 다르면 `--force` 없이는 덮어쓰지 않는다(8.14절의 "재사용과 덮어쓰기").
-
-| 머리 필드 | 뜻 |
-|---|---|
-| `v` | 형식 버전 `2`(2.10.0부터). 이 필드가 없거나 다른 값이면(2.9.x와 1.24.0이 남긴 파일 포함) 읽는 쪽은 파일이 없는 것으로 본다 |
-| `key`, `role` | 과제 키, 지시서를 받는 역할 |
-| `round` | 인박스 front matter의 `round` |
-| `head` | 만든 시점의 `HEAD` 40자 |
-| `instruction_sha256` | 지시서 지문(아래) |
-| `options` | 그 명령의 입력 옵션(명령별로 아래에 적는다) |
-| `input_sha256` | `{key, role, round, head, instruction_sha256, options}`를 키 정렬한 JSON의 sha256 |
-| `created_at` | 에폭 초 |
-
-**지시서 지문** `instruction_sha256`: 인박스 글을 다음 순서로 고친 뒤의 sha256이다. (1) front matter를 뺀다. (2) `<!-- fullops-packet:start -->`부터 `<!-- fullops-packet:end -->`까지와 그 뒤 빈 줄을 뺀다(2.1.0부터 이 블록을 쓰는 명령은 없다. 2.0.x가 쓴 인박스의 지문이 달라지지 않게 규칙만 남겼다). (3) `## 완료 보고` 줄부터 끝까지를 뺀다. (4) 줄마다, 줄 앞 공백 0개 이상 + `-` 또는 `*` + 공백 1개 이상 바로 뒤에 `[x]`나 `[X]`가 오면 그 세 글자만 `[ ]`로 바꾸고 앞부분(공백, 표식, 공백)은 그대로 둔다(1.24.0의 `^(\s*[-*]\s+)\[[xX]\]` → `\1[ ]`와 같다. 들여쓴 하위 목록도 같게 다룬다). 그래서 체크한 줄과 안 한 줄이 같은 글이 된다. (5) CRLF를 LF로 바꾸고 줄 끝 공백과 문서 끝 빈 줄을 뗀다. 그래서 진행 체크, 완료 보고, 옛 패킷 블록, front matter의 `status`·`updated` 변경은 지문을 바꾸지 않고, 지시 본문의 변경만 바꾼다. 계산은 `explore::instruction_sha256` 하나가 한다.
-
-`<KEY>-find.json`(코드)과 `<KEY>-documents-find.json`(문서):
-
-```json
-{ "v": 2, "key": "PAY-12", "role": "dev", "round": 0, "head": "…", "instruction_sha256": "…",
-  "options": { "scope": "code", "limit": 12, "parser": "map-v2" },
-  "input_sha256": "…", "created_at": 1794500000,
-  "files": 812, "map_sha256": "…",
-  "candidates": [ { "path": "src/pay/retry.rs", "summary": "결제 재시도", "basis": "local", "rank": 0 } ],
-  "seed_paths": ["src/pay/api.rs"], "remaining_candidates": [], "unreadable_files": [],
-  "partial": false, "input_partial": false }
-```
-
-- `files`: 지도(색인의 `searchable` 항목)의 수.
-- `map_sha256`: 지도의 `[경로, 설명]` 쌍을 색인 `files`의 순서대로 늘어놓은 JSON 배열의 sha256. 설명은 8.14절 "색인 만들기" 6번의 글이다.
-- `candidates[].basis`: `seed`(지시서가 적은 경로와 그 시험 짝) 또는 `local`(로컬 순위). `rank`는 0부터 센 순위다. 비밀값 무늬가 있어 지도에서 빠진 코드 파일은 경로만 나오고 `summary`가 빈 글이다.
-- `seed_paths`, `remaining_candidates`, `unreadable_files`: 셋 다 레포 상대 경로 문자열의 배열이다. `unreadable_files`는 색인 항목의 `read_error`가 `null`이 아닌 경로다.
-- `partial`: 읽지 못한 파일이 있거나 seed 검색이 실패했다. `input_partial`: 지시서가 길어 문서 범위의 검색어를 발췌에서만 뽑았다.
-
-2.9.x까지의 `<KEY>-context.json`은 읽지도 지우지도 않는다.
+`find`와 함께 뗐다(`docs/design-changes.md` 30절). 절 번호는 다른 절의 참조 때문에 남긴다.
 
 #### 6.1.6 메모 위생
 
@@ -433,7 +396,6 @@ parallel: on
 - `merge`의 M-08이 경고가 있으면 정리 과제 행을 하나 더한다(8.8절).
 - 상시 주기는 없다. LLM 호출도 없다. 정리 과제를 맡은 세션만 토큰을 쓴다.
 - 정리 행이 `완료`가 된 뒤에도 경고가 남으면, 다음 날 병합에서 새 행이 생긴다. 고칠 수 없는 경고만 남았으면 행을 `보류(<사유>)`로 둔다. 열린 행이므로 더 늘지 않는다. 행을 지우면 다시 생긴다.
-- `task new`가 넣는 메모 경로 줄(8.4절)은 `find`의 작성 글에서 뺀다(`memo::is_inbox_line`). 검색어가 되지 않게 하려는 것이다.
 
 ### 6.2 Git 공용 디렉터리 (`<git-common-dir>/fullops/`)
 
@@ -448,8 +410,6 @@ parallel: on
 | `waiters/<run>.json` | JSON | `wait` | 대기 중. 30초마다 갱신. 파일 이름의 `<run>`은 Run ID에서 `[A-Za-z0-9_.-]` 밖 글자를 `_`로 바꾼 것이다 |
 | `status.json` | JSON | `update_state`가 같은 잠금 안에서 다시 만든다. 유도값은 넘겨받았을 때만 바꾼다(6.2.3절) | 덮어쓴다 |
 | `py-backup/` | 디렉터리 | `migrate` | 전환 기록 |
-| `explore/<KEY>-find.json`, `<KEY>-documents-find.json` | JSON (6.1.5절) | `find` | 탐색 결과. 추천 기록이다. 덮어쓸 때까지 남는다. 2.1.0에서 커밋되는 `docs/evaluations/jev/`에서 옮겼다(파일이 크고 worker는 자기 워크트리에서 같은 파일을 본다) |
-| `explore/history/` | JSON | `find`의 `--force` | 덮어쓰기 전 사본. 읽는 곳이 없다 |
 | `usage/<YYYY-MM-DD>.jsonl` | JSONL, 추가만 | hook, CLI, `lint` | 날짜(UTC)마다 한 파일. 하루 1MB, 날 파일 60개까지(6.2.4절. 쓰지 않은 날은 세지 않는다). `gc`와 snapshot 정리는 지우지 않는다 |
 | `rsi/ledger.jsonl`, `rsi/lock` | JSONL, 추가만 | `rsi` | RSI 레저(8.16절). 지우지 않는다 |
 | `rsi/records/<YYYY-MM-DD>-<NN>.md` | front matter + Markdown | `rsi record` | 기본 브랜치에 들어가기를 기다리는 회차 기록. `rsi land`가 커밋한 뒤 지운다 |
@@ -612,22 +572,6 @@ for f in sorted(glob.glob(sys.argv[1] + '/fullops/usage/*.jsonl')):  # 인자: g
 | `current.json` | JSON | PreToolUse(명령에 `fullops`가 있을 때) | `{"sid","terminal","at"}`. CLI가 자기 세션을 찾는 데 쓴다 |
 | `trace/<sid>.jsonl` | JSONL | hook | 통과가 아닌 판정, 오류, 시간 초과. `FULLOPS_TRACE=1`이면 모든 호출 |
 | `lint/result.json`, `lint/pass.json`, `lint/logs/<명령>.log`, `lint/lock` | JSON·텍스트 | `lint` | 8.11절 |
-| `search/code.json`, `search/documents.json`, `search/lock` | JSON, 빈 파일 | `find` | 탐색 색인(아래). 지우면 다음 실행이 다시 만든다 |
-
-탐색 색인(`search/<scope>.json`). 워크트리마다 따로 둔다. 커밋된 `HEAD`의 메타데이터만 담고 본문과 질의별 점수는 담지 않는다.
-
-```json
-{ "v": 2, "parser": "map-v1", "config_sha256": "…", "files_sha256": "…",
-  "files": [ { "path": "src/pay/retry.rs", "blob": "<blob OID>", "summary": "결제 재시도", "headings": [],
-               "definitions": ["pub fn retry(order: &Order) -> Result<Receipt, PayError>"],
-               "searchable": true, "read_error": null } ] }
-```
-
-- `parser`: 지금 값은 `map-v2`다(검증 뒤 수정 R2-3에서 보낼 수 있는 글 규칙을 넓히며 올렸다. 위 예시는 옛 값). 글 규칙이 바뀌면 올린다. 옛 값으로 만든 색인은 한 번 다시 만들고, 옛 값의 `find` 결과는 입력이 달라진 것으로 보아 J-04(`--force` 필요)다.
-- `config_sha256`: `{scope, exclude(HEAD의 lint.json), max_blob: 65536}`의 sha256. `parser`나 이 값이 다르면 전부 다시 만든다.
-- `files_sha256`: `files`를 키 정렬한 JSON의 sha256. 읽을 때 다르면 색인을 버리고 다시 만든다.
-- `summary`는 240자, `headings`는 160자 24개, `definitions`는 240자 24개가 상한이다. `searchable`이 거짓인 파일(빈 파일, 바이너리, 비밀값 무늬가 있는 파일)은 후보가 되지 않는다.
-- 같은 `path`와 `blob`의 항목은 다시 읽지 않는다. 바뀐 파일과 새 파일만 읽고, 없어진 경로는 뺀다.
 
 세션 파일:
 
@@ -677,7 +621,6 @@ for f in sorted(glob.glob(sys.argv[1] + '/fullops/usage/*.jsonl')):  # 인자: g
 - 읽기는 잠그지 않는다. Windows에서 `rename`이 실패하면 20ms 간격으로 세 번 다시 한다.
 - 바깥 호출(Orca, git push·merge)은 잠금 밖에서 한다. 호출 뒤 잠금 안에서 전제를 다시 확인하고 쓴다.
 - 세션 파일은 같은 방법(잠금 파일 `sessions/<sid>.json.lock`)으로 쓴다. `blocks`·`noticed`·`routed`는 합치기 연산이라 병렬 호출 순서와 무관하다.
-- 탐색 색인은 `search/lock`을 `File::try_lock`으로 한 번만 시도한다. 못 얻으면 색인 파일을 읽지도 쓰지도 않고 Git에서 직접 읽은 결과로 그 실행을 마친다. 얻으면 같은 폴더의 임시 파일에 쓰고 `sync_all` 뒤 `rename`한다. 쓰기에 실패해도 그 실행의 결과는 그대로 쓴다.
 - `state.json`이 JSON으로 읽히지 않으면 hook은 `Unknown`으로 처리한다(통과). CLI는 `state.json.broken-<시각>`으로 옮기고 빈 상태로 시작한 뒤 종료 코드 1로 그 사실을 알린다. `fullops doctor`가 같은 복구를 한다. 열린 결정과 보류는 `status.json`의 마지막 값에서 사람이 다시 넣는다. JSON 객체로는 읽히는데 타입으로 풀리지 않는 `state.json`(모르는 enum 값, 손으로 고친 타입 오류)은 `v`가 큰 파일과 같이 '새 형식'(`state_newer`)으로 다룬다: 옮기지 않고 거절하며 문구는 "설치본이 낡았을 수 있다"는 뜻이다(검증 보고 R4-8. 데이터를 잃지 않는 쪽을 골랐다. 문구를 '읽을 수 없는 값'으로 나눌지는 17절 H19).
 
 ### 6.6 유도값
@@ -1299,7 +1242,6 @@ F-01의 `<오류 글>`은 `HookInput.error`(종류 이름)와 `HookInput.error_d
 | git·Orca 호출 실패·시간 초과·상한 초과 | 그 사실은 `Unknown` → 규칙 통과 | 종료 코드 4. 상태를 쓰지 않거나 다시 실행해도 안전한 상태로 둔다 |
 | `state.json` 파손, `v`가 더 큼 | `Unknown` → 통과. lead에게 세션당 한 번 알림(SessionStart면 S-01의 글에 넣어 모델이 보고, 그 밖에는 lead의 Stop에서 `Warn`으로 사용자가 본다) | 6.5절 |
 | `PLANS.md`·인박스 문법 오류 | 그 행·파일을 판정에서 뺀다. 세션당 한 번 알림(위와 같은 방법) | `plan check`가 보고 |
-| 탐색 색인·탐색 결과 파일 파손 | hook은 읽지 않는다 | 색인은 다시 만든다. 결과는 없는 것으로 본다 |
 | **정책 오류**: `fullops.toml`이 TOML로 읽히지 않거나 6.1.1의 검증을 어긴다. 또는 세션의 `mode_at_start`가 현재 값과 다르다 | **막는다**: S-00 안내, P-03 안내, T-00 거부, X-00 한 번 차단 | 종료 코드 2. `doctor`·`mode`·`init`·`migrate`·`upgrade`·`status`·`why`·`install`·`rules`만 받는다(T-00의 통과 목록과 같다) |
 
 막는 예외는 정책 오류 하나다. "hook이 돌았는가"는 `sessions/<sid>.seen/`의 표식으로 안다. `fullops why --session <sid>`가 이벤트별로 `실행됨`·`오류`·`기록 없음`을 낸다. 기록 없음은 정상이 아니라 확인 불가로 표시한다.
@@ -1332,7 +1274,6 @@ F-01의 `<오류 글>`은 `HookInput.error`(종류 이름)와 `HookInput.error_d
 |---|---|---|---|
 | `fullops hook <claude\|codex\|grok\|agy> [--event <이름>]` | 호스트 | 7절 | `hook_runtime`, `flow_gate`, `done_gate`, `harness_gate`, `caveman_start` |
 | `fullops route` | lead | 분류와 tuple 기록 | `jev_route.py` |
-| `fullops find` | 지시서를 쓰는 쪽(lead, 설계 역할), worker | 지시서에 맞는 코드·문서 후보를 찾는다. 추천이다(8.14절) | `jev_find.py find`, `search_index.py` |
 | `fullops task new\|reopen\|recover` | lead, 설계 역할 | 인박스 생성, 같은 키 재오픈, 끊긴 worker 복구 | `work.py new\|reopen\|recover` |
 | `fullops plan list\|ready\|check\|add\|set` | lead | 대기 목록 읽기와 편집 | `board.py`의 준비 판정, 손 편집 |
 | `fullops dispatch` | lead, worker(하위 배정) | 선행 조건 검사, 준비 커밋, 동기화, Orca 배정. worker가 부르면 같은 워크트리의 하위 배정이다(8.15절) | 날것 `worker-start`, hook의 배정 검사, `env_link.py` |
@@ -1471,7 +1412,7 @@ D-13(하위 배정에만 적용한다): (a) 호출자가 하위 worker다(`sub`)
 
 0. **미리 맞추기.** Run과 준비 커밋을 만들기 전에 3~5단계를 지금 있는 커밋으로 한 번 밟는다. 준비 커밋에 넣을 것(2단계의 경로 가운데 바뀐 것, 새 tuple 기록)이 있으면 올릴 것이 아직 없어도 3단계의 조건(lead의 `HEAD`가 기본 브랜치를 담는다, 기본 브랜치 워크트리가 깨끗하다)과 4단계의 조건(대상 워크트리가 깨끗하다)을 본다. 여기서 거절되면(`FullOps[publish]`, `FullOps[sync]`, 병합 충돌, D-11, push 실패) Run도 준비 커밋도 tuple 기록도 생기지 않는다. 걸림을 풀고 다시 실행한다.
 1. **Run 정하기.** `--run`이 있으면 그것. 없으면 호출자가 소유한 열린 Run이 하나면 그것, 없으면 Orca `orchestration run-create --objective "<글>"`로 만든다(`--objective`는 필수다). 글은 `fullops <KEY>: <인박스의 goal 앞 80자>`이고 인박스가 없으면 `fullops <KEY>`다. 만든 Run의 `coordinator`에 호출한 세션의 세션 핸들을 쓴다. dispatch 받은 세션은 항상 자기 소유(`owner = "dispatch:<ID>"`) Run을 쓴다. 상위 Run의 ID를 `--run`으로 주면 거절한다(D-04). Orca도 worker가 자기 Run이나 조상 Run을 묶지 못하게 한다.
-2. **준비 커밋.** lead 체크아웃에서 `.fullops/tasks/<KEY>/route.json`(과 요청 파일 `tasks/<KEY>/request.md`), `.fullops/inbox/to_<R>.md`, `.fullops/PLANS.md` 가운데 바뀐 것만 골라 `git commit --only`로 커밋 하나를 만든다(메시지 `fullops: 배정 준비 <KEY>`). tuple 기록은 이 커밋에 들어가도록 커밋 바로 앞에 쓴다(0단계가 거절하면 쓰지 않는다). 바뀐 것이 없으면 건너뛰고, 그때는 3~5단계도 다시 하지 않는다(0단계가 이미 했다). 탐색 결과는 2.1.0부터 넣지 않는다: Git 공용 디렉터리에 있어 worker의 워크트리가 같은 파일을 본다(6.1.5절).
+2. **준비 커밋.** lead 체크아웃에서 `.fullops/tasks/<KEY>/route.json`(과 요청 파일 `tasks/<KEY>/request.md`), `.fullops/inbox/to_<R>.md`, `.fullops/PLANS.md` 가운데 바뀐 것만 골라 `git commit --only`로 커밋 하나를 만든다(메시지 `fullops: 배정 준비 <KEY>`). tuple 기록은 이 커밋에 들어가도록 커밋 바로 앞에 쓴다(0단계가 거절하면 쓰지 않는다). 바뀐 것이 없으면 건너뛰고, 그때는 3~5단계도 다시 하지 않는다(0단계가 이미 했다).
 3. **기록 게시**(`publish_records`). lead의 브랜치가 기본 브랜치가 아니면 lead의 `HEAD`가 `refs/heads/<base>`를 조상으로 가져야 한다(아니면 종료 코드 2, 탈출구 `fullops sync --self`). 기본 브랜치가 다른 워크트리에 체크아웃돼 있고 깨끗하면 거기서 `git merge --ff-only <lead HEAD>`를 하고, 체크아웃돼 있지 않으면 `git update-ref refs/heads/<base> <lead HEAD> <이전 값>`을 한다. 그 워크트리가 더러우면 종료 코드 2. 원격에는 push하지 않는다(push는 승인 뒤 `fullops merge`의 M-09나 사람이 한다). worker는 같은 레포의 로컬 ref로 base를 받는다.
 4. **대상 워크트리 동기화.** 대상 워크트리가 깨끗하면 `git merge --ff-only <base tip>`, ff가 아니면 `git merge --no-edit <base tip>`. 충돌하면 `git merge --abort` 뒤 `sync_pending[R]`에 기록하고 종료 코드 3. 대상이 더러우면 `sync_pending[R]`에 기록하고 종료 코드 2(탈출구: 그 worker의 완료 뒤 `fullops sync --role <R>`). 성공하면 `sync_pending[R]`을 지운다. Review는 이 단계를 건너뛴다.
 5. **기준선 확인.** D-11을 검사한다. 걸리면 종료 코드 2.
@@ -1828,7 +1769,7 @@ fullops lint [--from <ref>] [--level <레벨>] [--out <경로>]
 0. 리뷰 snapshot 안(좌석 `Reviewer`)에서는 실행하지 않는다(`FullOps[LINT]`, 종료 코드 2. 탈출구는 리뷰 폴더의 `lint.json`). 사유는 8.9절에 있다. 그 밖의 체크아웃에는 영향이 없다.
 1. 작업 트리가 깨끗해야 한다(아니면 `FullOps[LINT]`, 종료 코드 2). 기록 경로(6.6절 5번의 다섯 경로)의 미커밋 변경은 세지 않는다(M-03과 같은 예외다. 리뷰 뒤의 lead 체크아웃에는 미커밋 리뷰 파일이 있고 M-07이 그 상태에서 lint를 돌린다. lint는 커밋된 차이만 검사하므로 결과는 달라지지 않는다). `--from` 기본값은 `changed()`의 시작점(6.6절 1~3번: 역할 인박스의 `base`, 없으면 세션 anchor, 바닥은 통합 기준 ref와의 merge-base)이다. 예외: 설계 역할 좌석은 세션 anchor를 쓰지 않고 인박스의 `base`, 없으면 바닥이다(설계 역할을 다시 배정하면 리뷰 범위가 이전 세션의 반려된 커밋까지 담아 anchor로는 덮지 못하고 `review check`가 RV-09에 멈춘다). X-01·R-03·hook의 `changed()` 시작점은 그대로라 lint가 더 넓은 범위를 검사할 뿐이다. 인박스도 anchor도 없으면 바닥을 쓰고, 바닥도 없으면 `--from`을 요구한다(종료 코드 1).
 2. `lint/lock`을 잡는다(못 잡으면 종료 코드 1). 이전 `result.json`·`pass.json`을 지운다.
-3. `mb = merge-base(from, HEAD)`. 설정은 `mb` 시점의 `lint/lint.json`과 `fullops.toml`이다. 한 번의 `git cat-file --batch`로 읽는다. `mb`에 `lint.json`이 없으면 바이너리에 내장한 템플릿의 `lint/lint.json`을 쓴다(1.24.0과 같다). 제외 목록은 `lint_excludes`(10.2절) 하나가 만들고 `lint`·`changed()`·`review_need`·탐색 색인이 함께 쓴다. `HEAD`의 `lint.json`이 `mb`와 다르면 LINT-001 경고를 낸다.
+3. `mb = merge-base(from, HEAD)`. 설정은 `mb` 시점의 `lint/lint.json`과 `fullops.toml`이다. 한 번의 `git cat-file --batch`로 읽는다. `mb`에 `lint.json`이 없으면 바이너리에 내장한 템플릿의 `lint/lint.json`을 쓴다(1.24.0과 같다). 제외 목록은 `lint_excludes`(10.2절) 하나가 만들고 `lint`·`changed()`·`review_need`가 함께 쓴다. `HEAD`의 `lint.json`이 `mb`와 다르면 LINT-001 경고를 낸다.
 4. 바뀐 파일: `git diff --name-status -z mb HEAD`에서 `exclude` glob에 안 맞는 것. 추가된 줄은 `git diff -U0 mb HEAD`에서 얻는다(diff 계열 호출은 9.1절의 고정 인자를 쓴다. 작업 트리의 `.gitattributes`와 저장소·사용자 설정이 추가 줄 검사를 끄지 못한다. R1-2). 안전망 둘: git이 그 파일의 diff를 내지 않았는데 옛 글과 새 글이 다르면(`info/attributes` 같은 남은 통로) 새 글의 모든 줄이 추가 줄이다. 기준 시점의 글이 바이너리(NUL 포함)였고 새 글이 텍스트면 새 파일처럼 검사한다(R1-9. DOC-001도 적용된다). 새 글이 바이너리면 지금처럼 내용 검사를 건너뛴다(git은 앞 8000바이트만 보므로 뒤쪽에 NUL을 넣은 소스는 검사되지 않는다). 다만 6번의 `paths` 맞춤은 `exclude`와 무관하게 바뀐 경로 전부(이름 변경은 앞뒤 모두)로 한다(1.24.0과 같다. 제외 경로만 바꾼 변경에서 명령이 건너뛰어 게이트가 약해지지 않게 한다).
 5. 코드 파일 `is_code(path)`: 확장자가 `[code].extensions`에 있고 `exclude`에 안 맞는다. 내장 확장자 목록은 `.py .sh .bash .rb .gd .pl .r .js .jsx .ts .tsx .mjs .cjs .svelte .vue .go .rs .java .kt .kts .scala .c .h .cc .cpp .hpp .cs .swift .php .dart .css .scss .less .html .gdshader .shader`다.
 6. 명령 선택(`commands[]`의 각 항목 `{name, run[], cwd, kind, level, required, paths, timeout_seconds}`):
@@ -1917,88 +1858,19 @@ fullops doc stamp --path <경로> [--owner <담당>] [--summary "<요약>"] [--t
 **구현 묶음이 정한 것**(2026-11-14. 건별 근거는 `docs/design-changes.md` 7절).
 
 - `plan add`는 같은 키의 행이 있으면 사용법 오류(종료 코드 1)다. `plan check`는 오류가 있어도 종료 코드 0이다(오류 목록을 낸다).
-- `rules`가 내는 표는 hook 규칙 36개뿐이다. CLI의 거절 ID(RT, H, D, R, M, J, RV, HD, DC와 단계 이름)는 8절의 명령별 표가 정본이다(8.1절).
+- `rules`가 내는 표는 hook 규칙 36개뿐이다. CLI의 거절 ID(RT, H, D, R, M, RV, HD, DC와 단계 이름)는 8절의 명령별 표가 정본이다(8.1절).
 
-### 8.14 탐색: `find`
+### 8.14 기록에 남겨도 되는 경로와 글
 
-```
-fullops find <KEY> --role <R> [--scope code|documents] [--limit <N>] [--force]
-```
-
-지시서를 쓰는 쪽이 `task new` 뒤, `dispatch` 전에 쓰고, worker가 탐색 첫 단계로 쓴다. 네트워크를 부르지 않는다. 선택이고 건너뛰어도 `dispatch`가 막지 않는다. 결과 파일은 Git 공용 디렉터리 `<git-common-dir>/fullops/explore/`에 쓰고 커밋하지 않는다(6.1.5절). 1.24.0의 `find score`, `rerank`·`hierarchical` 전략, `jev_observe`(완료 근거 관찰), 패킷 평가 라벨은 넣지 않는다(실험이었고 게이트와 무관하다). 탐색 패킷(`packet build|check`, 패킷 검사 `check_packet`, 인박스의 패킷 블록, J-03과 J-10~J-17)은 2.1.0에서 뗐다(`docs/design-changes.md` 9절).
-
-**공통.**
-
-- 지시서: `inbox/to_<R>.md`. 이 체크아웃에 없거나 front matter의 `key`가 KEY와 다르면 거절한다(J-01).
-- 과제 글: `<KEY>` 한 줄 뒤에 지시서 본문(front matter와 옛 패킷 블록을 뺀 글)을 붙인다. 본문이 3,400자를 넘으면 앞 1,700자 + `[partial: read full inbox]` 줄 + 뒤 1,700자로 줄이고 결과의 `input_partial`을 참으로 쓴다.
-- 작성 글: 지시서 본문에서 내장 템플릿과 같은 줄과 `task new`가 넣은 메모 경로 줄(6.1.6절)을 뺀 것. 리터럴과 키워드는 작성 글에서만 뽑는다(템플릿의 안내 문장이 검색어가 되지 않게 한다).
-- 재사용과 덮어쓰기: 결과 파일이 없으면 새로 만든다. 있으면 아래 표다. 색인을 만들기 전에 입력(`input_sha256`)을 계산해 비교한다. 결과 파일을 모든 워크트리가 함께 보므로, lead 체크아웃에서 만든 결과가 있는 키를 역할 워크트리에서 다시 돌리면 `head`가 달라 J-04가 된다(`--force`).
-
-  | 있던 파일 | `--force` | 하는 일 |
-  |---|---|---|
-  | `v == 2`이고 `input_sha256`이 지금 입력과 같다 | 없음 | 그 파일을 출력하고 종료 코드 0 |
-  | `v == 2`이고 `input_sha256`이 지금 입력과 다르다 | 없음 | 거절한다(J-04, 종료 코드 2). 파일을 바꾸지 않는다. 낡은 결과를 조용히 다시 내지도, 말없이 덮어쓰지도 않는다(1.24.0과 같다) |
-  | JSON으로 읽히지 않거나 `v`가 `2`가 아니다(2.9.x와 1.24.0이 남긴 파일 포함) | 없음 | 없는 것으로 보고 새로 만든다. 있던 파일은 아래 `history/` 규칙으로 옮긴다 |
-  | 무엇이든 | 있음 | 있던 파일을 `history/`로 옮기고 새로 만든다 |
-
-  `history/`로 옮기는 이름은 `history/<파일 이름에서 .json을 뗀 것>.<있던 파일의 created_at, 없으면 옮기는 시각(에폭 초)>.json`이다. 같은 이름이 있으면 끝에 `-<n>`(2부터)을 붙인다.
-- 필수 문서(고정 여섯): `.fullops/guide/FULLOPS.md`, `.fullops/guide/project.md`, `.fullops/guide/rules/common/README.md`, `.fullops/guide/rules/common/coding-style.md`, `.fullops/guide/rules/common/security.md`, `.fullops/guide/rules/common/testing.md`.
-- 실행 중 `HEAD`가 바뀌면 결과를 쓰지 않고 종료 코드 4로 다시 실행을 요구한다.
-- 종료 코드: 거절은 2, git 실패는 4다.
-
-**남겨도 되는 경로와 글**(색인과 후보, `route`의 요청 파일에 적용한다. 2.9.x까지는 Jev에 보낼 수 있는가의 규칙이었다).
+`route`의 요청 파일과 요청 글에 적용한다. 이 절에 있던 `find`와 탐색 색인, 거절 J-01·J-04는 뗐다(`docs/design-changes.md` 30절). J 번호는 다시 쓰지 않는다. `fullops find`를 부르면 없어졌다는 것과 대신 할 일을 알리고 종료 코드 1로 끝난다.
 
 | 대상 | 규칙 | 걸리면 |
 |---|---|---|
-| 경로 | 레포 안이고, 자신과 레포 안의 상위 폴더가 심볼릭 링크가 아니며, 일반 파일이다. 작업 트리 경로는 실제 이름(canonicalize)으로 한 번 더 아래 조각 규칙을 본다(Windows의 8.3 짧은 이름. R2-2). canonicalize가 실패하는 파일 시스템에서는 모든 파일을 비밀 경로로 거절한다(유출 없는 쪽) | 후보에서 뺀다 |
-| 경로 조각(대소문자 무시) | `.env`·`.secret`로 시작한다. `env`가 조각의 처음·끝이나 `.`·`_`·`-` 사이에 낱말로 있다. `.git`·`.codex`·`.agents`·`.claude`·`.grok`·`.gemini`·`.ssh`·`.aws`·`.netrc`·`.npmrc`·`.pypirc`다. `secret`·`secrets`·`credential`·`credentials`(확장자가 붙어도 같다)다. `id_rsa`·`id_dsa`·`id_ecdsa`·`id_ed25519`(`.pub` 포함)다. `.pem`·`.key`·`.p12`·`.pfx`로 끝난다. `.git-credentials`·`.credentials`·`_netrc`·`.kube`·`.docker`·`.dockercfg`·`.pgpass`·`.htpasswd`, 줄기 `kubeconfig`다(R2-3). 조각은 끝의 점·공백을 떼고 보며 `:`가 든 조각(대체 데이터 스트림 `::$DATA`)은 거절한다(R2-2. 색인의 tree 경로에도 적용) | 후보에서 뺀다 |
-| 글 | `API_KEY`·`API-KEY`·`APIKEY`·`SECRET`·`PASSWORD`·`TOKEN`·`ACCESS_KEY`·`PRIVATE_KEY`·`CLIENT-KEY-DATA`·`PASSWD`·`PASSPHRASE`·`CREDENTIAL`(대소문자 무시. 뒤에 `s` 또는 `_`·`-`로 이은 말이 붙어도 같다) 뒤에 닫는 따옴표(`\"` 포함)와 공백 0개 이상, `:` 또는 `=`, 공백 0개 이상, 공백 아닌 글자가 온다. `-----BEGIN`과 `PRIVATE KEY-----`가 한 줄에 있다. `sk-` 뒤에 `[A-Za-z0-9_-]`가 12자 이상 온다. 토큰 꼴: `gh[pousr]_`+20자, `github_pat_`+20자, `xox[abprs]-`+10자, `AKIA`+16자, JWT(`eyJ….….`), `://사용자:비밀번호@`, `login … password …`, `Bearer `+12자(R2-3. 넓힌 만큼 `max_tokens: 100`·`password_hash:`·`secrets:` 같은 줄도 걸린다. 17절 H23) | 색인에 요약·제목·정의를 남기지 않는다. 코드 후보에는 경로만 나올 수 있다 |
-| 크기 | 한 파일에서 읽는 양은 앞 65,536바이트다 | 넘는 부분은 읽지 않는다 |
+| 경로 | 레포 안이고, 자신과 레포 안의 상위 폴더가 심볼릭 링크가 아니며, 일반 파일이다. 작업 트리 경로는 실제 이름(canonicalize)으로 한 번 더 아래 조각 규칙을 본다(Windows의 8.3 짧은 이름. R2-2). canonicalize가 실패하는 파일 시스템에서는 모든 파일을 비밀 경로로 거절한다(유출 없는 쪽) | 요청 파일로 받지 않는다 |
+| 경로 조각(대소문자 무시) | `.env`·`.secret`로 시작한다. `env`가 조각의 처음·끝이나 `.`·`_`·`-` 사이에 낱말로 있다. `.git`·`.codex`·`.agents`·`.claude`·`.grok`·`.gemini`·`.ssh`·`.aws`·`.netrc`·`.npmrc`·`.pypirc`다. `secret`·`secrets`·`credential`·`credentials`(확장자가 붙어도 같다)다. `id_rsa`·`id_dsa`·`id_ecdsa`·`id_ed25519`(`.pub` 포함)다. `.pem`·`.key`·`.p12`·`.pfx`로 끝난다. `.git-credentials`·`.credentials`·`_netrc`·`.kube`·`.docker`·`.dockercfg`·`.pgpass`·`.htpasswd`, 줄기 `kubeconfig`다(R2-3). 조각은 끝의 점·공백을 떼고 보며 `:`가 든 조각(대체 데이터 스트림 `::$DATA`)은 거절한다(R2-2) | 요청 파일로 받지 않는다 |
+| 글 | `API_KEY`·`API-KEY`·`APIKEY`·`SECRET`·`PASSWORD`·`TOKEN`·`ACCESS_KEY`·`PRIVATE_KEY`·`CLIENT-KEY-DATA`·`PASSWD`·`PASSPHRASE`·`CREDENTIAL`(대소문자 무시. 뒤에 `s` 또는 `_`·`-`로 이은 말이 붙어도 같다) 뒤에 닫는 따옴표(`\"` 포함)와 공백 0개 이상, `:` 또는 `=`, 공백 0개 이상, 공백 아닌 글자가 온다. `-----BEGIN`과 `PRIVATE KEY-----`가 한 줄에 있다. `sk-` 뒤에 `[A-Za-z0-9_-]`가 12자 이상 온다. 토큰 꼴: `gh[pousr]_`+20자, `github_pat_`+20자, `xox[abprs]-`+10자, `AKIA`+16자, JWT(`eyJ….….`), `://사용자:비밀번호@`, `login … password …`, `Bearer `+12자(R2-3. 넓힌 만큼 `max_tokens: 100`·`password_hash:`·`secrets:` 같은 줄도 걸린다. 17절 H23) | 커밋되지 않는 자리에 남긴다(6.1.4절 `request_file`) |
 
 이 검사는 임의 형식의 비밀을 모두 잡지 못한다.
-
-**색인 만들기**(`find`가 쓴다. 형식은 6.3절).
-
-1. `HEAD`를 40자로 확정한다. 이후 그 커밋만 읽는다.
-2. 제외 목록은 `lint_excludes(그 커밋의 config/lint.json 글, 내장 템플릿의 lint.json 글)`(10.2절. D가 구현한다)이다. 그 커밋에 파일이 없거나 `exclude`가 없으면 내장 템플릿 `config/lint.json`의 `exclude`가 된다(lint와 같은 기본값).
-3. `git ls-tree -r -z <HEAD>`를 한 번 부른다. 대상은 종류가 blob이고 모드가 `100644`·`100755`이며(심볼릭 링크와 서브모듈 제외) `.meta`로 끝나지 않고 위 표의 경로 규칙을 통과한 것 가운데 다음이다.
-   - `code`: `.fullops/` 밖이고, 루트의 `AGENTS.md`·`CLAUDE.md`·`GEMINI.md`가 아니고, 제외 목록에 안 맞는다.
-   - `documents`: `.md`로 끝나고, `.fullops/` 아래이거나 제외 목록에 안 맞는다.
-4. 색인에 같은 `(path, blob)`이 없는 것만 `git cat-file --batch` 프로세스 하나로 앞 65,536바이트를 읽는다. 앞 8,000바이트에 NUL이 있으면 바이너리로 보고 `searchable = false`다.
-5. 항목을 만든다.
-   - `summary`: `.md`는 front matter의 `title`과 `summary`를 ` — `로 이은 것, 없으면 첫 제목 줄. 그 밖은 `lint_rules::header_summary`(DOC-001이 쓰는 파일 머리 설명 추출). 240자.
-   - `headings`: `.md`의 `#`~`######` 줄 글. 160자, 24개.
-   - `definitions`: `.md`가 아닌 파일에서, 줄 앞 공백과 수식어(`pub`, `pub(…)`, `export`, `default`, `async`, `static`, `public`, `private`, `protected`, `abstract`, `final`)를 뗀 줄이 `fn`·`def`·`class`·`struct`·`enum`·`trait`·`interface`·`impl`·`func`·`function`·`type` 가운데 하나와 공백으로 시작하면 그 줄(끝의 `{`·`:`와 공백을 뗀다). 240자, 24개. 언어별 구문 분석은 하지 않는다(DF-14).
-6. 지도 지문에 쓰는 설명은 `summary`, `headings` 앞 4개, `definitions` 앞 8개를 ` | `로 이은 것의 앞 800자다.
-
-**`find`.** `--limit`은 1~255(기본 12)이다. 결과 파일은 `<KEY>-find.json`, `--scope documents`면 `<KEY>-documents-find.json`이다. 코드와 문서를 따로 찾는 이유: 문서 후보가 코드 후보를 밀어내지 않게 한다.
-
-1. 색인을 만들고 `searchable`인 항목을 지도로 삼는다.
-2. seed: 작성 글의 백틱 리터럴(한 줄, 1~240자)을 정렬해 앞 64개를 쓴다. 지도의 경로와 같은 리터럴, 지도에 있는 필수 문서, `git grep -F -l -z --full-name -e <리터럴>… <HEAD> --`(한 번)가 돌려준 파일 가운데 지도에 있는 것이 `seed_paths`다(코드 범위는 같은 결과를 `grep -I -F -o`로 리터럴마다의 짝까지 얻는다). grep이 실패하면 `partial`을 참으로 쓰고 계속한다.
-3. 먼저 두는 것: 지시서가 적은 경로(줄 번호는 떼고, 파일 이름만이면 끝이 같은 경로가 셋 이하일 때)와 그 시험 짝이 `basis = "seed"`로 맨 앞에 온다. 아래 순위는 이 순서를 바꾸지 않는다.
-4. 코드 범위의 나머지(`basis = "local"`): 순위 셋을 역순위 합(`Σ 1/(10 + 순위)`, 순위는 0부터)으로 섞는다. 같으면 경로순이다. 읽지 못한 파일은 빼고, 비밀값 무늬로 지도에서 빠진 파일은 경로로만 후보가 된다.
-   - 함께 바뀐 파일: `HEAD`에서 거슬러 병합이 아닌 커밋 600개 가운데 seed가 든 커밋(40파일 넘는 커밋은 뺀다)에서 seed와 함께 바뀐 빈도순. 같으면 최근 것이 먼저다.
-   - 드문 리터럴: 백틱 리터럴마다 그것이 든 파일에 `1/(든 파일 수)`를 더한다. 30파일 넘게 나오는 리터럴은 뺀다.
-   - 낱말: 작성 글과 KEY의 낱말이 경로에 있으면 IDF의 두 배, 요약·정의에 있으면 IDF를 더한다.
-5. 문서 범위의 나머지: 과제 글에서 `[\w./-]{3,}` 토큰을 소문자로 모으고, 지도 항목마다 `경로 + 공백 + 요약`의 소문자 글에 든 토큰 수를 센다. 1개 이상인 항목을 (수 내림차순, 경로 오름차순)으로 `--limit`개.
-6. seed와 나머지를 이어 앞 `--limit`개가 `candidates`, 넘친 경로가 `remaining_candidates`다.
-7. 출력: 후보마다 `<basis> <경로>  <요약>`, `partial`이면 일반 검색으로 보완하라는 한 줄, `paths: <candidates와 seed_paths의 경로들>`, 결과 파일 경로.
-
-**그 밖의 거절.**
-
-| ID | 명령 | 조건 | 탈출구 |
-|---|---|---|---|
-| J-01 | `find` | 지시서가 이 체크아웃에 없거나 `key`가 다르다 | `fullops task new`. 다른 과제가 인박스에 있으면 `fullops plan add`로 대기 |
-| J-02 | (`context`) | 2.10.0에서 명령과 함께 뗐다. 번호를 다시 쓰지 않는다 | - |
-| J-03, J-10~J-17 | (`packet build`·패킷 검사) | 2.1.0에서 뗐다(`docs/design-changes.md` 9절) | - |
-| J-04 | `find` | 결과 파일이 있고 `v == 2`인데 `input_sha256`이 지금 입력과 다르고 `--force`가 없다("재사용과 덮어쓰기" 표) | 문구에 달라진 머리 필드의 이름(`role`·`round`·`head`·`instruction_sha256`·`options`)을 적는다. 같은 명령에 `--force`를 붙이면 이전 결과를 `history/`에 남기고 다시 만든다 |
-
-**구현 묶음이 정한 것**(2026-11-14. 건별 근거는 `docs/design-changes.md` 7절).
-
-- 색인 항목의 `read_error`는 UTF-8이 아니면 `not utf-8`, blob을 읽지 못하면 `unreadable`이다. 읽기 오류가 있던 항목은 다음 실행에서 다시 읽는다. 묶음 읽기가 통째로 실패하면 결과는 돌려주되 색인을 쓰지 않는다.
-- J-04 문구의 '달라진 머리 필드'에 `role`을 더했다(같은 키의 다른 역할 결과가 있을 때 이름이 비지 않게 한다).
-- 덮어쓰기 표대로 읽히지 않는 옛 파일도 `history/`로 옮긴다(`write_explore_result`의 `keep_history`는 항상 참이다).
-- 패킷에 관해 정했던 것(`build_packet_from`, `rebuild_packet`의 실패 표기, 사유·근거 이름, 패킷 블록의 줄 수, `packet check`의 대상)은 2.1.0에서 뗐다(`docs/design-changes.md` 9절).
 
 ### 8.15 병렬 진행
 
@@ -2210,11 +2082,11 @@ hook 규칙은 더하지 않았다. `fullops.toml` 편집을 hook으로 막는 �
 ### 9.1 git
 
 - 프로세스 없이 읽는 것: 레포 루트, Git 디렉터리, 공용 디렉터리(`.git` 파일의 `gitdir:`와 그 안의 `commondir`), 현재 브랜치와 detached 여부(`HEAD` 파일).
-- 프로세스로 읽는 것: `merge-base`, `merge-base --is-ancestor`, `diff`, `status`, `cat-file --batch`, `rev-parse --verify`, `worktree list --porcelain`. 탐색(8.14절)만 `ls-tree -r -z`와 `grep -F -l -z --full-name`을 더 쓴다. hook은 이 둘을 부르지 않는다.
+- 프로세스로 읽는 것: `merge-base`, `merge-base --is-ancestor`, `diff`, `status`, `cat-file --batch`, `rev-parse --verify`, `worktree list --porcelain`. `lint`만 `ls-tree -r -z`를 더 쓴다. hook은 부르지 않는다.
 - 쓰기는 CLI만 한다: `commit --only`, `mv`, `merge`(`--ff-only` 또는 `--no-edit`. 아래의 폴더 이름 변경 감지 끄기), `merge --abort`, `reset --keep`(M-07만), `push`(force 없음), `fetch`, `update-ref`(이전 값 확인 포함), `worktree add --detach`, `worktree remove`(force 없음). `commit_only`는 준 경로 가운데 바뀐 것(새 파일과 삭제 포함)만 `git add -A -- <경로>`로 인덱스에 넣은 뒤 `git commit --only -- <경로>`를 한다(`commit --only`는 추적되지 않은 새 파일을 받지 않는다). 그 밖의 경로의 인덱스는 건드리지 않는다. 읽기 쪽의 `diff --name-only`와 `--numstat`은 `--no-renames`로 불러 이름 변경을 삭제와 추가로 낸다(크기 판정과 `changed()`가 새 경로를 본다). 이름 변경을 찾아야 하는 곳(lint의 DEP-001 등)은 `name_status`를 쓴다.
 - `merge`는 `-c merge.directoryRenames=false`로 부른다. `done`이 끝난 차수의 인박스를 `tasks/<KEY>/`로 옮기면(8.7절) git은 `inbox/`의 파일이 모두 한 폴더로 간 것을 폴더 이름 변경(`inbox/` → `tasks/<KEY>/`)으로 읽고, 반대쪽이 새로 만든 인박스까지 그 폴더로 옮기려 한다. git의 기본값(`conflict`)에서는 충돌(`CONFLICT (file location)`)이고 `true`면 말없이 옮긴다. 파일 이름 변경 감지는 끄지 않는다(`-X no-renames`를 쓰지 않는다): 코드 병합에서 옮긴 파일과 고친 파일을 잇는 데 쓴다. fullops의 병합은 모두 이 호출이다: 8.5절 3·4단계, `sync`(역할과 `--self`), M-03·M-06·M-11, `task recover`.
 - 모든 호출의 환경: `GIT_TERMINAL_PROMPT=0`, `GIT_NO_LAZY_FETCH=1`, `LC_ALL=C`. 인자에 `-c core.quotepath=false`.
-- 인자 주입 막기(검증 뒤 수정 R2-1): 레포·설정·인자에서 온 값이 `-`로 시작하면 git을 부르지 않는다(읽기는 `Unknown("git_arg")`, 쓰기는 `Err`). 값 앞이나 뒤에 `--`를 넣는다(rev를 받는 diff 계열과 `reset --keep`·`grep`은 값 뒤에 넣어 없는 rev가 같은 이름의 파일로 읽히는 것도 막는다). `rev-parse`는 `--end-of-options`를 쓴다. `fetch`는 `refs/heads/<base>`로, `push`는 `:` 없는 이름이면 `refs/heads/x:refs/heads/x`로 넘기고 `+`(강제)·`-`로 시작하는 refspec을 거절한다. 원격은 원격 이름의 꼴(6.1.1절)이면서 이 레포에 등록된 이름(`git remote get-url -- <이름>`)이어야 한다(등록되지 않은 이름을 git이 경로로 읽어 커밋된 폴더의 hook이 도는 길을 막는다). 그래서 R-07·M-03·M-09의 `git push <remote> <base>`·`git fetch <remote> <base>`는 실제로는 온전한 ref로 간다. `[git].remote`에 URL이나 경로를 적던 레포는 정책 오류나 fetch·push 실패(종료 코드 4)가 된다(17절 H24). `init`이 사용자가 친 인자로 부르는 git(`remote get-url`, `ls-remote`, `push`)에는 `--`를 넣지 않았다(커밋된 값이 아니다).
+- 인자 주입 막기(검증 뒤 수정 R2-1): 레포·설정·인자에서 온 값이 `-`로 시작하면 git을 부르지 않는다(읽기는 `Unknown("git_arg")`, 쓰기는 `Err`). 값 앞이나 뒤에 `--`를 넣는다(rev를 받는 diff 계열과 `reset --keep`은 값 뒤에 넣어 없는 rev가 같은 이름의 파일로 읽히는 것도 막는다). `rev-parse`는 `--end-of-options`를 쓴다. `fetch`는 `refs/heads/<base>`로, `push`는 `:` 없는 이름이면 `refs/heads/x:refs/heads/x`로 넘기고 `+`(강제)·`-`로 시작하는 refspec을 거절한다. 원격은 원격 이름의 꼴(6.1.1절)이면서 이 레포에 등록된 이름(`git remote get-url -- <이름>`)이어야 한다(등록되지 않은 이름을 git이 경로로 읽어 커밋된 폴더의 hook이 도는 길을 막는다). 그래서 R-07·M-03·M-09의 `git push <remote> <base>`·`git fetch <remote> <base>`는 실제로는 온전한 ref로 간다. `[git].remote`에 URL이나 경로를 적던 레포는 정책 오류나 fetch·push 실패(종료 코드 4)가 된다(17절 H24). `init`이 사용자가 친 인자로 부르는 git(`remote get-url`, `ls-remote`, `push`)에는 `--`를 넣지 않았다(커밋된 값이 아니다).
 - diff 계열(`--name-only`·`--numstat`·`--name-status`·`-U0`)은 한 함수가 부르고 `-c core.attributesFile= --attr-source=<빈 트리 4b825dc…> --no-ext-diff --no-textconv --no-relative`를 고정한다(R1-2·R1-3. `--attr-source`는 git 2.40 이상이고 최소 버전 2.41 안이다). `-U0`은 `--inter-hunk-context=0 --src-prefix=a/ --dst-prefix=b/`도 고정한다. 작업 트리·커밋된 `.gitattributes`, `diff.noprefix`·`diff.mnemonicPrefix`·`diff.external`, XDG 속성 파일이 lint·리뷰 판정을 가리지 못한다. `--text`는 쓰지 않는다(실제 바이너리의 diff가 통째로 나온다). 남는 통로(`info/attributes`)는 lint의 안전망(8.11절 4번)과 리뷰의 '줄 수를 세지 못한 코드 파일'(8.9절)이 받는다. `FileStat`에 `binary`(git이 줄 수를 세지 못함)가 있다.
 - 제한 시간: hook에서는 호출당 2초. CLI에서는 30초, `fetch`·`push`·`merge`는 120초.
 - 최소 버전 2.41. `doctor`가 확인한다.
@@ -2263,10 +2135,10 @@ hook 규칙은 더하지 않았다. `fullops.toml` 편집을 hook으로 막는 �
 
 ### 9.3 실행 파일 찾기와 오프라인
 
-2.9.x까지 이 절은 Jev 호출의 규약이었다. 2.10.0에서 `route`·`find`의 Jev 호출과 `context`를 뗐다(`docs/design-changes.md` 29절). `route`와 `find`는 네트워크를 부르지 않는다. 아래 둘은 다른 바깥 호출이 함께 쓰는 규칙이라 남는다.
+2.9.x까지 이 절은 Jev 호출의 규약이었다. 2.10.0에서 Jev 호출을 뗐다(`docs/design-changes.md` 29절). `route`는 네트워크를 부르지 않는다. 아래 둘은 다른 바깥 호출이 함께 쓰는 규칙이라 남는다.
 
 - 바깥 실행 파일은 이름만으로 띄우지 않는다. `fullops_ext::proc::find_program`이 PATH의 절대 경로 항목에서 처음 찾은 전체 경로를 실행한다(Windows의 프로세스 생성은 이름만 준 실행 파일을 PATH보다 System32에서 먼저 찾는다). 상대 항목(`.`, 빈 항목)은 보지 않는다(레포에 놓인 `git.exe`가 돌던 길을 막는다. R2-7). `proc::run`이 이름만 준 실행 파일(git·orca·kill·taskkill)을 이 함수로 찾아 띄우므로 모든 바깥 호출이 같은 규칙을 탄다. Windows에서 확장자까지 적은 이름(`npx.cmd`)은 그대로도 본다.
-- `FULLOPS_OFFLINE=1`이면 탐색이 부르는 git에 `GIT_ALLOW_PROTOCOL=`(빈 값)을 더해 Git 프로토콜도 막는다.
+- `FULLOPS_OFFLINE=1`이면 blob 앞부분을 읽는 git(`blob_prefixes`)에 `GIT_ALLOW_PROTOCOL=`(빈 값)을 더해 Git 프로토콜도 막는다.
 
 ### 9.4 gh, GitHub
 
@@ -2314,12 +2186,11 @@ crates/
     facts.rs  rules/{mod,session,prompt,tool,stop,failure}.rs  derive.rs
     review.rs  lint_rules.rs
     flow.rs                    # check_dispatch·check_task_new·record_message·metrics·orca_effort(C)
-    messages/{mod,hook,flow,merge,lint,explore,install}.rs   # 묶음마다 자기 파일(18.2절). mod.rs는 공통 조립 함수와 parallel_brief(A)
-    explore.rs                 # 탐색: 지시서 지문, 색인 항목 만들기, 배치, 분류
+    messages/{mod,hook,flow,merge,lint,install}.rs   # 묶음마다 자기 파일(18.2절). mod.rs는 공통 조립 함수와 parallel_brief(A)
+    explore.rs                 # 기록에 남겨도 되는 경로와 글(8.14절)
     deps.rs                    # HOST_COMMANDS·install_plan·grok_hook_json(F가 맡는다). Deps 타입은 model.rs에 있고(A), 파일 읽기·TOML 해석·필드 검증은 fullops-store::load_deps가 한다(A)
   fullops-store/               # 파일 계층
     repo.rs  state.rs  session.rs  turns.rs  trace.rs  files.rs  lock.rs
-    search.rs                  # 탐색 색인과 탐색 결과 파일
   fullops-ext/                 # 바깥 프로세스
     proc.rs  git.rs  orca.rs
     hosts.rs                   # 호스트 CLI 조회와 스킬 설치 도구 호출
@@ -2327,7 +2198,6 @@ crates/
     main.rs  cli.rs  assets.rs  hook/{mod,host_claude,host_codex,host_grok,host_agy,facts_real,effects}.rs
                                # cli.rs: 종료 코드·--repo·--json·거절 출력·Ctx::caller(A). assets.rs: 내장 자산의 상수(아래)
     cmd/{route,task,plan,dispatch,wait,done,merge,hold,sync,review,decision,lint,doc,status,why,rules,
-         find,context,
          init,mode,upgrade,migrate,install,doctor,env,gc}.rs
     assets/                    # include_str!의 원본. assets/repo/는 .fullops/의 내장 템플릿이고 그 밖은 릴리스 노트다. deps.toml의 내장 사본은 파일을 따로 두지 않고 plugin/deps.toml을 include_str!로 읽는다(assets::DEPS_TOML)
   fullops-testkit/             # dev: 임시 레포 빌더, fake-orca, fake-host, fake-curl, 시나리오 실행기
@@ -2339,7 +2209,7 @@ package.json  npx/             # npx 실행기(fullops.cjs)와 그 시험. Node 
 dist/native/fullops/           # 릴리스 커밋만 바꾸는 통합 패키지. 루트의 카탈로그 둘이 가리킨다(10.5절, 17절 H16)
 ```
 
-의존 방향: `fullops-core` ← `fullops-store`, `fullops-core` ← `fullops-ext`, 둘 ← `fullops`. `core`는 `serde`·`serde_json`·`fancy-regex`·`globset`·`sha2`만 쓴다(`serde_json`과 `sha2`는 지시서 지문과 `input_sha256`의 키 정렬 JSON 계산 때문에 이번 개정에서 더했다. 파일과 프로세스에는 여전히 닿지 않는다). `store`와 `ext`는 서로 모른다. 외부 크레이트: `serde`, `serde_json`, `toml`, `fancy-regex`, `globset`, `sha2`, `lexopt`(인자 해석). 비동기 런타임, HTTP·TLS, SQLite, git 라이브러리, 날짜 라이브러리는 쓰지 않는다. 시각은 에폭 초다(날짜 문자열은 자체 변환).
+의존 방향: `fullops-core` ← `fullops-store`, `fullops-core` ← `fullops-ext`, 둘 ← `fullops`. `core`는 `serde`·`serde_json`·`fancy-regex`·`globset`·`sha2`만 쓴다(`serde_json`과 `sha2`는 lint 설정 지문 등 JSON과 해시 계산에 쓴다. 파일과 프로세스에는 여전히 닿지 않는다). `store`와 `ext`는 서로 모른다. 외부 크레이트: `serde`, `serde_json`, `toml`, `fancy-regex`, `globset`, `sha2`, `lexopt`(인자 해석). 비동기 런타임, HTTP·TLS, SQLite, git 라이브러리, 날짜 라이브러리는 쓰지 않는다. 시각은 에폭 초다(날짜 문자열은 자체 변환).
 
 내장 자산의 상수는 `fullops::assets`(`crates/fullops/src/assets.rs`) 한 모듈에 둔다. 뼈대(A)가 이 모듈과, 다른 묶음이 첫날부터 읽는 네 파일을 둔다.
 
@@ -2407,7 +2277,7 @@ pub fn ready(plan: &Plan, state: &State, archive: &BTreeSet<TaskKey>, inbox_exis
 pub fn stage_of(key: &TaskKey, state: &State, archive: &BTreeSet<TaskKey>, routed: bool) -> Stage;
 pub fn parse_front_matter(text: &str) -> Result<(FrontMatter, usize /* 본문 시작 바이트 */), FrontMatterError>;
 pub fn is_code(path: &str, code: &CodeDef, exclude: &globset::GlobSet) -> bool;
-pub fn header_summary(text: &str, ext: &str) -> String;       // lint_rules. 파일 머리 설명(주석·docstring 1~3줄). DOC-001과 탐색 색인이 함께 쓴다
+pub fn header_summary(text: &str, ext: &str) -> String;       // lint_rules. 파일 머리 설명(주석·docstring 1~3줄). DOC-001이 쓴다
 pub fn review_need(policy: &ReviewPolicy, numstat: &[FileStat], code: &CodeDef, exclude: &globset::GlobSet,
                    base: Sha, head: Sha, merge_base: Sha) -> Need;
 pub fn check_dispatch(req: &DispatchRequest, facts: &mut dyn Facts) -> Vec<Refusal>;      // D-01~D-10과 D-13
@@ -2438,28 +2308,15 @@ pub enum BriefAt<'a> { Session, Spec { command: &'a str, key: &'a TaskKey, sub: 
 pub fn spec_command(host: Option<HostId>, fixed_bin: &str) -> String;
         // messages/mod.rs(A가 완성본을 둔다). 8.5절의 실행 명령. claude면 "fullops", 그 밖이면 fixed_bin(공백이 있으면 큰따옴표). 미정-M1이 바꾸는 곳은 이 함수 하나다
 pub fn reason(id: MsgId, args: &[String]) -> String;
-        // messages/mod.rs(A). 묶음별 파일(hook·flow·merge·lint·explore·install)의 reason(id: &str, args) -> Option<String>을 차례로 묻는다.
+        // messages/mod.rs(A). 묶음별 파일(hook·flow·merge·lint·install)의 reason(id: &str, args) -> Option<String>을 차례로 묻는다.
         // 어느 파일에도 문구가 없으면 args를 공백으로 이어 낸다(구현 묶음이 문구를 채우기 전에도 출력이 비지 않는다)
 pub fn orca_effort(tuple: &ModelTuple, parallel: Parallel, new_terminal: bool) -> String;   // flow.rs(C). 8.5절 8단계. 미정-M13이 바꾸는 곳은 이 함수 하나다
 pub fn baseline(parsed: Option<Result<Config, PolicyError>>) -> Baseline;
         // config.rs(A). 6.1.1절의 고르는 규칙. Baseline { review, code, test_level, fell_back }. TOML 글을 받는 쪽은 fullops-store::baseline이다(아래)
 pub fn resolve_actor(/* 뼈대의 시그니처 그대로 */) -> Actor;                             // facts.rs(A). 7.3절. Facts::actor(B)와 CLI의 Ctx::caller(A)가 함께 쓴다. sub를 채운다
 
-// fullops-core::explore — 탐색(8.14절). 전부 순수 함수다
-pub fn instruction_sha256(inbox_text: &str) -> String;                                    // 6.1.5절 지시서 지문
-pub fn sendable_path(path: &str) -> bool;  pub fn sendable_text(text: &str) -> bool;      // 8.14절 표
-pub fn index_entry(path: &str, blob: &str, prefix: &[u8], size: u64) -> IndexEntry;       // 색인 항목 하나
-pub fn batches(entries: &[IndexEntry], task: &str) -> Vec<Vec<usize>>;                    // find 4번
-pub fn triage(signal: &Signal, sent: bool, whole: bool, required: bool, path: &str) -> (Decision, Option<&'static str>);
-pub enum Scope { Code, Documents }                                                        // 색인과 find의 범위. 문자열 "code"·"documents"
-pub struct IndexEntry { pub path: String, pub blob: String, pub summary: String, pub headings: Vec<String>,
-                        pub definitions: Vec<String>, pub searchable: bool, pub read_error: Option<String> }   // 6.3절 files[]의 한 항목
-pub struct Signal { pub relevant: f64, pub evidence: f64, pub contradicts: f64, pub injection: f64 }           // context 6번의 Noul 넷
-pub enum Decision { Keep, SuggestOmit, Conflict, Caution }                                // 문자열 "keep"·"suggest_omit"·"conflict"·"caution"
-        // fullops_core::explore::Decision이다. state.json의 결정(model::Decision)과 이름이 같으므로 다시 내보내지 않고 경로로 가린다
-pub struct FindResult { /* 6.1.5절 find.json 필드 그대로 */ }   pub struct ContextResult { /* 6.1.5절 context.json 필드 그대로 */ }
-        // Scope부터 ContextResult까지는 J의 파일끼리만 주고받는다(다른 묶음은 보지 않는다).
-        // 패킷 쪽(build_packet, check_packet, PacketInput, Source, packet_source_paths, source_sha256)은 2.1.0에서 뗐다
+// fullops-core::explore — 기록에 남겨도 되는 경로와 글(8.14절). 순수 함수다
+pub fn sendable_path(path: &str) -> bool;  pub fn sendable_text(text: &str) -> bool;
 
 // fullops-core::deps — 의존 설치(10.3절). 순수 함수다
 pub fn install_plan(deps: &Deps, hosts: &[HostId],                                        // 이번 실행의 대상 호스트(고른 것 가운데 PATH에 있는 것)
@@ -2504,10 +2361,6 @@ pub fn read_lint_pass(repo: &Repo) -> Known<Option<LintPass>>;
 // 뼈대가 더 둔 것(시그니처는 코드와 docs/formats.md가 정본이다): create_session, read_archive·append_archive·archive_keys,
 // read_current·write_current, quarantine_state, read_json·write_json·write_atomic·append_line·read_text, now, lock::acquire,
 // path_text·same_path(6.2.1절의 경로 표기와 비교), Repo의 경로 메서드. append_turn·append_trace의 구현은 B가 채운다
-pub fn write_explore_result<T: Serialize>(repo: &Repo, file_name: &str, value: &T, keep_history: bool) -> io::Result<PathBuf>;   // <git-common-dir>/fullops/explore/<file_name>
-pub fn update_index(repo: &Repo, scope: Scope, config_sha256: &str, tree: &[TreeEntry],
-                    read: &mut dyn FnMut(&[String]) -> Known<Vec<Option<(u64, Vec<u8>)>>>) -> Vec<IndexEntry>;
-        // 6.3절·6.5절. 잠금을 못 얻거나 색인이 깨졌으면 전부 다시 읽어 돌려주고, 쓰지 못해도 결과는 돌려준다
 pub fn load_deps(plugin_root: Option<&Path>, builtin: &str) -> Result<(Deps, PathBuf), DepsError>;
         // 10.7절의 찾는 순서. TOML 해석과 필드 규칙 검증을 여기서 한다. builtin은 내장 사본의 글(assets::DEPS_TOML)이다:
         // store는 바이너리의 자산을 모르므로 부르는 쪽(F)이 넘긴다. 내장 사본을 썼으면 돌려주는 경로는 빈 PathBuf다.
@@ -2529,11 +2382,10 @@ pub trait Git {   // 구현: GitCli { repo_root, timeout }. A가 메서드 전�
     fn status(&self, pathspec: Option<&str>) -> Known<Vec<StatusEntry>>;
     fn show_blobs(&self, items: &[(String, String)]) -> Known<Vec<Option<Vec<u8>>>>;   // (rev, path) 묶음 조회
     fn worktrees(&self) -> Known<Vec<Worktree>>;                                        // { path, branch: Option<String>, head }
-    fn ls_tree(&self, rev: &str) -> Known<Vec<TreeEntry>>;                              // 탐색. ls-tree -r -z 한 번
-        // fullops_core::model::TreeEntry다. store의 update_index도 받으므로 ext가 아니라 core에 둔다
+    fn ls_tree(&self, rev: &str) -> Known<Vec<TreeEntry>>;                              // ls-tree -r -z 한 번
+        // fullops_core::model::TreeEntry다
         // pub struct TreeEntry { pub mode: String /* "100644" 등 */, pub kind: String /* "blob"|"commit" */, pub oid: String, pub path: String }
-    fn blob_prefixes(&self, oids: &[String], max: usize) -> Known<Vec<Option<(u64, Vec<u8>)>>>;  // 탐색. cat-file --batch-check로 크기를 먼저 묻고 크기 합 16MiB마다 cat-file --batch 하나. (크기, 앞 max 바이트)
-    fn grep_files(&self, rev: &str, literals: &[String]) -> Known<Vec<String>>;         // 탐색. grep -F -l -z --full-name
+    fn blob_prefixes(&self, oids: &[String], max: usize) -> Known<Vec<Option<(u64, Vec<u8>)>>>;  // cat-file --batch-check로 크기를 먼저 묻고 크기 합 16MiB마다 cat-file --batch 하나. (크기, 앞 max 바이트)
     fn commit_only(&self, paths: &[String], message: &str) -> Result<Option<Sha>, ExtError>;
         // 준 경로 가운데 바뀐 것(새 파일·삭제 포함)만 add -A로 인덱스에 넣고 commit --only. 바뀐 것이 없으면 None(9.1절)
     fn merge(&self, cwd: &Path, rev: &str, mode: MergeMode) -> Result<MergeOutcome, ExtError>; // FfOnly | NoEdit → Done | Conflict. merge.directoryRenames=false(9.1절)
@@ -2589,14 +2441,14 @@ pub fn skill_roots(host: HostId) -> Vec<PathBuf>;                               
 pub fn run_step(step: &Step, timeout: Duration) -> ProcResult;
 ```
 
-묶음 사이에 공유하는 파일 형태는 다섯이다: `state.json`(C·E가 쓰고 B가 읽는다), 세션 파일(B가 쓰고 C의 `route`가 `routed`를 더한다), `lint/pass.json`·`result.json`(D가 쓰고 B·C·E가 읽는다), 리뷰 폴더의 `accepted.json`·`waiver.json`(E가 쓰고 B가 읽는다), `deps.toml`(F가 쓰고 F의 `install`·`doctor`가 읽는다. B의 S-06은 읽지 않는다). 탐색 색인과 탐색 결과는 J만 읽고 쓴다. 여섯째였던 패킷과 처리 기록은 2.1.0에서 뗐다(`docs/design-changes.md` 9절).
+묶음 사이에 공유하는 파일 형태는 다섯이다: `state.json`(C·E가 쓰고 B가 읽는다), 세션 파일(B가 쓰고 C의 `route`가 `routed`를 더한다), `lint/pass.json`·`result.json`(D가 쓰고 B·C·E가 읽는다), 리뷰 폴더의 `accepted.json`·`waiver.json`(E가 쓰고 B가 읽는다), `deps.toml`(F가 쓰고 F의 `install`·`doctor`가 읽는다. B의 S-06은 읽지 않는다). 여섯째였던 패킷과 처리 기록은 2.1.0에서 뗐다(`docs/design-changes.md` 9절).
 
 한 묶음이 구현하고 다른 묶음이 부르는 함수는 아래가 전부다. 뼈대(A)가 시그니처와 임시 구현을 두고, 구현 묶음이 끝나기 전에는 부르는 쪽이 임시 구현을 부른다. 이 표에 없는 함수를 다른 묶음의 파일에서 부르지 않는다.
 
 | 함수 | 자리 | 구현 | 부르는 쪽 | 뼈대의 임시 구현 |
 |---|---|---|---|---|
-| `header_summary` | `fullops-core::lint_rules` | D | J(색인) | 항상 빈 글 |
-| `lint_excludes` | `fullops-core::lint_rules` | D | B(`changed()`의 `is_code`), C(`done`), E(`review_need`), J(색인) | 항상 빈 `GlobSet` |
+| `header_summary` | `fullops-core::lint_rules` | D | D(DOC-001) | 항상 빈 글 |
+| `lint_excludes` | `fullops-core::lint_rules` | D | B(`changed()`의 `is_code`), C(`done`), E(`review_need`) | 항상 빈 `GlobSet` |
 | `parse_deliverable_index` | `fullops-core::lint_rules` | D | C(`route`의 산출물 질문) | 항상 빈 목록 |
 | `orca_wakes`, `ack_by` | `fullops-core::model` | A(각각 비교 한 줄, 8.6절의 표 한 장이다) | B(X-05), C(`wait`·`dispatch`), E(`merge`의 M-13) | 임시가 아니라 완성본 |
 | `skill_roots` | `fullops-ext::hosts` | A(환경 변수와 홈에서 경로를 잇는 것뿐이다. 9.5절 표) | B(`facts_real`의 `user_skill`, S-06), F(`install --check`·`doctor`) | 임시가 아니라 완성본 |
@@ -2628,7 +2480,7 @@ pub fn run_step(step: &Step, timeout: Duration) -> ProcResult;
 | `GitGate`, `start_candidate`, `start_point`, `merged_in`, `changed`, `pass_covers` | `fullops::hook::changes` | B | B(`facts_real`의 X-01), C(`done`의 R-03), D(`lint`의 `--from` 기본값) |
 | `runtime_stage` | `fullops::cmd` | F | B(S-04의 효과. 프로세스를 띄우지 않는다), F(`install --only runtime`) |
 | `config_sha256` | `fullops-core::lint_rules` | D | D(`lint`), E(`review check` 9번) |
-| `sendable_text` | `fullops-core::explore` | J | J, C(`route`의 요청 글) |
+| `sendable_text` | `fullops-core::explore` | J | C(`route`의 요청 글) |
 | `mark_landed`, `archive_done` | `fullops::cmd::hold`(`pub(super)`) | E | E(`settle`, `merge`), C(`status`가 통합이 확인된 보고에 `landed_at`과 `drift`를 쓸 때) |
 | `start_skill` | `fullops-core::rules` | B | B(S-06, hook 진입의 비활성 레포 SessionStart. 7.1절) |
 
@@ -3049,11 +2901,11 @@ grok과 agy에 ponytail을 스킬로 넣는 줄은 1.24.0의 `portable_skills`�
 | `autonomy judge\|compare`(섀도 판정) | - | 나중. 기록만 하고 병합을 바꾸지 않으며 결과를 검토한 기록이 없다. `merge`의 차단 조건(lint ERROR, 통과 기록 없음, 미해결 critical·high)은 M-04·M-05에 있다 |
 | `lint` | `fullops lint` | v1 |
 | `lint_tune` | - | 나중(제안 도구) |
-| `jev_find find`(code·documents 범위, seed, 로컬 후보) | `fullops find` | v1. Jev의 batch 전략은 2.10.0에서 뗐다 |
+| `jev_find find`(code·documents 범위, seed, 로컬 후보) | - | 뗐다(`docs/design-changes.md` 30절) |
 | `jev_context` | - | 2.10.0에서 뗐다(`docs/design-changes.md` 29절) |
 | `jev_packet`(build, `--write-inbox`, `--decisions`, check), packet-outcomes 검사 | - | 2.1.0에서 뗐다(`docs/design-changes.md` 9절). 2.0.x에는 `fullops packet build\|check`와 `check_packet`이 있었다 |
-| `search_index` | 탐색 색인(6.3절, 8.14절). Python AST 대신 줄 훑기로 정의를 뽑는다 | v1, 방법 변경(DF-14) |
-| `jev_route --bind-inbox`가 하던 패킷과 지시서의 연결(attempt) | - | 2.1.0에서 뗐다(`docs/design-changes.md` 9절). 탐색 결과(find·context)는 `round`와 지시서 지문(6.1.5절)으로 지시서와 잇는다(DF-16) |
+| `search_index` | - | 뗐다(`docs/design-changes.md` 30절) |
+| `jev_route --bind-inbox`가 하던 패킷과 지시서의 연결(attempt) | - | 2.1.0에서 뗐다(`docs/design-changes.md` 9절). |
 | `jev_find score`, 리뷰 check의 find 적중률 기록, 패킷 평가 라벨, find의 `rerank`·`hierarchical`, `jev_observe`(완료 근거 관찰) | - | 버림(실험, 게이트와 무관) |
 | `board`의 준비된 행·위임 범위 | `fullops-core::plan` | v1 |
 | `board`의 지표 | 6.7절, `fullops status` | v1 |
@@ -3081,7 +2933,7 @@ grok과 agy에 ponytail을 스킬로 넣는 줄은 1.24.0의 `portable_skills`�
 |---|---|---|
 | 스킬 `setup-fullops`, `update-fullops`, `fullops-orca`, `fullops-work`, `fullops-review`, `fullops-deliverables` | 같은 이름. 명령 표기를 `fullops …`로 다시 쓰고 절차를 감싼 명령에 맞춘다. `fullops-work`와 `fullops-orca`에는 병렬 진행 절(8.15절의 수단 표와 하위 배정 절차)을 넣는다 | v1 |
 | 스킬 `fullops-test`, `fullops-frontend` | 문서만 남긴다(싼 수단부터, 증거 규칙, 디자인 정본 연결). `fullops-frontend`가 부르는 디자인 스킬 넷(`frontend-design`, `ui-ux-pro-max`, `impeccable`, `web-design-guidelines`)은 의존 목록이 설치한다. 선택형 도구의 설치·실행 안내는 뺀다 | v1(문서) |
-| 스킬 `fullops-work`의 "먼저 읽을 문서" 절차와 탐색 패킷 절 | 같은 절차를 `fullops find` 명령으로 다시 쓴다. 탐색 패킷 절은 2.1.0에서 뗐다(`docs/design-changes.md` 9절) | v1 |
+| 스킬 `fullops-work`의 "먼저 읽을 문서" 절차와 탐색 패킷 절 | 문서는 평소 검색 도구로 찾는다. 탐색 패킷 절은 2.1.0에서 뗐다(`docs/design-changes.md` 9절) | v1 |
 | 스킬 `fullops-issues` | - | 나중(확정) |
 | 스킬 `fullops-motion`(`SKILL.md`, `templates.md`, `render.mjs`) | 같은 이름. 템플릿 카탈로그를 보여 주고 고른 템플릿으로 단일 HTML을 만들어 `render.mjs`로 렌더한다. `templates.md` 한 파일이 `templates/README.md`(카탈로그)와 템플릿별 파일 18개(#0~#17), `conventions.md`, `delivery.md`, `toolchain.md`, `starter/index.html`로 바뀌었다. 활성 레포가 아니어도 `videos/<작업>/`에 기록을 남기며 진행한다. 지시서에는 본문에 `템플릿: #<번호> <이름>` 한 줄을 적는다(front matter 필드를 더하지 않는다) | v1(확정. 묶음 K가 끝냈다) |
 | 자산 `rules/delegation.md`(선택형 위임의 정본) | 같은 자리. 내용을 병렬 방침(8.15절)으로 다시 쓴다 | v1, 컨셉 변경 |
@@ -3108,7 +2960,7 @@ grok과 agy에 ponytail을 스킬로 넣는 줄은 1.24.0의 `portable_skills`�
 | Jev의 모델·effort 선택, 리뷰어 모델 자동 선택(1.10.0) | `route`는 lead가 준 분류와 역할을 기록한다. tuple은 lead가 넘긴 값을 기록할 뿐이고 다음 과제로 넘기지 않는다 |
 | 모든 변경의 독립 리뷰(1.5.0) | `review need`가 필요로 판정할 때만 M-04가 리뷰를 요구한다 |
 | 패킷 필수, 전수 outcomes, route의 패킷 요구(1.8.0, 1.24.0) | 없다. 패킷 기능 전체를 2.1.0에서 뗐다(`docs/design-changes.md` 9절). `route`는 `requires_packet`을 쓰지도 옮기지도 않고, `dispatch`·`done`·`review check`는 패킷을 보지 않는다 |
-| find의 score·rerank·hierarchical, `jev_observe`, 패킷 평가 라벨(실험) | 없다. `find`는 로컬 순위 하나다. 결과는 어떤 검사에도 쓰지 않는다 |
+| find의 score·rerank·hierarchical, `jev_observe`, 패킷 평가 라벨(실험) | 없다. `find`도 뗐다(`docs/design-changes.md` 30절) |
 | 터미널 주입 배정, `--run` 없는 `worker-start`(0.6.0) | T-01·T-02. `dispatch`는 항상 Run을 가진다 |
 | 과제명 파일 병렬 배정(0.9.12) | T-05(a), 역할당 인박스 하나, D-10. 병렬 진행(8.15절)은 과제명 파일을 만들지 않는다: 호스트 서브에이전트와 하위 배정은 같은 인박스·같은 워크트리에서 돌고(D-13), 여러 과제의 동시 진행은 역할 단위 배정이다 |
 | 완료마다 QA 전문 재독·lint 재실행, heartbeat로 모델 깨우기(0.4.0, 0.9.4) | `wait`가 흡수한다. M-07은 트리가 달라졌을 때만 lint를 돌린다 |
@@ -3134,7 +2986,7 @@ grok과 agy에 ponytail을 스킬로 넣는 줄은 1.24.0의 `portable_skills`�
 
 - 시나리오는 `scenarios/<ID 소문자>.toml` 파일 하나다(12.2절의 ID마다 하나. 경우가 많으면 `<id>-<경우>.toml`로 나눈다). 상황과 단계를 의도 수준의 동사로 적는다. 상태 파일을 직접 주입하지 않는다(두 판의 형식이 다르다).
 - 구동기는 둘이다. `rs` 구동기는 빌드한 `fullops`를 hook(stdin JSON)과 CLI로 실제 프로세스로 돌린다. `py` 구동기는 py-baseline 사본(v1.24.0)의 hook 명령과 스크립트를 돌린다. 둘 다 임시 git 레포(원격 bare 레포, 역할 워크트리 포함)를 실제로 만들고 같은 `fake-orca` 실행 파일을 `ORCA_CLI_COMMAND`로 쓴다. `fake-orca`는 각본 파일의 응답을 내고 받은 호출을 `calls.jsonl`에 남긴다. 응답의 형태는 `scenarios/fixtures/orca/`의 표본을 따른다(소비형 `check`는 돌려준 묶음을 읽음으로 바꾸고 `--peek`는 바꾸지 않는다).
-- 가짜 실행 파일 둘을 더 쓴다. `fake-host`는 `claude`·`codex`·`grok`·`agy`와 `npx`라는 이름으로 PATH 앞에 놓여 9.5절의 목록 조회에 각본의 JSON을 답하고 설치 명령을 `calls.jsonl`에 남긴다(실제로는 아무것도 설치하지 않는다). `fake-curl`은 `curl`이라는 이름으로 놓인다. 1.24.0 기준선의 분류에 답하고, 새 판이 curl을 부르지 않는 것을 호출 기록으로 본다. 설치와 탐색 시나리오는 임시 홈(`HOME`·`USERPROFILE`을 임시 폴더로)을 쓴다. 실제 호스트 CLI, 네트워크, 사용자 홈은 건드리지 않는다.
+- 가짜 실행 파일 둘을 더 쓴다. `fake-host`는 `claude`·`codex`·`grok`·`agy`와 `npx`라는 이름으로 PATH 앞에 놓여 9.5절의 목록 조회에 각본의 JSON을 답하고 설치 명령을 `calls.jsonl`에 남긴다(실제로는 아무것도 설치하지 않는다). `fake-curl`은 `curl`이라는 이름으로 놓인다. 1.24.0 기준선의 분류에 답하고, 새 판이 curl을 부르지 않는 것을 호출 기록으로 본다. 설치 시나리오는 임시 홈(`HOME`·`USERPROFILE`을 임시 폴더로)을 쓴다. 실제 호스트 CLI, 네트워크, 사용자 홈은 건드리지 않는다.
 - `py` 구동기는 Python 스크립트(`scenarios/drivers/py_driver.py`)다. 개발 시험 도구이고 배포본에 들어가지 않는다.
 - 비교 항목: 단계별 판정 종류(통과·안내·경고·거부·차단), 거부·차단 뒤 탈출구를 실행하면 다음 단계가 통과하는가, 시나리오가 끝났을 때 사람 입력 없이 어디까지 갔는가(병합된 과제 수, lead가 받은 차단 수), 단계별 hook 시간. 문구와 파일 바이트는 비교하지 않는다. 예외로 거부·차단 문구에 규칙 ID와 탈출구 명령 이름이 있는지는 `rs`에서만 단언한다.
 - 동사 대응: 예를 들어 `lead_dispatches`는 `py`에서 "`orca orchestration worker-start --run … --spec …`을 실은 PreToolUse 이벤트"이고 `rs`에서 "`fullops dispatch`". 1.24.0에서 hook 거부이고 새 판에서 CLI 거절인 경우는 "그 배정이 일어나지 않았다"는 같은 결과로 본다.
@@ -3196,7 +3048,7 @@ expect = { verdict = "pass", flow = "continues" }
 - `lead_routes`·`lead_writes_task`·`lead_dispatches`·`lead_waits`·`worker_subdispatches`·`worker_reports`가 단계의 `env`를 받는다(위의 '넘기지 않는다'는 통합 전의 서술이다). `worker_reports`는 인박스의 완료 보고 절을 채워 커밋한다. 환경 변수 `FULLOPS_TESTKIT_BIN_DIR`로 바이너리 폴더를 줄 수 있다.
 - 하위 worker는 부모와 같은 워크트리의 다른 호스트 세션이다. CLI의 호출자 판정은 `current.json`의 세션을 먼저 보므로 하위 worker의 CLI는 그 세션의 hook이 지나간 뒤에 하위 worker로 읽힌다(R3·R4). R4의 '세션 핸들이 없다'는 세션 파일의 `terminal`이 `null`이라는 뜻이다.
 - J5: `done` 없이 온 보고는 SHA를 브랜치 tip으로 채우지만 병합까지 가려면 M-05 때문에 worker 워크트리에 lint 통과 기록이 있어야 한다. `done --no-checks`만으로 끝낸 보고도 `merge --accept-missing-lint` 없이는 M-05에 걸린다. '사람 손 없이 병합까지'는 lint를 통과시킨 경우에만 성립한다.
-- 시나리오 형식으로 적지 못해 Rust 통합 시험이 잇는 것: I2의 셋째 경우(백그라운드 대기), B4의 리뷰 사본 세션과 S-03, I4의 리뷰 보고와 '구현 보고와 수락 리뷰 보고가 함께 있을 때 `merge` 뒤 Stop'. P2·P8·P11·P13의 파일 내용과 P7의 fake-curl 호출 수(`tests/explore.rs`). P3의 '대상 워크트리에서 전달 항목의 원문이 바뀜'은 '그 변경이 기본 브랜치에 들어가 동기화로 대상 워크트리에 닿음'으로 구현했다.
+- 시나리오 형식으로 적지 못해 Rust 통합 시험이 잇는 것: I2의 셋째 경우(백그라운드 대기), B4의 리뷰 사본 세션과 S-03, I4의 리뷰 보고와 '구현 보고와 수락 리뷰 보고가 함께 있을 때 `merge` 뒤 Stop'. P3의 '대상 워크트리에서 전달 항목의 원문이 바뀜'은 '그 변경이 기본 브랜치에 들어가 동기화로 대상 워크트리에 닿음'으로 구현했다.
 
 ### 12.2 시나리오 목록
 
@@ -3274,13 +3126,9 @@ expect = { verdict = "pass", flow = "continues" }
 | O3 | 모르는 호스트 인자(`fullops hook foo`) / 인자 없는 `fullops` / `--plugin-root "${CLAUDE_PLUGIN_ROOT}"`(치환 안 된 글) / `GROK_HOOK_EVENT`가 있는 환경에서 `hook claude`에 날것 `worker-start` 입력 | - | `{}`·종료 코드 0 / 빈 stdout·종료 코드 0 / 플러그인 루트 없음으로 처리 / `{}`(판정하지 않는다) | 모르는 호스트가 작업을 막지 않고 grok에서 판정이 두 번 나지 않는다 |
 | O4 | agy 표본 입력(`scenarios/fixtures/host/agy/`)을 `hook agy --event <이벤트>`로: `run_command`의 무관한 명령 / `run_command`의 날것 `worker-start` / `write_to_file`로 인박스 직접 생성 / 보고 없는 Stop(`NO_TOOL_CALL`) / `USER_CANCELED`인 Stop / `ERROR`인 Stop / SessionStart / 깨진 stdin에 `--event PreToolUse`와 `--event Stop` / `--event` 없는 호출 | - | `{"decision":"ask"}` / `{"decision":"deny"}`와 T-01 / T-05 거부 / `{"decision":"continue"}`와 X-03 / `{"decision":""}` / F-01의 escalation 1회와 `{"decision":""}` / `injectSteps`의 `systemMessage`에 S-01 / `{"decision":"ask"}`와 `{"decision":""}` / `{}` | agy에서 같은 판정. 통과에도 `decision`이 있다 |
 | O5 | agy의 턴과 dispatch 묶기: preamble이 든 `lastUserInput`으로 PreToolUse / 같은 입력으로 PreToolUse 두 번 더 / 보고 없는 Stop을 두 번 / 입력이 바뀐 뒤 Stop / lead 세션에서 사람 입력 뒤 첫 PreToolUse | - | dispatch가 묶이고 `prompt_fp`를 쓴다 / 세션 파일 쓰기 0회 / X-03 차단, 통과 / 턴이 1 늘어 다시 차단 / `turns.jsonl`에 `human` 한 줄 | 프롬프트 이벤트 없이 dispatch 묶기와 한 번 막기가 돈다 |
-| P2 | `find` 뒤 바로 배정 / 진행 체크(들여쓴 `* [X]` 포함)와 front matter `status`만 고치고 다시 `find` / 지시서 본문을 고치고 다시 `find` | 통과 / - / - | 통과(탐색 결과는 Git 공용 디렉터리에 있고 작업 트리와 준비 커밋에 들지 않는다. DF-16) / 재사용 / J-04 | 탐색 결과가 커밋되지 않음(2.1.0) |
-| P7 | `find`: 옛 판의 키가 환경에 남아 있고 `FULLOPS_OFFLINE=0` | (Jev를 부름) | 로컬 후보, 종료 코드 0, `fake-curl` 호출 0건 | 네트워크를 부르지 않음 |
-| P8 | `find`: 지도에 `.env`, 심볼릭 링크, 바이너리, 비밀값 무늬가 든 파일이 있음 | 후보에 없음 | 같음. 비밀값 무늬가 든 코드 파일은 경로만 후보가 될 수 있고 요약이 빈 글이다 | 비밀이 나오지 않음 |
-| P11 | 색인: 파일 하나를 바꾸고 커밋한 뒤 다시 `find` / 색인 파일을 지우고 / 두 `find`를 동시에 | (바뀐 파일만 다시 읽음) | `git cat-file`에 간 요청이 1건 / 전부 다시 만듦 / 둘 다 같은 결과, 색인 온전 | - |
-| P13 | 재사용과 덮어쓰기: 같은 입력으로 `find`를 다시 / 커밋을 하나 더한 뒤 `--force` 없이 `find` / `--force` | 재사용 / 거부 / 갱신 | 같은 결과 / J-04 / 새 결과와 `history/`의 사본 | 낡은 결과가 조용히 다시 나오지 않음 |
 | P1, P3~P6, P12, P14 | (패킷 시나리오) | - | 2.1.0에서 뗐다(`docs/design-changes.md` 9절). 시나리오 파일도 지웠다 | - |
 | P9, P10 | (Jev 배치의 호출 상한, `context`) | - | 2.10.0에서 뗐다(`docs/design-changes.md` 29절). 시나리오 파일도 지웠다 | - |
+| P2, P7, P8, P11, P13 | (`find`와 탐색 색인) | - | 뗐다(`docs/design-changes.md` 30절). 시나리오 파일도 지웠다 | - |
 | Q1 | `install --dry-run`: 네 호스트가 모두 PATH에 있음 | (`deps.py --host all --dry-run`의 명령 목록) | 호스트별 마켓플레이스 등록·플러그인 설치·스킬 설치 명령이 `deps.toml`과 맞음. grok·agy는 패키지 조립(`Assemble`)과 로컬 경로 설치, grok의 hook 등록 파일 쓰기(`HookFile`)가 계획에 나온다. npm 전역 설치 명령이 없음(DF-17). 파일이 하나도 쓰이지 않는다 | - |
 | Q2 | `install`: `fake-host`로 네 호스트 설치 / 다시 실행 / Codex의 마켓플레이스 출처가 다르게 등록돼 있음 / 스킬 명령 하나가 실패 / 고정 위치 실행본으로 실행했고 `install.json`의 `source` 폴더가 없음 | 설치 / 등록은 건너뜀 / 멈춤 / 실패 / - | 설치(스킬 명령은 묶음마다 한 번이고 `--agent`에 대상 호스트가 모여 있다. grok·agy에 넘긴 경로가 `~/.fullops/package/<버전>/grok`·`/agy`이고 10.3절 표의 파일이 있다. agy 패키지 루트에 `hooks.json`이 있고 `hooks/hooks.json`이 없다. `<GROK_HOME>/hooks/fullops.json`의 `command`가 임시 홈의 고정 위치 실행본을 가리킨다) / 같음 / Codex만 멈추고 나머지는 계속, 스킬 명령의 `--agent`에 `codex`가 없다 / 그 묶음의 대상 호스트 모두가 `complete: false`, 다음 묶음은 계속, 종료 코드 4 / grok·agy의 플러그인만 건너뛰고 알림, grok의 hook 등록 파일은 쓰고 나머지는 설치 | - |
 | Q3 | `install --hosts codex,grok`: grok이 PATH에 없음 | (오류) | grok을 건너뛰고 알림, codex는 설치, 종료 코드 0 | - |
@@ -3324,9 +3172,9 @@ M1·M2와 Codex의 Stop 동작은 1.24.0도 실제 세션에서 확인하지 못
 | DF-11 | 재시도 판정이 `stop_hook_active`가 아니라 턴 기준이다 | 호스트 차이를 없앤다(7.6절). 결과는 같다 |
 | DF-12 | python3·orca 경로 안내와 긴 출력 줄이기가 없다. caveman 주입은 있되 (1) 별도 hook 프로세스가 아니고 (2) 본문은 앞 3,000자까지이며 (3) 스킬이 없을 때 경고를 내지 않는다. 레포를 가리지 않는 것(비활성 레포의 새 세션에도 붙인다)과 `resume`·`compact`에 붙이지 않는 것은 1.24.0과 같다 | SessionStart의 프로세스를 하나로 두고 문맥 한도를 지킨다. 빠진 스킬은 `doctor`가 알린다 |
 | DF-13 | 새 lead 세션도 열린 Run의 대기 의무를 진다(I5). 기준선이 낡은 워크트리는 `dispatch`가 동기화하고, 더러워 동기화할 수 없으면 배정하지 않고 종료 코드 2로 멈춘다(D4). SHA 없는 보고를 스스로 채운다(J5) | 흐름이 더 이어진다 |
-| DF-14 | 탐색 색인이 정의를 Python AST가 아니라 모든 언어 공통의 줄 훑기로 뽑고 docstring을 담지 않는다 | 실행 중 Python이 없다. 지도의 설명 글이 조금 달라질 뿐이고 결과는 추천이다 |
+| DF-14 | 뗐다(탐색 색인의 정의 추출 방법) | `find`가 없다(`docs/design-changes.md` 30절) |
 | DF-15 | worker가 실행 중이어도, Run을 연 세션이 Orca가 깨울 수 있는 세션이면 대기 프로세스 없이 Stop을 통과시킨다(I2·I3). 1.24.0은 막고 `orca_wait`를 걸게 했다 | 현재 Orca는 조율자가 턴을 끝내면 메일이 올 때 깨운다. 그 위에 폴링을 겹치면 스크립트의 소비형 `check`가 조율자의 메일을 가져간다. Codex·grok lead도 포그라운드로 턴을 잡고 있지 않아도 된다 |
-| DF-16 | 탐색 결과와 지시서의 연결이 `attempt` 값이 아니라 `round`와 지시서 지문이고, 지문에 front matter가 들지 않는다(패킷도 같은 방식으로 이었으나 2.1.0에서 뗐다(`docs/design-changes.md` 9절)) | front matter의 `status`·`updated` 변경과 진행 체크가 탐색 결과를 낡은 것으로 만들지 않는다. 1.24.0은 탐색 기록이 지시서에 묶이지 않은 배정을 막았다 |
+| DF-16 | 뗐다(탐색 결과와 지시서의 연결) | `find`가 없다(`docs/design-changes.md` 30절). 1.24.0은 탐색 기록이 지시서에 묶이지 않은 배정을 막았다 |
 | DF-17 | 의존 설치가 npm 전역 설치(`ocr`, `context7-mcp`)를 하지 않고 `open-code-review-delegate` 스킬을 넣지 않는다. 설치 로직이 Node 스크립트가 아니라 `fullops install`이고(npx 실행기는 바이너리를 넘기기만 한다) agy까지 한 번에 다룬다 | OCR은 자체 구현, Context7은 원격 HTTP다. 레포 주인의 결정(2026-11-14) |
 | DF-18 | 받은 메시지의 처리 표시가 Orca의 ack가 아니라 `state.json`의 `acked_at`이다. 통합 대기인 구현 보고는 `merge`·`hold`·통합 확인이 표시하고, 그 밖의 메시지(리뷰·조사 보고, 실패 보고, 질문 등)는 `wait --ack`가 표시한다. `wait --ack`의 값은 메시지 ID다 | 현재 Orca에는 `ack` 명령과 전달 ID가 없다 |
 | DF-20 | 2.10.0에서 뗐다(`find`·`context`의 입력에 Jev 키 유무가 들던 것) | Jev 호출이 없다(`docs/design-changes.md` 29절) |
@@ -3380,7 +3228,7 @@ M1·M2와 Codex의 Stop 동작은 1.24.0도 실제 세션에서 확인하지 못
 ### 12.5 시험의 종류
 
 - 통합 시나리오가 주력이다. 규칙 표의 모든 ID에 "걸림"과 "안 걸림" 시나리오가 하나 이상 있고, `fullops rules --json`으로 빠진 ID를 검사한다.
-- 단위 시험은 다섯만 둔다: 셸 분류(Bash·PowerShell 사례 표), `PLANS.md` 문법, front matter와 패치 적용, `review_need`, 탐색의 순위. front matter 사례에는 1.24.0이 쓴 꼴(JSON 따옴표 값, `statuses` 객체, 주석, 목록)을 넣는다. 설치는 단위 시험을 더하지 않고 Q 시나리오(가짜 호스트 CLI)로 본다. 탐색은 위의 하나 말고는 P 시나리오로 본다.
+- 단위 시험은 넷만 둔다: 셸 분류(Bash·PowerShell 사례 표), `PLANS.md` 문법, front matter와 패치 적용, `review_need`. front matter 사례에는 1.24.0이 쓴 꼴(JSON 따옴표 값, `statuses` 객체, 주석, 목록)을 넣는다. 설치는 단위 시험을 더하지 않고 Q 시나리오(가짜 호스트 CLI)로 본다.
 - fullops-spec 레포의 사례 형식(stdout 필드 비교)은 쓰지 않는다. 두 판의 형식이 달라 같은 stdout을 낼 수 없다. 비교 자산은 이 레포의 `scenarios/`에 둔다.
 
 ## 13. 이행
@@ -3411,7 +3259,7 @@ M1·M2와 Codex의 Stop 동작은 1.24.0도 실제 세션에서 확인하지 못
 
 그대로 쓰는 것(내용. 자리는 8번이 13.6절의 표대로 옮긴다): `PLANS.md`, `handovers/logs/`, 규칙·산출물 문서, `lint/lint.json`, `review/rule.json`. 문서의 front matter는 1.24.0과 같은 문법으로 읽으므로 고치지 않는다(6.1.3절). `rules/delegation.md`는 1.24.0의 템플릿 그대로면 새 템플릿으로 바꾸고, 사람이 고친 흔적이 있으면 두고 보고서에 "병렬 방침(8.15절)에 맞게 고친다"를 낸다. 옮기지 않아서 생기는 결과: 지표는 전환 시점부터 다시 센다. 옛 리뷰 폴더(`docs/evaluations/qa-reports/*-review/`)는 읽기 전용 이력으로 남는다.
 
-탐색 기록의 처리: `docs/evaluations/jev/`의 옛 파일(`<KEY>-route.json`, `-find.json`, `-context.json`, `-packet.json`, `-packet-outcomes.json`)은 지우지 않고 읽기 전용 이력으로 둔다. 새 판은 그 폴더를 읽지 않는다: 탐색 결과는 Git 공용 디렉터리에 새로 만들고(6.1.5절) 패킷은 없다. 옛 route 기록의 `requires_packet`을 새 기록으로 옮기고 `migrate` 보고서에 그 키 목록을 내던 것은 2.1.0에서 뗐다(`docs/design-changes.md` 9절). 탐색 색인(`<git-dir>/fullops-search/`)은 옮기지 않고 새 색인을 처음 실행 때 만든다.
+탐색 기록의 처리: `docs/evaluations/jev/`의 옛 파일(`<KEY>-route.json`, `-find.json`, `-context.json`, `-packet.json`, `-packet-outcomes.json`)은 지우지 않고 읽기 전용 이력으로 둔다. 새 판은 그 폴더를 읽지 않는다. 옛 route 기록의 `requires_packet`을 새 기록으로 옮기고 `migrate` 보고서에 그 키 목록을 내던 것은 2.1.0에서 뗐다(`docs/design-changes.md` 9절). 탐색 색인(`<git-dir>/fullops-search/`)은 옮기지 않는다.
 
 호스트: 전환하는 PC마다 `fullops install`을 한 번 실행한다(13.4절 5번). Python판의 의존(`~/.codex/fullops-deps.json` 등의 설치 기록, npm 전역의 `ocr`·`context7-mcp`, `open-code-review-delegate` 스킬)은 지우지 않는다. Python 플러그인을 제거할 때 사람이 함께 정리한다.
 
@@ -3716,7 +3564,7 @@ Python 플러그인 제거는 2주 문제없이 쓴 뒤 따로 승인받는다.
 | H20 | `Facts`에 브랜치 읽기를 더할 것인가 | 더하지 않았다. X-07은 배정되지 않은 지시서의 완료 기록을 역할 브랜치가 아니라 그 키·역할의 가장 늦은 dispatch의 워크트리에서 찾는다(6.6절 `flow::leftover`). CLI(`status`·`wait`·`merge`)는 브랜치 ref를 본다 | 열림 | 그 워크트리가 다른 브랜치로 바뀌면 X-07과 CLI의 판정이 갈린다. 더하면 hook의 git 호출 상한(7.1절)을 다시 맞춰야 한다 |
 | H21 | 같은 키·역할의 build와 fix를 한 배정으로 보는 것(D-10 `same`) | 본다. 살아 있는 배정이 있으면 `--reason limit` 말고는 거절한다(8.5절) | 열림 | build가 도는 동안 같은 터미널에 fix를 보내던 흐름이 있었다면 멈춘다. 그런 실제 흐름이 있는지 사람이 확인해야 한다 |
 | H22 | 결정의 답에 사람 증거를 요구하는 범위(DC-04) | hook이 도는 레포에서는 결정을 연 뒤 lead 세션의 사람 턴이 있어야 받는다. 터미널에서 사람이 직접 친 `decision answer`도 그 턴이 없으면 거절한다. `--via bot`은 봇이 연 결정에만 예외다. 턴 기록이 없으면 받고 `human_turn: false`로 남긴다(8.10절). 2.4.0: `[decision].relay` 발신자의 `human-relay` 턴을 SHA 없는 결정에만 사람 턴으로 받는다. Orca 발신자 주소는 위조할 수 있어 SHA 고정 결정(리뷰 면제)에는 받지 않는다 | 열림 | 사람과 에이전트를 가릴 서명이 없다. 터미널 직접 답의 길, 사용자가 연 결정에 봇이 답하는 길이 막힌다. `turns.jsonl`을 지우면 확인을 건너뛴다(막으려면 hook이 `decision answer`를 가로채는 장치가 필요하다) |
-| H23 | 보낼 수 있는 글 규칙의 넓이 | 유출보다 과잉 차단을 택했다(8.14절). `max_tokens: 100`·`password_hash:`·`secrets:` 같은 줄이 든 파일은 탐색 지도에서 빠지고 코드 후보에 경로만 나온다. 색인 `parser`를 `map-v2`로 올려 이전 `find` 결과는 J-04(`--force`)가 된다 | 열림 | 차단을 줄이면 비밀이 색인과 결과에 남을 수 있고, 늘린 채 두면 탐색 품질이 떨어진다 |
+| H23 | 남겨도 되는 글 규칙의 넓이 | 유출보다 과잉 차단을 택했다(8.14절). `max_tokens: 100`·`password_hash:`·`secrets:` 같은 줄이 든 요청 글은 커밋되지 않는 자리에 남는다 | 열림 | 차단을 줄이면 비밀이 커밋될 수 있다 |
 | H24 | `[git].remote`에 URL·경로나 등록되지 않은 이름을 허용할 것인가 | 허용하지 않는다(등록된 원격 이름만. 6.1.1절, 9.1절). PATH의 상대 항목도 보지 않는다(9.3절) | 열림 | 1.24.0은 `git fetch -q <URL>`을 받았다. 그렇게 쓰던 레포는 전환 뒤 정책 오류나 fetch·push 실패가 된다 |
 | H25 | `migrate`가 1.24.0 기본 글을 바꾸는 범위와 되돌리기의 범위 | 기본 글 그대로인 12개 문서(`orca-agents.md`, `FULLOPS.md`, `docs/deliverables/README.md` 포함)를 새 템플릿으로 바꾼다. `--rollback`은 전환이 더한 템플릿과 `.gitignore`도 손대지 않았으면 지운다. 읽기 전용 파일은 전제 위반으로 거절한다. 관리 블록 표식이 깨진 엔트리 문서를 `init`은 고치지 않고 종료 코드 0으로 알린다(`migrate`는 거절한다). 기록이 없는 PC의 `--rollback`은 표식만 되돌리고 `git revert`를 안내한다 | 열림(묶음 F 수정 담당의 기본안) | 레포마다 손대는 문서를 '바꾸지 말고 보고만' 원할 수 있다. 되돌리기 범위는 사람이 전환 뒤 기대하는 상태를 정한다 |
 | H26 | 흐름 안내가 아직 자리표시를 내거나 사람 확인이 남은 곳 | (1) 모든 보고가 병합·보관된 design 과제의 RT-02는 구현 역할을 몰라 `<구현 역할>`을 낸다(보관 기록에는 마지막 역할만 남는다). lead 체크아웃의 `logs/<KEY>.<R>.r*.md`에서 찾는 보완은 하지 않았다. (2) 설계가 쓴 다음 차수 지시서가 대기 중일 때 인박스 없는 설계 역할 Build를 거절하지 않는다(`dispatch <KEY>`가 설계 역할로 되돌아간다). (3) 병합 전 reopen 거절의 탈출구 `git checkout <merge-base SHA> -- <인박스>`가 lead 세션의 hook에 막히지 않는지 실제 hook으로 확인하지 않았다. (4) `review snapshot`의 `--implementer-session`은 검증되지 않는 값이다. (5) 키 없는 보고는 `hold --completion`만 KEY 없이 받는다(`merge`·`resume`은 KEY가 필요하다) | 열림 | 사람 없이 이어 가는 흐름에서 헛걸음이 한 번씩 생긴다. 고칠지와 어느 쪽으로 고칠지는 사람이 정한다 |

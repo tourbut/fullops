@@ -49,7 +49,7 @@ fullops migrate --from-python               # 전환과 자리 옮김
 | `AGENTS.md`·`CLAUDE.md`·`GEMINI.md`의 관리 블록 | `<!-- fullops-squad:start/end -->`를 `<!-- fullops:start/end -->`로 바꾼다. 블록 밖은 그대로다 |
 | 빈 인박스 파일(0바이트) | 지운다(되돌리기가 다시 만든다) |
 | Python판 상태 폴더 5개(`<git-common-dir>/fullops-flow` 등) | `<git-common-dir>/fullops/py-backup/`에 복사한다. 원본은 남는다. 열린 결정과 hold는 새 상태 `state.json`으로, 끝난 선행 과제는 `archive.jsonl`로 가져온다 |
-| 가져오지 않는 것 | 닫힌 결정, 흐름 노드, 사람 턴 기록(지표는 전환 시점부터 다시 센다), 옛 탐색 기록·색인(새 판이 처음 실행 때 새로 만든다) |
+| 가져오지 않는 것 | 닫힌 결정, 흐름 노드, 사람 턴 기록(지표는 전환 시점부터 다시 센다), 옛 탐색 기록·색인 |
 | 옛 리뷰·QA 폴더, `board/` 등 이력 | 읽기 전용 이력으로 `.fullops/archive/` 아래로 옮긴다. 옛 탐색 기록(`docs/evaluations/jev/`)은 추적에서 빼고 파일은 `.fullops/local/legacy/`에 둔다 |
 
 끝에 커밋 둘이 생긴다.

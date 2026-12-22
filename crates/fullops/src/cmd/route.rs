@@ -1,18 +1,74 @@
 //! `fullops route`: 분류와 tuple 기록(설계 8.3절). 분류는 lead가 `--class`·`--role`로 준다. 안 주면 폴백으로 적고 다음에 칠 명령을 알린다.
 
 use super::dispatch::{usage, value};
-use super::find::{path_refusal, repo_path};
 use crate::cli::{CliError, Ctx, EXIT_OK};
+use fullops_core::explore;
 use fullops_core::flow::refusal;
 use fullops_core::layout;
 use fullops_core::model::{
     DecidedBy, Known, Origin, RoleId, RoleKind, Route, RouteClass, RouteTuple, Routing, TaskKey,
-    path_text, sha256_hex,
+    path_text, same_path, sha256_hex,
 };
+use fullops_store::Repo;
 use lexopt::prelude::*;
 use std::collections::BTreeMap;
+use std::path::Path;
 
 const MAX_REQUEST_CHARS: usize = 4000;
+
+/// 준 경로를 레포 상대 경로(슬래시 표기)로 바꾼다. 상대 경로는 레포 루트 기준이다. 레포 밖이면 `Err(슬래시 표기)`다.
+fn repo_path(repo: &Repo, raw: &str) -> Result<String, String> {
+    let text = path_text(Path::new(raw));
+    let root = path_text(&repo.root);
+    let rel = match Path::new(raw).is_absolute() {
+        true => match text.get(..root.len()).zip(text.get(root.len()..)) {
+            Some((head, rest)) if same_path(head, &root) && rest.starts_with('/') => rest,
+            _ => return Err(text.clone()),
+        },
+        false => text.as_str(),
+    };
+    let mut parts: Vec<&str> = Vec::new();
+    for piece in rel.split('/') {
+        match piece {
+            "" | "." => {}
+            ".." if parts.pop().is_none() => return Err(text.clone()),
+            ".." => {}
+            other => parts.push(other),
+        }
+    }
+    match parts.is_empty() {
+        true => Err(text.clone()),
+        false => Ok(parts.join("/")),
+    }
+}
+
+/// 작업 트리의 경로 규칙(설계 8.14절 표). 걸리면 사유다: `sensitive path`·`symlink`·`not a file`.
+fn path_refusal(repo: &Repo, rel: &str) -> Option<&'static str> {
+    if !explore::sendable_path(rel) {
+        return Some("sensitive path");
+    }
+    let mut at = repo.root.clone();
+    for piece in rel.split('/') {
+        at.push(piece);
+        match std::fs::symlink_metadata(&at) {
+            Ok(meta) if meta.file_type().is_symlink() => return Some("symlink"),
+            Ok(_) => {}
+            Err(_) => return Some("not a file"),
+        }
+    }
+    if !at.is_file() {
+        return Some("not a file");
+    }
+    // 준 이름이 별칭(8.3 짧은 이름, 끝의 점·공백, 다른 대소문자)이면 같은 파일이 다른 이름으로 열린다. 실제 이름으로 한 번 더 본다
+    let real = |path: &Path| std::fs::canonicalize(path).ok();
+    let inside = real(&at)
+        .zip(real(&repo.root))
+        .and_then(|(file, root)| file.strip_prefix(root).ok().map(path_text));
+    match inside {
+        Some(rel) if explore::sendable_path(&rel) => None,
+        _ => Some("sensitive path"),
+    }
+}
 
 /// T-10의 차수 접미사(`-FIX`·`-RECHECK`·`-RETEST`·`-LOWS`·`-R<숫자>`, 뒤에 `-<숫자>` 허용)를 뗀 키.
 fn rework_base(key: &str) -> Option<&str> {
@@ -257,7 +313,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             &format!("{fix}. 정말 다른 과제면 `--distinct`"),
         );
     }
-    // 요청 파일은 설계 역할에 넘어가고 커밋된다. 탐색과 같은 경로 규칙을 거친 레포 안의 파일만 읽는다
+    // 요청 파일은 설계 역할에 넘어가고 커밋된다. 경로 규칙(설계 8.14절)을 거친 레포 안의 파일만 읽는다
     let request_file = match (&request, request_file) {
         (None, Some(file)) => {
             let refused = |why: &str| {
@@ -344,7 +400,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     route.reason = reason.unwrap_or_default();
     // `--request "<글>"`도 기록 옆에 남긴다: 인박스 없이 받는 설계 역할은 이 파일로 할 일을 안다(준비 커밋에 들어간다)
     route.request_file = match (&request, request_file) {
-        (Some(text), _) if fullops_core::explore::sendable_text(text) => {
+        (Some(text), _) if explore::sendable_text(text) => {
             let file = layout::request(&key);
             fullops_store::write_atomic(&repo.root.join(&file), text.as_bytes())?;
             Some(file)

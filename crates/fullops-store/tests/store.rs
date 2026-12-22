@@ -1,7 +1,6 @@
 //! 저장 계층의 통합 시험: 레포 찾기, 설정 검증, 상태 파일의 형식·동시 갱신·복구, 세션 파일, 설계 문서의 예시.
 
 use fullops_core::config::{PolicyKind, RawConfig};
-use fullops_core::explore::{FindResult, SearchIndex};
 use fullops_core::model::*;
 use fullops_store::*;
 use fullops_testkit::{Sandbox, Setup};
@@ -61,7 +60,7 @@ fn round_trip<T: DeserializeOwned + Serialize>(text: &str) -> T {
 
 #[test]
 fn design_examples_round_trip_through_the_types() {
-    // 6.2.1절 state.json, 6.2.3절 status.json, 6.3절 세션 파일과 탐색 색인, 6.1.4절 route, 6.1.5절 탐색 결과
+    // 6.2.1절 state.json, 6.2.3절 status.json, 6.3절 세션 파일, 6.1.4절 route
     let state: State = round_trip(&design_block("{ \"v\": 1, \"seq\": 42,"));
     assert_eq!(state.runs[0].coordinator.as_deref(), Some("term_3"));
     assert_eq!(state.dispatches[0].request, "req_5f2c9a1b7d3e4f60");
@@ -78,10 +77,6 @@ fn design_examples_round_trip_through_the_types() {
     let _: Route = round_trip(&design_block(
         "{ \"v\": 1, \"key\": \"PAY-12\", \"class\": \"direct\"",
     ));
-    let index: SearchIndex = round_trip(&design_block("\"parser\": \"map-v1\", \"config_sha256\""));
-    assert!(index.files[0].searchable);
-    let find: FindResult = round_trip(&design_block("\"options\": { \"scope\": \"code\""));
-    assert_eq!(find.candidates[0].basis, "local");
     // 6.3절의 추적 줄, 6.2.2절의 턴 줄, 6.2.1절의 archive 줄, 10.3절의 설치 기록
     let design = design_block("{ \"v\": 1, \"seq\": 42,");
     assert!(!design.is_empty());

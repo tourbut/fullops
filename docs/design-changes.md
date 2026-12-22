@@ -1201,3 +1201,12 @@ PR #97. 재검토 기록은 `docs/rsi-review.md`.
 - `context`를 지웠다. Jev 없이는 모든 후보에 `keep`을 붙여 돌려주는 빈 명령이다. J-02도 뗐다.
 - 함께 지운 것: `Judge` trait와 `JevCurl`, 응답 캐시, `FULLOPS_JEV_ENABLED`·`FULLOPS_JEV_CACHE_BYPASS`, doctor의 curl 검사, 의존 스킬 typesafe-ai, 시나리오 P9·P10.
 - 남긴 것: route 기록의 `decided_by: jev`·`probabilities`·`thresholds` 읽기, 1.24.0 Jev 캐시 정리(`install --retire-python`), 1.24.0 기준선과 견주는 시험 도구의 `fake-curl`. 사용자의 키, `.env`, 이미 설치된 스킬, 옛 캐시·결과 파일은 건드리지 않는다.
+
+## 30. `find` 제거 (2026-12-22)
+
+레포 주인의 결정: `fullops find`(코드와 `--scope documents`)를 걷어낸다. 세 레포의 한 달 사용 기록에서 직접 호출이 3회이고 성공이 0회였다. 대체 기능은 넣지 않는다. 에이전트가 자기 검색 도구로 찾는다. 이 문서의 앞 절과 설계 16·18절에 남은 `find` 이야기는 그때의 기록이다.
+
+- 지운 것: 명령, 탐색 색인과 결과 파일의 읽기·쓰기, 후보 순위, 지시서 지문, 거절 J-01·J-04, git의 `grep`·`log --name-only` 읽기, `memo::is_inbox_line`, 시나리오 P2·P7·P8·P11·P13, 스킬 참조 `explore.md`.
+- 남긴 것: 경로·글 규칙(`sendable_path`·`sendable_text`)과 `repo_path`·`path_refusal`은 `route`가, `ls_tree`·`blob_prefixes`와 `header_summary`·`lint_excludes`는 `lint`가 쓴다.
+- 없어진 명령의 안내. `cmd::REMOVED`에 든 이름을 부르면 없어졌다는 것과 대신 할 일을 한 줄로 내고 종료 코드 1로 끝난다. 2.10.0의 `context`는 이 안내 없이 "모르는 명령"으로 끝났다.
+- 옛 색인(`<git-dir>/fullops/search/`)과 결과(`<git-common-dir>/fullops/explore/`)는 읽지도 지우지도 않는다. `.gitattributes`의 `fullops-explore` 표식은 효과가 없다.
