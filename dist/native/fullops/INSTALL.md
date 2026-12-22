@@ -7,7 +7,6 @@ fullops는 호스트 hook과 명령이 한 실행 파일(`fullops`)인 플러그
 - git 2.41 이상, Orca 1.4.256 이상.
 - 쓰려는 호스트 CLI가 설치돼 있고 로그인돼 있다. fullops는 호스트 CLI 자체를 설치하거나 로그인하지 않는다. Claude Code는 2.1.295 이상이어야 한다.
 - 사용자 스킬 설치에는 Node의 `npx`가 필요하다. 없으면 스킬 단계만 건너뛴다.
-- Jev 분류와 탐색에는 `curl`과 키(`TYPESAFE_API_KEY` 또는 `OPENROUTER_API_KEY`)를 쓴다. 없으면 로컬 후보로 동작한다.
 
 ## 처음 설치하는 길
 
@@ -80,7 +79,7 @@ fullops install --retire-python --restore <시각> [--apply]
 | 플러그인 | ponytail | Claude Code, Codex |
 | 플러그인 | eli5 | Claude Code만 |
 | 플러그인 | skill-creator(내장 마켓 anthropic-plugin-directory) | Claude Code만 |
-| 사용자 스킬 | caveman, typesafe-ai, diagram-design, frontend-design, ui-ux-pro-max, impeccable, web-design-guidelines | 네 호스트 |
+| 사용자 스킬 | caveman, diagram-design, frontend-design, ui-ux-pro-max, impeccable, web-design-guidelines | 네 호스트 |
 | MCP | Context7(원격 HTTP) | 네 호스트 |
 | 선택형 | playwright-cli, impeccable 엔진, shadcn, cuawright-web | 설치하지 않는다. 안내만 하고 쓰는 레포가 직접 설치한다 |
 
