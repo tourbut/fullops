@@ -2456,6 +2456,38 @@ fn session_start_without_a_role_tells_how_to_report() {
     assert!(text.contains(direct) && !text.contains("는 없고"), "{text}");
 }
 
+/// dev 모드의 주 담당 체크아웃에서 배정이 묶인 세션: `fullops done`이 R-01로 거절되므로 시작 안내는 `worker_done`을 바로 보내라고 한다.
+#[test]
+fn a_dispatched_dev_primary_session_is_told_to_send_worker_done() {
+    let h = Hooks::new(&Setup {
+        mode: "dev".into(),
+        primary_role: Some("dev".into()),
+        ..Setup::default()
+    });
+    let lead = h.sb.path("lead");
+    h.set_state(json!({"v": 1, "runs": [run_of("run_1", "lead", None)],
+        "dispatches": [dispatch("ctx_1", "run_1", "term_1", &lead, json!({}))]}));
+    let env = [("ORCA_TERMINAL_HANDLE", "term_1")];
+    for source in ["startup", "compact"] {
+        let start = json!({"source": source});
+        let out = h.claude("lead", "bound", "SessionStart", start, &env);
+        let text = out["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap();
+        assert!(
+            text.contains("worker `dev`")
+                && text.contains("`fullops done` 없이 preamble의 `worker_done`을 한 번 보낸다")
+                && !text.contains("`fullops done`이 출력한 본문")
+                && !text.contains("`fullops done`을 실행한다"),
+            "{source}: {text}"
+        );
+    }
+    h.bash("lead", "bound", "fullops done");
+    let run = h.sb.cli(&lead, &["done"]);
+    assert_eq!(run.code, Some(2));
+    assert!(run.stderr.contains("FullOps[R-01]"), "{}", run.stderr);
+}
+
 /// X-03: Orca에서 이 배정의 질문이 답 없이 열려 있음을 확인했을 때만 기다리게 둔다. 그 밖에는 전처럼 막는다.
 #[test]
 fn x03_waits_only_for_a_question_orca_shows_unanswered() {

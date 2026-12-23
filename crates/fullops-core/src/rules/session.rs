@@ -19,6 +19,15 @@ fn fresh(input: &HookInput) -> bool {
     )
 }
 
+/// 배정이 묶인 dev 주 담당 좌석의 문구. 여기서 `fullops done`은 늘 R-01로 거절되므로 `worker_done`을 바로 보내게 한다.
+fn without_done(text: &str) -> String {
+    text.replace("`fullops done`이 출력한 본문으로", "`fullops done` 없이")
+        .replace(
+            "끝나면 `fullops done`을 실행한다",
+            "끝나면 `fullops done` 없이 preamble의 `worker_done`을 보낸다",
+        )
+}
+
 /// 역할 안내 한 덩어리. S-01, S-05, P-01이 함께 쓴다.
 pub(super) fn role_text(facts: &mut dyn Facts, actor: &Actor) -> String {
     let dev = facts.config().is_ok_and(|c| c.mode == Mode::Dev);
@@ -28,14 +37,14 @@ pub(super) fn role_text(facts: &mut dyn Facts, actor: &Actor) -> String {
             // dispatch를 받은 기본 브랜치·주 담당 세션은 lead가 아니다. 맡은 역할로 안내한다
             match own_role(facts, actor) {
                 Some(id) => {
-                    return hook::role_guide(
+                    return without_done(&hook::role_guide(
                         &RoleGuide::Role {
                             id: id.as_str(),
                             kind: crate::model::RoleKind::Worker,
                         },
                         actor.sub,
                         split,
-                    );
+                    ));
                 }
                 None => RoleGuide::OtherDispatched,
             }
@@ -192,11 +201,18 @@ pub(super) fn s01(input: &HookInput, facts: &mut dyn Facts) -> Finding {
         ..Brief::default()
     };
     if matches!(actor.seat, Seat::Lead | Seat::Role { .. }) {
+        let dispatched_primary = actor.seat == Seat::Lead
+            && actor.dispatch.is_some()
+            && own_role(facts, &actor).is_some();
         brief.head.push(format!(
             "{}\n{}\n{}",
             hook::test_level(config.test_level),
             parallel_brief(config.parallel, Some(facts.host()), BriefAt::Session),
-            hook::INBOX_RULE
+            if dispatched_primary {
+                without_done(hook::INBOX_RULE)
+            } else {
+                hook::INBOX_RULE.into()
+            }
         ));
         brief.head.push(hook::LINT_GATE.into());
         brief.head.extend(inbox_line(facts, &actor));
