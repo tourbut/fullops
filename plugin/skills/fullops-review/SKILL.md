@@ -1,6 +1,6 @@
 ---
 name: fullops-review
-description: 활성 레포에서 병합 전 독립 리뷰를 준비하거나 기록을 검증할 때 쓴다.
+description: FullOps 레포에서 병합 전 독립 리뷰를 준비하거나 기록을 검증할 때.
 ---
 
 # 병합 전 독립 리뷰

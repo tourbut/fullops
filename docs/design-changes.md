@@ -1224,8 +1224,8 @@ PR #97. 재검토 기록은 `docs/rsi-review.md`.
 
 세션마다, 과제마다 읽는 글에서 같은 뜻을 두 번 말하는 것과 그 자리에 필요 없는 것을 뺐다. 규칙과 판정은 바꾸지 않았다.
 
-- S-01에서 인박스 규칙과 lint 게이트를 뺐다. 레포 지시문의 관리 블록이 같은 말을 한다. 관리 블록은 `init`이 깔고 `upgrade`가 있는지 본다.
-- 관리 블록에서 뺀 것: hook이 막으면서 알려 주는 금지(과제 이름 지시서 T-05, 날것 `worker-start`와 터미널 주입 T-01~T-03), `status`가 무엇을 보여 주는지의 목록, 결정 ID를 찾는 명령(`fullops-orca`의 `questions.md`에 있다).
+- S-01에서 인박스 규칙과 lint 게이트를 뺐다. 레포 지시문의 관리 블록이 같은 말을 한다. 블록은 `init`이 깐다. 블록을 지웠거나 표식이 깨진 레포에서는 막힐 때의 문구(X-01, T-05)만 남는다. `upgrade`의 `managed-block` 검사는 `applied_version`이 2.0.0보다 낮은 레포의 `AGENTS.md`만 본다.
+- 관리 블록에서 뺀 것: hook이 막으면서 알려 주는 금지(과제 이름 지시서 T-05, 날것 `worker-start`와 터미널 주입 T-01~T-03), `status`가 무엇을 보여 주는지의 목록, lint 기록이 없으면 막힌다는 말(X-01이 알린다), 결정 ID를 찾는 명령(`fullops-orca`의 `questions.md`에 있다).
 - `fullops-work`를 나눴다. 본문은 맡은 과제를 하는 쪽만 읽고, 과제를 나눠 인박스를 만들고 지시서를 쓰는 쪽은 `handover.md`를 읽는다.
 - `guide/FULLOPS.md`에서 뺀 것: 표의 겹치는 행, 스킬이나 연결된 규칙 문서가 같은 말을 하는 문단(인박스 작성, 규칙 식별자 기록, 병합 절차).
-- 이미 쓰는 레포: 관리 블록은 `fullops init`을, 안내 지도는 `fullops upgrade --templates --apply`를 돌려야 새 글이 된다. 돌리지 않아도 옛 글이 그대로 맞는다.
+- 이미 쓰는 레포: 관리 블록은 `fullops init`을, 안내 지도는 `fullops upgrade --templates --apply`를 돌려야 새 글이 된다. 돌리지 않아도 규칙은 같다. 옛 지도가 가리키는 `fullops-work`의 `역할 인박스 규칙` 절은 `handover.md`로 옮겨져 한 번 더 따라가야 한다. 관리 블록의 새 글은 `upgrade`가 알리지 않으므로 릴리스 노트에 적는다.

@@ -1,6 +1,6 @@
 ---
 name: fullops-frontend
-description: 활성 레포에서 UI/UX 설계·화면 구현·디자인 비평·시각 다듬기를 할 때 쓴다.
+description: FullOps 레포에서 UI/UX 설계·화면 구현·디자인 비평·시각 다듬기를 할 때.
 ---
 
 # 프런트엔드 디자인

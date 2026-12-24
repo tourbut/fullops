@@ -211,7 +211,7 @@ pub const TEMPLATE_SHA256: &[(&str, &str, &str)] = &[
     ("guide/FULLOPS.md", "8efa239bbdc6214de3e85e0df4c3dfc4ec856298703408e4d3d45d9f68086c5e", "2.2.4"),
     ("guide/FULLOPS.md", "6846a4d759f9d5dfe0cd42a25ff4586fb19566e215fa59bd74201d0a8387396f", "2.9.23"),
     ("guide/FULLOPS.md", "4d46eca4a0072135f1f2743ca887e0b1662661b99aea2f66ce700c94572aea84", "2.13.0"),
-    ("guide/FULLOPS.md", "a006eaaff8def4b6d204c33f407cd42c7326b6d957c329933bac4149bff9ce9b", ""),
+    ("guide/FULLOPS.md", "c249bf3f985bb490db2e2101db9d167e70262551b2c287c5b5826e39ed0e4b2c", ""),
     ("guide/project.md", "5a122abc5927e1a9367d953fd1b837b696c66fabf75e1a09a2195932b6e9d275", "2.2.4"),
     ("guide/project.md", "f519222b201582e06afcf2e2d12c86407d3f935d49cc853b85d6995f7bf3079b", "2.9.23"),
     ("guide/project.md", "cc0bdae97dc7acd75324791bd6b7859ec859ddb32dca26aa303052c1683912b8", ""),

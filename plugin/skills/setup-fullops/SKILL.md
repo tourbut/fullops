@@ -1,6 +1,6 @@
 ---
 name: setup-fullops
-description: 사용자가 이 레포에 FullOps setup이나 초기화를 요청할 때만 쓴다.
+description: 사용자가 이 레포에 FullOps setup이나 초기화를 요청할 때만.
 ---
 
 # 레포별 setup

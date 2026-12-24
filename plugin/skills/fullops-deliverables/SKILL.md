@@ -1,6 +1,6 @@
 ---
 name: fullops-deliverables
-description: 활성 레포에서 기획·설계·구현·이행 산출물 13종을 쓰거나 추적성을 검증할 때 쓴다.
+description: FullOps 레포에서 기획·설계·구현·이행 산출물 13종을 쓰거나 추적성을 검증할 때.
 ---
 
 # 개발 산출물

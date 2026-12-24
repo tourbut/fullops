@@ -1,6 +1,6 @@
 ---
 name: fullops-work
-description: 활성 레포에서 맡은 과제를 구현하고 완료를 보고하거나 역할별 지시서(핸드오버)를 쓸 때 쓴다.
+description: FullOps 레포에서 맡은 과제를 구현·완료 보고하거나, 개발을 역할별로 나눠 지시서(핸드오버)를 쓸 때.
 ---
 
 # 핸드오버와 작업 기록
@@ -9,7 +9,7 @@ description: 활성 레포에서 맡은 과제를 구현하고 완료를 보고�
 
 명령 표기: 이 문서의 `fullops`는 Claude Code 세션에서 그대로 실행된다. Codex·grok·agy 세션에서는 고정 위치 실행본을 전체 경로로 부른다: `~/.fullops/bin/fullops`(Windows는 `%USERPROFILE%\.fullops\bin\fullops.exe`). 배정받은 worker는 spec의 끝 문장에 적힌 실행 명령을 그대로 쓴다.
 
-과제를 나누거나 인박스를 만들고 지시서를 쓸 때는 [handover.md](handover.md)를 읽는다. 이 본문은 맡은 과제를 하는 쪽의 순서다.
+과제를 나누거나, 인박스를 만들거나 다시 열거나(`task new`·`task reopen`), `PLANS.md`에 행을 더하거나, 지시서를 쓰거나, 사람이 할 단계를 넘길 때는 [handover.md](handover.md)를 읽는다. dev 주 담당이 직접 할 과제의 인박스를 열 때도 같다. 이 본문은 맡은 과제를 하는 쪽의 순서다.
 
 worker는 받은 지시서와 거기 적힌 `먼저 읽을 문서`로 범위를 확인한다. 코드와 문서는 평소 검색 도구(`rg` 등)로 찾는다. 코드를 바꿀 때 `.fullops/guide/rules/common/README.md`와 연결된 규칙을, 프로젝트 정본이 필요할 때 `.fullops/guide/project.md`를 읽는다. 문서를 쓰거나 검토할 때는 `.fullops/guide/agents/document-writing.md`를 따른다.
 

@@ -1,6 +1,6 @@
 ---
 name: fullops-orca
-description: 활성 레포에서 요청 분류, Orca worker 배정, 질문 전달, 검토와 병합을 할 때 쓴다.
+description: FullOps 레포에서 요청 분류, Orca worker 배정, 질문 전달과 사용자 결정, 검토와 병합을 할 때.
 ---
 
 # Orca 운영

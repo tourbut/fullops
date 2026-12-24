@@ -1,6 +1,6 @@
 ---
 name: update-fullops
-description: 사용자가 FullOps 업데이트나 레포 적용을 요청할 때 쓴다.
+description: 사용자가 FullOps 업데이트나 레포 적용을 요청할 때.
 ---
 
 # 릴리스 업데이트와 레포 적용
