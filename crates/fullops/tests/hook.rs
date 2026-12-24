@@ -1679,7 +1679,7 @@ Subject: 답
         reason(&out).starts_with("FullOps[T-14]") && reason(&out).contains("fullops decision add"),
         "{out} 턴: {:?} 추적: {:?}",
         fullops_store::read_turns(&h.repo("lead")),
-        fullops_store::trace::read_trace(&h.repo("lead"), &"s".into())
+        fullops_store::trace::read_trace(&h.repo("lead"), &SessionId::new("s").unwrap())
     );
     let plain =
         h.sb.cli(&lead, &["decision", "answer", "D002", "--answer", "예"]);
