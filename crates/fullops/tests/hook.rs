@@ -1168,6 +1168,26 @@ fn direct_dev_blocks_until_lint_pass() {
     turn(0);
     assert!(decision("B-2", Value::Null).starts_with("FullOps[X-01]: "));
     assert!(decision("A-1", json!(2)).starts_with("FullOps[X-01]: "));
+    // 카드의 답은 도구가 바로 돌려준다: 닫지 않은 카드 결정은 기다림이 아니다
+    let stop = |state: Value| {
+        h.set_state(state);
+        reason(&h.stop("lead", "s", &[])).to_string()
+    };
+    let card = json!({"v": 1, "decisions": [{"id": "D001", "status": "open", "key": "A-1", "question": "q",
+        "asked_at": 1, "origin": "user", "sha": null, "expires_at": null, "card": true}]});
+    assert!(stop(card).starts_with("FullOps[X-01]: "));
+    // 이 과제의 배정은 Orca가 `live`라고 할 때만 기다림이다
+    let sent = json!({"v": 1, "dispatches": [dispatch("ctx_2", "run_1", "term_2", &h.sb.path("lead"), json!({}))]});
+    let show = |liveness: &str| {
+        h.sb.orca_rule(json!({"when": ["worker-show", "ctx_2"], "times": 1,
+            "stdout": {"ok": true, "result": orca_shapes::worker("run_1", "ctx_2", "task", "term_2", false, liveness)}}));
+    };
+    show("live");
+    let out = stop(sent.clone());
+    assert!(!out.contains("X-01"), "{out}");
+    show("unverifiable (host)");
+    let out = stop(sent);
+    assert!(out.contains("X-01"), "{out}");
     h.set_state(json!({"v": 1}));
     std::fs::remove_file(&inbox).unwrap();
     let pass = LintPass {

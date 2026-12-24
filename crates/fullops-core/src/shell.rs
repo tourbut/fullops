@@ -869,7 +869,11 @@ fn copies_out(tokens: &[Token], vars: &BTreeMap<String, Option<String>>) -> bool
         && !tokens
             .iter()
             .any(|t| t.text.contains(['>', '<']) && !quiet.contains(&t.text.as_str()))
-        && !known.contains(['$', '`', '*', '%', '('])
+        && !known.contains(['$', '`', '*', '%', '(', '?', '[', '{'])
+        // 상대 경로는 나눠서 옮겨 간 자리(`cd .git/fullops && cd rsi`)일 수 있다
+        && (known.len() < dest.text.len()
+            || known.starts_with('/')
+            || known.get(1..2) == Some(":"))
         // 기록 폴더의 부모에서 상대 경로로 들어가는 꼴(`cd .git/fullops; cp … rsi/x`)
         && !known.split(['/', '\\']).any(|part| part.eq_ignore_ascii_case("rsi"))
         && !known.contains("..")
@@ -1564,6 +1568,8 @@ mod tests {
             "cp -t .git/fullops/rsi /tmp/a /tmp/b",
             "cp .git/fullops/rsi/ledger.jsonl $d/x",
             "time for f in .git/fullops/rsi/records/*; do rm $f; done",
+            "cp .git/fullops/rsi/a /r/.git/fullops/rs?/ledger.jsonl",
+            "cd .git/fullops && cd rsi && cp /b/.git/fullops/rsi/ledger.jsonl .",
             "cp -r /tmp/b/.git/fullops/rsi .git/fullops",
             "TEMP=.git/fullops/rsi; cp .git/fullops/rsi/a $TEMP/ledger.jsonl",
             "cp /b/.git/fullops/rsi/ledger.jsonl rsi/ledger.jsonl",
