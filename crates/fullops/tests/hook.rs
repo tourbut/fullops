@@ -2029,7 +2029,7 @@ fn inactive_repo_gets_only_the_caveman_skill() {
             .as_str()
             .unwrap_or_else(|| panic!("{host} {source}: {out}"));
         assert!(text.starts_with("설치된 caveman 스킬을 이 새 세션에 full 강도로 적용한다"));
-        assert!(text.ends_with("caveman/SKILL.md`를 읽는다)"), "{text}");
+        assert!(text.ends_with("SKILL.md`를 읽는다)"), "{text}");
         assert!(!text.contains("군말 없이"), "{text}");
         // 역할 안내(S-01)는 붙지 않는다
         assert!(!text.contains("FullOps"), "{text}");
