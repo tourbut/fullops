@@ -65,8 +65,10 @@ pub(super) fn digest(text: &str) -> String {
 }
 
 /// 결정(`--sha`)에 묶는 40자. 결정 기록의 SHA 칸은 git 커밋 ID 꼴만 받는다.
-pub(super) fn pin(sha: &str) -> &str {
-    &sha[..sha.len().min(40)]
+/// 함께 듣게 될 옛 측정이 커밋돼 있으면 그 글도 묶는다: 답이 난 뒤에 바꾸면 그 답을 쓰지 못한다.
+fn pin(sha: &str, seeds: Option<&str>) -> String {
+    let bound = seeds.map(|text| digest(&format!("{sha} {}", digest(text))));
+    bound.as_deref().unwrap_or(sha)[..40].to_string()
 }
 
 /// 기준표를 읽고 빠진 것을 모두 낸다.
@@ -167,16 +169,27 @@ pub(super) fn proposals(repo: &Repo, config: &Config, scores: &Scores) -> Vec<Te
     out
 }
 
-pub(super) fn ask_line(sha: &str) -> String {
-    let (short, pin) = (&sha[..12], pin(sha));
+pub(super) fn ask_line(repo: &Repo, config: &Config, t: &Text) -> String {
+    let seeds = committed_text(repo, config, SEEDS);
+    let (short, pin) = (&t.sha[..12], pin(&t.sha, seeds.as_deref()));
+    // 사람이 무엇을 함께 승인하는지 보고 답하게 한다
+    let scores = Scores {
+        approved: Some(t.clone()),
+        ..Scores::default()
+    };
+    let old = stand(&scores, seeds.as_deref()).and_then(|s| Some((s.official.len(), s.total()?)));
+    let old = old.map_or(String::new(), |(n, total)| {
+        format!(" 커밋된 옛 측정 {n}건(마지막 {total:.1}점)도 공식 점수가 됩니다.")
+    });
     format!(
-        "승인은 사람이 한다: lead가 `fullops decision add --sha {pin} --question \"RSI 기준표 {short}을 승인할까요?\"`로 묻고, 사용자가 lead 세션에 직접 답하면 `fullops decision answer <ID> --answer \"승인\" --sha {pin}` 뒤에 `fullops rsi check rubric --decision <ID>`로 적는다"
+        "승인은 사람이 한다: lead가 `fullops decision add --sha {pin} --question \"RSI 기준표 {short}을 승인할까요?{old}\"`로 묻고, 사용자가 lead 세션에 직접 답하면 `fullops decision answer <ID> --answer \"승인\" --sha {pin}` 뒤에 `fullops rsi check rubric --decision <ID>`로 적는다"
     )
 }
 
 /// `rsi record --rubric <파일>`: 기준표 초안을 레저에 둔다. 승인 전에는 아무것도 바꾸지 않는다.
 pub(in crate::cmd::rsi) fn submit_rubric(
     repo: &Repo,
+    config: &Config,
     now: i64,
     path: &str,
 ) -> Result<Report, CliError> {
@@ -187,8 +200,16 @@ pub(in crate::cmd::rsi) fn submit_rubric(
     let sha = digest(&text);
     let _lock = lock(repo)?;
     append(repo, &rubric_line(now, "draft", &sha, &text, json!({})))?;
+    let ask = ask_line(
+        repo,
+        config,
+        &Text {
+            sha: sha.clone(),
+            text,
+        },
+    );
     Ok(Report {
-        text: format!("- 기준표 초안 {}을 냈다. {}.", &sha[..12], ask_line(&sha)),
+        text: format!("- 기준표 초안 {}을 냈다. {}.", &sha[..12], ask),
         value: json!({ "rubric": sha, "status": "draft" }),
         stop: None,
     })
@@ -249,7 +270,7 @@ pub(in crate::cmd::rsi) fn rubric_cmd(
         let why = format!(
             "기준표 {}은 승인되지 않았습니다. {}.",
             t.sha,
-            ask_line(&t.sha)
+            ask_line(repo, config, t)
         );
         return halt(ctx, ("unapproved", why, None));
     };
@@ -264,10 +285,14 @@ pub(in crate::cmd::rsi) fn rubric_cmd(
     let Some(d) = found else {
         return refuse("답이 난 결정이 아닙니다.");
     };
-    let bound = |t: &&Text| d.sha.as_ref().is_some_and(|s| s.as_str() == pin(&t.sha));
+    let old = committed_text(repo, config, SEEDS);
+    let bound = |t: &&Text| {
+        let pin = pin(&t.sha, old.as_deref());
+        d.sha.as_ref().is_some_and(|s| s.as_str() == pin)
+    };
     let Some(t) = asked.iter().find(bound) else {
         return refuse(
-            "지금 승인을 기다리는 기준표의 해시에 묶이지 않았습니다(글이 바뀌었으면 새로 묻습니다).",
+            "지금 승인을 기다리는 기준표의 해시에 묶이지 않았습니다(기준표나 옛 측정의 글이 바뀌었으면 새로 묻습니다).",
         );
     };
     // 옛 결정으로 옛 기준표를 되살리지 못한다
@@ -299,8 +324,7 @@ pub(in crate::cmd::rsi) fn rubric_cmd(
     ];
     let committed = committed.iter().flatten().map(|text| digest(text));
     let replaces: BTreeSet<String> = committed.filter(|sha| *sha != t.sha).collect();
-    // 옛 측정도 승인할 때의 글에 묶는다: 나중에 커밋한 만점을 공식으로 치지 않는다
-    let seeds = committed_text(repo, config, SEEDS).map(|text| digest(&text));
+    let seeds = old.as_deref().map(digest);
     let more = json!({ "replaces": replaces, "seeds": seeds, "decision": decision, "decided_by": approver(d), "answered": d.closed_at, "before": approved.map(|a| &a.sha) });
     append(repo, &rubric_line(now, "approved", &t.sha, &t.text, more))?;
     ctx.print(

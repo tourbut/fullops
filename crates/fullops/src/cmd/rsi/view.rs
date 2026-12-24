@@ -189,8 +189,11 @@ pub(super) fn outlook(
         && cfg.dream_every_cycles > 0
         && since_dream >= cfg.dream_every_cycles
         && work_count(&work, &overflow) > 0;
-    // 회차를 열지 않는 자리에서는 재지도 않는다: 잰 것을 기록할 회차가 없다
-    let score = score::outlook(ctx, &v, cfg, now, !idle(reachable, &v.ledger));
+    // 회차를 열지 않는 자리에서는 재지도 않는다: 잰 것을 기록할 회차가 없다. 세션을 모르는 `tick`도 점수를 내지 못한다.
+    // `gate`는 세션을 띄우기 전에 부르므로 세션이 없어도 곧 뜰 새 세션이 할 일을 센다
+    let known = !tick || crate::cli::session_handle().is_some();
+    let open = known && !idle(reachable, &v.ledger);
+    let score = score::outlook(ctx, &v, cfg, now, open);
     let dream_due = dream_due && score.stop.is_none();
     let proposed: Vec<&Item> = v
         .ledger

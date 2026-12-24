@@ -137,6 +137,11 @@ impl World {
         state["decisions"].as_array().map_or(0, Vec::len)
     }
 
+    /// 자동화의 사전 검사: 세션을 띄우기 전이라 세션 값이 없다.
+    fn precheck(&self) -> Run {
+        self.sb.fullops(&self.lead, &["rsi", "gate"], &[], b"")
+    }
+
     fn approve(&self) {
         let sha = self.json("lead", &["rsi", "observe", "rubric"])["waiting"].clone();
         let id = self.decide(sha.as_str().unwrap(), "승인");
@@ -268,6 +273,49 @@ fn a_rubric_works_only_after_a_human_approves_that_text() {
     assert!(head.contains("새 도구"));
 }
 
+/// 커밋된 옛 측정은 사람이 답할 때의 글만 공식이 된다. 답과 승인 기록 사이에 바꾸면 그 답을 쓰지 못한다.
+#[test]
+fn old_measurements_are_bound_to_the_human_answer() {
+    let w = World::new();
+    w.draft(RUBRIC);
+    let sha = w.json("A", &["rsi", "observe"])["score"]["sha"].clone();
+    let sha = sha.as_str().unwrap();
+    let seed = |step: u32| {
+        let text = json!([{ "at": 1, "rubric": sha, "version": "0", "window": "w", "note": "n", "range": null,
+            "metrics": { "1a": count(4.0), "1b": judged(step) } }]);
+        w.sb.write(&w.lead.join(".fullops/rsi/scores.json"), &text.to_string());
+        w.sb.git_ok(&w.lead, &["add", "-A"]);
+        w.sb.git_ok(&w.lead, &["commit", "-qm", "옛 측정"]);
+        w.sb.git_ok(&w.lead, &["push", "-q", "origin", "HEAD"]);
+        let run = w.cli("lead", &["rsi", "check", "rubric"]);
+        let text = said(&run);
+        let pin = text.split("--sha ").nth(1).expect("명령").get(..40);
+        (pin.expect("40자").to_string(), text)
+    };
+    // 옛 측정이 생기기 전의 답
+    let bare = w.decide(sha, "승인");
+    let (pin, text) = seed(50);
+    assert!(text.contains("옛 측정 1건(마지막 50.0점)"), "{text}");
+    let no = "해시에 묶이지 않았습니다";
+    w.refused(
+        "lead",
+        &["rsi", "check", "rubric", "--decision", &bare],
+        2,
+        no,
+    );
+    let id = w.decide(&pin, "승인");
+    let (pin, _) = seed(100);
+    w.refused(
+        "lead",
+        &["rsi", "check", "rubric", "--decision", &id],
+        2,
+        no,
+    );
+    let id = w.decide(&pin, "승인");
+    w.ok("lead", &["rsi", "check", "rubric", "--decision", &id]);
+    assert_eq!(w.json("A", &["rsi", "observe"])["score"]["total"], 70.0);
+}
+
 /// 넘길 곳이 없어 회차를 열지 않는 자리에서는 재라고 하지 않는다. 남은 점수가 모두 기다려도 제안이 있으면 `record`와 `gate`가 함께 진행이라 한다.
 #[test]
 fn a_cycle_is_told_to_measure_or_stop_only_when_that_is_true() {
@@ -337,6 +385,8 @@ fn a_loop_measures_aims_measures_again_and_stops_at_the_target() {
     w.draft(RUBRIC);
     w.approve();
 
+    // 세션을 띄우기 전의 사전 검사도 잴 차례와 확정 차례를 본다
+    assert_eq!(w.precheck().code, Some(0), "{}", said(&w.precheck()));
     // 승인 뒤에 커밋한 옛 측정은 점수가 되지 않는다
     let sha = w.json("A", &["rsi", "observe"])["score"]["rubric"].clone();
     let seed = json!([{ "at": 1, "rubric": sha, "version": "0", "window": "w", "note": "n", "range": null,
@@ -365,6 +415,7 @@ fn a_loop_measures_aims_measures_again_and_stops_at_the_target() {
     let run = w.score("A", json!({ "1a": count(4.0), "1b": judged(75) }));
     assert_eq!(run.code, Some(0), "{}", said(&run));
 
+    assert_eq!(w.precheck().code, Some(0), "{}", said(&w.precheck()));
     // 잰 세션에는 확정이 주어지지 않고, 다른 세션에는 첫 채점이 보이지 않는다
     assert_ne!(w.json("A", &["rsi", "observe"])["next"], "confirm");
     let seen = w.ok("B", &["rsi", "tick", "--json"]);

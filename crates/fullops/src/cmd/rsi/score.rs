@@ -444,6 +444,13 @@ impl Standing {
         self.risen_at().max(ledger.resumed_at)
     }
 
+    /// 그 가운데 마지막으로 잰 때까지의 회차 수: 이만큼 돌고 다시 쟀는데도 오르지 않았다.
+    fn flat_measured(&self, ledger: &Ledger) -> u32 {
+        let after = |t: i64| ledger.cycles_since(t + 1);
+        let clock = self.last().map_or(0, |l| l.clock);
+        self.flat_cycles(ledger).saturating_sub(after(clock))
+    }
+
     /// 오르지 않은 채 돈 회차 수.
     fn flat_cycles(&self, ledger: &Ledger) -> u32 {
         ledger.cycles_since(self.flat_from(ledger) + 1)
@@ -542,10 +549,10 @@ fn measure_due(s: &Standing, ledger: &Ledger, cfg: &RsiConfig, now: i64) -> Opti
     } else if every > 0 && age >= every {
         format!("지난 측정에서 {}일이 지났다", age / DAY)
     } else if age >= DAY
-        && last.clock <= s.flat_from(ledger)
+        && s.flat_measured(ledger) < FLAT_CYCLES
         && s.flat_cycles(ledger) >= FLAT_CYCLES
     {
-        format!("{FLAT_CYCLES}회차 동안 다시 재지 않았다")
+        format!("{FLAT_CYCLES}회차 동안 오르지 않아 확인한다")
     } else {
         return None;
     };
@@ -576,7 +583,7 @@ pub(super) fn stop(s: &Standing, ledger: &Ledger, cfg: &RsiConfig) -> Option<Sto
         return Some(("target", why, None));
     }
     let flat = s.flat_cycles(ledger);
-    if flat >= FLAT_CYCLES && last.clock > s.flat_from(ledger) {
+    if s.flat_measured(ledger) >= FLAT_CYCLES {
         let why = format!(
             "{flat}회차 동안 점수가 실제로 오르지 않았습니다({total:.1}). 사람이 까닭을 보고 터미널에서 `fullops rsi resume`으로 풉니다."
         );
@@ -679,7 +686,7 @@ pub(super) fn outlook(ctx: &Ctx, v: &Seen, cfg: &RsiConfig, now: i64, open: bool
         let (state, line) = match asked.first() {
             Some(t) => (
                 "needs_approval",
-                format!("기준표가 승인을 기다립니다. {}.", ask_line(&t.sha)),
+                format!("기준표가 승인을 기다립니다. {}.", ask_line(&v.repo, &v.config, t)),
             ),
             None => (
                 "no_rubric",
@@ -693,7 +700,6 @@ pub(super) fn outlook(ctx: &Ctx, v: &Seen, cfg: &RsiConfig, now: i64, open: bool
     let caller = || ctx.caller().ok()?.sid.map(|s| s.to_string());
     let sid = caller();
     let me = crate::cli::session_handle();
-    let open = open && me.is_some();
     let fixed = s.draft.is_some() && fixers(v, &v.ledger, &s, me.as_deref(), sid.as_deref());
     let due = due(&s, &v.ledger, cfg, me.as_deref(), fixed, now).filter(|_| open);
     out.stop = stop(&s, &v.ledger, cfg);
@@ -708,7 +714,7 @@ pub(super) fn outlook(ctx: &Ctx, v: &Seen, cfg: &RsiConfig, now: i64, open: bool
             "점수: 승인되지 않은 기준표 {}이 있습니다. 승인된 기준표 {}로 계속 잽니다. {}.",
             &t.sha[..12],
             &s.sha[..12],
-            ask_line(&t.sha)
+            ask_line(&v.repo, &v.config, t)
         ));
     }
     if open && s.draft.is_some() && due.is_none() {
@@ -987,6 +993,12 @@ mod tests {
         flat.official.push(again);
         let stopped = stop(&flat, &ledger, &cfg).expect("멈춤");
         assert_eq!(stopped.0, "flat");
+        // 잰 뒤에 쌓인 회차만으로는 멈추지 않는다: 다시 재고 알린다
+        let mut early = stand(&ledger.scores, None).expect("기준표");
+        early.official = flat.official.clone();
+        early.official.last_mut().expect("측정").clock = at + 5;
+        assert!(stop(&early, &ledger, &cfg).is_none());
+        assert!(due(&ledger, &early, at + 2 * DAY).is_some());
         // 사람이 풀면 다시 세고, 회차가 다시 쌓여도 다시 재기 전에는 멈추지 않는다
         ledger.resumed_at = at + DAY;
         assert!(stop(&flat, &ledger, &cfg).is_none());

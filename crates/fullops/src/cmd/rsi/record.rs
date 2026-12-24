@@ -172,7 +172,7 @@ pub(super) fn record_cmd(
     // 점수와 기준표 초안은 기록보다 먼저 받는다. 맞지 않으면 기록도 쓰지 않아 고쳐서 다시 부를 수 있다
     let mut scored = Vec::new();
     if let Some(path) = opt(opts, "rubric") {
-        scored.push(score::submit_rubric(repo, now, path)?);
+        scored.push(score::submit_rubric(repo, &v.config, now, path)?);
     }
     if let Some(path) = opt(opts, "score") {
         scored.push(score::submit(ctx, &v, cfg, now, path)?);
