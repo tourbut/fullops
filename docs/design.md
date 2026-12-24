@@ -703,7 +703,8 @@ for f in sorted(glob.glob(sys.argv[1] + '/fullops/usage/*.jsonl')):  # 인자: g
 - 세션 파일·추적·`seen`: `last_seen`이 14일 지난 것을 lead의 SessionStart가 지운다(50ms 예산).
 - 추적 파일은 1MB를 넘으면 앞 절반을 버린다.
 - `waiters/<run>.json`: Run이 닫히면 지운다.
-- 하위 배정의 뒷정리: 부모 dispatch가 정산됐는데 `settled`가 없는 하위 dispatch는 `merge`가 `settled = { how: "lost" }`로 닫고, 그 부모가 소유한 Run(`owner == "dispatch:<부모 ID>"`)을 닫는다. Run을 연 지 24시간이 지난 것만 닫는다: 방금 끝난 부모의 하위 worker가 아직 워크트리에 쓰고 있을 수 있다.
+- 하위 배정의 뒷정리: 부모 dispatch가 돌아오지 않는 것이 확실하면(기록이 없거나, `done`으로 정산됐거나, 시작한 뒤에 그 과제가 통합됐다) `settled`가 없는 하위 dispatch는 `merge`가 `settled = { how: "lost" }`로 닫고, 그 부모가 소유한 Run(`owner == "dispatch:<부모 ID>"`)을 닫는다. `escalated`·`lost`로 정산된 부모는 이어서 일하거나 다시 배정되므로 남긴다. Run을 연 지, 그리고 그 Run의 하위 배정이 모두 시작한 지 24시간이 지난 것만 닫는다: 방금 끝난 부모의 하위 worker가 아직 워크트리에 쓰고 있을 수 있다.
+- 결과를 모르는 배정의 예약 기록은 지우지 않는다. 지우면 다시 보낼 때 요청 ID가 바뀌어 worker가 둘 뜰 수 있다.
 - 통합된 과제의 dispatch·completion·처리한 메시지와 닫힌 결정(30일 경과)은 `merge`가 `archive.jsonl`로 옮긴다. 닫힌 snapshot은 M-04가 구현자 세션을 확인하는 근거라 지우지 않는다. 닫힌 Run과 완료 보고 없이 끝난 dispatch도 남는다(다른 판정에 걸리지 않는다). 결정은 `archive.jsonl`에 `{"decision":{…}}` 줄로 남긴다.
 - `turns.jsonl`·`archive.jsonl`은 지우지 않는다.
 - `usage/`: 날 파일이 60개 이상이면 새 날 파일을 만들 때 오래된 것부터 지운다. 하루 파일은 1MB에서 멈춘다. `merge`의 자동 정리·snapshot 정리·세션 정리는 건드리지 않는다(6.2.4절).
@@ -1052,7 +1053,7 @@ P-02의 분류. 프롬프트의 앞 공백과 줄바꿈을 뗀 글을 P라 한�
 | T-02 | 전부 | Intent에 `OrcaInject`가 있다 | Deny | 통과 | `fullops dispatch <KEY>`(lead나 배정을 받은 세션만. 그 밖의 세션은 lead에게 맡긴다) |
 | T-03 | lead | `OrcaTerminalSend { chars > 20 }`. `--terminal`의 handle이 배정 기록에 없고 터미널을 모르는 열린 배정도 없으면 통과(lead가 연 셸) | Deny | 통과 | 실행 중인 worker에게 보내는 후속 지시는 `orca orchestration send --to dispatch:<ID> --subject … --body …`(Orca가 권하는 길이고 fullops가 감싸지 않는다). 새 과제나 재작업은 `fullops task reopen` → `fullops dispatch <KEY>`. 에이전트 없는 셸 터미널이면 `--terminal <handle>`을 밝힌다 |
 | T-04 | lead | `OrcaTaskCreate { spec }`이고, spec에 `Task key:` 뒤의 키 K가 없거나, `tasks/K/route.json`이 없거나 `class`가 `unresolved`다. 단 spec에 `Purpose: review`가 있고 `tasks/K/route.json`의 `tuples.reviewer`가 있으면 통과 | Deny | 통과(`--spec-file`로 준 spec 포함) | `fullops route <KEY>` 뒤 spec에 `Task key: <KEY>`를 넣거나 `fullops dispatch`(Task는 `dispatch`가 만든다) |
-| T-05 | 전부 | 편집 대상이 `.fullops/inbox/` 바로 아래 `.md`이며 아래 (a)~(d) 중 하나다 | Deny | 통과 | (a)(b) `fullops task new`, 다른 과제는 `fullops plan add` (c) `fullops done` (d) 같은 과제 수정은 본문만, 다른 과제는 `fullops plan add` |
+| T-05 | 전부 | 편집 대상이 `.fullops/inbox/` 바로 아래 `.md`이며 아래 (a)~(d) 중 하나다 | Deny | 통과 | (a)(b) `fullops task new`(lead나 설계 역할만. 그 밖의 세션은 lead에게 맡긴다), 다른 과제는 `fullops plan add` (c) `fullops done` (d) 같은 과제 수정은 본문만, 다른 과제는 `fullops plan add` |
 | T-06 | lead, coor 모드 | 편집 대상이 있는 인박스이고 그 front matter의 `route`가 `design`·`product`이며 `from`이 `lead`가 아니다 | Deny | 통과 | 설계 역할에 넘긴다: `fullops dispatch <KEY> --role <설계 역할>` |
 | T-07 | 좌석이 `Role { kind: Design }` | 편집 대상 경로가 `.fullops/` 밖이고 확장자가 코드 확장자 목록에 있다 | Deny | 통과 | 지시서에 적어 구현 역할에 넘긴다 |
 | T-08 | 전부 | 도구가 `SubAgent`이고 병렬 방침(8.15절)이 아래 (e)~(g) 중 하나에 걸린다. `parallel`이 `on`·`ultra`면 걸리지 않는다 | Deny | 통과 | (e) 직접 처리한다. 방침은 사람이 `fullops.toml`의 `parallel`로 바꾼다 (f) 지시에 `Purpose: research` 또는 `Purpose: review`와 `read only`를 적는다 (g) 읽기 전용 조사·리뷰로 좁히거나 직접 처리한다. 구현을 맡기려면 사람이 `parallel`을 `on`으로 바꾼다 |
@@ -1955,7 +1956,7 @@ fullops가 관리하는 세션(lead와 worker)은 나눌 수 있는 일을 서�
 
 - 깊이는 한 단계다(D-13 (a)). Orca에도 깊이 상한이 있다. Orca가 하위 배정을 거절하면(`nested_worker_depth_exceeded` 등) `dispatch`는 예약 기록을 지우고 Orca의 오류를 그대로 내고 종료 코드 4로 끝나며(8.5절 8단계의 결과 표), 부모는 직접 하거나 호스트 서브에이전트를 쓴다. Orca의 preamble에 `=== SUB-DISPATCH ===` 절이 붙는 조건은 확인하지 못했다(미정-M13). fullops는 그 절에 기대지 않고 spec의 문장으로 요청한다.
 - 하위 worker에게 새 워크트리를 만들어 주는 길(Orca의 `--worktree new-child`)은 v1에 없다. 이유: 등록 역할이 아닌 브랜치의 좌석·lint 기준·병합 경로를 새로 정해야 하고, 서로 다른 워크트리가 필요한 일은 lead의 역할 단위 배정으로 이미 된다.
-- 부모가 죽으면 하위 dispatch는 `merge`가 `lost`로 닫는다(6.8절). 닫히기 전에도 남은 기록은 다른 판정에 걸리지 않는다(하위 dispatch는 D-03·D-10·`stage_of`에서 빠지고, X-05와 R-11은 자기 dispatch가 소유한 Run만 본다).
+- 부모가 죽으면 하위 dispatch는 `merge`가 `lost`로 닫는다(6.8절). 닫히기 전에 남은 기록은 그 워크트리의 동기화(M-11)와 그 과제의 보관을 미루고, 배정과 종료 판정에는 걸리지 않는다(하위 dispatch는 D-03·D-10·`stage_of`에서 빠지고, X-05와 R-11은 자기 dispatch가 소유한 Run만 본다).
 - 1.24.0에서 worker의 하위 worker는 스킬 문서의 규약("부모는 하위 결과를 취합한 뒤 자기 완료를 보고한다")이었고 강제하는 규칙이 없었다. R-11이 그 규약을 `done`의 거절로 옮긴 것이다.
 
 **게이트와의 관계.**
@@ -2200,7 +2201,7 @@ crates/
     main.rs  cli.rs  assets.rs  usage.rs  hook/{mod,host_claude,host_codex,host_grok,host_agy,facts_real,changes,effects}.rs
                                # cli.rs: 종료 코드·--repo·--json·거절 출력·Ctx::caller(A). assets.rs: 내장 자산의 상수(아래)
     cmd/{mod,help,route,task,plan,dispatch,wait,done,merge,merge_jobs,hold,sync,review,decision,lint,doc,board,status,why,rules,
-         rsi,init,mode,models,upgrade,migrate,relocate,retire,install,doctor,env,gc}.rs
+         rsi,init,mode,models,upgrade,migrate,relocate,retire,install,doctor,env}.rs
     cmd/dispatch/{cli_facts,worktree}.rs  cmd/install/{runtime,skills}.rs  cmd/migrate/{undo,finalize}.rs  cmd/review/cleanup.rs   # 자식 모듈
     assets/                    # include_str!의 원본. assets/repo/는 .fullops/의 내장 템플릿이고 그 밖은 릴리스 노트다. deps.toml의 내장 사본은 파일을 따로 두지 않고 plugin/deps.toml을 include_str!로 읽는다(assets::DEPS_TOML)
   fullops-testkit/             # dev: 임시 레포 빌더, fake-orca, fake-host, fake-curl, 시나리오 실행기

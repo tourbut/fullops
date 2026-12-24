@@ -166,11 +166,11 @@ pub const REMOVED: &[(&str, &str)] = &[
     ),
     (
         "env",
-        "환경 파일은 `fullops dispatch`가 잇습니다. 배정 전에 필요하면 `fullops sync --role <역할>`을 실행합니다.",
+        "환경 파일은 `fullops dispatch`가 잇습니다. 배정 전에 필요하면 `fullops sync --role <역할>`을 실행합니다(그 워크트리에서 worker가 도는 동안에는 미뤄집니다).",
     ),
     (
         "gc",
-        "닫힌 기록은 `fullops merge`가 정리합니다. 따로 할 일이 없습니다.",
+        "닫힌 기록은 `fullops merge`가 정리합니다. 끝난 부모가 남긴 하위 배정은 하루가 지난 뒤의 병합에서 닫힙니다.",
     ),
 ];
 

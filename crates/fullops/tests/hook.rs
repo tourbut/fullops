@@ -2829,7 +2829,7 @@ fn a_dispatched_dev_primary_session_is_told_to_send_worker_done() {
 
 /// 글이 권하는 `fullops …` 명령. 하지 말라거나 남이 한다는 말에 붙은 것은 권한 것이 아니다.
 /// `can_dispatch`는 lead이거나 배정을 받은 자리다.
-fn advised(text: &str, can_dispatch: bool) -> Vec<&str> {
+fn advised(text: &str, lead: bool, can_dispatch: bool) -> Vec<&str> {
     let parts: Vec<&str> = text.split('`').collect();
     let mut found = Vec::new();
     for i in (1..parts.len()).step_by(2) {
@@ -2839,7 +2839,8 @@ fn advised(text: &str, can_dispatch: bool) -> Vec<&str> {
             || after.starts_with("이 R-01로 거절된다")
             || before.ends_with("lead의 ")
             || text.contains(&format!("(`{line}`·`worker_done`)는 없고"))
-            || (after.starts_with("(lead나 배정을 받은 세션만") && !can_dispatch);
+            || (after.starts_with("(lead나 배정을 받은 세션만") && !can_dispatch)
+            || (after.starts_with("(lead나 설계 역할만") && !lead);
         if line.starts_with("fullops ") && !not_here {
             found.push(line);
         }
@@ -2870,6 +2871,24 @@ fn advised_commands_are_not_refused_for_the_seat() {
                 "dispatches": [dispatch("ctx_1", "run_1", "term_1", &dir, json!({}))]}));
             env.push(("ORCA_TERMINAL_HANDLE", "term_1"));
         }
+        let route = [
+            "route",
+            "R-1",
+            "--class",
+            "direct",
+            "--role",
+            "dev",
+            "--request",
+            "r",
+        ];
+        let routed = h.sb.fullops(&h.sb.path("lead"), &route, &[], b"");
+        assert_eq!(routed.code, Some(0), "{}", routed.stderr);
+        // 분류 기록은 체크아웃마다 있다
+        if who != "lead" {
+            let record = ".fullops/tasks/R-1/route.json";
+            let text = std::fs::read_to_string(h.sb.path("lead").join(record)).unwrap();
+            h.sb.write(&dir.join(record), &text);
+        }
         let start = json!({"source": "startup"});
         let start = h.claude(who, "s", "SessionStart", start, &env);
         let start = start["hookSpecificOutput"]["additionalContext"].as_str();
@@ -2899,25 +2918,40 @@ fn advised_commands_are_not_refused_for_the_seat() {
         let can_dispatch = who == "lead" || dispatched;
         let lines: std::collections::BTreeSet<&str> = texts
             .iter()
-            .flat_map(|text| advised(text, can_dispatch))
+            .flat_map(|text| advised(text, who == "lead" && !dispatched, can_dispatch))
             .collect();
         assert!(!lines.is_empty(), "{seat}: {texts:?}");
         let mut wrong = Vec::new();
         for line in lines {
             let line = line.replace("<KEY>", "A-1").replace(['"', '…'], "");
+            let line = line
+                .replace("<시작점>", "HEAD")
+                .replace("<설계 역할>", "dev");
             let mut args: Vec<&str> = line.split_whitespace().skip(1).collect();
-            if args.first() == Some(&"wait") {
-                args.push("--no-wait");
-            }
+            // 모자란 인자를 채운다: 인자 오류에서 멈추면 자리 검사까지 가지 못한다
+            args.extend(match args[..] {
+                ["wait", ..] => &["--no-wait"][..],
+                ["task", "new"] => &["--key", "R-1", "--role", "dev", "--goal", "g"],
+                ["plan", "add"] => &["P-1", "--role", "dev", "--goal", "g", "--source", "s"],
+                ["rsi", "record"] => &["--summary", "s", "--next", "n", "--end", "e"],
+                ["dispatch"] => &["A-1"],
+                ["route"] => &["R-2", "--request", "r"],
+                ["route", _] => &["--request", "r"],
+                _ => &[],
+            });
             let denied = bash(&line);
             let run = h.sb.fullops(&dir, &args, &env, b"");
             let by_seat = [
                 "FullOps[R-01]",
                 "FullOps[M-01]",
                 "FullOps[RT-01]",
+                "FullOps[H-02]",
                 "FullOps[D-04]: 배정은 lead나",
             ];
-            if !denied.is_empty() || by_seat.iter().any(|word| run.stderr.contains(word)) {
+            // 종료 코드 1은 인자 오류다: 자리를 보지 못했다
+            let unread = run.code == Some(1) && !run.stderr.contains("FullOps[");
+            if !denied.is_empty() || unread || by_seat.iter().any(|word| run.stderr.contains(word))
+            {
                 wrong.push(format!("{seat}: `{line}`: {denied}{}", run.stderr));
             }
         }

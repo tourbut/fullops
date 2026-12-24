@@ -1465,7 +1465,6 @@ fn merge_sweeps_old_records() {
     let sha = w.work("src/a.py", 3);
     w.report("A-1", &sha);
     w.dispatched("B-1", Purpose::Build, &sha, false);
-    w.dispatched("C-1", Purpose::Build, &sha, false);
     for question in ["오래된 결정", "방금 닫은 결정", "열린 결정"] {
         expect(&w.cli(&["decision", "add", "--question", question]), 0, &[]);
     }
@@ -1474,30 +1473,59 @@ fn merge_sweeps_old_records() {
     }
     let now = fullops_store::now();
     w.edit(|state| {
-        // 부모 기록이 없는 하위 배정 둘: 연 지 하루가 지난 것(ctx_2)과 방금 것(ctx_3)
-        for (i, name, age) in [(1, "run_old", 90_000), (2, "run_new", 10)] {
-            let (run, parent) = (
-                RunId::new(name).unwrap(),
-                DispatchId::new("ctx_gone").unwrap(),
-            );
+        // B-1은 앞 차수가 통합됐고 다시 배정돼 돈다(ctx_2)
+        let mut landed = state.completions[0].clone();
+        landed.id = MessageId::new("msg_b").unwrap();
+        landed.key = Some(TaskKey::new("B-1").unwrap());
+        landed.landed_at = Some(now - 50);
+        state.completions.push(landed);
+        // (이름, 과제, 부모의 정산, Run의 나이, 하위 배정의 나이)
+        use SettledHow::{Done, Escalated};
+        for (name, key, parent, opened, started) in [
+            ("gone", "G-1", None, 90_000, 90_000),
+            ("done", "D-1", Some(Done), 90_000, 90_000),
+            ("landed", "A-1", Some(Escalated), 90_000, 90_000),
+            ("young", "Y-1", None, 10, 10),
+            ("reused", "U-1", None, 90_000, 10),
+            ("limited", "E-1", Some(Escalated), 90_000, 90_000),
+            ("heir", "B-1", Some(Escalated), 90_000, 90_000),
+        ] {
+            let id = DispatchId::new(format!("ctx_{name}")).unwrap();
+            let run = RunId::new(format!("run_{name}")).unwrap();
+            let mut d = state.dispatches[1].clone();
+            d.key = TaskKey::new(key).unwrap();
+            d.started_at = now - 90_000;
+            if let Some(how) = parent {
+                let mut p = d.clone();
+                p.id = id.clone();
+                p.settled = Some(Settled {
+                    how,
+                    outcome: None,
+                    message: None,
+                    at: now - 80_000,
+                    extra: Default::default(),
+                });
+                state.dispatches.push(p);
+            }
+            d.id = DispatchId::new(format!("sub_{name}")).unwrap();
+            d.started_at = now - started;
+            d.sub_of = Some(id.clone());
+            d.run = run.clone();
+            state.dispatches.push(d);
             state.runs.push(Run {
-                id: run.clone(),
-                owner: RunOwner::Dispatch(parent.clone()),
+                id: run,
+                owner: RunOwner::Dispatch(id),
                 coordinator: None,
-                opened_at: now - age,
+                opened_at: now - opened,
                 closed_at: None,
                 extra: Default::default(),
             });
-            state.dispatches[i].sub_of = Some(parent);
-            state.dispatches[i].run = run;
         }
-        for (request, age) in [("req_old", 90_000), ("req_new", 10)] {
-            let mut reservation = state.dispatches[1].clone();
-            reservation.id = DispatchId::new(format!("pending:{request}")).unwrap();
-            reservation.request = request.into();
-            reservation.started_at = now - age;
-            state.dispatches.push(reservation);
-        }
+        let mut reservation = state.dispatches[1].clone();
+        reservation.id = DispatchId::new("pending:req_old").unwrap();
+        reservation.request = "req_old".into();
+        reservation.started_at = now - 90_000;
+        state.dispatches.push(reservation);
         state.decisions[0].closed_at = Some(now - 31 * 86_400);
     });
 
@@ -1506,21 +1534,37 @@ fn merge_sweeps_old_records() {
     let left: Vec<_> = state
         .dispatches
         .iter()
+        .filter(|d| d.sub_of.is_some() || d.is_reservation())
         .map(|d| (d.id.as_str(), d.settled.as_ref().map(|s| s.how)))
         .collect();
+    // 한도로 멈춘 부모(limited)의 하위 배정이 닫히면 R-11이 통과한다. 통합된 A-1은 하위까지 보관됐다
     assert_eq!(
         left,
         [
-            ("ctx_2", Some(SettledHow::Lost)),
-            ("ctx_3", None),
-            ("pending:req_new", None)
+            ("sub_gone", Some(SettledHow::Lost)),
+            ("sub_done", Some(SettledHow::Lost)),
+            ("sub_young", None),
+            ("sub_reused", None),
+            ("sub_limited", None),
+            ("sub_heir", None),
+            ("pending:req_old", None)
         ]
     );
     let closed = |id: &str| {
         let run = state.runs.iter().find(|r| r.id.as_str() == id);
         run.unwrap().closed_at.is_some()
     };
-    assert!(closed("run_old") && !closed("run_new"));
+    for (name, want) in [
+        ("gone", true),
+        ("done", true),
+        ("landed", true),
+        ("young", false),
+        ("reused", false),
+        ("limited", false),
+        ("heir", false),
+    ] {
+        assert_eq!(closed(&format!("run_{name}")), want, "{name}");
+    }
     let decisions: Vec<&str> = state.decisions.iter().map(|d| d.id.as_str()).collect();
     assert_eq!(decisions, ["D002", "D003"]);
     let archived = w.archive();
