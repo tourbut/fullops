@@ -6,7 +6,7 @@ pub mod orca;
 pub mod proc;
 
 pub use fullops_core::model::TreeEntry;
-pub use git::{Git, GitCli, MergeMode, MergeOutcome, NameStatus, StatusEntry, Worktree};
+pub use git::{Git, GitCli, MergeMode, MergeOutcome, NameStatus, StatusEntry, Worktree, squashed};
 pub use hosts::{
     host_available, host_marketplaces, host_plugins, host_version, run_step, skill_roots,
 };

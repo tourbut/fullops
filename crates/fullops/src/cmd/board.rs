@@ -124,6 +124,9 @@ pub fn rows(state: &State, plan: &Plan, accepted: &dyn Fn(&Completion) -> bool) 
             if let Some(reason) = d.reason {
                 detail.push_str(&format!(" | 재배정 원인: {reason}"));
             }
+            if let Some(hold) = d.hold() {
+                detail.push_str(&format!(" | 보류: {}", hold.reason));
+            }
             (Lane::Working, Some(d.role.clone()), detail)
         } else if let Some(c) = report {
             let sha = c.sha.as_ref().map_or("SHA 없음", |s| s.short(7));

@@ -89,6 +89,7 @@ fn tool(name: &str, kind: ToolKind) -> ToolCall {
         content: None,
         edits: Vec::new(),
         text: None,
+        agent: None,
         truncated: false,
         cards: Vec::new(),
     }
@@ -147,7 +148,7 @@ fn decode_snake(
         agent_id: text(&v, "agent_id"),
         awaiting: false,
         waits: Vec::new(),
-        merging: false,
+        merging: Vec::new(),
     };
     Ok((input, v))
 }

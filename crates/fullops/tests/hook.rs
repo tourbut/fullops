@@ -1043,6 +1043,26 @@ fn x06_waits_for_rework_and_for_its_own_merge() {
     assert!(!stop("m2", merge), "병합 lint 중");
     assert!(stop("m3", "npm run dev"), "기다릴 명령이 없다");
     assert!(stop("m4", "fullops lint --from main"), "병합이 아니다");
+    // 한 시간이 지난 병합은 곁에 새 명령이 돌아도 기다리지 않는다
+    h.claude(
+        "lead",
+        "m5",
+        "SessionStart",
+        json!({"source": "startup"}),
+        &[],
+    );
+    fullops_store::update_session(
+        &h.repo("lead"),
+        &SessionId::new("m5").unwrap(),
+        fullops_store::CLI_WAIT,
+        |s| {
+            s.waits.insert("b1".into(), 1);
+        },
+    )
+    .unwrap();
+    let task = |id: &str, command: &str| json!({"id": id, "type": "shell", "status": "running", "command": command});
+    let both = json!({"background_tasks": [task("b1", merge), task("b2", "./run.sh")]});
+    assert!(x06(&h.claude("lead", "m5", "Stop", both, &[])));
     drop(held);
 }
 
@@ -1809,13 +1829,14 @@ fn hook_survives_bad_input_and_contention() {
         reason(&h.bash("lead", "s2", "orca orchestration worker-start"))
             .starts_with("FullOps[T-01]")
     );
-    // 정책 오류에서도 모르는 도구는 통과다. 아는 도구는 거부한다
+    // 정책 오류에서도 모르는 도구와 읽기만 하는 줄 아는 명령은 통과다. 그 밖의 아는 도구는 거부한다
     h.sb.write(&lead.join(".fullops/fullops.toml"), "schema = = 2");
     assert_eq!(
         h.claude("lead", "s2", "PreToolUse", unknown, &[]),
         json!({})
     );
-    assert!(reason(&h.bash("lead", "s2", "ls")).starts_with("FullOps[T-00]"));
+    assert_eq!(h.bash("lead", "s2", "ls"), json!({}));
+    assert!(reason(&h.bash("lead", "s2", "node x.js")).starts_with("FullOps[T-00]"));
     assert!(reason(&h.stop("lead", "s2", &[])).starts_with("FullOps[X-00]"));
 }
 
@@ -2983,6 +3004,504 @@ fn rsi_brakes_and_records_are_out_of_reach() {
         run.stderr
     );
     assert!(!h.repo("lead").shared().join("rsi/ledger.jsonl").exists());
+}
+
+/// 다른 규칙이 통과시키는 꼴(깨진 설정의 읽기, 읽기 에이전트, 루트에서 이은 커밋, 병합된 브랜치 삭제)에 붙인 공개 명령도 막는다.
+#[test]
+fn what_other_rules_let_through_does_not_carry_a_release() {
+    let h = Hooks::new(&Setup::default());
+    let (dev, lead) = (h.sb.path("dev"), h.sb.path("lead"));
+    let config = lead.join(".fullops/fullops.toml");
+    let plain = std::fs::read_to_string(&config).unwrap();
+    h.commit(
+        "lead",
+        ".fullops/fullops.toml",
+        &format!("{plain}{APPROVAL}"),
+    );
+    h.sb.git_ok(&dev, &["switch", "-q", "-c", "gone"]);
+    h.commit("dev", "src/gone.py", "x = 1\n");
+    h.sb.git_ok(&dev, &["switch", "-q", "fullops/dev"]);
+    h.sb.git_ok(&lead, &["merge", "-q", "--squash", "gone"]);
+    h.sb.git_ok(&lead, &["commit", "-q", "-m", "합침"]);
+    h.sb.git_ok(&lead, &["push", "-q", "origin", "main"]);
+    h.sb.git_ok(&dev, &["merge", "-q", "--no-edit", "origin/main"]);
+    h.sb.write(&dev.join("src/a.py"), "x = 1\n");
+
+    let release = "gh release create v1";
+    let commit = format!("cd \"{}\" && git add src/a.py", path_text(&dev));
+    // 앞 규칙이 git 상한을 다 쓴 첫 호출에도 기본 브랜치의 설정을 읽는다: 여기서만 푼 것은 듣지 않는다
+    let own = dev.join(".fullops/fullops.toml");
+    let kept = std::fs::read_to_string(&own).unwrap();
+    h.sb.write(
+        &own,
+        &format!("{plain}\n[approval]\npass = [\"{release}\"]\n"),
+    );
+    let out = h.bash(
+        "dev",
+        "s",
+        &format!("{commit} && {release} && git commit -m a"),
+    );
+    assert!(reason(&out).starts_with("FullOps[T-21]"), "{out}");
+    h.sb.write(&own, &kept);
+    for (front, back) in [
+        (commit.as_str(), " && git commit -m a"),
+        ("git branch -D gone", ""),
+    ] {
+        let alone = format!("{front}{back}");
+        assert_eq!(h.bash("dev", "s", &alone), json!({}), "{alone}");
+        let both = format!("{front} && {release}{back}");
+        let out = h.bash("dev", "s", &both);
+        assert!(reason(&out).starts_with("FullOps[T-21]"), "{both}: {out}");
+    }
+    let more = json!({
+        "tool_name": "Bash", "tool_input": {"command": release},
+        "agent_id": "a1", "agent_type": "Explore",
+    });
+    let out = h.claude("dev", "s", "PreToolUse", more, &[]);
+    assert!(reason(&out).starts_with("FullOps[T-21]"), "{out}");
+
+    h.sb.write(&dev.join(".fullops/fullops.toml"), "[broken\n");
+    let read = "cat .fullops/fullops.toml";
+    assert_eq!(h.bash("dev", "s", read), json!({}));
+    let out = h.bash("dev", "s", &format!("{read} && {release}"));
+    assert!(reason(&out).starts_with("FullOps[T-"), "{out}");
+}
+
+/// T-08: 고치는 도구가 없는 기본 에이전트는 `Purpose:` 없이 부른다. 범용 에이전트와, 같은 이름을 사용자나 레포가 따로 정의한 에이전트는 계속 막는다.
+#[test]
+fn reader_agents_need_no_purpose_unless_someone_redefined_them() {
+    let h = Hooks::new(&Setup::default());
+    let dev = h.sb.path("dev");
+    let call = |kind: Value, prompt: &str| {
+        let input = json!({"subagent_type": kind, "prompt": prompt, "description": "d"});
+        let more = json!({"tool_name": "Agent", "tool_input": input});
+        reason(&h.claude("dev", "s", "PreToolUse", more, &[])).to_string()
+    };
+    let readers = ["web-fetch", "Explore", "Plan", "claude-code-guide"];
+    let config = dev.join(".fullops/fullops.toml");
+    let policy = std::fs::read_to_string(&config).unwrap();
+    let set = |level: &str| {
+        let text = policy.replace("parallel = \"on\"", &format!("parallel = \"{level}\""));
+        h.sb.write(&config, &text);
+    };
+    set("read");
+    for kind in readers {
+        assert_eq!(call(json!(kind), "이 문서를 읽어 줘"), "", "{kind}");
+    }
+    let refused = |text: String| assert!(text.starts_with("FullOps[T-08]"), "{text}");
+    for kind in [
+        Value::Null,
+        json!("general-purpose"),
+        json!("claude"),
+        json!("explore"),
+        json!("my:Explore"),
+    ] {
+        refused(call(kind, "이 문서를 읽어 줘"));
+    }
+    // 구현을 맡기는 표시와 off는 이름과 상관없이 막는다
+    refused(call(json!("Explore"), "Purpose: implementation\n고쳐라"));
+    refused(call(json!("Explore"), "Purpose: fix login"));
+    set("off");
+    refused(call(json!("Explore"), "이 문서를 읽어 줘"));
+    set("read");
+    // 같은 이름의 정의: 머리글의 이름, 하위 폴더, 사용자 폴더
+    let mine = dev.join(".claude/agents/deep/mine.md");
+    h.sb.write(
+        &mine,
+        "---\n\"name\" : Explore # 우리 것\ntools: Edit\n---\n",
+    );
+    refused(call(json!("Explore"), "이 문서를 읽어 줘"));
+    // 이름이 비슷할 뿐인 정의는 상관없다
+    h.sb.write(
+        &dev.join(".claude/agents/planner.md"),
+        "---\nname: planner\n---\n",
+    );
+    assert_eq!(call(json!("Plan"), "이 문서를 읽어 줘"), "");
+    h.sb.write(&h.sb.home.join(".claude/agents/Plan.md"), "고친다\n");
+    refused(call(json!("Plan"), "이 문서를 읽어 줘"));
+}
+
+/// X-01·X-03: 끝나는지 모르는 백그라운드 명령도 한 시간까지 기다린다. 끝나지 않는 줄 아는 명령은 바로 막는다.
+#[test]
+fn stop_waits_an_hour_for_a_command_it_cannot_read() {
+    let h = Hooks::new(&Setup::default());
+    let live = orca_shapes::worker("run_9", "ctx_9", "task_9", "term_9", false, "live");
+    h.sb.orca_rule(json!({"when": ["worker-show"], "stdout": {"ok": true, "result": live}}));
+    h.prompt("dev", "s", PREAMBLE);
+    let sid = SessionId::new("s").unwrap();
+    h.sb.write(&h.sb.path("dev").join("src/new.py"), "x = 1\n");
+    let stop = |command: &str| {
+        let task = json!({"id": command, "type": "shell", "status": "running", "command": command});
+        let more = json!({"background_tasks": [task]});
+        reason(&h.claude("dev", "s", "Stop", more, &[])).to_string()
+    };
+    assert_eq!(stop("./tools/measure.sh --all"), "");
+    let blocked = |text: String| {
+        assert!(
+            text.starts_with("FullOps[X-01]: ") && text.contains("X-03"),
+            "{text}"
+        )
+    };
+    blocked(stop("./tools/serve.sh & tail -f server.log"));
+    h.prompt("dev", "s", "이어서");
+    fullops_store::update_session(&h.repo("dev"), &sid, fullops_store::CLI_WAIT, |s| {
+        s.waits.insert("./tools/measure.sh --all".into(), 1);
+    })
+    .unwrap();
+    blocked(stop("./tools/measure.sh --all"));
+}
+
+/// X-05: 완료 보고의 과제에 살아 있는 리뷰나 열린 결정이 있으면 처리 안 한 것으로 세지 않는다. Run은 닫지 않는다.
+#[test]
+fn x05_waits_for_what_x06_waits_for() {
+    let h = Hooks::new(&Setup::default());
+    let dev = h.sb.path("dev");
+    let sha = h.commit("dev", "src/a.py", "print(1)\n");
+    let done = json!({"how": "done", "outcome": "succeeded", "message": "msg_1", "at": 20});
+    let message = |id: &str, kind: &str, by: &str| {
+        json!({"id": id, "delivery": null, "run": "run_1", "type": kind,
+            "dispatch": by, "received_at": 20, "acked_at": null})
+    };
+    let state = |settled: bool, open: bool, extra: Option<Value>| {
+        let mut messages = vec![message("msg_1", "worker_done", "ctx_1")];
+        messages.extend(extra);
+        let decision = json!({"id": "D001", "key": "A-1", "question": "합칠까?", "recommendation": "",
+            "blocks": [], "status": "open", "asked_at": 1, "origin": "bot"});
+        let review =
+            json!({"run": "run_2", "purpose": "review", "settled": settled.then(|| done.clone())});
+        json!({"v": 1,
+            "runs": [run_of("run_1", "lead", None)],
+            "dispatches": [
+                dispatch("ctx_1", "run_1", "term_1", &dev, json!({"settled": done})),
+                dispatch("ctx_2", "run_2", "term_2", &dev, review),
+            ],
+            "completions": [{"id": "msg_1", "dispatch": "ctx_1", "key": "A-1", "role": "dev",
+                "branch": "fullops/dev", "sha": sha, "sha_source": "done", "outcome": "succeeded", "received_at": 20}],
+            "decisions": if open { json!([decision]) } else { json!([]) },
+            "messages": messages})
+    };
+    let show = |liveness: &str| {
+        h.sb.orca_rule(json!({"when": ["worker-show", "ctx_2"], "times": 1,
+            "stdout": {"ok": true, "result": orca_shapes::worker("run_2", "ctx_2", "task", "term_2", false, liveness)}}));
+    };
+    let x05 = |sid: &str| reason(&h.stop("lead", sid, &[])).starts_with("FullOps[X-05]: ");
+    h.set_state(state(false, false, None));
+    show("live");
+    assert_eq!(h.stop("lead", "live", &[]), json!({}));
+    assert!(
+        h.state().runs[0].closed_at.is_none(),
+        "보고가 남은 Run은 열어 둔다"
+    );
+    show("exited");
+    assert!(x05("dead"));
+    h.set_state(state(true, true, None));
+    assert_eq!(h.stop("lead", "decision", &[]), json!({}));
+    h.set_state(state(true, false, None));
+    assert!(x05("nothing"));
+    // 처리하지 않은 다른 메시지는 계속 막는다
+    h.set_state(state(
+        true,
+        true,
+        Some(message("msg_2", "escalation", "ctx_1")),
+    ));
+    assert!(x05("other"));
+}
+
+/// X-04: 분류한 뒤에 난 완료 보고가 있으면 지시서가 이 브랜치에 없어도 끝난 과제다. 분류보다 앞선 보고, 실패한 보고, 시각을 모르는 분류는 계속 막는다.
+#[test]
+fn x04_counts_a_later_completion_as_done() {
+    let h = Hooks::new(&Setup::default());
+    let sid = SessionId::new("s").unwrap();
+    let key = TaskKey::new("C-3").unwrap();
+    let routed = |at: Option<i64>| {
+        fullops_store::update_session(&h.repo("lead"), &sid, fullops_store::CLI_WAIT, |s| {
+            s.add_routed(&key);
+            s.routed_at = at.map(|at| (key.clone(), at)).into_iter().collect();
+        })
+        .unwrap()
+    };
+    h.claude(
+        "lead",
+        "s",
+        "SessionStart",
+        json!({"source": "startup"}),
+        &[],
+    );
+    let sha = h.head("lead");
+    let set = |outcome: &str| {
+        h.set_state(json!({"v": 1, "completions": [{"id": "direct:1", "dispatch": null, "key": "C-3", "role": "dev",
+            "branch": "other", "sha": sha, "sha_source": "done", "outcome": outcome, "received_at": 40, "direct": true}]}))
+    };
+    let blocked = || {
+        h.prompt("lead", "s", "다음");
+        reason(&h.stop("lead", "s", &[])).starts_with("FullOps[X-04]: ")
+    };
+    set("succeeded");
+    for (at, want) in [
+        (Some(39), false),
+        (Some(40), true),
+        (Some(41), true),
+        (None, true),
+    ] {
+        routed(at);
+        assert_eq!(blocked(), want, "{at:?}");
+    }
+    routed(Some(39));
+    set("failed");
+    assert!(blocked());
+}
+
+/// `fullops hold`: lead가 멈춰 둔 worker는 X-03에 걸리지 않고 `status`에 보인다. worker는 스스로 적지 못하고, 풀면 다시 걸린다.
+#[test]
+fn a_held_worker_may_stop_until_the_lead_resumes_it() {
+    let h = Hooks::new(&Setup::default());
+    let (dev, lead) = (h.sb.path("dev"), h.sb.path("lead"));
+    let live = orca_shapes::worker("run_9", "ctx_9", "task_9", "term_9", false, "live");
+    h.sb.orca_rule(json!({"when": ["worker-show"], "stdout": {"ok": true, "result": live}}));
+    h.set_state(json!({"v": 1, "runs": [run_of("run_9", "lead", None)],
+        "dispatches": [dispatch("ctx_9", "run_9", "term_9", &dev, json!({}))]}));
+    let stops = |sid: &str| {
+        h.prompt("dev", sid, PREAMBLE);
+        reason(&h.stop("dev", sid, &[])).to_string()
+    };
+    assert!(stops("before").starts_with("FullOps[X-03]: "));
+    let hold = [
+        "hold",
+        "A-1",
+        "--reason",
+        "앞 과제 병합 뒤",
+        "--owner",
+        "lead",
+        "--resume",
+        "A-0 병합",
+    ];
+    let own = h.sb.cli(&dev, &hold);
+    assert_eq!(own.code, Some(2), "{}{}", own.stdout, own.stderr);
+    assert!(own.stderr.contains("lead만 보류합니다"), "{}", own.stderr);
+    assert!(stops("own").starts_with("FullOps[X-03]: "));
+    // lead 체크아웃에서 불러도 worker의 터미널이면 거절한다
+    let moved =
+        h.sb.fullops(&lead, &hold, &[("ORCA_TERMINAL_HANDLE", "term_9")], b"");
+    assert_eq!(moved.code, Some(2), "{}{}", moved.stdout, moved.stderr);
+    let held = h.sb.cli(&lead, &hold);
+    assert_eq!(held.code, Some(0), "{}{}", held.stdout, held.stderr);
+    assert_eq!(stops("held"), "");
+    fullops_store::update_state(&h.repo("lead"), fullops_store::CLI_WAIT, None, |s| {
+        s.dispatches[0].extra.get_mut("hold").unwrap()["at"] =
+            json!(fullops_store::now() - 9 * 86_400);
+    })
+    .unwrap();
+    let status = h.sb.cli(&lead, &["status"]).stdout;
+    assert!(
+        status.contains("보류 9일째: 앞 과제 병합 뒤") && status.contains("재개 조건 A-0 병합"),
+        "{status}"
+    );
+    let summary = h.sb.cli(&lead, &["status", "--summary"]).stdout;
+    assert!(summary.contains("보류: 앞 과제 병합 뒤"), "{summary}");
+    let resumed = h.sb.cli(&lead, &["resume", "A-1"]);
+    assert_eq!(resumed.code, Some(0), "{}", resumed.stderr);
+    assert!(stops("after").starts_with("FullOps[X-03]: "));
+}
+
+/// T-20: 바뀐 내용이 기본 브랜치의 커밋 하나와 똑같으면(squash 병합) 지워도 된다. 조금이라도 다르거나 여러 커밋에 나뉘었으면 막는다.
+#[test]
+fn a_worker_may_delete_a_squashed_branch() {
+    let h = Hooks::new(&Setup::default());
+    let (dev, lead) = (h.sb.path("dev"), h.sb.path("lead"));
+    let git = |args: &[&str]| h.sb.git_ok(&dev, args);
+    let body = |top: &str, mark: &str| {
+        let lines: String = (0..30).map(|i| format!("line {i}\n")).collect();
+        format!("{top}{lines}{mark}\n")
+    };
+    h.commit("lead", "src/a.py", &body("", "old"));
+    h.sb.git_ok(&lead, &["push", "-q", "origin", "main"]);
+    git(&["fetch", "-q", "origin"]);
+    for name in ["same", "more", "split", "empty"] {
+        git(&["switch", "-q", "-c", name, "origin/main"]);
+        h.commit("dev", &format!("src/{name}.py"), "x = 1\n");
+        if name == "same" {
+            h.commit("dev", "src/a.py", &body("", "new"));
+            h.sb.write(&dev.join("src/bin.dat"), "a\0b");
+            h.commit("dev", "src/z.py", "z = 1\n");
+        } else {
+            h.commit("dev", &format!("src/{name}2.py"), "y = 1\n");
+        }
+        if name == "empty" {
+            git(&["revert", "--no-edit", "HEAD", "HEAD~1"]);
+        }
+    }
+    git(&["switch", "-q", "fullops/dev"]);
+    // 기본 브랜치가 그사이 같은 파일의 앞쪽을 바꿔 줄 번호가 밀렸다
+    h.commit("lead", "src/a.py", &body("top\n", "old"));
+    let squash = |name: &str| h.sb.git_ok(&lead, &["merge", "-q", "--squash", name]);
+    squash("same");
+    h.sb.git_ok(&lead, &["commit", "-q", "-m", "합침"]);
+    squash("more");
+    h.commit("lead", "src/more2.py", "y = 2\n");
+    for file in ["src/split.py", "src/split2.py"] {
+        h.sb.git_ok(&lead, &["checkout", "-q", "split", "--", file]);
+        h.sb.git_ok(&lead, &["commit", "-q", "-m", file]);
+    }
+    let refused = |command: &str| {
+        let out = h.bash("dev", "s", command);
+        assert!(
+            reason(&out).starts_with("FullOps[T-20]"),
+            "{command}: {out}"
+        );
+    };
+    refused("git branch -D same"); // push 전이다
+    h.sb.git_ok(&lead, &["push", "-q", "origin", "main"]);
+    assert_eq!(h.bash("dev", "s", "git branch -D same"), json!({}));
+    for name in ["more", "split", "empty", "same more"] {
+        refused(&format!("git branch -D {name}"));
+    }
+    // 같은 블록이 두 번 나온다: 브랜치는 둘째를, 기본 브랜치는 첫째를 똑같이 고쳤다
+    let block = |mark: &str| format!("a\nb\nc\n{mark}\nd\ne\nf\n");
+    let twice = |one: &str, two: &str| format!("{}{}", block(one), block(two));
+    h.commit("lead", "src/t.py", &twice("old", "old"));
+    h.sb.git_ok(&lead, &["push", "-q", "origin", "main"]);
+    git(&["fetch", "-q", "origin"]);
+    git(&["switch", "-q", "-c", "second", "origin/main"]);
+    h.commit("dev", "src/t.py", &twice("old", "new"));
+    git(&["switch", "-q", "fullops/dev"]);
+    h.commit("lead", "src/t.py", &twice("new", "old"));
+    h.sb.git_ok(&lead, &["push", "-q", "origin", "main"]);
+    refused("git branch -D second");
+}
+
+/// T-09: 레포 루트로 옮긴 뒤 `&&`로만 이은 커밋은 담는 경로를 안다. 앞 명령이 실패해도 커밋이 이어지는 꼴과 다른 폴더는 계속 막는다.
+#[test]
+fn a_commit_joined_from_the_root_is_judged_by_its_paths() {
+    let h = Hooks::new(&Setup::default());
+    let dev = h.sb.path("dev");
+    let qa = ".fullops/tasks/A-1/qa";
+    h.sb.write(&dev.join(qa).join("report.md"), "# A-1 test report\n");
+    h.sb.write(&dev.join(qa).join("shot.png"), "PNG");
+    h.sb.write(&dev.join("src/a.py"), "x = 1\n");
+    let root = path_text(&dev);
+    for command in [
+        format!("cd \"{root}\" && git add src/a.py && git commit -m a"),
+        format!("cd \"{root}\" && rm -f {qa}/shot.png && git add -A && git commit -m a"),
+        format!("cd \"{root}\" && cargo fmt && git add src/a.py && git commit -m 'a; b'"),
+        format!(
+            "cd \"{root}\" && git add src/a.py && git commit -q -m \"$(cat <<'EOF'\n제목 (둘; 셋)\n\n본문\nEOF\n)\""
+        ),
+    ] {
+        assert_eq!(h.bash("dev", "s", &command), json!({}), "{command}");
+    }
+    for command in [
+        format!("cd \"{root}\" && git add -A && git commit -m a"),
+        format!("cd \"{root}\" && git add {qa} && git commit -m a"),
+        format!("cd \"{root}\"; git add src/a.py; git commit -m a"),
+        format!("cd \"{root}\" && git add src/a.py || true && git commit -m a"),
+        format!("cd \"{root}\" && cd src && git add ../.fullops && git commit -m a"),
+        "cd .. && git add src/a.py && git commit -m a".to_string(),
+        format!("cd \"{root}\" && env -C {qa} git add shot.png && git commit -m a"),
+        format!("cd \"{root}\" && time source x && git add shot.png && git commit -m a"),
+        format!("cd \"{root}\" && eval 'cd {qa}' && git add shot.png && git commit -m a"),
+        format!(
+            "cd \"{root}\" && git commit -m a && source x && git add shot.png && git commit -m b"
+        ),
+    ] {
+        let out = h.bash("dev", "s", &command);
+        assert!(
+            reason(&out).starts_with("FullOps[T-09]"),
+            "{command}: {out}"
+        );
+    }
+}
+
+/// T-00: 설정이 깨졌을 때도 읽기만 하는 줄 아는 명령은 통과한다. 쓰기와 모르는 명령은 계속 막는다.
+#[test]
+fn a_broken_policy_still_lets_known_reads_through() {
+    let h = Hooks::new(&Setup::default());
+    h.sb.write(&h.sb.path("dev").join(".fullops/fullops.toml"), "[broken\n");
+    for command in [
+        "sed -n '/^\\[rsi\\]/,$p' .fullops/fullops.toml | cut -c1-200",
+        "cat .fullops/fullops.toml 2>/dev/null; git status -sb",
+    ] {
+        assert_eq!(h.bash("dev", "s", command), json!({}), "{command}");
+    }
+    for command in [
+        "cat src/a.py > src/b.py",
+        "sed -i s/a/b/ src/a.py",
+        "sed -n 'w out.txt' src/a.py",
+        "sed -n '1e rm x' src/a.py",
+        "cat \"$(rm -rf src)\"",
+        "cat <<EOF\n$(rm -rf src)\nEOF",
+        "cat src/a.py && python x.py",
+        "git -c alias.status='!rm x' status",
+        "git log --output=x",
+        "git log --outp=x",
+        "echo $'\\''; rm -rf src #'",
+        "./tools/ls.cmd --fix",
+    ] {
+        let out = h.bash("dev", "s", command);
+        assert!(
+            reason(&out).starts_with("FullOps[T-00]"),
+            "{command}: {out}"
+        );
+    }
+}
+
+/// T-00: PowerShell의 주석, 인자에 붙은 스크립트 블록, 둥근 따옴표 뒤에 숨은 쓰기도 막는다.
+#[test]
+fn a_broken_policy_refuses_powershell_writes_behind_odd_syntax() {
+    let h = Hooks::new(&Setup::default());
+    h.sb.write(&h.sb.path("dev").join(".fullops/fullops.toml"), "[broken\n");
+    let run = |command: &str| {
+        let more = json!({"tool_name": "PowerShell", "tool_input": {"command": command}});
+        h.claude("dev", "s", "PreToolUse", more, &[])
+    };
+    assert_eq!(run("Get-Content .fullops/fullops.toml"), json!({}));
+    for command in [
+        "gc a.txt <# note #>; ri -Recurse src",
+        "gc a.txt\rri -Recurse src",
+        "gci src | gc -Path:{ri $_.FullName}",
+        "echo ’a'’; ri -Recurse src #'",
+    ] {
+        let out = run(command);
+        assert!(
+            reason(&out).starts_with("FullOps[T-00]"),
+            "{command}: {out}"
+        );
+    }
+}
+
+/// `rsi export`: 기록 원문을 그대로 낸다. 스크립트는 이 출력을 받고, 기록 경로를 직접 여는 스크립트는 T-18이 계속 막는다.
+#[test]
+fn rsi_records_are_read_through_export() {
+    let h = Hooks::new(&Setup::default());
+    let lead = h.sb.path("lead");
+    let dir = h.repo("lead").shared().join("rsi");
+    let ledger = "{\"t\":1}\n깨진 줄\r\n";
+    h.sb.write(&dir.join("ledger.jsonl"), ledger);
+    h.sb.write(&dir.join("records/a.md"), "회차\n");
+    h.sb.write(&dir.join("../outside.txt"), "밖\n");
+    let run = |args: &[&str]| h.sb.cli(&lead, &[&["rsi", "export"], args].concat());
+    assert_eq!(run(&[]).stdout, ledger);
+    assert_eq!(run(&["records/a.md"]).stdout, "회차\n");
+    let absolute = path_text(&dir.join("../outside.txt"));
+    for file in ["../outside.txt", "records", "none.md", &absolute] {
+        let out = run(&[file]);
+        assert!(
+            out.code == Some(1) && out.stdout.is_empty(),
+            "{file}: {}",
+            out.stdout
+        );
+    }
+    let count = "python -c \"import sys; print(len(sys.stdin.read().splitlines()))\"";
+    let piped = format!("fullops rsi export ledger.jsonl | {count}");
+    assert_eq!(h.bash("lead", "s", &piped), json!({}));
+    let out = h.bash(
+        "lead",
+        "s",
+        "python -c \"print(open('.git/fullops/rsi/ledger.jsonl').read())\"",
+    );
+    assert!(
+        reason(&out).starts_with("FullOps[T-18]") && reason(&out).contains("fullops rsi export"),
+        "{out}"
+    );
 }
 
 /// 세션이 시작할 때의 플러그인 판보다 새 판이 캐시에 깔렸으면 UserPromptSubmit이 세션당 한 번 알린다.

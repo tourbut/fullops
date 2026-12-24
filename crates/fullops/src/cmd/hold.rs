@@ -413,8 +413,21 @@ fn hold(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             "보류에는 --reason, --owner, --resume 셋이 모두 필요합니다.".into(),
         ));
     }
-    let picked = pick(&load_state(ctx)?, key.as_ref(), id.as_deref(), false)?;
     let now = fullops_store::now();
+    let state = load_state(ctx)?;
+    // 보고가 없거나 보고 뒤에 재작업이 돌면 멈추려는 것은 도는 worker다
+    if let (Some(key), None) = (&key, &id) {
+        let waiting = state.completions.iter().filter(|c| c.is_pending());
+        let after = waiting.filter(|c| c.key.as_ref() == Some(key));
+        let after = after.map(|c| c.received_at).max();
+        let busy = running(&state, key, |d| {
+            after.is_none_or(|at| d.is_work() && d.started_at > at)
+        });
+        if !busy.is_empty() {
+            return hold_running(ctx, key, &busy, new_hold(&reason, &owner, &resume, now)?);
+        }
+    }
+    let picked = pick(&state, key.as_ref(), id.as_deref(), false)?;
     ctx.update_state(None, |state| {
         let open = |c: &&mut Completion| c.id == picked.id;
         if let Some(completion) = state.completions.iter_mut().find(open) {
@@ -441,6 +454,43 @@ fn hold(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     ctx.print(
         &human,
         json!({ "key": key, "completion": picked.id, "held": true }),
+    );
+    Ok(EXIT_OK)
+}
+
+/// 그 과제의 아직 정산되지 않은 배정 가운데 `which`인 것의 ID.
+fn running(state: &State, key: &TaskKey, which: impl Fn(&Dispatch) -> bool) -> Vec<DispatchId> {
+    let mine = |d: &&Dispatch| d.key == *key && d.counts() && d.settled.is_none() && which(d);
+    let ids = state.dispatches.iter().filter(mine).map(|d| d.id.clone());
+    ids.collect()
+}
+
+/// 도는 배정을 멈춰 둔다. X-03이 이 기록을 보고 worker를 막지 않으므로 lead만 적는다.
+fn hold_running(ctx: &Ctx, key: &TaskKey, ids: &[DispatchId], hold: Hold) -> Result<u8, CliError> {
+    // 워크트리로 가른 좌석만으로는 lead 체크아웃으로 옮겨 가 부른 worker를 모른다: 터미널도 본다
+    let mine =
+        ["ORCA_AGENT_SESSION_ID", "ORCA_TERMINAL_HANDLE"].map(|name| std::env::var(name).ok());
+    let worker = load_state(ctx)?
+        .dispatches
+        .iter()
+        .any(|d| d.settled.is_none() && d.terminal.is_some() && mine.contains(&d.terminal));
+    if worker || !ctx.caller()?.actor.is_lead() {
+        return Err(refused("HD-01", "lead", &[key.as_str()]));
+    }
+    ctx.update_state(None, |state| {
+        for d in state.dispatches.iter_mut().filter(|d| ids.contains(&d.id)) {
+            d.extra.insert("hold".into(), json!(hold));
+        }
+    })?;
+    ctx.print(
+        &format!(
+            "{key}의 도는 배정 {}건 보류: {} (담당 {}, 재개 조건 {}). worker에게 멈추라고 알린다. 재개는 `fullops resume {key}`",
+            ids.len(),
+            hold.reason,
+            hold.owner,
+            hold.resume
+        ),
+        json!({ "key": key, "dispatches": ids, "held": true }),
     );
     Ok(EXIT_OK)
 }
@@ -549,7 +599,29 @@ fn resume(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         return Err(CliError::Usage("--merge는 --all과 함께 씁니다.".into()));
     }
     let key = task_key(key)?;
-    let picked = pick(&load_state(ctx)?, Some(&key), id.as_deref(), true)?;
+    let state = load_state(ctx)?;
+    let picked = pick(&state, Some(&key), id.as_deref(), true);
+    let held = running(&state, &key, |d| d.hold().is_some());
+    if id.is_none() && !held.is_empty() {
+        ctx.update_state(None, |state| {
+            for d in state.dispatches.iter_mut().filter(|d| held.contains(&d.id)) {
+                d.extra.remove("hold");
+            }
+        })?;
+        let text = format!(
+            "{key}의 도는 배정 {}건의 보류를 풀었습니다. worker에게 이어 가라고 알린다.",
+            held.len()
+        );
+        if picked.is_err() {
+            ctx.print(
+                &text,
+                json!({ "key": key, "dispatches": held, "held": false }),
+            );
+            return Ok(EXIT_OK);
+        }
+        ctx.note(&text);
+    }
+    let picked = picked?;
     ctx.update_state(None, |state| {
         let open = |c: &&mut Completion| c.id == picked.id;
         if let Some(completion) = state.completions.iter_mut().find(open) {

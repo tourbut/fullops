@@ -436,7 +436,8 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     if let Some(sid) = &caller.sid {
         // 세션 파일이 없으면(hook이 돌지 않은 세션) 건너뛴다
         let _ = fullops_store::update_session(repo, sid, fullops_store::CLI_WAIT, |s| {
-            s.add_routed(&key)
+            s.add_routed(&key);
+            s.routed_at.insert(key.clone(), fullops_store::now());
         });
     }
     show(ctx, &route, "분류 ");

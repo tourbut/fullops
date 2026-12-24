@@ -339,6 +339,7 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 | `started_at` | 시각 | | `dispatch` |
 | `bound_session` | `SessionId` \| null | 이 dispatch를 묶은 세션 | P-01 효과 |
 | `sub_of` | `DispatchId` \| null | 하위 배정이면 부모 dispatch의 ID | `dispatch` |
+| `hold` | `Hold`, 없으면 필드가 없다 | lead가 멈춰 둔 배정의 사유·담당·재개 조건·시각. X-03이 그 worker를 막지 않는다 | `hold`, `resume` |
 | `brief` | 글 \| null | 하위 배정에 준 `--brief` 글의 sha256 앞 16자. 글은 저장하지 않는다 | `dispatch` |
 | `round` | 정수(값이 있을 때만) | 작업 배정이 보낸 인박스의 차수. 인박스 없이 받는 배정과 이 필드가 생기기 전의 기록에는 없다. `derive::last_failed`가 같은 차수의 다른 배정의 성공 보고를 끝난 차수로 칠 때 쓴다 | `dispatch` |
 | `reported` | `Reported` \| null | `fullops done`의 기록 | `done` |

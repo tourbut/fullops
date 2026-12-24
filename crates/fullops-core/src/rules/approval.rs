@@ -468,10 +468,12 @@ fn render(run: &Run, dir: &str) -> (String, bool) {
         }
     });
     parts.extend(env);
-    open |= run.via.iter().any(|word| run.loose.contains(word));
     parts.extend(run.via.iter().map(|word| match word.split_once('=') {
         Some((name, _)) if name.starts_with("--") && secret(name) => format!("{name}=…"),
-        _ => quoted(word),
+        _ => {
+            open |= run.loose.contains(word) && unsure(word);
+            quoted(word)
+        }
     }));
     // 앞에 붙일 `ssh <호스트>`의 낱말 수
     let host = if run.remote { 2 } else { 0 };
@@ -1083,6 +1085,10 @@ mod tests {
                 "publish: uv run --index-url=https://…@h/ twine upload x",
             ),
             (
+                "uv run --token=$T --index-url=https://u:$T@h/ twine upload x",
+                "publish: uv run --token=… --index-url=https://…@h/ twine upload x",
+            ),
+            (
                 "psql \"postgres://u:$P@h/db\" -c 'drop database x'",
                 "delete: psql postgres://u:…@h/db -c \"drop database x\"",
             ),
@@ -1121,6 +1127,8 @@ mod tests {
             ("$env:TARGET= 'prod'", "TARGET=prod"),
             ("cmd /c \"set TARGET=prod\"; $env:TARGET=$x", "TARGET=$x ?"),
             ("$env:TARGET = 'a' + 'b'", "TARGET=$TARGET ?"),
+            ("$env:TARGET='v'+(git describe)", "TARGET=$TARGET ?"),
+            ("$env:TARGET = 'v{0}'-f(git describe)", "TARGET=$TARGET ?"),
             ("$env:TARGET += 'b'", "TARGET=$TARGET ?"),
             ("$env:TARGET = Get-Content x", "TARGET=$TARGET ?"),
             ("$env:TARGET=(Get-X)", "TARGET=$TARGET ?"),
@@ -1247,11 +1255,15 @@ mod tests {
         let command = "./x.sh; ".repeat(1000) + "npm publish";
         let found = policy().gated(&command, Bash, &|dir| dir.into(), &mut missing);
         assert_eq!((found.len(), opened), (1, 64));
-        let started = std::time::Instant::now();
+        // 긴 글이 hook의 기한을 넘기면 통과가 된다
         let arrows = format!("npm publish\necho {}", ">".repeat(99_000));
-        let found = policy().gated(&arrows, Bash, &|dir| dir.into(), &mut |_, _| None);
-        assert_eq!(found.len(), 1);
-        assert!(started.elapsed().as_secs() < 2, "{:?}", started.elapsed());
+        let sets: String = (0..6_000).map(|i| format!("$env:A{i}=$(a)\n")).collect();
+        for (text, dialect) in [(arrows, Bash), (sets + "npm publish", PowerShell)] {
+            let started = std::time::Instant::now();
+            let found = policy().gated(&text, dialect, &|dir| dir.into(), &mut |_, _| None);
+            assert_eq!(found.len(), 1);
+            assert!(started.elapsed().as_secs() < 2, "{:?}", started.elapsed());
+        }
     }
 
     #[test]

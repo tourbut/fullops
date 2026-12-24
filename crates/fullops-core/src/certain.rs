@@ -317,6 +317,132 @@ pub(crate) fn before_commit(command: &str) -> Option<Vec<Step>> {
     }
 }
 
+/// `cd <폴더> && … && git commit`: 맨 앞에서 한 번 옮기고 마지막 커밋까지 `&&`로만 이은 명령의 그 폴더.
+/// 바깥 프로그램은 셸의 폴더를 옮기지 못하므로 모르는 프로그램이 끼어도 된다. 셸의 상태를 바꾸는 내장 명령은 안 된다.
+pub(crate) fn joined_from_root(command: &str) -> Option<String> {
+    const SHELL_STATE: [&str; 17] = [
+        "eval", "source", ".", "popd", "env", "time", "typeset", "alias", "builtin", "command",
+        "exec", "trap", "export", "function", "set", "shopt", "declare",
+    ];
+    let (before, _) = command.rsplit_once("git commit")?;
+    // 따옴표 안의 글도 세므로 넓게 거른다
+    let forks = ['&', ';', '|', '\n', '\r', '<', '(', '{', '`', '!', '#'];
+    if before.replace("&&", "").contains(forks) {
+        return None;
+    }
+    let moves = command
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| MOVES.iter().any(|m| w.eq_ignore_ascii_case(m)));
+    // 커밋 앞의 치환은 위에서 걸렀다. 남은 것은 커밋 메시지의 것이다
+    let (commands, _) = split(command, Dialect::Bash)?;
+    let ([first, dir], rest) = commands.split_first().and_then(|(first, rest)| {
+        let first: &[Token; 2] = first.as_slice().try_into().ok()?;
+        Some((first, rest))
+    })?;
+    let steady = |tokens: &Vec<Token>| {
+        tokens.first().is_some_and(|t| {
+            !t.var && !t.text.contains('=') && !SHELL_STATE.contains(&t.text.as_str())
+        })
+    };
+    let known = first.text == "cd" && moves.count() == 1;
+    (known && !dir.text.starts_with('-') && rest.iter().all(steady))
+        .then(|| literal(dir).map(str::to_string))
+        .flatten()
+}
+
+/// `sed` 주소 하나(`3`, `$`, `/글/`)를 뗀 나머지. 주소가 없으면 그대로다.
+fn after_address(rest: &str) -> Option<&str> {
+    if let Some(tail) = rest.strip_prefix('/') {
+        let mut escaped = false;
+        let end = tail.find(|c| {
+            let end = c == '/' && !escaped;
+            escaped = c == '\\' && !escaped;
+            end
+        })?;
+        return Some(&tail[end + 1..]);
+    }
+    Some(match rest.strip_prefix('$') {
+        Some(tail) => tail,
+        None => rest.trim_start_matches(|c: char| c.is_ascii_digit()),
+    })
+}
+
+/// `sed`가 줄을 찍기만 하는가: `sed -n '<주소>p' 파일…`. `w`·`e`·`s///w`는 쓰거나 실행한다.
+fn sed_prints(args: &[Token]) -> bool {
+    let [flag, script, files @ ..] = args else {
+        return false;
+    };
+    let rest = after_address(&script.text).and_then(|rest| match rest.strip_prefix(',') {
+        Some(rest) => after_address(rest),
+        None => Some(rest),
+    });
+    flag.text == "-n" && rest == Some("p") && files.iter().all(|t| !t.text.starts_with('-'))
+}
+
+/// 모든 조각이 읽기만 하는 줄 아는 명령인가(T-00). 모르는 조각, 치환, 대입, 파일로 가는 출력이 하나라도 있으면 아니다.
+pub(crate) fn only_reads(command: &str, dialect: Dialect) -> bool {
+    const PLAIN: [&str; 22] = [
+        "cat",
+        "head",
+        "tail",
+        "wc",
+        "ls",
+        "grep",
+        "cut",
+        "nl",
+        "tac",
+        "cmp",
+        "echo",
+        "printf",
+        "tr",
+        "cd",
+        "stat",
+        "get-content",
+        "gc",
+        "select-string",
+        "get-childitem",
+        "gci",
+        "test-path",
+        "findstr",
+    ];
+    // `split`이 두 셸의 문법을 다 읽지는 못한다: here-doc, 주석(`<# #>`), 스크립트 블록, `$'…'`, 치환, 둥근 따옴표가 있으면 모른다
+    let odd = [
+        '\r', '<', '#', '{', '}', '(', ')', '`', '@', '‘', '’', '‚', '‛', '“', '”', '„',
+    ];
+    if command.contains(odd) || command.contains("$'") || command.contains("$\"") {
+        return false;
+    }
+    let Some((commands, subs)) = split(command, dialect) else {
+        return false;
+    };
+    let reads = |tokens: &Vec<Token>| {
+        let Some((first, args)) = tokens.split_first() else {
+            return true;
+        };
+        let writes = |t: &Token| t.text.contains('>') && !quiet(&t);
+        if first.var || tokens.iter().any(writes) {
+            return false;
+        }
+        // 경로가 붙은 이름(`./tools/ls.cmd`)은 그 프로그램이 아닐 수 있다
+        match first.text.to_lowercase().as_str() {
+            "sed" => sed_prints(args),
+            "git" => {
+                let reading = ["status", "log", "show", "diff"];
+                args.first()
+                    .is_some_and(|t| reading.contains(&t.text.as_str()))
+                    && keeps_branches(args)
+                    // git은 줄인 옵션(`--outp`)도 받는다. 바깥 diff 프로그램은 실행이다
+                    && args.iter().all(|t| {
+                        t.text == "--oneline"
+                            || !["--o", "--ext", "--textc"].iter().any(|p| t.text.starts_with(p))
+                    })
+            }
+            name => PLAIN.contains(&name),
+        }
+    };
+    subs.is_empty() && !commands.is_empty() && commands.iter().all(reads)
+}
+
 /// 이 워크트리의 HEAD reflog에 `branch` 위에서 한 커밋이 있는가: 이 워크트리가 만든 브랜치라는 근거다.
 /// `head`는 지금 브랜치다. 끝에서부터 거슬러 가며 그때의 브랜치를 안다. 이름을 바꾼 브랜치는 모른다.
 pub fn committed_here(reflog: &str, head: Option<&str>, branch: &str) -> bool {

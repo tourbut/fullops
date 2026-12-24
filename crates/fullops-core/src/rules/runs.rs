@@ -199,8 +199,10 @@ fn power_env(
         .iter()
         .chain((!value.is_empty()).then_some(&given));
     let sum = head.ends_with('+') || tokens[at].text == "+=";
+    // `'v'+(git describe)`은 괄호에서 끊겨 연산자로 끝나는 값이 남는다
+    let cut = |t: &Token| t.text.ends_with('+') || t.text.ends_with("-f");
     match (values.next(), values.next()) {
-        (Some(value), None) if !sum => {
+        (Some(value), None) if !sum && !cut(value) => {
             let (value, open) = match value.text.to_lowercase().as_str() {
                 "$null" => (String::new(), false),
                 "$true" => ("True".into(), false),
@@ -310,6 +312,18 @@ impl Walk<'_, '_> {
             for end in groups.remove(&at).unwrap_or_default() {
                 back.entry(end).or_insert_with(|| dir.clone());
             }
+            let mut room = 4 * VALUE;
+            let fits = exported.iter().take(EXPORTS).take_while(|(text, _)| {
+                let fits = text.len() <= room;
+                room = room.saturating_sub(text.len());
+                fits
+            });
+            let fits = fits.count();
+            let full = fits < exported.len();
+            if full {
+                exported.truncate(fits);
+                exported.push(("…=$?".into(), false));
+            }
             // 치환은 그 명령보다 먼저, 그때까지의 환경 변수와 폴더로 돈다
             while let Some((_, sub)) = subs.next_if(|(owner, _)| *owner == at) {
                 if depth < DEPTH {
@@ -318,7 +332,8 @@ impl Walk<'_, '_> {
                     self.env = before;
                 }
             }
-            let set = power_env(tokens, &vars, command);
+            // 이미 넘친 목록에는 값이 무엇이든 같다: 대입마다 글 전체를 훑지 않는다
+            let set = power_env(tokens, &vars, if full { "" } else { command });
             let value_only = set.is_some();
             exported.extend(set);
             // PowerShell: `$r = npm publish`는 명령이다. 값 하나(`$p = 'x'`)와 식은 아니다
@@ -341,17 +356,6 @@ impl Walk<'_, '_> {
             };
             if value_only && tokens[0].text.starts_with('$') {
                 continue;
-            }
-            let mut room = 4 * VALUE;
-            let fits = exported.iter().take(EXPORTS).take_while(|(text, _)| {
-                let fits = text.len() <= room;
-                room = room.saturating_sub(text.len());
-                fits
-            });
-            let fits = fits.count();
-            if fits < exported.len() {
-                exported.truncate(fits);
-                exported.push(("…=$?".into(), false));
             }
             let Some((name, args)) = actual(tokens, &vars) else {
                 continue;

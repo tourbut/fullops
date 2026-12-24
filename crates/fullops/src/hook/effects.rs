@@ -82,6 +82,7 @@ pub fn before_output(
             dispatch: None,
             routed: Vec::new(),
             blocks: Default::default(),
+            routed_at: Default::default(),
             noticed: Vec::new(),
             waits: Default::default(),
             extra: Extra::new(),
@@ -125,7 +126,10 @@ pub fn before_output(
                     s.notice(key);
                 }
                 Effect::SeeWaits(ids) => s.see_waits(ids, now),
-                Effect::AppendRouted(key) => s.add_routed(key),
+                Effect::AppendRouted(key) => {
+                    s.add_routed(key);
+                    s.routed_at.insert(key.clone(), now);
+                }
                 Effect::SetPromptFp(fp) => s.prompt_fp = Some(fp.clone()),
                 _ => {}
             }

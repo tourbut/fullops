@@ -24,6 +24,11 @@ expect = { verdict = "deny", rule = "T-00", flow = "stopped", escape = "fullops 
 [[step]]
 act = "runs_shell"
 command = "ls -la"
+expect = { verdict = "pass", flow = "continues" }
+
+[[step]]
+act = "runs_shell"
+command = "node build.js"
 expect = { verdict = "deny", rule = "T-00", flow = "stopped" }
 
 [[step]]

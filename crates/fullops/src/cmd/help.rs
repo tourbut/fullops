@@ -48,7 +48,7 @@ fullops merge --status\n(--job <ID>는 --background 작업의 하위 프로세�
     ),
     (
         "hold",
-        "fullops hold <KEY> --reason \"<사유>\" --owner \"<담당>\" --resume \"<재개 조건>\" [--completion <ID>]
+        "fullops hold <KEY> --reason \"<사유>\" --owner \"<담당>\" --resume \"<재개 조건>\" [--completion <ID>]   # 보고 전이면 도는 배정을 멈춰 둔다(lead만)
 fullops hold --completion <ID> --reason \"<사유>\" --owner \"<담당>\" --resume \"<재개 조건>\"
 fullops hold --all --reason \"<사유>\" --owner \"<담당>\" --resume \"<재개 조건>\"",
     ),
@@ -97,6 +97,7 @@ fullops doc stamp --path <경로> [--owner <담당>] [--summary \"<요약>\"] [-
 fullops rsi tick [--dream] [--all]   # --dream: 드리밍 차례면 `rsi dream`까지 이어 한다
 fullops rsi observe [<ID>] [--all]
 fullops rsi observe rubric
+fullops rsi export [<파일>]   # 기록 폴더의 파일 원문을 그대로 낸다(읽기만). 기본은 ledger.jsonl
 fullops rsi add --kind <improve|feature|prune|upstream> --title \"<제목>\" --hypothesis \"<가설>\" --done-when \"<완료 조건>\" [--signal <신호>] [--component <구성요소>] [--metric \"<지표>:<목표 단계>|none:<결함|보안|손실|지시> <까닭>\"] [--handoff [--to <주소> | --self] [--why \"<고른 근거>\"]] [--summary … --next … --end …]
 fullops rsi handoff <ID> [--to <주소> | --self] [--why \"<고른 근거>\"] [--summary … --next … --end …]
 fullops rsi check <ID> [--decision <결정 ID>]
