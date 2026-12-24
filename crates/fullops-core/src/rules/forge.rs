@@ -344,10 +344,10 @@ impl Scan<'_> {
             }
             // 한 문장에서 기록을 읽고 다른 파일을 쓸 수 있다: 쓰기로 여는 `open(…)`마다 본다
             let mode = |part: &str| {
-                let quoted = |m: &&str| {
+                let quoted = |m: &str| {
                     part.contains(&format!("'{m}'")) || part.contains(&format!("\"{m}\""))
                 };
-                MODES.iter().any(|m| quoted(&m))
+                MODES.iter().any(|m| quoted(m))
             };
             let opens = opened(&st);
             let modes = match opens.is_empty() {
