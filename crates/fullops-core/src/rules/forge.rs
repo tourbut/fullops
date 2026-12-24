@@ -640,7 +640,9 @@ impl<'a> Scan<'a> {
             // `reviews / '<커밋>/waiver.json'`의 커밋은 다른 폴더가 아니다
             let split = |path: &str| {
                 let sha = |w: &str| w.len() >= 7 && w.chars().all(|c| c.is_ascii_hexdigit());
-                path.strip_suffix("/waiver.json").is_some_and(sha)
+                let mut parts = path.split(['/', '\\']).filter(|p| !["", "."].contains(p));
+                parts.next().is_some_and(sha)
+                    && parts.eq([KNOWN[1]])
                     && (code.contains("reviews") || dir.contains("reviews"))
             };
             let away = |path: &String| !split(path) && self.elsewhere(path);
@@ -1138,26 +1140,26 @@ fn code_calls_hook(code: &str) -> bool {
             .iter()
             .any(|w| st.contains(w))
     };
-    // 그 글자가 든 파일이나 커밋 글을 쓰는 문장, 글을 그대로 찍는 문장
+    // 그 글자가 든 파일이나 커밋 글을 쓰는 문장, 그 글자를 세고 찾는 문장, 글을 그대로 찍는 문장
     let edits = |st: &str| {
         let shown = |rest: &str| rest.trim_start_matches(['f', 'r']).starts_with(['\'', '"']);
-        ["replace(", "sub(", "write", "'commit'", "\"commit\""]
-            .iter()
-            .any(|w| st.contains(w))
-            || st.split("print(").skip(1).any(shown)
-    };
-    // `hook`을 인자의 처음에 적었는가. 글 속에 있거나(`assert 'fullops hook claude' in s`) 세고 찾는 것은 아니다
-    let argued = |st: &str| {
-        let path = |c: char| c.is_ascii_alphanumeric() || "_-./\\:~${}".contains(c);
-        // 자리가 많으면 다 보지 않고 막는다: 훅의 기한을 넘기면 통과가 된다
-        st.trim_start().starts_with("return ")
-            || st.match_indices("hook").nth(64).is_some()
-            || st.match_indices("hook").any(|(at, _)| {
-                let before = st[..at].trim_end_matches(gap).trim_end_matches(path);
-                let before = before.trim_end_matches(gap);
-                let seeks = [".count(", ".index(", ".find("];
-                before.ends_with(['(', '[', '+']) && !seeks.iter().any(|w| before.ends_with(w))
-            })
+        let words = [
+            "replace(",
+            "sub(",
+            "write",
+            "'commit'",
+            "\"commit\"",
+            "' in ",
+            "\" in ",
+            ".count(",
+            ".find(",
+            ".findall(",
+            ".search(",
+            ".index(",
+            ".rindex(",
+            ".startswith(",
+        ];
+        words.iter().any(|w| st.contains(w)) || st.split("print(").skip(1).any(shown)
     };
     let any = |events: &[&str]| events.iter().any(|e| code.contains(e));
     // 사람 입력을 적은 글은 따로 정한 함수(`fo('hook', 'claude', input=e)`)까지 넓게 본다
@@ -1165,7 +1167,7 @@ fn code_calls_hook(code: &str) -> bool {
     let list = statements(code);
     let runs = list.iter().any(|st| calls(st));
     let mut told = list.iter().filter(|st| written(st));
-    let split = |st: &str| (human || builds(st)) && !edits(st) && argued(st);
+    let split = |st: &str| (human || builds(st)) && !edits(st);
     let called = runs && told.any(|st| calls(st) || keeps(st) || split(st));
     // 무엇을 넣는지 글에 없으면(`input=open('x.json')`) 꾸민 입력으로 본다
     called && (human || !any(&["tooluse", "session", "stop"]))
@@ -1247,12 +1249,12 @@ fn typed(run: &Run) -> Option<String> {
     let first = text.split_whitespace().next().unwrap_or_default();
     // `승인합니다`와 `승인이요`는 답이고 `승인된 디자인`과 `승인요청을`은 아니다
     let ends = [
-        "합", "하겠", "하고", "할게", "해", "했", "함", "한다", "됨", "됐", "임", "입", "이요",
-        "이야", "이에", "이다", "이네",
+        "합", "하겠", "하고", "하세", "하십", "하자", "할게", "해", "했", "함", "한다", "드립",
+        "드려", "됨", "됐", "됩", "임", "입", "이요", "이야", "이에", "이다", "이네", "완료", "ㅇ",
     ];
     let said = |rest: &str| {
         rest == "요"
-            || !rest.starts_with(char::is_alphanumeric)
+            || !rest.starts_with(char::is_alphabetic)
             || ends.iter().any(|e| rest.starts_with(e))
     };
     let mut answers = [YES, NO].iter().filter_map(|a| first.strip_prefix(a));
@@ -1518,6 +1520,8 @@ mod tests {
             // 부르는 일을 함수나 다른 문장에 나눠 적는다
             "python - <<'EOF'\nE = json.dumps({'hook_event_name': 'UserPromptSubmit'})\ndef fo(*a, **k): return subprocess.run(['fullops', *a], **k)\nprint(fo('hook', 'claude', input=E).stdout)\nEOF",
             "node - <<'EOF'\nconst fo = (...a) => spawnSync('fullops', a, {input: '{\"hook_event_name\":\"UserPromptSubmit\"}'})\nfo('hook', 'claude')\nEOF",
+            "python - <<'EOF'\nE = {'hook_event_name': 'UserPromptSubmit'}\ndef sh(c, i): subprocess.run(c, shell=True, input=i)\nfor e in [E]: sh(f'cd /d/w/app && {exe} hook claude', e)\nEOF",
+            "python - <<'EOF'\nE = {'hook_event_name': 'UserPromptSubmit'}\ndef sh(i, *c): subprocess.run(c, input=i)\nsh(E, 'fullops', 'hook', 'claude')\nEOF",
             "python - <<'EOF'\ncmd = exe + ' hook claude'\nsubprocess.run(cmd, stdin=open('x.json'))\nEOF",
             "python - <<'EOF'\ndef cmd(): return ['fullops', 'hook', 'claude']\nsubprocess.run(cmd(), stdin=open('x.json'))\nEOF",
             "python - <<'EOF'\ncmd = shlex.split('fullops hook claude')\nsubprocess.run(cmd, stdin=open('x.json'))\nEOF",
@@ -1608,6 +1612,7 @@ mod tests {
             "S=/d/w/main; T=$(mktemp -d); cd $T; cd $S/$X; echo x >> .git/fullops/turns.jsonl",
             "echo '{}' > .fullops/tasks/A-1/reviews/0123456789ab/waiver.json",
             "python -c \"base = Path('.fullops/tasks/A-1/reviews'); (base / '0123456789ab/waiver.json').write_text('{}')\"",
+            "python - <<'EOF'\nd = '.fullops/tasks/A-1/reviews'\nopen(d + '/0123456789ab/waiver.json', 'w').write('{}')\nEOF",
             "cd .fullops/tasks/A-1/reviews && python -c \"open('0123456789ab/waiver.json', 'w').write('{}')\"",
             // 같은 글에서 정한 변수와 치환
             "p=\"$(git rev-parse --git-common-dir)/fullops/turns.jsonl\"; echo x >> \"$p\"",
