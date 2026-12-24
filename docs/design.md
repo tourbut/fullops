@@ -2189,8 +2189,9 @@ crates/
     config.rs  plan.rs  frontmatter.rs  shell.rs  patch.rs  layout.rs   # layout.rs: `.fullops/` 안의 경로
     running.rs                 # 백그라운드 명령이 끝이 있는 결과를 기다리는가(X-01·X-03)
     facts.rs  rules/{mod,call,decide,session,prompt,tool,stop,failure}.rs  derive.rs
+    lint_rules/docs.rs  flow/{spec,metrics}.rs   # 큰 파일에서 나눈 자식 모듈. 밖에서는 부모의 경로로 쓴다
     review.rs  lint_rules.rs  code_map.rs  memo.rs  wiki.rs
-    flow.rs                    # check_dispatch·check_task_new·record_message·metrics·orca_effort(C)
+    flow.rs                    # check_dispatch·check_task_new·record_message(C). metrics와 orca_effort·spec은 flow/ 아래 자식 모듈
     messages/{mod,hook,flow,merge,lint,install}.rs   # 묶음마다 자기 파일(18.2절). mod.rs는 공통 조립 함수와 parallel_brief(A)
     explore.rs                 # 기록에 남겨도 되는 경로와 글(8.14절)
     deps.rs                    # HOST_COMMANDS·install_plan·grok_hook_json(F가 맡는다). Deps 타입은 model.rs에 있고(A), 파일 읽기·TOML 해석·필드 검증은 fullops-store::load_deps가 한다(A)
@@ -2204,6 +2205,7 @@ crates/
                                # cli.rs: 종료 코드·--repo·--json·거절 출력·Ctx::caller(A). assets.rs: 내장 자산의 상수(아래)
     cmd/{mod,help,route,task,plan,dispatch,wait,done,merge,merge_jobs,hold,sync,review,decision,lint,doc,board,status,why,rules,
          lead,rsi,init,mode,models,upgrade,migrate,relocate,retire,install,doctor,env,gc}.rs
+    cmd/dispatch/{cli_facts,worktree}.rs  cmd/install/{runtime,skills}.rs  cmd/migrate/{undo,finalize}.rs  cmd/review/cleanup.rs   # 자식 모듈
     assets/                    # include_str!의 원본. assets/repo/는 .fullops/의 내장 템플릿이고 그 밖은 릴리스 노트다. deps.toml의 내장 사본은 파일을 따로 두지 않고 plugin/deps.toml을 include_str!로 읽는다(assets::DEPS_TOML)
   fullops-testkit/             # dev: 임시 레포 빌더, fake-orca, fake-host, fake-curl, 시나리오 실행기
 xtask/                         # dist, bump, verify-release, orca-catalog, bench, compare, baseline
@@ -2466,7 +2468,7 @@ pub fn run_step(step: &Step, timeout: Duration) -> ProcResult;
 | `assets::{PLANS_MD, HANDOVER_TEMPLATE, LINT_JSON, DELIVERABLES_README}` | `fullops::assets` | A(10.1절) | B, C, D, E, J | 임시가 아니라 완성본 |
 | `metrics` | `fullops-core::flow` | C | C(`status`), E(`merge`의 M-13) | 모든 값이 0인 `Metrics` |
 
-`sync`와 M-11은 둘 다 E의 파일이다(`cmd/sync.rs`의 `sync_role`을 `cmd/merge.rs`가 부른다). `dispatch` 4단계의 대상 워크트리 동기화는 C의 `cmd/dispatch.rs` 안에 따로 있고 E의 함수를 부르지 않는다(대상 하나, `sync_pending` 기록과 종료 코드가 다르다).
+`sync`와 M-11은 둘 다 E의 파일이다(`cmd/sync.rs`의 `sync_role`을 `cmd/merge.rs`가 부른다). `dispatch` 4단계의 대상 워크트리 동기화는 C의 `cmd/dispatch/worktree.rs`(`sync_target`)에 따로 있고 E의 함수를 부르지 않는다(대상 하나, `sync_pending` 기록과 종료 코드가 다르다).
 
 표에서 구현이 A인 것 가운데 주인이 다른 파일에 든 것이 있다: `derive.rs`(B)의 `stage_of`·`ready`, `hosts.rs`(F)의 `skill_roots`, `assets.rs`(F)의 네 상수, `proc.rs`(D)의 `run`. 이것들과 이 절의 모든 시그니처는 파일의 주인이 누구든 동결돼 있다. 파일의 주인은 그 옆에 자기 코드를 더하고, 이 함수·상수·타입의 시그니처나 동작을 바꿔야 하면 A 담당에게 요청한다(18.2절 규칙 1).
 
