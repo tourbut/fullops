@@ -1,11 +1,11 @@
-//! 셸 명령 글에서 실제로 도는 명령들을 뽑는다. 승인 규칙(T-21)이 레포가 적은 명령 꼴과 견준다.
+//! 셸 명령 글에서 실제로 도는 명령들을 뽑는다. 승인 규칙(T-21)이 레포가 적은 명령 꼴과 견주고, 꾸민 입력을 막는 규칙(T-22)이 쓰는 자리를 본다.
 //! 앞붙이 명령, 셸 안의 셸, `ssh`로 넘긴 명령, 셸에 먹인 here-doc, 바로 부른 셸 스크립트의 속까지 본다.
 //! 다른 언어의 스크립트, 별칭, `docker exec` 안쪽은 보지 않는다. 명령 해석은 보안 경계가 아니다(설계 7.4절).
 
 use crate::model::Dialect;
 use crate::shell::{
     DEPTH, INTERPRETERS, MOVES, Token, actual, after_options, arrow, assignments, command_name,
-    inner, is_assignment, is_name, parse, resolve, var_name,
+    inner, is_assignment, is_name, outside_subs, parse, resolve, var_name,
 };
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -29,6 +29,14 @@ pub(crate) struct Run {
     pub vars: Vec<usize>,
     /// 스크립트 파일 속의 명령이면 그 스크립트를 부른 명령이다. 승인은 부른 명령에 받는다.
     pub outer: Option<Rc<Run>>,
+    /// 출력 방향 바꾸기(`> x`)가 쓰는 자리.
+    pub to: Vec<String>,
+    /// 해석기가 돌리는 글(`python -c`, `node - <<EOF`, `python fix.py`의 파일).
+    pub code: Option<String>,
+    /// `xargs`로 인자를 받는다: 무엇을 받는지는 앞 명령에 있다.
+    pub fed: bool,
+    /// 앞 명령의 출력을 파이프로 받는다.
+    pub piped: bool,
 }
 
 /// 스크립트 파일을 읽는 함수. 인자는 (옮긴 폴더, 적힌 경로)다.
@@ -117,6 +125,8 @@ struct Walk<'a, 'b> {
     outer: Option<Rc<Run>>,
     /// 바깥 셸이 안쪽 셸(`A=1 bash -c '…'`)에 물려준 환경 변수와, 값을 아는가.
     env: Vec<(String, bool)>,
+    /// 같은 글이 만든 파일(`cat > x.py <<EOF`)과 그 내용. 뒤에서 부르면 이것이 돈다.
+    made: BTreeMap<String, String>,
     /// 바깥 도구의 앞부분(`uv run --env-file=prod.env bash -c '…'`)과, 값을 아는가.
     via: Vec<(String, bool)>,
     /// 더 읽을 수 있는 스크립트의 바이트.
@@ -132,12 +142,18 @@ pub(crate) fn runs(command: &str, dialect: Dialect, read: Read) -> Vec<Run> {
         prefix: Vec::new(),
         outer: None,
         env: Vec::new(),
+        made: BTreeMap::new(),
         via: Vec::new(),
         left: SCRIPTS,
         out: &mut out,
     };
     walk.line(command, dialect, String::new(), 0);
     out
+}
+
+/// `python3.12`처럼 판을 붙여 부르는 것도 해석기다.
+fn interprets(bare: &str) -> bool {
+    INTERPRETERS.contains(&bare.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.'))
 }
 
 fn slashed(text: &str) -> String {
@@ -247,28 +263,34 @@ fn expand(token: &Token, vars: &BTreeMap<String, Option<String>>) -> (String, bo
     (out, open || ran || text.contains('`'))
 }
 
-/// 방향 바꾸기를 뺀 인자와, 표준 입력으로 받은 파일(`< x.sh`).
-fn redirects(args: &[Token]) -> (Vec<&Token>, Option<String>) {
-    let (mut kept, mut input) = (Vec::new(), None);
+/// 방향 바꾸기를 뺀 인자, 표준 입력으로 받은 파일(`< x.sh`), 출력을 쓰는 파일들(`> x`).
+fn redirects(args: &[Token]) -> (Vec<&Token>, Option<String>, Vec<Token>) {
+    let (mut kept, mut input, mut to) = (Vec::new(), None, Vec::new());
     let mut args = args.iter();
     while let Some(t) = args.next() {
         let body = arrow(&t.text);
         // 따옴표로 묶은 글 속의 `<`는 방향 바꾸기가 아니다
         let here = t.text.starts_with("<<<");
-        if !body.starts_with(['<', '>']) || (t.text.contains(char::is_whitespace) && !here) {
+        let spaced = outside_subs(&t.text).contains(char::is_whitespace);
+        if !body.starts_with(['<', '>']) || (spaced && !here) {
             kept.push(t);
             continue;
         }
         let target = body.trim_start_matches(['<', '>', '&']);
         let target = match target {
-            "" if !body.ends_with('&') => args.next().map(|n| n.text.clone()),
-            _ => Some(target.to_string()),
+            "" if !body.ends_with('&') => args.next().cloned(),
+            _ => Some(Token {
+                text: target.to_string(),
+                var: t.var,
+            }),
         };
-        if body.starts_with('<') && !body.starts_with("<<") {
-            input = target;
+        if body.starts_with('>') {
+            to.extend(target);
+        } else if !body.starts_with("<<") {
+            input = target.map(|t| t.text);
         }
     }
-    (kept, input)
+    (kept, input, to)
 }
 
 impl Walk<'_, '_> {
@@ -344,7 +366,9 @@ impl Walk<'_, '_> {
                 continue;
             };
             let bare = name.as_deref().map(command_name).unwrap_or_default();
-            if bare == "export" || (bare == "set" && dialect == Dialect::PowerShell) {
+            if matches!(bare.as_str(), "export" | "declare")
+                || (bare == "set" && dialect == Dialect::PowerShell)
+            {
                 // `export A=1`과, 앞에서 정한 것을 내보내는 `export A`. cmd의 `set A=1`도 같다
                 exported.extend(args.iter().filter_map(|t| match is_assignment(t) {
                     true => Some(expand(t, &vars)).map(|(text, open)| (text, !open)),
@@ -359,7 +383,7 @@ impl Walk<'_, '_> {
                 dir = match args {
                     [to] if !to.text.starts_with('-') => match expand(to, &vars) {
                         // `cd a`를 끝없이 이은 글이 hook의 기한을 넘기지 않게 한다
-                        (to, false) if dir.len() < 1000 => join(&dir, &to),
+                        (to, false) if dir.len() < 400 => join(&dir, &to),
                         _ => "?".into(),
                     },
                     _ => "?".into(),
@@ -388,6 +412,8 @@ impl Walk<'_, '_> {
                 dir: dir.clone(),
                 loose: loose.map(|(text, _)| text.clone()).collect(),
                 env: env.into_iter().map(|(text, _)| text).collect(),
+                fed: tokens.iter().take(head).any(|t| t.text == "xargs"),
+                piped: line.piped.binary_search(&at).is_ok(),
                 via: self.via.iter().map(|(text, _)| text.clone()).collect(),
                 ..Run::default()
             };
@@ -444,8 +470,16 @@ impl Walk<'_, '_> {
         let mut texts = args.iter().map(|t| t.text.as_str());
         let said = texts.find_map(|t| t.strip_prefix("<<<"));
         let said = said.and_then(|t| if t.is_empty() { texts.next() } else { Some(t) });
-        let (args, input) = redirects(args);
+        let (args, input, to) = redirects(args);
         let args: Vec<Token> = args.into_iter().cloned().collect();
+        run.to = to.iter().map(|t| slashed(&expand(t, vars).0)).collect();
+        if matches!(bare.as_str(), "start-process" | "saps" | "start") && depth < DEPTH {
+            // 매개변수 이름은 버리고 파일과 인자 목록(쉼표나 공백으로 나뉜다)을 한 명령으로 본다
+            let words = args.iter().filter(|t| !t.text.starts_with('-'));
+            let words = words.map(|t| t.text.replace(',', " "));
+            let text = words.collect::<Vec<_>>().join(" ");
+            return self.within(&run, &text, Dialect::PowerShell, depth);
+        }
         if bare == "ssh" {
             return self.remote(&args, vars, run, input, doc, depth);
         }
@@ -497,7 +531,7 @@ impl Walk<'_, '_> {
             None
         } else if shell {
             script_at(&args, matches!(bare.as_str(), "pwsh" | "powershell"))
-        } else if INTERPRETERS.contains(&bare.as_str()) {
+        } else if interprets(&bare) {
             program_at(&args)
         } else {
             None
@@ -546,12 +580,43 @@ impl Walk<'_, '_> {
         let dir = run.dir.clone();
         let script = (shell && start.is_some()) || ends(&[".sh", ".bash", ".ps1", ".cmd", ".bat"]);
         let nested = self.prefix.is_empty() && depth < DEPTH;
+        // `bun -e`, `tsx -e`, `deno eval`과 `uv run -`도 글을 돌린다
+        if (interprets(&bare) || ["bun", "tsx", "deno", "-"].contains(&bare.as_str())) && nested {
+            // `-c 글` 뒤의 인자는 글이 아니다
+            let eval = |t: &Token| {
+                let short = t.text.starts_with('-') && !t.text.starts_with("--");
+                short && t.text.ends_with(['c', 'e', 'E', 'p']) || t.text == "--eval"
+            };
+            let own = args.iter().position(eval).map_or(args.len(), |at| at + 2);
+            let inline = args.iter().take(own).filter(|_| start.is_none());
+            let mut code: Vec<String> = inline.map(|t| expand(t, vars).0).collect();
+            code.extend(doc());
+            match (&input, fed()) {
+                _ if start == Some(0) => code.extend(self.load(&dir, &file)),
+                (Some(path), _) => code.extend(self.load(&dir, path)),
+                (_, Some((path, true))) => code.extend(self.load(&dir, &path)),
+                (_, Some((text, false))) => code.push(text),
+                _ => {}
+            }
+            run.code = Some(code.join("\n"));
+        }
         let text = if script && nested {
             self.load(&dir, &file)
         } else {
             None
         };
         self.out.push(run.clone());
+        let written = match bare.as_str() {
+            "cat" | "tee" => doc(),
+            "echo" | "printf" => Some(run.words[1..].join(" ").replace("\\n", "\n")),
+            _ => None,
+        };
+        if let Some(body) = written.filter(|_| nested) {
+            let tee = run.words[1..].iter().filter(|_| bare == "tee");
+            for path in run.to.iter().chain(tee) {
+                self.made.insert(join(&dir, path), body.clone());
+            }
+        }
         if let Some(text) = text {
             let outer = run.outer.clone().unwrap_or_else(|| Rc::new(run.clone()));
             let before = self.outer.replace(outer);
@@ -579,7 +644,8 @@ impl Walk<'_, '_> {
         if self.left == 0 {
             return None;
         }
-        let text = (self.read)(dir, path);
+        let made = self.made.get(&join(dir, path)).cloned();
+        let text = made.or_else(|| (self.read)(dir, path));
         let size = text.as_ref().map_or(0, String::len);
         let fits = size <= self.left;
         self.left = self.left.saturating_sub(size.max(OPENING));
@@ -654,7 +720,8 @@ pub(crate) fn options(tool: &str, args: &[&str]) -> usize {
             // pnpm의 `-r`(모든 패키지)과 `-w`(뿌리)는 값을 받지 않는다
             "-r" | "-w" if tool == "pnpm" => at += 1,
             valued if VALUED.contains(&valued) => at += 2,
-            option if option.starts_with('-') => at += 1,
+            // `uv run -`의 `-`는 표준 입력이다
+            option if option.starts_with('-') && option != "-" => at += 1,
             _ if text.split_once('=').is_some_and(|(name, _)| is_name(name)) => at += 1,
             _ => break,
         }

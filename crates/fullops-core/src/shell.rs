@@ -71,6 +71,8 @@ pub(crate) struct Line {
     pub(crate) docs: Vec<(usize, String)>,
     /// 괄호로 묶은 명령들의 자리(첫 순번, 다음 순번). Bash의 괄호 안에서 옮긴 폴더는 밖에 남지 않는다.
     pub(crate) groups: Vec<(usize, usize)>,
+    /// 앞 명령의 출력을 파이프로 받는 명령의 자리.
+    pub(crate) piped: Vec<usize>,
 }
 
 /// 앞의 fd 번호를 뗀 글(`2>x`는 `>x`). 방향 바꾸기면 `<`나 `>`로 시작한다.
@@ -126,6 +128,7 @@ pub(crate) fn parse(command: &str, dialect: Dialect) -> Option<Line> {
     let mut heredocs: Vec<(usize, String, bool)> = Vec::new();
     let mut docs: Vec<(usize, String)> = Vec::new();
     let (mut opened, mut groups) = (Vec::new(), Vec::new());
+    let mut piped: Vec<usize> = Vec::new();
     let mut i = 0;
 
     macro_rules! flush {
@@ -201,10 +204,16 @@ pub(crate) fn parse(command: &str, dialect: Dialect) -> Option<Line> {
             ';' => {
                 next_command!();
             }
+            // `>|`는 덮어쓰기를 허락하는 `>`다
+            '|' if current
+                .as_ref()
+                .is_some_and(|t| t.text.ends_with('>') && bare_arrow(&t.text)) => {}
             '|' => {
                 next_command!();
                 if at(i + 1) == Some('|') {
                     i += 1;
+                } else {
+                    piped.push(commands.len() - 1);
                 }
             }
             '&' => {
@@ -263,7 +272,8 @@ pub(crate) fn parse(command: &str, dialect: Dialect) -> Option<Line> {
                     groups.push((from, commands.len() - 1));
                 }
             }
-            '{' if current.is_none() => {
+            // `xargs -I{}`와 `find -exec … {}`의 `{}`는 낱말이다
+            '{' if current.is_none() && !(dialect == Dialect::Bash && at(i + 1) == Some('}')) => {
                 next_command!();
             }
             // `${이름}`과 `{a,b}`의 닫는 중괄호는 토큰의 일부다
@@ -455,6 +465,7 @@ pub(crate) fn parse(command: &str, dialect: Dialect) -> Option<Line> {
         subs,
         docs,
         groups,
+        piped,
     })
 }
 
@@ -779,7 +790,7 @@ fn recursive_remove(args: &[Token]) -> Option<Intent> {
 /// 명령 앞에 붙는 제어 키워드. 뒤따르는 것이 실제 명령이다.
 pub(crate) const KEYWORDS: [&str; 8] = ["then", "do", "else", "elif", "!", "if", "while", "until"];
 /// 앞붙이 명령과, 값을 따로 받는 그 짧은 옵션 글자. 옵션을 건너뛴 다음 토큰이 실제 명령이다.
-pub(crate) const PREFIXES: [(&str, &str); 12] = [
+pub(crate) const PREFIXES: [(&str, &str); 16] = [
     ("env", "uCS"),
     ("command", ""),
     ("exec", "a"),
@@ -792,6 +803,10 @@ pub(crate) const PREFIXES: [(&str, &str); 12] = [
     ("setsid", ""),
     ("winpty", ""),
     ("corepack", ""),
+    ("stdbuf", "ioe"),
+    ("busybox", ""),
+    ("coproc", ""),
+    ("rtk", ""),
 ];
 /// 셸 안의 셸과 명령 치환을 따라 들어가는 깊이.
 pub(crate) const DEPTH: u8 = 3;
@@ -834,7 +849,7 @@ struct Scope<'a> {
 }
 
 /// 읽기만 하는 명령. 출력 방향 바꾸기(`>`)가 없을 때만 그렇게 본다.
-const READS: [&str; 23] = [
+pub(crate) const READS: [&str; 23] = [
     "cat",
     "head",
     "tail",
@@ -862,11 +877,11 @@ const READS: [&str; 23] = [
 ];
 /// 파일로 쓰는 옵션이 없는 읽기(`sort -o`, `diff --output`, `uniq <입력> <출력>`은 뺀다). 인자에 명령 치환이 없을 때만 읽기로 본다.
 /// 경로를 찍는 `find`, `du`, `sha256sum`은 넣지 않는다: 그것을 `xargs rm`에 넘기면 그쪽에는 기록 폴더 이름이 없어 가릴 수 없다.
-const PLAIN_READS: [&str; 5] = ["jq", "cut", "nl", "tac", "cmp"];
+pub(crate) const PLAIN_READS: [&str; 5] = ["jq", "cut", "nl", "tac", "cmp"];
 /// 작업 폴더를 옮기는 명령. 옮기기만으로는 쓰지 않는다: 옮긴 뒤의 쓰기를 본다(`classify`).
 pub(crate) const MOVES: [&str; 5] = ["cd", "pushd", "set-location", "sl", "push-location"];
 /// 기록 폴더로 옮겨 간 뒤에도 쓰지 않는 조각: 화면에 찍거나 받은 글을 다듬기만 한다. 명령 치환이 든 인자는 모르는 것으로 본다.
-const SHOWS: [&str; 16] = [
+pub(crate) const SHOWS: [&str; 16] = [
     "for",
     "done",
     "if",
@@ -917,7 +932,7 @@ pub fn rsi_record(text: &str) -> bool {
 }
 
 /// 명령 치환(`$(…)`)의 본문을 뺀 글. 본문은 따로 명령으로 나뉘고, 그 안의 here-doc(커밋 메시지)은 글이다.
-fn outside_subs(text: &str) -> String {
+pub(crate) fn outside_subs(text: &str) -> String {
     let (mut out, mut depth) = (String::new(), 0u32);
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
@@ -1101,7 +1116,10 @@ pub(crate) fn inner(name: &str, args: &[Token], dialect: Dialect) -> Option<(Str
             script(args, any(&["-c", "-command"]), true).map(|s| (s, Dialect::PowerShell))
         }
         // cmd는 `\`가 경로 구분자라 PowerShell 방언으로 나눈다
-        "cmd" => script(args, any(&["/c", "/k"]), true).map(|s| (s, Dialect::PowerShell)),
+        // Git Bash에서는 `//c`로 적는다
+        "cmd" => {
+            script(args, any(&["/c", "/k", "//c", "//k"]), true).map(|s| (s, Dialect::PowerShell))
+        }
         "eval" => {
             let words: Vec<&str> = args.iter().map(|t| t.text.as_str()).collect();
             Some((words.join(" "), dialect))

@@ -191,7 +191,7 @@ fn versioned(part: &str) -> bool {
 }
 
 /// `*`만 아는 글자 견주기. `*`는 `/`를 넘지 않는다. 되짚지 않는다: `*`가 많은 글이 hook의 기한을 넘기면 모든 규칙이 꺼진다.
-fn wild(pattern: &str, text: &str) -> bool {
+pub(super) fn wild(pattern: &str, text: &str) -> bool {
     let part = |pattern: &str, text: &str| {
         let mut pieces = pattern.split('*');
         let Some(mut rest) = text.strip_prefix(pieces.next().unwrap_or_default()) else {
@@ -1061,6 +1061,11 @@ mod tests {
                 "publish: npm publish",
             ),
             ("bash <<< 'npm publish'", "publish: npm publish"),
+            // 같은 글이 만들어 부른 스크립트
+            (
+                "cat > d.sh <<'EOF'\nnpm publish\nEOF\nbash d.sh v1",
+                "publish: d.sh v1",
+            ),
             ("bash <<<'npm publish'", "publish: npm publish"),
             // 치환은 그때까지의 환경 변수와 폴더로 돈다
             ("export URL=$(vercel --prod)", "deploy: vercel --prod"),
