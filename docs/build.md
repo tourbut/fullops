@@ -163,7 +163,7 @@ cargo xtask orca-catalog [--root <폴더>] [--commit <SHA>]
 - main 루트에 두는 것: `package.json`과 `npx/fullops.cjs`(실행기. 개발 커밋에서도 바뀐다), 그리고 **릴리스 커밋에서만 바뀌는** `dist/native/fullops/`(바이너리 넷 포함)와 카탈로그 둘(`.claude-plugin/marketplace.json`, `.agents/plugins/marketplace.json`), Orca 카탈로그 `orca-catalog.json`.
 - 개발 커밋은 `dist/`와 세 카탈로그를 건드리지 않는다. `xtask dist`의 기본 루트가 `target/dist`라 평소에는 저장소 루트에 생기지 않는다. `dist/directory/`는 `.gitignore`가 막는다(디렉터리판은 저장소에 두지 않는다).
 - 실행기(`npx/fullops.cjs`)는 저장소 루트에 있고 배포 폴더 밖이라 G4 검사와 부딪치지 않는다. Node 내장 모듈만 쓰고 npm 의존과 `prepare` 스크립트가 없다(있으면 npx가 받을 때 그것을 설치·실행한다).
-- 실행기는 바이너리를 고르고 `SHA256SUMS`로 검증한 뒤 셸 없이 `fullops install`에 넘기기만 한다. `SHA256SUMS`는 전송 손상만 잡는다. 출처는 원하는 사람이 `gh attestation verify`로 따로 본다(`plugin/INSTALL.md`). 설치는 이것을 부르지 않는다.
+- 실행기는 바이너리를 고르고 `SHA256SUMS`로 검증한 뒤 셸 없이 `fullops install`에 넘기기만 한다. `SHA256SUMS`는 전송 손상만 잡는다. 출처는 원하는 사람이 따로 본다(출처 증명을 넣은 뒤의 판부터): `gh attestation verify <실행본> --repo tourbut/fullops --signer-workflow tourbut/fullops/.github/workflows/release.yml`. 설치는 이것을 부르지 않는다.
 
 ### 릴리스에서 사람이 하는 일
 
