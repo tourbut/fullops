@@ -29,6 +29,8 @@ const SKILL_LIMIT: u64 = 256 * 1024;
 /// 통과가 되므로 프로세스를 끝내는 시간까지 남긴다.
 const SQUASH_BUDGET: Duration = Duration::from_millis(1_500);
 const SQUASH_LATEST: Duration = Duration::from_millis(2_500);
+/// T-21이 기본 브랜치의 설정을 읽는 시간. 뒤에 남는 git 한 번(2초)과 합쳐 PreToolUse의 내부 기한 안이다.
+const APPROVAL_TIMEOUT: Duration = Duration::from_secs(1);
 /// T-08이 읽는 에이전트 정의 파일 수의 한도. 넘으면 모른다.
 const AGENT_FILES: usize = 500;
 
@@ -322,10 +324,12 @@ impl Facts for RealFacts {
     }
     fn approval(&mut self) -> Option<Policy> {
         let config = self.config().ok()?.clone();
-        let repo = self.repo.clone();
-        crate::approval::policy(&repo, &config, |sha| {
-            self.git(|g| crate::approval::show(g, sha))
-        })
+        // 이벤트의 git 상한 밖이다: 앞 규칙이 상한을 다 쓴 호출에서 이것을 못 읽으면 작업 트리에서 푼 설정이 그대로 듣는다
+        let git = GitCli {
+            timeout: APPROVAL_TIMEOUT,
+            ..GitCli::hook(self.repo.root.clone())
+        };
+        crate::approval::policy(&self.repo, &config, |sha| crate::approval::show(&git, sha))
     }
     fn policy_error(&mut self) -> Option<PolicyError> {
         let _ = self.session();

@@ -2948,6 +2948,20 @@ fn what_other_rules_let_through_does_not_carry_a_release() {
 
     let release = "gh release create v1";
     let commit = format!("cd \"{}\" && git add src/a.py", path_text(&dev));
+    // 앞 규칙이 git 상한을 다 쓴 첫 호출에도 기본 브랜치의 설정을 읽는다: 여기서만 푼 것은 듣지 않는다
+    let own = dev.join(".fullops/fullops.toml");
+    let kept = std::fs::read_to_string(&own).unwrap();
+    h.sb.write(
+        &own,
+        &format!("{plain}\n[approval]\npass = [\"{release}\"]\n"),
+    );
+    let out = h.bash(
+        "dev",
+        "s",
+        &format!("{commit} && {release} && git commit -m a"),
+    );
+    assert!(reason(&out).starts_with("FullOps[T-21]"), "{out}");
+    h.sb.write(&own, &kept);
     for (front, back) in [
         (commit.as_str(), " && git commit -m a"),
         ("git branch -D gone", ""),
