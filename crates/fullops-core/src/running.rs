@@ -286,9 +286,11 @@ fn look(text: &str, dialect: Dialect, depth: u8) -> Option<bool> {
     let (mut result, mut looping, mut sleeping, mut probing) = (false, false, false, false);
     // 끝을 모르는 반복, 지금 반복의 몸 안인가, 몸 안의 나가는 길
     let (mut endless, mut inside, mut leaves) = (false, false, false);
+    // `while (조건)`: 괄호 안이 다음 조각이라 그 조각의 명령을 조건으로 본다
+    let mut carried = "";
     for tokens in &commands {
         let mut rest = tokens.as_slice();
-        let mut last = "";
+        let mut last = std::mem::take(&mut carried);
         while let Some((first, args)) = rest.split_first() {
             if is_assignment(first) {
                 rest = args;
@@ -297,7 +299,14 @@ fn look(text: &str, dialect: Dialect, depth: u8) -> Option<bool> {
             // PowerShell 대입: 오른쪽이 한 낱말이면 값이고, 여럿이면 그 결과를 담는 명령이다
             if args.first().is_some_and(|t| t.text == "=") {
                 let value = args.get(1..).unwrap_or_default();
-                // 한 낱말짜리 실행은 값과 가릴 수 없다. fullops 말고는 실행으로 본다
+                // 한 낱말짜리 실행은 값과 가릴 수 없다. fullops 말고는 실행으로 본다.
+                // 그 이름을 명령으로 부르면(`& $py -m pytest`) 부르는 자리에서 값으로 판정한다
+                let called = commands.iter().any(|tokens| {
+                    tokens
+                        .first()
+                        .is_some_and(|t| t.var && var_name(&t.text) == var_name(&first.text))
+                        && tokens.get(1).is_none_or(|t| t.text != "=")
+                });
                 let runs = |t: &Token| {
                     let path = t.text.to_lowercase();
                     [".exe", ".ps1", ".cmd", ".bat"]
@@ -305,7 +314,7 @@ fn look(text: &str, dialect: Dialect, depth: u8) -> Option<bool> {
                         .any(|x| path.ends_with(x))
                         && command_name(&t.text) != "fullops"
                 };
-                if value.len() == 1 && value.iter().any(runs) {
+                if value.len() == 1 && !called && value.iter().any(runs) {
                     return None;
                 }
                 rest = if value.len() > 1 { value } else { &[] };
@@ -344,8 +353,9 @@ fn look(text: &str, dialect: Dialect, depth: u8) -> Option<bool> {
                     last = word;
                 }
                 rest = args;
-                // `while (true)`: 조건이 다른 조각으로 나뉘어 끝을 모른다
-                endless |= rest.is_empty() && matches!(last, "while" | "until");
+                if rest.is_empty() && matches!(last, "while" | "until") {
+                    carried = last;
+                }
                 continue;
             }
             if let Some((_, valued)) = PREFIXES.iter().find(|(p, _)| *p == name) {
@@ -398,6 +408,7 @@ fn look(text: &str, dialect: Dialect, depth: u8) -> Option<bool> {
         // `s=$(gh run view …)`도 확인이다
         probing |= sub.trim_start().starts_with("gh ");
     }
+    endless |= !carried.is_empty();
     if endless && !leaves {
         return None;
     }
@@ -438,6 +449,12 @@ mod tests {
             "for i in $(seq 1 90); do s=$(gh run view 1 --json status); case \"$s\" in completed*) break;; esac; sleep 30; done; echo \"$s\"",
             "npm --prefix web run test:unit",
             "(npm run check; npm test) > out.log 2>&1; echo EXIT=$? >> out.log",
+            "while (!(Test-Path out.txt)) { Start-Sleep 5 }",
+            "do { Start-Sleep 5 } until (Test-Path out.txt)",
+            "do { Start-Sleep -Seconds 5 } until (Select-String -Quiet PASS out.txt)",
+            "$py = \"C:\\Python\\python.exe\"; & $py -m pytest",
+            "$npm = \"C:\\nodejs\\npm.cmd\"; & $npm test",
+            "$cargo = \"$env:USERPROFILE\\.cargo\\bin\\cargo.exe\"; & $cargo test",
             "$env:PATH = \"C:\\x;$env:PATH\"; fullops lint *> C:\\t\\l.log; \"exit $LASTEXITCODE\"",
         ] {
             assert!(awaits_result(command), "{command}");
@@ -476,7 +493,13 @@ mod tests {
             "while [ 1 ]; do cargo test; sleep 60; done",
             "while ! false; do git fetch; sleep 60; done",
             "while (true); do git fetch; sleep 60; done",
+            "while ($true) { git fetch; Start-Sleep 60 }",
+            "while (!($false)) { Test-Path a; Start-Sleep 60 }",
+            "do { Test-Path a; Start-Sleep 60 } while (1)",
+            "do { Test-Path a; Start-Sleep 60 } until (false)",
             "$log = .\\server.exe; npm test",
+            "$log = .\\server.exe; echo $log; npm test",
+            "$app = .\\server.exe; & $app; npm test",
             "docker compose logs -f build",
             "go test -fuzz=FuzzX ./...",
             "npm test; & \"C:\\Program Files\\app\\server.exe\"",
