@@ -28,6 +28,18 @@ reviewer = [
   { agent = "claude", model = "claude-opus-5-5", effort = "high", about = "병합 전 고정 SHA 독립 리뷰" },
 ]
 
+# 사람 승인이 있어야 도는 명령(T-21, 설계 7.5절). `gh release create`, `npm publish`처럼 뻔한 것은 적지 않아도 막는다.
+# 판 올리기 PR을 병합해 나가는 릴리스, 보통 PR의 병합, 브랜치 push는 걸리지 않는다
+[approval]
+# 원격 보호를 바꾸는 명령: main ruleset, 릴리스에 쓸 키와 비밀 값. 조회는 막지 않는다
+deploy = [
+  "gh api *POST rulesets", "gh api *PUT rulesets/*", "gh api *DELETE rulesets/*",
+  "gh api rulesets *POST", "gh api rulesets/* *PUT", "gh api rulesets/* *DELETE",
+  "gh repo deploy-key add", "gh secret set",
+]
+# 손으로 돌리는 릴리스(`dry_run=true`는 걸리지 않는다)
+publish = ["gh workflow run release*"]
+
 [rsi]
 enabled = true
 # lead 세션(D:/workspace/fullops, main)의 Orca 터미널 핸들. 세션을 새로 띄우면 갱신한다
