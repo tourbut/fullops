@@ -231,7 +231,7 @@ push_role_branch = false      # 참이면 `done`이 역할 브랜치를 원격�
 relay = ["orca_session_id:<조율자 세션 ID>"]   # 사람의 답을 중계하는 Orca 발신자 주소. P-02·T-11·`wait`의 `human-relay` 턴, T-14, DC-04
 
 [approval]                    # 생략 가능. 사람의 승인이 있어야 도는 명령(7.5절 T-21). 절이 없으면 이 규칙은 꺼져 있다
-deploy = ["ssh <운영 호스트> bash deploy-*.sh"]   # 운영 배포. 적은 낱말이 순서대로 나오는 명령이 걸린다. `*`는 낱말 안이고 `/`를 넘지 않는다
+deploy = ["ssh prod.example.com bash deploy-*.sh"]   # 운영 배포. 적은 낱말이 순서대로 나오는 명령이 걸린다. `*`는 낱말 안이고 `/`를 넘지 않는다
 publish = ["gh workflow run release.yml"]        # 외부 공개. `gh release create`, `npm publish`처럼 뻔한 것은 적지 않아도 걸린다
 delete = ["psql 'drop database'"]                # 데이터 삭제. 공백이 든 글은 따옴표로 묶고, 공백이 든 인자 속에서 찾는다
 pass = ["bash scripts/deploy.sh staging **"]     # 위에 걸려도 통과시킬 명령 전체. `**`는 남은 낱말 전부다

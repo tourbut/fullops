@@ -121,7 +121,7 @@ pub fn hint(root: &Path, config: Option<&Policy>) -> Option<String> {
         format!(" 이 레포에서 살펴볼 것: `{}`{more}.", found.join("`, `"))
     };
     Some(format!(
-        "`fullops.toml`에 `[approval]`이 없어 운영 배포·외부 공개·데이터 삭제를 사람 승인 없이도 막지 않는다. 절을 두면 `gh release create`나 `npm publish`처럼 뻔한 것은 적지 않아도 막고, 이 레포의 명령은 `deploy = [\"ssh <운영 서버> <배포 스크립트>\"]`, `publish = [...]`, `delete = [...]`에 적는다.{seen}"
+        "`fullops.toml`에 `[approval]`이 없어 운영 배포·외부 공개·데이터 삭제를 사람 승인 없이도 막지 않는다. 절을 두면 `gh release create`나 `npm publish`처럼 뻔한 것은 적지 않아도 막고, 이 레포의 명령은 `deploy = [\"ssh prod.example.com bash deploy.sh\"]`, `publish = [...]`, `delete = [...]`에 적는다.{seen}"
     ))
 }
 
