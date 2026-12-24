@@ -232,8 +232,8 @@ const _: () = {
 
 fn deadline_ms(event: EventKind) -> u64 {
     match event {
-        EventKind::SessionStart | EventKind::PreToolUse => 4_000,
-        EventKind::UserPromptSubmit => 1_500,
+        // UserPromptSubmit이 기한을 넘기면 사람·중계 입력의 기록이 빠져 T-14와 DC-04의 판정이 틀린다
+        EventKind::SessionStart | EventKind::PreToolUse | EventKind::UserPromptSubmit => 4_000,
         EventKind::Stop => 12_000,
         EventKind::StopFailure => 8_000,
     }
@@ -607,4 +607,21 @@ pub fn run(args: Vec<OsString>) -> ExitCode {
     std::panic::set_hook(Box::new(|_| {}));
     answer(&args, Instant::now());
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 등록 타임아웃보다 1초 이상 일찍 답하고, 러너가 3초쯤 멈춰도(2026-12-12 CI) 입력 기록을 잃지 않는다.
+    #[test]
+    fn deadlines_survive_a_short_stall_and_beat_the_registered_timeout() {
+        for (name, seconds) in fullops_core::deps::HOOK_TIMEOUTS {
+            let ms = deadline_ms(EventKind::parse(name).unwrap());
+            assert!(
+                ms >= 4_000 && ms + 1_000 <= u64::from(seconds) * 1000,
+                "{name}"
+            );
+        }
+    }
 }

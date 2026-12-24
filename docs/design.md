@@ -748,7 +748,7 @@ for f in sorted(glob.glob(sys.argv[1] + '/fullops/usage/*.jsonl')):  # 인자: g
 | 이벤트 | 내부 기한 | 등록 타임아웃 | git 호출 상한 | Orca 호출 상한 |
 |---|---|---|---|---|
 | SessionStart | 4초 | 10초 | 3 | 0 |
-| UserPromptSubmit | 1.5초 | 5초 | 0 | 0 |
+| UserPromptSubmit | 4초 | 5초 | 0 | 0 |
 | PreToolUse | 4초 | 8초 | 1 | 1 (T-11만, 2.5초) |
 | Stop | 12초 | 20초 | 6 + 통합 대기 건수 × 2 | 1 (X-01·X-03, 3초. 같은 배정의 답은 다시 쓴다). 두 규칙이 막기 직전에만 하나 더(열린 질문, dev 직접 작업은 배정의 생존, 2초) |
 | StopFailure | 8초 | 15초 | 0 | 1 (6초) |
