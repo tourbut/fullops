@@ -452,14 +452,15 @@ pub fn check_task_new(req: &TaskNewRequest, facts: &mut dyn Facts) -> Vec<Refusa
                 || (actor.is_lead() && req.reopen);
             if !allowed {
                 let design = config.design_role().map_or("<설계 역할>", RoleId::as_str);
-                out.push(refusal(
-                    "H-02",
-                    &[key, class.as_str(), role],
-                    &format!(
+                let escape = if actor.is_lead() {
+                    format!(
                         "design·product 과제의 지시서는 설계 역할이 쓴다. `fullops dispatch {key} --role {design}`로 설계 역할에 배정한다"
-                    ),
-                    2,
-                ));
+                    )
+                } else {
+                    // 배정받지 않은 역할의 `dispatch`는 D-04다
+                    "지시서는 lead나 설계 역할이 쓴다. lead에게 맡긴다".into()
+                };
+                out.push(refusal("H-02", &[key, class.as_str(), role], &escape, 2));
             }
         }
     }

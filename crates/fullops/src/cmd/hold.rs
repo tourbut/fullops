@@ -1,12 +1,13 @@
 //! `fullops hold`: 보류, 재개, 통합 일괄 확인, SHA 지정(`hold`·`resume`·`settle`·`completion`)(설계 8.8절).
-//! 통합 쪽 명령(`merge`·`sync`·`review`·`decision`·`gc`)이 함께 쓰는 작은 함수도 여기에 둔다.
+//! 통합 쪽 명령(`merge`·`sync`·`review`·`decision`)이 함께 쓰는 작은 함수도 여기에 둔다.
 
 use crate::cli::{CliError, Ctx, EXIT_OK};
 use fullops_core::layout;
 use fullops_core::messages::merge as msg;
 use fullops_core::model::{
-    ArchiveLine, ArchivedDispatch, ArchivedTask, Completion, Config, Derived, DispatchId, Hold,
-    Known, Landing, Message, MessageId, Sha, ShaSource, State, TaskKey, WorkOutcome,
+    ArchiveLine, ArchivedDispatch, ArchivedTask, Completion, Config, DecisionStatus, Derived,
+    Dispatch, DispatchId, Hold, Known, Landing, Message, MessageId, Run, RunId, RunOwner, Settled,
+    SettledHow, Sha, ShaSource, State, TaskKey, WorkOutcome,
 };
 use fullops_ext::{Git, GitCli};
 use fullops_store::Repo;
@@ -156,6 +157,83 @@ fn failed_at(state: &State, key: &TaskKey) -> Vec<i64> {
         .collect()
 }
 
+const DAY: i64 = 24 * 60 * 60;
+
+/// 오래된 기록을 정리한다(설계 6.8절). `merge`가 `archive_done` 앞에 부른다: 부모를 잃은 하위 dispatch가 열려 있으면
+/// 그 과제가 보관되지 않고 그 워크트리의 동기화가 계속 미뤄진다. 닫힌 snapshot은 M-04의 구현자 확인이 쓰므로 두고,
+/// 예약 기록은 아무것도 막지 않고 지우면 같은 요청 ID로 다시 보낼 수 없어 둔다.
+pub(super) fn sweep_old(repo: &Repo, state: &mut State, now: i64) {
+    // 부모가 돌아오지 않는 것이 확실할 때만 고아다: 기록이 없거나, 완료를 보고했거나, 그 배정 뒤에 받은 보고가 통합됐다.
+    // 한도·끊김(`escalated`·`lost`)으로 정산된 부모는 이어서 일하거나 다시 배정된다
+    let landed = |parent: &Dispatch| {
+        state.completions.iter().any(|c| {
+            c.key.as_ref() == Some(&parent.key)
+                && c.role.as_ref() == Some(&parent.role)
+                && c.landed_at.is_some()
+                // 앞 차수의 보고는 도는 수정 차수보다 늦게 통합되기도 한다
+                && c.received_at > parent.started_at
+        })
+    };
+    let orphaned = |owner: &RunOwner| match owner {
+        RunOwner::Dispatch(parent) => state.dispatch(parent).is_none_or(|p| {
+            let how = p.settled.as_ref().map(|s| s.how);
+            how == Some(SettledHow::Done) || (how.is_some() && landed(p))
+        }),
+        RunOwner::Lead => false,
+    };
+    // 방금 끝난 부모의 하위 worker는 아직 쓰고 있을 수 있다. Run은 다시 쓰이므로 하위 배정마다 본다
+    let recent = |run: &Run| {
+        state.dispatches.iter().any(|d| {
+            d.run == run.id
+                && d.settled.is_none()
+                && !d.is_reservation()
+                && now - d.started_at <= DAY
+        })
+    };
+    let orphans: Vec<RunId> = state
+        .runs
+        .iter()
+        .filter(|r| {
+            r.closed_at.is_none() && now - r.opened_at > DAY && orphaned(&r.owner) && !recent(r)
+        })
+        // 다시 배정된 worker가 이어받을 Run은 남긴다
+        .filter(|r| {
+            !state
+                .dispatches
+                .iter()
+                .any(|d| d.settled.is_none() && state.owns(r, &RunOwner::Dispatch(d.id.clone())))
+        })
+        .map(|r| r.id.clone())
+        .collect();
+    for dispatch in &mut state.dispatches {
+        if dispatch.settled.is_none()
+            && !dispatch.is_reservation()
+            && orphans.contains(&dispatch.run)
+        {
+            dispatch.settled = Some(Settled {
+                how: SettledHow::Lost,
+                outcome: None,
+                message: None,
+                at: now,
+                extra: Default::default(),
+            });
+        }
+    }
+    for run in state.runs.iter_mut().filter(|r| orphans.contains(&r.id)) {
+        run.closed_at = Some(now);
+    }
+
+    // 닫힌 지 30일 지난 결정은 archive.jsonl에 줄로 남긴다. 쓰지 못하면 그대로 둔다
+    state.decisions.retain(|d| {
+        let old =
+            d.status != DecisionStatus::Open && d.closed_at.is_some_and(|at| now - at > 30 * DAY);
+        let line = || ArchiveLine::Decision {
+            decision: d.clone(),
+        };
+        !(old && fullops_store::append_archive(repo, &line()).is_ok())
+    });
+}
+
 /// 통합되고 열린 dispatch가 없는 과제를 `archive.jsonl`로 옮긴다(설계 6.2.1절). `update_state`의 잠금 안에서 부른다.
 /// 줄을 먼저 쓰고 state에서 뺀다: 중간에 죽으면 줄이 겹칠 수는 있어도 과제가 사라지지는 않는다.
 pub(super) fn archive_done(repo: &Repo, state: &mut State) -> Vec<TaskKey> {
@@ -172,9 +250,7 @@ pub(super) fn archive_done(repo: &Repo, state: &mut State) -> Vec<TaskKey> {
             };
             state.completions.iter().filter(ours)
         };
-        let working = |d: &&fullops_core::model::Dispatch| {
-            d.key == key && d.settled.is_none() && !d.is_reservation()
-        };
+        let working = |d: &&Dispatch| d.key == key && d.settled.is_none() && !d.is_reservation();
         let Some(last) = succeeded().max_by_key(|c| c.received_at) else {
             continue;
         };
@@ -184,7 +260,7 @@ pub(super) fn archive_done(repo: &Repo, state: &mut State) -> Vec<TaskKey> {
         {
             continue;
         }
-        let ours = |d: &&fullops_core::model::Dispatch| d.key == key && !d.is_reservation();
+        let ours = |d: &&Dispatch| d.key == key && !d.is_reservation();
         let line = ArchiveLine::Task(ArchivedTask {
             key: key.clone(),
             role: last.role.clone(),

@@ -1128,7 +1128,7 @@ fn orca_skill_tells_how_to_answer_questions_and_continue_after_design() {
         "## 설계 완료 뒤",
         "fullops dispatch <KEY> --role <역할> --agent <CLI> --model <모델> --effort <effort>",
         "tester의 지시서는 구현 역할의 완료 보고를 병합한 뒤에 배정한다",
-        "`fullops env link`",
+        "`fullops sync --role <역할>`",
     ] {
         assert!(skill.contains(needle), "fullops-orca: `{needle}`가 없다");
     }

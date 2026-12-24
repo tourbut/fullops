@@ -46,7 +46,6 @@
 | URI | 내용 |
 |---|---|
 | `fullops://status/summary` | `fullops status --summary --json` |
-| `fullops://lead/handover` | 최신 lead 인수인계 파일 |
 | `fullops://rsi/ledger` | RSI 레저(`.git/fullops/rsi/ledger.jsonl`)를 과제별로 접은 것 |
 | `fullops://plans` | `.fullops/PLANS.md` |
 | `fullops://inbox/{role}` | `.fullops/inbox/to_<역할>.md` |
