@@ -2036,7 +2036,7 @@ fullops가 관리하는 세션(lead와 worker)은 나눌 수 있는 일을 서�
 
 **판정.** 사건 수를 활동량(그 창의 사용량 기록 줄 수 + 배정 수)당 비율로 비교한다. 기준 창은 넘기기(handoff) 전 28일이다(구현 기간의 사건을 빼고, 후보를 고른 14일 창보다 길게 잡아 평균 회귀를 줄인다). 기준 창 사건 수 B, 활동량 비 r = 병합 뒤 활동량 ÷ 기준 활동량, 기대 사건 수 E = B·r, 실제 수 A다. 노이즈 바닥 δ = 2·√(max(E·D, 1)·(1 + r))이다. D는 기준 창 일별 사건 수의 과분산(피어슨, 활동이 있던 날만, 1 이상)이고, (1 + r)은 E도 추정값이라 붙는 분산이다(RRSI calibrate가 두 평가의 차이에 √2를 곱하는 것과 같다. 반복 실행 대신 기록으로 잰다). 순서대로 본다: 병합 뒤 7일이 안 됐거나 기준 활동량이 0이면 `pending`, A − E > δ면 `worse`, E ≤ δ면 `pending`(0건이 되어도 바닥을 못 넘는 표본이다. 효과 없음으로 적지 않는다), E − A > δ면 개선이고 비용 규칙 ΔC ≤ 0.10 + 1.0·ΔS(ΔS = (E − A)/E, ΔC = 과제당 배정 수의 변화율)를 지키면 `improved`, 아니면 `costly`, 그 밖은 `within_noise`다. β0 = 0.10은 RRSI 값이고 β1 = 1.0은 보정하지 않은 값이다(ΔS가 한 신호의 상대 감소율이라 RRSI의 β1과 단위가 다르다). 신호로 못 재는 과제(이슈·기능·프루닝)는 `manual`이고 `adopted`에 `--evidence`가 필요하다. `pending`인 과제는 `adopted`·`no_effect`·`regressed`로 닫지 못한다. `adopted`는 병합됐고 판정이 `improved`(또는 증거 있는 `manual`)이고 범위 검사를 했고 막는 위반이 없을 때만 받는다.
 
-**점수.** 회차는 레포의 기준표로 잰 점수에서 출발해 점수를 올릴 과제를 고른다. 세션은 잰 값과 근거만 주고, 단계·총점·증감·멈춤은 이 명령이 정한다(`cmd/rsi/score.rs`).
+**점수.** 회차는 레포의 기준표로 잰 점수에서 출발해 점수를 올릴 과제를 고른다. 세션은 잰 값과 근거만 주고, 단계·총점·증감·멈춤은 이 명령이 정한다(`cmd/rsi/score.rs`와 `score/{rubric,weigh}.rs`).
 
 - 기준표(`.fullops/rsi/rubric.toml`): 목적, 눈금 맞춤, 채점 규칙, 항목, 지표(배점, 다섯 단계의 조건, 재는 방법, 세는 지표의 경계). 배점의 합은 100이다. 없는 레포에서는 회차가 양식(`rsi observe rubric`)으로 초안을 만들어 `rsi record --rubric`으로 낸다.
 - 승인: `rsi check rubric --decision <ID>`. 결정의 SHA 칸에 기준표 sha256의 앞 40자를 묶고, 사람 턴이 확인된 `승인` 답만 받는다(DC-04, 보호 경로 면제와 같은 규칙). 효력이 있는 글은 레저의 `rubric` 줄에 든 승인된 글이다. 파일을 고쳐 커밋해도 다시 승인받기 전에는 옛 글로 잰다. 승인된 기준표가 없으면 점수 없이 전처럼 돈다. 두 파일은 보호 경로다.
@@ -2219,6 +2219,7 @@ crates/
                                # cli.rs: 종료 코드·--repo·--json·거절 출력·Ctx::caller(A). assets.rs: 내장 자산의 상수(아래)
     cmd/{mod,help,route,task,plan,dispatch,wait,done,merge,merge_jobs,hold,sync,review,decision,lint,doc,board,status,why,rules,
          lead,rsi,init,mode,models,upgrade,migrate,relocate,retire,install,doctor,env,gc}.rs
+    cmd/rsi/{ledger,brake,signals,scope,track,dream,view,tasks,record,landing,score}.rs, cmd/rsi/score/{rubric,weigh}.rs
     assets/                    # include_str!의 원본. assets/repo/는 .fullops/의 내장 템플릿이고 그 밖은 릴리스 노트다. deps.toml의 내장 사본은 파일을 따로 두지 않고 plugin/deps.toml을 include_str!로 읽는다(assets::DEPS_TOML)
   fullops-testkit/             # dev: 임시 레포 빌더, fake-orca, fake-host, fake-curl, 시나리오 실행기
 xtask/                         # dist, bump, verify-release, orca-catalog, bench, compare, baseline
