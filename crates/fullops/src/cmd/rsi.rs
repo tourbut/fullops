@@ -126,6 +126,8 @@ const PROTECTED: &[&str] = &[
     // 점수의 잣대와 옛 점수
     score::RUBRIC,
     score::SEEDS,
+    // 세는 지표의 스크립트(기준표의 `how`가 부르는 것은 이 이름으로 둔다)
+    "**/rsi_score*",
 ];
 /// 시험. 새로 더하는 것은 되고, 있는 것을 고치거나 지우면 안 된다.
 const TESTS: &[&str] = &[

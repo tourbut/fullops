@@ -17,7 +17,7 @@ description: FullOps 활성 레포에서 RSI 모드(개선점·새 기능을 스
 - 회차당 과제 하나다. `fullops rsi handoff`가 두 번째를 거절한다.
 - 이 세션은 `state.json`을 쓰는 lead 명령(`route`, `task new`, `dispatch`, `merge`, `decision`)을 부르지 않는다. lead에게 넘긴다. (자동승인 모드에서 lead 대신 일하는 worker는 operate.md의 대행을 본다.)
 - 새 LLM 리뷰, 통합 시험, 상시 eval을 만들지 않는다. 시험은 바꾼 부분만 표적으로 돌리고 새 시험은 더하기만 한다.
-- 바꾸지 못하는 것(바꾸려면 결정 카드로 사람 승인): 시험·CI 설정, 승인 게이트·권한(`fullops.toml`, `.fullops/config/`, hook 규칙), 기준표와 옛 점수(`.fullops/rsi/rubric.toml`, `scores.json`), 리뷰·감사 기록, `[rsi]` 설정, RSI 자신의 관찰 코드와 이 스킬. 운영 배포, 파일 삭제, 기본 동작 변경, 외부 공개도 사람 승인이다(과제 선택 권한이 켜진 `prune` 과제의 삭제만 예외다. 아래). `fullops rsi check`와 `fullops merge`가 경로를 기계로 가린다.
+- 바꾸지 못하는 것(바꾸려면 결정 카드로 사람 승인): 시험·CI 설정, 승인 게이트·권한(`fullops.toml`, `.fullops/config/`, hook 규칙), 기준표와 옛 점수(`.fullops/rsi/rubric.toml`, `scores.json`), 세는 스크립트(`rsi_score*`), 리뷰·감사 기록, `[rsi]` 설정, RSI 자신의 관찰 코드와 이 스킬. 운영 배포, 파일 삭제, 기본 동작 변경, 외부 공개도 사람 승인이다(과제 선택 권한이 켜진 `prune` 과제의 삭제만 예외다. 아래). `fullops rsi check`와 `fullops merge`가 경로를 기계로 가린다.
 - 규칙·지침은 일반적이어야 한다. 과제 키, 이슈 번호, 특정 시험·정답에 맞춘 글은 누출로 기각된다. 지침 문서는 늘린 만큼 정리한다.
 - 과제 선택 권한: `tick`의 `autonomy`가 `agent`면 주인이 RSI 과제를 고르고 배정하고 버리는 판단을 에이전트에게 맡긴 것이다. 사람에게 묻지 않고 판단하고 근거를 레저에 남긴다(`handoff --why`, `set --note`. 없으면 종료 코드 1로 거절된다). 세션은 이 권한을 켜지 못한다: `[rsi] autonomy`를 고치지 않고 `fullops rsi resume --autonomy agent`를 부르지 않는다. 켜져 있어도 브레이크, 범위 검사, 위의 바꾸지 못하는 것과 사람 승인(운영 배포, 기본 동작 변경, 외부 공개 채널 게시, 범위 검사 위반의 면제)은 그대로다.
 - 실패가 하네스 결함이 아니라 외부 요인(사용 한도, 크레딧, 네트워크, 모델 지식)으로 보이면 하네스 수정을 제안하지 않는다.

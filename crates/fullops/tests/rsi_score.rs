@@ -226,9 +226,34 @@ fn a_rubric_works_only_after_a_human_approves_that_text() {
     );
     w.ok("lead", &["rsi", "land"]);
     assert!(std::fs::read_to_string(&file).unwrap().contains("90, 80"));
+    // 새 기준표를 승인하기 전에 옛 글에 대한 답을 하나 더 받아 둔다
+    let spare = w.decide(&first, "승인");
     w.approve();
     let seen = w.json("A", &["rsi", "observe"]);
     assert_ne!(seen["score"]["rubric"], first.as_str());
+
+    // 옛 승인본을 파일에 되돌려 놓아도 물을 것으로 치지 않고, 초안으로 다시 내도 옛 답으로는 되살리지 못한다
+    w.sb.write(&file, RUBRIC);
+    w.ok("A", &["rsi", "check", "rubric"]);
+    w.draft(RUBRIC);
+    for (id, why) in [("D002", "이미 승인에 쓴"), (spare.as_str(), "먼저 난 답")] {
+        let check = ["rsi", "check", "rubric", "--decision", id];
+        w.refused("lead", &check, 2, why);
+    }
+
+    // 고친 파일을 그대로 승인했고 커밋만 없으면 `land`가 커밋한다
+    w.sb.write(&file, &RUBRIC.replace("작은 도구", "큰 도구"));
+    let path = w.file("rubric.toml", &RUBRIC.replace("작은 도구", "큰 도구"));
+    w.ok("A", &["rsi", "tick"]);
+    w.ok(
+        "A",
+        &[&["rsi", "record", "--rubric", &path][..], &WORDS].concat(),
+    );
+    w.approve();
+    w.ok("lead", &["rsi", "land"]);
+    let head =
+        w.sb.git_ok(&w.lead, &["show", "HEAD:.fullops/rsi/rubric.toml"]);
+    assert!(head.contains("큰 도구"));
 }
 
 /// 측정은 다른 세션이 따로 채점해야 공식이 된다. 과제는 지표를 겨누고, 목표에 닿으면 멈춰 알린다.
@@ -354,6 +379,7 @@ fn a_loop_measures_aims_measures_again_and_stops_at_the_target() {
         "실제로 달라짐: +40.00",
         "가설 RSI-1 1a 50% → 100%: 맞음",
         "RSI 멈춤[target]",
+        "다음 회차: target",
     ] {
         assert!(text.contains(part), "{part}: {text}");
     }
@@ -411,9 +437,14 @@ fn routing_an_rsi_task_commits_the_waiting_records() {
     assert!(said(&done).contains("다음 회차: go"), "{}", said(&done));
     let cycles = w.lead.join(".fullops/rsi/cycles");
     assert!(!cycles.exists());
-    // RSI 과제가 아닌 route는 건드리지 않는다
+    // RSI 과제가 아닌 route와, 기능 브랜치에서 부른 route는 건드리지 않는다
     w.cli("lead", &["route", "A-1", "--request", "다른 일"]);
     assert!(!cycles.exists());
+    w.sb.git_ok(&rsi, &["switch", "-qc", "feature"]);
+    let env = [("ORCA_AGENT_SESSION_ID", "A")];
+    w.sb.fullops(&rsi, &["route", "RSI-1", "--request", "일"], &env, b"");
+    assert!(!rsi.join(".fullops/rsi/cycles").exists());
+    w.sb.git_ok(&rsi, &["switch", "-q", "--detach"]);
     let routed = w.cli("lead", &["route", "RSI-1", "--request", "일"]);
     assert_eq!(
         cycles.read_dir().map_or(0, Iterator::count),

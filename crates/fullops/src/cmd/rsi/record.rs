@@ -184,6 +184,12 @@ pub(super) fn record_cmd(
     };
     // 관찰: 신호 후보(이슈 조회는 하지 않는다)와 과제 수
     let found = candidates(&v.signals, prunes(&v.signals, &v.ledger), &v.ledger, now);
+    // 점수로 멈췄으면 다음 회차도 돌지 않는다. 남은 점수를 기다리는 멈춤은 다른 후보가 있으면 멈춤이 아니다
+    let halted = score::stop_now(&v, cfg).filter(|c| *c != "waiting" || found.is_empty());
+    let gate = match gate {
+        "go" => halted.unwrap_or("go"),
+        stop => stop,
+    };
     let count = |status: &str| v.ledger.items.iter().filter(|i| i.status == status).count();
     let mut observed = vec![format!(
         "- 신호 후보 {}개 · 진행 중 과제 {} · 열린 제안 {}",
@@ -353,10 +359,16 @@ fn on_branch(repo: &Repo) -> bool {
     matches!(head, Ok(fullops_core::model::HeadRef::Branch(_)))
 }
 
-/// lead(나 권한이 켜진 대행)가 RSI 과제를 `route`할 때 기다리는 회차 기록을 함께 커밋한다. 못 해도 `route`는 막지 않는다.
+/// lead가 RSI 과제를 `route`할 때 기다리는 회차 기록을 함께 커밋한다. 못 해도 `route`는 막지 않는다.
+/// 기본 브랜치(dev 모드는 lead의 주 담당 브랜치)에서만 한다: 기능 브랜치에 커밋하면 기록이 묻힐 수 있다.
 pub(in crate::cmd) fn land_waiting(ctx: &Ctx, key: &str) {
-    let Ok(repo) = ctx.repo() else { return };
-    if read_ledger(repo).item(key).is_none() || !on_branch(repo) {
+    let (Ok(repo), Ok(config)) = (ctx.repo(), ctx.config()) else {
+        return;
+    };
+    let on_base = matches!(fullops_store::head(repo), Ok(fullops_core::model::HeadRef::Branch(b)) if b.as_str() == config.base.as_str());
+    let lead = config.mode == fullops_core::model::Mode::Dev
+        && ctx.caller().is_ok_and(|c| c.actor.is_lead());
+    if !config.rsi.enabled || !(lead || on_base) || read_ledger(repo).item(key).is_none() {
         return;
     }
     match land(repo) {

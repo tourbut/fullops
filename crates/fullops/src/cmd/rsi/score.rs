@@ -8,7 +8,8 @@ mod weigh;
 
 use rubric::*;
 pub(super) use rubric::{rubric_cmd, rubric_to_land, show_rubric, submit_rubric};
-pub(super) use weigh::{standing_line, submit};
+use weigh::fixers;
+pub(super) use weigh::{standing_line, stop_now, submit};
 
 /// 레포의 기준표. 승인된 글은 레저에 있고 이 파일은 사람이 읽고 고칠 것을 내는 자리다.
 pub(super) const RUBRIC: &str = ".fullops/rsi/rubric.toml";
@@ -98,6 +99,12 @@ pub(super) struct Scored {
     version: String,
     window: String,
     marks: BTreeMap<String, Graded>,
+    /// 잴 차례를 채운 때. 다음 차례와 고친 쪽은 여기서부터 센다(확정한 때부터 세면 그 사이의 릴리스를 놓친다).
+    #[serde(default)]
+    clock: i64,
+    /// 다른 세션이 따로 채점해야 하는 지표. 같은 세션이 초안을 다시 내도 줄지 않는다.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    check: BTreeSet<String>,
     /// 총점의 흔들림을 따로 적은 옛 측정의 (아래, 위).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     range: Option<(f64, f64)>,
@@ -153,12 +160,16 @@ pub(super) struct Scores {
     pub(super) waiting: Option<Text>,
     /// 승인한 적이 있는 기준표의 해시(커밋된 옛 승인본을 새 승인본으로 바꿔도 되는지 가린다).
     past: BTreeSet<String>,
+    /// 승인에 쓴 결정. 한 결정은 한 번만 쓴다.
+    used: BTreeSet<String>,
+    /// 지금 승인의 답이 난 때. 그보다 앞서 난 답으로 되돌리지 못한다.
+    answered: i64,
     official: Vec<Scored>,
     draft: Option<Scored>,
     /// 과제마다의 가설. 점수 밖의 급한 과제는 빈 목록이다.
     aims: BTreeMap<String, Vec<Aim>>,
-    /// 과제를 고친 쪽의 (시각, 세션).
-    fixers: Vec<(i64, String)>,
+    /// 과제를 고친 쪽의 (시각, 세션, 과제).
+    fixers: Vec<(i64, String, Option<String>)>,
 }
 
 impl Scores {
@@ -178,6 +189,10 @@ impl Scores {
                 let found = Text { sha, text };
                 if status == "approved" {
                     self.past.insert(found.sha.clone());
+                    self.used
+                        .extend(m.and_then(|m| Some(m.get("decision")?.as_str()?.to_string())));
+                    let answered = m.and_then(|m| m.get("answered")?.as_i64());
+                    self.answered = answered.unwrap_or(line.t);
                     // 기준표가 바뀌면 옛 기준표로 잰 초안은 확정하지 않는다
                     if self.approved.as_ref() != Some(&found) {
                         self.draft = None;
@@ -207,8 +222,8 @@ impl Scores {
                     self.aims.insert(id.clone(), aims);
                 }
             }
-            // 스스로 맡은 넘기기, 병합·릴리스 기록, 대행을 한 세션은 고친 쪽이다
-            ("landed" | "release" | "stand_in", _) => self.fixer(line),
+            // 스스로 맡은 넘기기, 병합(범위 검사)·릴리스 기록, 대행을 한 세션은 고친 쪽이다
+            ("landed" | "release" | "stand_in" | "check", _) => self.fixer(line),
             ("set", Some("started")) if line.note.is_none() => self.fixer(line),
             ("resume", Some("tampered")) => self.approved = None,
             _ => {}
@@ -216,8 +231,15 @@ impl Scores {
     }
 
     fn fixer(&mut self, line: &Line) {
+        let by = line.by.clone();
         self.fixers
-            .extend(line.by.clone().map(|session| (line.t, session)));
+            .extend(by.map(|session| (line.t, session, line.id.clone())));
+    }
+
+    /// 이 세션이 그 과제의 고친 쪽으로 이미 적혔다.
+    pub(super) fn fixed_by(&self, id: &str, session: &str) -> bool {
+        let mut all = self.fixers.iter();
+        all.any(|(_, s, i)| s == session && i.as_deref() == Some(id))
     }
 
     /// 점수 밖의 급한 과제(결함·보안·손실·주인 지시)로 적었다.
@@ -404,9 +426,14 @@ impl Standing {
         at
     }
 
+    /// 오르지 않음을 세기 시작한 때: 마지막으로 오른 때와 사람이 푼 때 중 뒤.
+    fn flat_from(&self, ledger: &Ledger) -> i64 {
+        self.risen_at().max(ledger.resumed_at)
+    }
+
     /// 오르지 않은 채 돈 회차 수.
     fn flat_cycles(&self, ledger: &Ledger) -> u32 {
-        ledger.cycles_since(self.risen_at().max(ledger.resumed_at) + 1)
+        ledger.cycles_since(self.flat_from(ledger) + 1)
     }
 }
 
@@ -438,6 +465,8 @@ pub(super) fn stand(scores: &Scores, seeds: Option<&str>) -> Option<Standing> {
             version: seed.version,
             window: seed.window,
             marks: marks.collect::<Option<_>>()?,
+            clock: seed.at,
+            check: BTreeSet::new(),
             range: seed.range,
             outcomes: Vec::new(),
         })
@@ -460,32 +489,46 @@ pub(super) fn stand(scores: &Scores, seeds: Option<&str>) -> Option<Standing> {
 /// 지금 잴 것: (`measure`·`confirm`, 까닭, 지표).
 type Due = (&'static str, String, Vec<String>);
 
-/// 처음, 릴리스 뒤(하루에 한 번까지), 정한 간격, 오르지 않음을 확인할 때만 잰다.
-/// 다시 재는 것은 세는 지표와, 그 사이 과제가 겨눈 판단 지표뿐이다.
-fn due(s: &Standing, ledger: &Ledger, cfg: &RsiConfig, me: Option<&str>, now: i64) -> Option<Due> {
-    if let Some(draft) = &s.draft {
-        let mine = me.is_some() && draft.by.as_deref() == me;
-        let changed = to_confirm(s, draft);
-        return (!mine).then(|| {
-            let why = "다른 세션이 잰 초안을 이 세션이 따로 채점한다".to_string();
-            ("confirm", why, changed)
-        });
-    }
+/// 초안이 있으면 확정이 먼저다. 잰 세션과 고친 세션(`fixed`)에는 주지 않는다.
+fn due(
+    s: &Standing,
+    ledger: &Ledger,
+    cfg: &RsiConfig,
+    me: Option<&str>,
+    fixed: bool,
+    now: i64,
+) -> Option<Due> {
+    let Some(draft) = &s.draft else {
+        return measure_due(s, ledger, cfg, now);
+    };
+    let mine = me.is_some() && draft.by.as_deref() == me;
+    (!mine && !fixed).then(|| {
+        let why = "다른 세션이 잰 초안을 이 세션이 따로 채점한다".to_string();
+        ("confirm", why, draft.check.iter().cloned().collect())
+    })
+}
+
+/// 처음, 릴리스 뒤(하루에 한 번까지), 정한 간격, 오르지 않음을 확인할 때만 잰다. 초안은 차례를 바꾸지 않는다.
+/// 다시 재는 것은 세는 지표와, 그 사이 과제가 겨눈 판단 지표, 기다림을 적은 지표뿐이다.
+fn measure_due(s: &Standing, ledger: &Ledger, cfg: &RsiConfig, now: i64) -> Option<Due> {
     let Some(last) = s.last() else {
         let all = s.rubric.metrics.iter().map(|m| m.id.clone()).collect();
         return Some(("measure", "첫 측정".into(), all));
     };
-    let age = now - last.t;
+    let age = now - last.clock;
     let released = ledger
         .items
         .iter()
-        .any(|i| i.released_at > Some(last.t) && age >= DAY);
+        .any(|i| i.released_at > Some(last.clock) && age >= DAY);
     let every = i64::from(cfg.score_every_days) * DAY;
     let why = if released {
         "지난 측정 뒤에 릴리스가 있다".to_string()
     } else if every > 0 && age >= every {
         format!("지난 측정에서 {}일이 지났다", age / DAY)
-    } else if age >= DAY && last.t <= s.risen_at() && s.flat_cycles(ledger) >= FLAT_CYCLES {
+    } else if age >= DAY
+        && last.clock <= s.flat_from(ledger)
+        && s.flat_cycles(ledger) >= FLAT_CYCLES
+    {
         format!("{FLAT_CYCLES}회차 동안 다시 재지 않았다")
     } else {
         return None;
@@ -493,25 +536,16 @@ fn due(s: &Standing, ledger: &Ledger, cfg: &RsiConfig, me: Option<&str>, now: i6
     let touched: BTreeSet<&str> = ledger
         .items
         .iter()
-        .filter(|i| i.closed_at.max(i.released_at) > Some(last.t))
+        .filter(|i| i.closed_at.max(i.released_at) > Some(last.clock))
         .filter_map(|i| ledger.scores.aims.get(&i.id))
         .flatten()
         .map(|a| a.metric.as_str())
         .collect();
     let ids = s.rubric.metrics.iter();
-    let ids = ids.filter(|m| m.by == By::Count || touched.contains(m.id.as_str()));
+    // 기다림이 끝났는지도 다시 재야 안다
+    let waits = |id: &String| last.marks.get(id).is_some_and(|g| g.mark.wait.is_some());
+    let ids = ids.filter(|m| m.by == By::Count || touched.contains(m.id.as_str()) || waits(&m.id));
     Some(("measure", why, ids.map(|m| m.id.clone()).collect()))
-}
-
-/// 초안에서 다른 세션이 따로 채점할 지표: 단계가 바뀐 것, 첫 측정이면 전부.
-fn to_confirm(s: &Standing, draft: &Scored) -> Vec<String> {
-    match s.last() {
-        None => draft.marks.keys().cloned().collect(),
-        Some(last) => {
-            let moved = draft.moved(Some(last), &s.rubric);
-            moved.iter().map(|(m, ..)| m.id.clone()).collect()
-        }
-    }
 }
 
 /// 점수로 멈출 까닭: 목표에 닿음, 오르지 않음. 확정된 점수만 본다.
@@ -533,7 +567,7 @@ pub(super) fn stop(s: &Standing, ledger: &Ledger, cfg: &RsiConfig) -> Option<Sto
         return Some(("waiting", why, None));
     }
     let flat = s.flat_cycles(ledger);
-    (flat >= FLAT_CYCLES && last.t > s.risen_at()).then(|| {
+    (flat >= FLAT_CYCLES && last.clock > s.flat_from(ledger)).then(|| {
         let why = format!(
             "{flat}회차 동안 점수가 실제로 오르지 않았습니다({total:.1}). 사람이 까닭을 보고 터미널에서 `fullops rsi resume`으로 풉니다."
         );
@@ -636,8 +670,10 @@ pub(super) fn outlook(ctx: &Ctx, v: &Seen, cfg: &RsiConfig, now: i64) -> Outlook
         return out;
     };
     let caller = || ctx.caller().ok()?.sid.map(|s| s.to_string());
-    let me = crate::cli::session_handle().or_else(caller);
-    let due = due(&s, &v.ledger, cfg, me.as_deref(), now);
+    let sid = caller();
+    let me = crate::cli::session_handle().or_else(|| sid.clone());
+    let fixed = s.draft.is_some() && fixers(v, &v.ledger, &s, me.as_deref(), sid.as_deref());
+    let due = due(&s, &v.ledger, cfg, me.as_deref(), fixed, now);
     out.stop = stop(&s, &v.ledger, cfg);
     let losses = losses(&s, &v.ledger);
     out.work = losses.iter().any(|l| l.wait.is_none());
@@ -654,8 +690,10 @@ pub(super) fn outlook(ctx: &Ctx, v: &Seen, cfg: &RsiConfig, now: i64) -> Outlook
         ));
     }
     if s.draft.is_some() && due.is_none() {
-        out.lines
-            .push("점수: 이 세션이 잰 초안은 다른 세션이 확정합니다.".into());
+        out.lines.push(
+            "점수: 이 세션은 초안을 확정하지 못합니다(잰 세션이거나 RSI 과제를 고친 세션). 다른 세션이 확정합니다."
+                .into(),
+        );
     }
     if let Some((what, why, ids)) = &due {
         out.todo = Some(what);
@@ -883,7 +921,7 @@ mod tests {
             ..RsiConfig::default()
         };
         let at = s.last().expect("측정").t;
-        let due = |ledger: &Ledger, s: &Standing, now| due(s, ledger, &cfg, Some("A"), now);
+        let due = |ledger: &Ledger, s: &Standing, now| due(s, ledger, &cfg, Some("A"), false, now);
         assert!(due(&ledger, &s, at + 13 * DAY).is_none());
         let (what, _, ids) = due(&ledger, &s, at + 14 * DAY).expect("간격");
         assert_eq!((what, ids.len()), ("measure", 11));
@@ -919,13 +957,17 @@ mod tests {
         let mut flat = stand(&ledger.scores, None).expect("기준표");
         flat.official = s.official.clone();
         let mut again = s.last().expect("측정").clone();
-        again.t = at + DAY;
+        (again.t, again.clock) = (at + DAY, at + DAY);
         flat.official.push(again);
         let stopped = stop(&flat, &ledger, &cfg).expect("멈춤");
         assert_eq!(stopped.0, "flat");
-        // 사람이 풀면 다시 센다
+        // 사람이 풀면 다시 세고, 회차가 다시 쌓여도 다시 재기 전에는 멈추지 않는다
         ledger.resumed_at = at + DAY;
         assert!(stop(&flat, &ledger, &cfg).is_none());
+        ledger.cycles = (1..=12).map(|n| at + DAY + n).collect();
+        assert!(stop(&flat, &ledger, &cfg).is_none());
+        let (_, why, _) = due(&ledger, &flat, at + 2 * DAY).expect("다시 잰다");
+        assert!(why.contains("12회차"), "{why}");
 
         // 남은 것이 모두 기다리는 것이면 까닭을 낸다
         for g in flat.official.iter_mut().flat_map(|o| o.marks.values_mut()) {
@@ -934,5 +976,130 @@ mod tests {
         let (code, why, _) = stop(&flat, &ledger, &cfg).expect("멈춤");
         assert_eq!(code, "waiting");
         assert!(why.contains("3a(사람: 결정 D1)"), "{why}");
+    }
+
+    /// 마지막 측정의 세는 지표를 그대로 옮긴 측정 파일.
+    fn same(s: &Standing) -> Sheet {
+        let last = s.last().expect("측정");
+        let count = s.rubric.metrics.iter().filter(|m| m.by == By::Count);
+        let one = |m: &Metric| {
+            let g = &last.marks[&m.id];
+            let mark = Mark {
+                n: g.mark.n.or(Some(100)),
+                step: (!g.mark.unknown).then_some(g.step),
+                cause: None,
+                why: None,
+                fresh: None,
+                wait: None,
+                ..g.mark.clone()
+            };
+            (m.id.clone(), mark)
+        };
+        Sheet {
+            version: "3".into(),
+            window: "30일".into(),
+            metrics: count.map(one).collect(),
+        }
+    }
+
+    fn drop_3b(sheet: &mut Sheet) {
+        let mark = sheet.metrics.get_mut("3b").expect("3b");
+        (mark.unknown, mark.value, mark.step) = (false, Some(1e9), None);
+        (mark.cause, mark.why) = (Some("real".into()), Some("나빠졌다".into()));
+    }
+
+    /// 잰 세션은 떨어진 지표를 빼거나 되돌려 다시 내도 혼자 공식으로 만들지 못하고, 차례가 아닌 측정은 차례를 미루지 않는다.
+    #[test]
+    fn a_session_cannot_drop_a_fallen_metric_and_confirm_alone() {
+        let (ledger, mut s) = ours();
+        let cfg = RsiConfig::default();
+        let at = s.last().expect("측정").clock;
+        let now = at + 14 * DAY;
+        let run = |s: &Standing, sheet: &Sheet, me: &str, now| {
+            weigh::weigh(s, &ledger, &cfg, sheet, Some(me), now, false)
+        };
+        let good = same(&s);
+        let early = run(&s, &good, "A", at + DAY).expect("스스로 잰 것");
+        assert!(early.official);
+        assert_eq!(early.scored.clock, at);
+        assert!(early.scored.marks.values().all(|g| g.fresh.is_none()));
+
+        let mut fallen = good.clone();
+        drop_3b(&mut fallen);
+        let first = run(&s, &fallen, "A", now).expect("초안");
+        assert!(!first.official);
+        assert_eq!(first.scored.clock, now);
+        s.draft = Some(first.scored);
+        let mut without = good.clone();
+        without.metrics.remove("3b");
+        let bad = run(&s, &without, "A", now + 1).expect_err("빠진 지표");
+        assert!(bad.iter().any(|b| b.contains("빠진 지표: 3b")), "{bad:?}");
+        let again = run(&s, &good, "A", now + 1).expect("되돌린 초안");
+        assert!(!again.official);
+        assert!(again.scored.check.contains("3b"));
+        // 다른 세션이 떨어진 값을 확인하면 낮은 쪽이 공식이다. 시계는 초안의 것이다
+        s.draft = Some(again.scored);
+        let done = run(&s, &fallen, "B", now + 9).expect("확정");
+        assert!(done.official);
+        assert_eq!(done.scored.marks["3b"].step, 0);
+        assert_eq!(done.scored.clock, now + 1);
+
+        // 확정은 고친 세션에 주지 않는다
+        let due = |fixed| due(&s, &ledger, &cfg, Some("B"), fixed, now + 9);
+        assert_eq!(due(false).map(|d| d.0), Some("confirm"));
+        assert!(due(true).is_none());
+
+        // 세는 지표의 표본 수는 생략할 수 없다
+        let mut bare = good.clone();
+        bare.metrics.get_mut("3b").expect("3b").n = None;
+        s.draft = None;
+        let bad = run(&s, &bare, "A", now).expect_err("표본 수");
+        assert!(bad.iter().any(|b| b.contains("표본 수")), "{bad:?}");
+    }
+
+    /// 초안과 확정 사이의 릴리스도 다음 차례를 부르고, 릴리스 전에 잰 값으로 가설을 틀렸다 하지 않는다.
+    #[test]
+    fn a_release_between_draft_and_confirm_is_not_lost() {
+        let (base, mut s) = ours();
+        let cfg = RsiConfig::default();
+        let clock = s.last().expect("측정").clock;
+        let line = |ev: &str, t: i64, metrics| Line {
+            t,
+            ev: ev.into(),
+            id: Some("RSI-1".into()),
+            by: Some("M".into()),
+            prev: Some(GENESIS.into()),
+            metrics,
+            ..Line::default()
+        };
+        let aims = json!({ "aims": [{ "metric": "8a", "from": 75, "to": 100 }] });
+        let version = json!({ "version": "3", "tag": "v3" });
+        let mut ledger = Ledger::fold(&[
+            line("add", clock, Some(aims)),
+            line("check", clock + 5, None),
+            line("release", clock + 10, Some(version)),
+        ]);
+        ledger.scores.approved = base.scores.approved.clone();
+        // 병합의 범위 검사를 적은 세션도 고친 쪽이다
+        assert!(ledger.scores.fixed_by("RSI-1", "M"));
+        assert!(!ledger.scores.fixed_by("RSI-1", "B"));
+
+        // 릴리스 앞에 재고 릴리스 뒤에 확정했다
+        let last = s.official.last_mut().expect("측정");
+        last.t = clock + 20;
+        assert!(weigh::outcomes(&s, &ledger, s.last().expect("측정")).is_empty());
+        let (what, why, ids) = due(&s, &ledger, &cfg, None, false, clock + DAY).expect("차례");
+        assert_eq!(what, "measure");
+        assert!(why.contains("릴리스"), "{why}");
+        assert!(ids.contains(&"8a".to_string()));
+        let mut now = s.last().expect("측정").clone();
+        now.marks.get_mut("8a").expect("8a").at = clock + 11;
+        assert_eq!(weigh::outcomes(&s, &ledger, &now)[0].result, "miss");
+
+        // 기다림을 적은 판단 지표는 기다림이 끝났는지 다시 잰다
+        let mark = s.official.last_mut().and_then(|l| l.marks.get_mut("8b"));
+        mark.expect("8b").mark.wait = Some("시간: 내년".into());
+        let (_, _, ids) = due(&s, &ledger, &cfg, None, false, clock + DAY).expect("차례");
+        assert!(ids.contains(&"8b".to_string()));
     }
 }

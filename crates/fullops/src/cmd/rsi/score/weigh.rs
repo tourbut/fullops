@@ -26,10 +26,9 @@ pub(in crate::cmd::rsi) fn submit(
     };
     let caller = ctx.caller().ok().and_then(|c| c.sid.map(|s| s.to_string()));
     let me = crate::cli::session_handle().or(caller.clone());
-    let done = weigh(&s, &ledger, cfg, &sheet, me.as_deref(), now, &|since| {
-        fixers(v, &ledger, since, me.as_deref(), caller.as_deref())
-    })
-    .map_err(|bad| CliError::Usage(format!("측정을 받지 않습니다:\n- {}", bad.join("\n- "))))?;
+    let fixed = fixers(v, &ledger, &s, me.as_deref(), caller.as_deref());
+    let done = weigh(&s, &ledger, cfg, &sheet, me.as_deref(), now, fixed)
+        .map_err(|bad| CliError::Usage(format!("측정을 받지 않습니다:\n- {}", bad.join("\n- "))))?;
     let line = Line {
         t: now,
         ev: "score".into(),
@@ -40,9 +39,9 @@ pub(in crate::cmd::rsi) fn submit(
     };
     append(&v.repo, &line)?;
     if !done.official {
-        let ids = to_confirm(&s, &done.scored);
+        let ids: Vec<&str> = done.scored.check.iter().map(String::as_str).collect();
         let text = format!(
-            "- 점수 초안을 냈다({}개 지표의 단계가 바뀜: {}). 다른 세션이 따로 채점해 확정할 때까지 공식 점수는 그대로다.",
+            "- 점수 초안을 냈다(따로 채점할 지표 {}개: {}). 다른 세션이 확정할 때까지 공식 점수는 그대로다.",
             ids.len(),
             ids.join(", ")
         );
@@ -66,22 +65,24 @@ pub(in crate::cmd::rsi) fn submit(
     })
 }
 
-/// 부른 세션이 지난 확정 뒤에 RSI 과제를 고친 쪽인가: 스스로 맡았거나, 병합·릴리스를 적었거나, 그 과제를 배정받았다.
+/// 부른 세션이 확정된 측정을 잰 뒤에 RSI 과제를 고친 쪽인가: 스스로 맡았거나, 병합·릴리스를 적었거나, 그때까지 닫히지 않은 과제를 배정받았다.
+/// shortcut: 보관된 배정에는 세션이 없어 이미 거둔 배정의 worker는 모른다, 보관 기록에 세션을 남기게 되면 함께 본다.
 pub(super) fn fixers(
     v: &Seen,
     ledger: &Ledger,
-    since: i64,
+    s: &Standing,
     me: Option<&str>,
     sid: Option<&str>,
 ) -> bool {
+    let since = s.last().map_or(0, |l| l.clock);
     let own = |s: &str| Some(s) == me || Some(s) == sid;
     let wrote = ledger.scores.fixers.iter();
-    let mut wrote = wrote.filter(|(t, _)| *t > since);
-    wrote.any(|(_, s)| own(s))
+    let mut wrote = wrote.filter(|(t, ..)| *t > since);
+    let open = |i: &Item| i.closed_at.max(i.released_at).is_none_or(|t| t > since);
+    wrote.any(|(_, s, _)| own(s))
         || v.state.dispatches.iter().any(|d| {
-            d.started_at > since
-                && d.is_work()
-                && ledger.item(d.key.as_str()).is_some()
+            d.is_work()
+                && ledger.item(d.key.as_str()).is_some_and(open)
                 && (d.terminal.as_deref().is_some_and(own)
                     || d.bound_session.as_ref().is_some_and(|b| own(b.as_str())))
         })
@@ -101,7 +102,7 @@ pub(super) fn weigh(
     sheet: &Sheet,
     me: Option<&str>,
     now: i64,
-    fixed: &dyn Fn(i64) -> bool,
+    fixed: bool,
 ) -> Result<Weighed, Vec<String>> {
     let mut bad = Vec::new();
     if sheet.version.trim().is_empty() || sheet.window.trim().is_empty() {
@@ -112,19 +113,22 @@ pub(super) fn weigh(
         .draft
         .as_ref()
         .filter(|d| me.is_none() || d.by.as_deref() != me);
-    let confirming = other.map(|d| to_confirm(s, d));
+    let mine = s.draft.as_ref().filter(|_| other.is_none());
+    let confirming = other.map(|d| &d.check);
     // 확정은 갈린 지표만 본다(스크립트가 낸 다른 지표가 섞여 와도 된다)
-    let wanted = |id: &str| {
-        confirming
-            .as_ref()
-            .is_none_or(|c| c.iter().any(|x| x == id))
-    };
+    let wanted = |id: &String| confirming.is_none_or(|c| c.contains(id));
     let mut marks = BTreeMap::new();
     for (id, mark) in sheet.metrics.iter().filter(|(id, _)| wanted(id)) {
         let Some(m) = s.rubric.metrics.iter().find(|m| m.id == *id) else {
             bad.push(format!("{id}: 기준표에 없는 지표다"));
             continue;
         };
+        let bare = |k: &Mark| m.by == By::Count && !k.unknown && k.n.is_none();
+        if bare(mark) || mark.fresh.as_deref().is_some_and(bare) {
+            bad.push(format!(
+                "{id}: 세는 지표는 표본 수(n)를 적는다(fresh도 같다)"
+            ));
+        }
         match grade(m, mark, now) {
             Ok(g) => {
                 let before = last.and_then(|l| l.marks.get(id)).map(|b| b.step);
@@ -143,12 +147,16 @@ pub(super) fn weigh(
             Err(why) => bad.push(why),
         }
     }
-    let needed = match (&confirming, due(s, ledger, cfg, me, now)) {
-        (Some(ids), _) => ids.clone(),
-        (None, Some((_, _, ids))) => ids,
-        // 이 세션이 자기 초안을 고쳐 다시 내는 것이면 첫 측정은 여전히 전부다
-        (None, None) if last.is_none() => s.rubric.metrics.iter().map(|m| m.id.clone()).collect(),
-        (None, None) => Vec::new(),
+    // 자기 초안을 고쳐 다시 내도 잴 차례의 지표와 앞 초안에서 바뀐 지표를 모두 낸다: 떨어진 지표를 빼지 못한다
+    let turn = measure_due(s, ledger, cfg, now);
+    let needed: BTreeSet<String> = match confirming {
+        Some(ids) => ids.clone(),
+        None => {
+            let ids = turn.iter().flat_map(|(_, _, ids)| ids);
+            ids.chain(mine.iter().flat_map(|d| &d.check))
+                .cloned()
+                .collect()
+        }
     };
     let missing: Vec<&str> = needed
         .iter()
@@ -165,7 +173,7 @@ pub(super) fn weigh(
         // 잰 세션과 고친 세션은 확정하지 못한다. 세션을 모르면 가릴 수 없다
         if me.is_none() || draft.by.is_none() {
             bad.push("세션을 알 수 없어 확정하지 못한다(Orca 세션에서 잰다)".into());
-        } else if fixed(last.map_or(0, |l| l.t)) {
+        } else if fixed {
             bad.push(
                 "지난 확정 뒤에 RSI 과제를 고친 세션은 점수를 확정하지 못한다. 다른 세션이 한다"
                     .into(),
@@ -191,21 +199,39 @@ pub(super) fn weigh(
             let mut all = last.map(|l| l.marks.clone()).unwrap_or_default();
             for g in all.values_mut() {
                 (g.mark.cause, g.mark.why, g.split) = (None, None, None);
+                // 새 판만의 값은 잰 그때의 것이다
+                (g.fresh, g.mark.fresh) = (None, None);
             }
             all.extend(marks);
-            Scored {
+            let mut scored = Scored {
                 t: now,
                 by: me.map(str::to_string),
                 rubric: s.sha.clone(),
                 version: sheet.version.trim().into(),
                 window: sheet.window.trim().into(),
                 marks: all,
+                // 차례가 아닐 때 스스로 잰 것은 다음 차례를 미루지 않는다
+                clock: match (&turn, last) {
+                    (None, Some(l)) => l.clock,
+                    _ => now,
+                },
+                check: mine.map(|d| d.check.clone()).unwrap_or_default(),
                 range: None,
                 outcomes: Vec::new(),
-            }
+            };
+            // 단계가 바뀐 것, 첫 측정이면 전부
+            let moved: Vec<String> = match last {
+                None => scored.marks.keys().cloned().collect(),
+                _ => {
+                    let moved = scored.moved(last, &s.rubric);
+                    moved.iter().map(|(m, ..)| m.id.clone()).collect()
+                }
+            };
+            scored.check.extend(moved);
+            scored
         }
     };
-    let official = other.is_some() || (last.is_some() && scored.moved(last, &s.rubric).is_empty());
+    let official = other.is_some() || scored.check.is_empty();
     // 잰 세션을 모르는 초안은 아무도 확정하지 못한다
     if !official && me.is_none() {
         return Err(vec![
@@ -224,6 +250,7 @@ pub(super) fn settle(first: &Graded, second: Graded) -> Graded {
         true => second.clone(),
         false => first.clone(),
     };
+    out.at = first.at.min(second.at);
     out.low = first.low.min(second.low);
     out.high = first.high.max(second.high);
     out.fresh = first.fresh.min(second.fresh);
@@ -256,7 +283,9 @@ pub(super) fn outcomes(s: &Standing, ledger: &Ledger, now: &Scored) -> Vec<Outco
             let Some(g) = now.marks.get(&aim.metric) else {
                 continue;
             };
-            let measured = Some(g.at) > i.closed_at.min(i.released_at).or(i.closed_at);
+            // 릴리스한 과제는 릴리스 뒤에 잰 것으로만 가린다
+            let since = i.released_at.or(i.closed_at);
+            let measured = since.is_some_and(|t| g.at > t);
             if settled.contains(&(i.id.as_str(), aim.metric.as_str())) || !measured {
                 continue;
             }
@@ -388,4 +417,11 @@ pub(in crate::cmd::rsi) fn standing_line(v: &Seen, cfg: &RsiConfig) -> Option<St
     let s = standing(&v.repo, &v.config, &v.ledger)?;
     let last = s.last()?;
     Some(format!("- {}", head_line(&s, last, cfg)))
+}
+
+/// 방금 적은 측정까지 본 점수 쪽 멈춤.
+pub(in crate::cmd::rsi) fn stop_now(v: &Seen, cfg: &RsiConfig) -> Option<&'static str> {
+    let ledger = read_ledger(&v.repo);
+    let s = standing(&v.repo, &v.config, &ledger)?;
+    stop(&s, &ledger, cfg).map(|(code, ..)| code)
 }

@@ -568,8 +568,10 @@ pub(in crate::cmd) fn merge_gate(
             "RSI 과제 {key}의 범위 검사를 하지 못했습니다(git diff 실패). 병합하지 않습니다."
         )));
     };
-    // 막힌 병합을 다시 시도해도 같은 (SHA, 기준)의 줄을 또 쌓지 않는다
-    if !c.recorded(&item) {
+    // 막힌 병합을 다시 시도해도 같은 (SHA, 기준)의 줄을 또 쌓지 않는다. 다른 세션이 검사해 둔 것이면
+    // 병합하는 세션을 고친 쪽으로 남기려 한 번 더 적는다(점수를 확정하지 못하는 세션을 가린다)
+    let unseen = crate::cli::session_handle().is_some_and(|me| !ledger.scores.fixed_by(key, &me));
+    if !c.recorded(&item) || unseen {
         let _lock = lock(repo)?;
         append(
             repo,

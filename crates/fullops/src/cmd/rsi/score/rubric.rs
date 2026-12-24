@@ -134,7 +134,11 @@ pub(in crate::cmd::rsi) fn parse_rubric(text: &str) -> Result<Rubric, Vec<String
 
 /// 기본 브랜치에 커밋된 파일의 글.
 pub(super) fn committed_text(repo: &Repo, config: &Config, path: &str) -> Option<String> {
-    let blob = (base_ref(repo, config), path.to_string());
+    text_at(repo, base_ref(repo, config), path)
+}
+
+fn text_at(repo: &Repo, rev: String, path: &str) -> Option<String> {
+    let blob = (rev, path.to_string());
     let text = GitCli::cli(repo.root.clone())
         .show_blobs(&[blob])
         .yes()?
@@ -142,7 +146,8 @@ pub(super) fn committed_text(repo: &Repo, config: &Config, path: &str) -> Option
     Some(String::from_utf8_lossy(&text).replace("\r\n", "\n"))
 }
 
-/// 승인을 물을 수 있는 기준표: 레저의 초안, 기본 브랜치에 커밋된 것, 작업 트리의 것. 이미 승인된 글은 뺀다.
+/// 승인을 물을 수 있는 기준표: 레저의 초안, 기본 브랜치에 커밋된 것, 작업 트리의 것.
+/// 지금 승인된 글은 빼고, 파일에 남은 옛 승인본도 뺀다(되돌리려면 초안으로 다시 낸다).
 pub(super) fn proposals(repo: &Repo, config: &Config, scores: &Scores) -> Vec<Text> {
     let tree = std::fs::read_to_string(repo.root.join(RUBRIC)).ok();
     let files = [committed_text(repo, config, RUBRIC), tree];
@@ -151,6 +156,8 @@ pub(super) fn proposals(repo: &Repo, config: &Config, scores: &Scores) -> Vec<Te
         text,
     });
     let mut out: Vec<Text> = Vec::new();
+    let old = |t: &Text| scores.approved.is_some() && scores.past.contains(&t.sha);
+    let files = files.filter(|t| !old(t));
     for t in scores.waiting.iter().cloned().chain(files) {
         let known = scores.approved.as_ref().is_some_and(|a| a.sha == t.sha);
         if !known && !out.iter().any(|o| o.sha == t.sha) {
@@ -263,6 +270,13 @@ pub(in crate::cmd::rsi) fn rubric_cmd(
             "지금 승인을 기다리는 기준표의 해시에 묶이지 않았습니다(글이 바뀌었으면 새로 묻습니다).",
         );
     };
+    // 옛 결정으로 옛 기준표를 되살리지 못한다
+    if ledger.scores.used.contains(decision) {
+        return refuse("이미 승인에 쓴 결정입니다. 새로 묻습니다.");
+    }
+    if approved.is_some() && d.closed_at.is_none_or(|t| t <= ledger.scores.answered) {
+        return refuse("지금 기준표를 승인한 답보다 먼저 난 답입니다. 새로 묻습니다.");
+    }
     // 보호 경로 면제와 같은 규칙: 사람 입력이 확인된 답만 받는다
     if d.extra.get("human_turn") != Some(&json!(true)) {
         return refuse(
@@ -278,7 +292,7 @@ pub(in crate::cmd::rsi) fn rubric_cmd(
     if let Err(bad) = parse_rubric(&t.text) {
         return refuse(&format!("기준표가 맞지 않습니다: {}", bad.join("; ")));
     }
-    let more = json!({ "decision": decision, "decided_by": approver(d), "before": approved.map(|a| &a.sha) });
+    let more = json!({ "decision": decision, "decided_by": approver(d), "answered": d.closed_at, "before": approved.map(|a| &a.sha) });
     append(repo, &rubric_line(now, "approved", &t.sha, &t.text, more))?;
     ctx.print(
         &format!(
@@ -304,14 +318,18 @@ pub(in crate::cmd::rsi) fn show_rubric(ctx: &Ctx) -> Result<u8, CliError> {
     Ok(EXIT_OK)
 }
 
-/// 승인된 초안을 레포에 옮길 글. 레포의 파일이 없거나 예전에 승인한 글일 때만이다(사람이 고치던 글을 덮지 않는다).
+/// 승인된 글 중 레포에 커밋할 것. 파일이나 HEAD의 글이 없거나 예전에 승인한 글일 때만이다(사람이 고치던 글을 덮지 않는다).
 pub(in crate::cmd::rsi) fn rubric_to_land(repo: &Repo) -> Option<String> {
     let scores = read_ledger(repo).scores;
     let approved = scores.approved?;
+    let stale = |text: &Option<String>| {
+        text.as_deref()
+            .map(digest)
+            .is_none_or(|sha| sha != approved.sha && scores.past.contains(&sha))
+    };
     let file = std::fs::read_to_string(repo.root.join(RUBRIC)).ok();
-    let stale = file.is_none_or(|f| {
-        let sha = digest(&f);
-        sha != approved.sha && scores.past.contains(&sha)
-    });
-    stale.then_some(approved.text)
+    // 사람이 고친 파일을 그대로 승인했으면 파일은 같고 커밋만 없다
+    let same = file.as_deref().map(digest).as_ref() == Some(&approved.sha);
+    let found = stale(&file) || (same && stale(&text_at(repo, "HEAD".into(), RUBRIC)));
+    found.then_some(approved.text)
 }
