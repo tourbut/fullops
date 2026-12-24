@@ -291,7 +291,7 @@ pub(super) fn record_cmd(
     // 점수로 새로 멈추면 lead에게 한 번 알린다(자동화는 다음 사전 검사에서 말없이 멈춘다)
     // 다른 할 일이 남았으면 `waiting`은 멈춤이 아니다
     let stopped = scored.iter().find_map(|r| r.stop.clone());
-    let stopped = stopped.filter(|s| s.0 != "waiting" || halted.is_some());
+    let stopped = stopped.filter(|s| s.0 != "waiting" || halted == Some("waiting"));
     if let Some((code, why, _)) = &stopped
         && let Some(to) = lead_address(&v.state, cfg)
         && let Err(e) = tell(repo, &to, "status", &format!("RSI 멈춤[{code}]"), why)

@@ -25,7 +25,8 @@ pub(in crate::cmd::rsi) fn submit(
         ));
     };
     let caller = ctx.caller().ok().and_then(|c| c.sid.map(|s| s.to_string()));
-    let me = crate::cli::session_handle().or(caller.clone());
+    // 레저의 줄에 남는 세션과 같은 값만 쓴다(hook의 세션 ID로는 고친 쪽과 견줄 수 없다)
+    let me = crate::cli::session_handle();
     let fixed = fixers(v, &ledger, &s, me.as_deref(), caller.as_deref());
     let done = weigh(&s, &ledger, cfg, &sheet, me.as_deref(), now, fixed)
         .map_err(|bad| CliError::Usage(format!("측정을 받지 않습니다:\n- {}", bad.join("\n- "))))?;
@@ -61,7 +62,10 @@ pub(in crate::cmd::rsi) fn submit(
             "range": done.scored.span(&s.rubric), "fresh_total": done.scored.fresh(&s.rubric),
             "by_cause": done.scored.split(s.last(), &s.rubric), "outcomes": done.scored.outcomes,
         }),
-        stop: stopped.filter(|new| stop(&s, &ledger, cfg).is_none_or(|old| old.0 != new.0)),
+        // `waiting`은 앞서 다른 할 일 때문에 알리지 않았을 수 있어 잴 때마다 낸다
+        stop: stopped.filter(|new| {
+            new.0 == "waiting" || stop(&s, &ledger, cfg).is_none_or(|old| old.0 != new.0)
+        }),
     })
 }
 
@@ -115,10 +119,12 @@ pub(super) fn weigh(
         .filter(|d| me.is_none() || d.by.as_deref() != me);
     let mine = s.draft.as_ref().filter(|_| other.is_none());
     let confirming = other.map(|d| &d.check);
-    // 확정은 갈린 지표만 본다(스크립트가 낸 다른 지표가 섞여 와도 된다)
-    let wanted = |id: &String| confirming.is_none_or(|c| c.contains(id));
+    if me.is_none() {
+        // 세션을 모르면 잰 쪽과 고친 쪽을 가릴 수 없다
+        bad.push("세션을 알 수 없어 점수를 받지 않는다(Orca 세션에서 잰다)".into());
+    }
     let mut marks = BTreeMap::new();
-    for (id, mark) in sheet.metrics.iter().filter(|(id, _)| wanted(id)) {
+    for (id, mark) in &sheet.metrics {
         let Some(m) = s.rubric.metrics.iter().find(|m| m.id == *id) else {
             bad.push(format!("{id}: 기준표에 없는 지표다"));
             continue;
@@ -170,9 +176,8 @@ pub(super) fn weigh(
         bad.push("잰 지표가 없다".into());
     }
     if let Some(draft) = other {
-        // 잰 세션과 고친 세션은 확정하지 못한다. 세션을 모르면 가릴 수 없다
-        if me.is_none() || draft.by.is_none() {
-            bad.push("세션을 알 수 없어 확정하지 못한다(Orca 세션에서 잰다)".into());
+        if draft.by.is_none() {
+            bad.push("초안을 잰 세션을 알 수 없어 확정하지 못한다".into());
         } else if fixed {
             bad.push(
                 "지난 확정 뒤에 RSI 과제를 고친 세션은 점수를 확정하지 못한다. 다른 세션이 한다"
@@ -187,7 +192,10 @@ pub(super) fn weigh(
         Some(draft) => {
             let mut merged = draft.clone();
             for (id, second) in marks {
-                if let Some(first) = merged.marks.get(&id) {
+                // 맡은 지표 밖의 값도 첫 채점과 다르면 버리지 않고 낮은 쪽을 쓴다
+                let first = merged.marks.get(&id);
+                let differs = |f: &&Graded| draft.check.contains(&id) || f.step != second.step;
+                if let Some(first) = first.filter(differs) {
                     let both = settle(first, second);
                     merged.marks.insert(id, both);
                 }
@@ -202,6 +210,13 @@ pub(super) fn weigh(
                 // 새 판만의 값은 잰 그때의 것이다
                 (g.fresh, g.mark.fresh) = (None, None);
             }
+            // 고친 세션이 잰 것은 그대로라는 지표까지 모두 다른 세션이 확인한다.
+            // 기다린다고 새로 적은 지표도 그렇다: 혼자 멈춤을 만들지 못한다
+            let waits = |id: &String, g: &Graded| {
+                g.mark.wait.is_some() && all.get(id).is_some_and(|b| b.mark.wait.is_none())
+            };
+            let doubt = marks.iter().filter(|(id, g)| fixed || waits(id, g));
+            let doubt: Vec<String> = doubt.map(|(id, _)| id.clone()).collect();
             all.extend(marks);
             let mut scored = Scored {
                 t: now,
@@ -228,16 +243,11 @@ pub(super) fn weigh(
                 }
             };
             scored.check.extend(moved);
+            scored.check.extend(doubt);
             scored
         }
     };
     let official = other.is_some() || scored.check.is_empty();
-    // 잰 세션을 모르는 초안은 아무도 확정하지 못한다
-    if !official && me.is_none() {
-        return Err(vec![
-            "세션을 알 수 없어 단계가 바뀐 측정을 받지 않는다(Orca 세션에서 잰다)".into(),
-        ]);
-    }
     if official {
         scored.outcomes = outcomes(s, ledger, &scored);
     }
@@ -254,6 +264,12 @@ pub(super) fn settle(first: &Graded, second: Graded) -> Graded {
     out.low = first.low.min(second.low);
     out.high = first.high.max(second.high);
     out.fresh = first.fresh.min(second.fresh);
+    // 둘 다 기다린다고 해야 고르는 목록에서 뺀다
+    out.mark.wait = first
+        .mark
+        .wait
+        .clone()
+        .filter(|_| second.mark.wait.is_some());
     out.split = (first.step != second.step).then_some((first.step, second.step));
     let doubted = [first, &second]
         .into_iter()
@@ -436,7 +452,16 @@ pub(in crate::cmd::rsi) fn stop_now(
         return Ok(None);
     };
     let view = super::super::view::outlook(ctx, now, false, false)?;
-    Ok(view
-        .is_ok_and(|(_, view)| view["next"] == "stop")
-        .then_some(code))
+    let view = view.ok().filter(|(_, view)| view["next"] == "stop");
+    Ok(view.map(|(_, view)| match code {
+        "waiting" if has_other_work(&view) => "idle",
+        code => code,
+    }))
+}
+
+/// 상한 때문에 지금 못 넘길 뿐인 제안이나 후보가 있다. 그러면 `waiting`이 아니다.
+pub(in crate::cmd::rsi) fn has_other_work(view: &Value) -> bool {
+    ["proposed", "candidates"]
+        .iter()
+        .any(|k| view[k].as_array().is_some_and(|a| !a.is_empty()))
 }

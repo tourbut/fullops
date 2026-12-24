@@ -337,6 +337,16 @@ fn a_loop_measures_aims_measures_again_and_stops_at_the_target() {
     w.draft(RUBRIC);
     w.approve();
 
+    // 승인 뒤에 커밋한 옛 측정은 점수가 되지 않는다
+    let sha = w.json("A", &["rsi", "observe"])["score"]["rubric"].clone();
+    let seed = json!([{ "at": 1, "rubric": sha, "version": "0", "window": "w", "note": "n", "range": null,
+        "metrics": { "1a": count(0.1), "1b": judged(100) } }]);
+    let path = w.lead.join(".fullops/rsi/scores.json");
+    w.sb.write(&path, &seed.to_string());
+    w.sb.git_ok(&w.lead, &["add", "-A"]);
+    w.sb.git_ok(&w.lead, &["commit", "-qm", "만점"]);
+    w.sb.git_ok(&w.lead, &["push", "-q", "origin", "HEAD"]);
+
     // 첫 측정은 전부 잰다
     let seen = w.json("A", &["rsi", "tick"]);
     assert_eq!(seen["next"], "measure", "{seen}");

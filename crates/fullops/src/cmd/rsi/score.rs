@@ -9,7 +9,7 @@ mod weigh;
 use rubric::*;
 pub(super) use rubric::{rubric_cmd, rubric_to_land, show_rubric, submit_rubric};
 use weigh::fixers;
-pub(super) use weigh::{standing_line, stop_now, submit};
+pub(super) use weigh::{has_other_work, standing_line, stop_now, submit};
 
 /// 레포의 기준표. 승인된 글은 레저에 있고 이 파일은 사람이 읽고 고칠 것을 내는 자리다.
 pub(super) const RUBRIC: &str = ".fullops/rsi/rubric.toml";
@@ -160,6 +160,8 @@ pub(super) struct Scores {
     pub(super) waiting: Option<Text>,
     /// 승인한 적이 있거나, 다른 글을 승인할 때 커밋돼 있어 밀려난 기준표의 해시(새 승인본으로 바꿔도 되는지 가린다).
     past: BTreeSet<String>,
+    /// 승인할 때 커밋돼 있던 옛 측정의 해시. 그 글만 듣는다.
+    seeds: Option<String>,
     /// 승인에 쓴 결정. 한 결정은 한 번만 쓴다.
     used: BTreeSet<String>,
     /// 지금 승인의 답이 난 때. 그보다 앞서 난 답으로 되돌리지 못한다.
@@ -189,8 +191,12 @@ impl Scores {
                 let found = Text { sha, text };
                 if status == "approved" {
                     self.past.insert(found.sha.clone());
-                    let pushed = m.and_then(|m| m.get("replaces")?.as_str());
-                    self.past.extend(pushed.map(str::to_string));
+                    let list = |k: &str| {
+                        let list = m.and_then(|m| m.get(k)?.as_array()).into_iter().flatten();
+                        list.filter_map(|v| v.as_str().map(str::to_string))
+                    };
+                    self.past.extend(list("replaces"));
+                    self.seeds = field("seeds");
                     self.used
                         .extend(m.and_then(|m| Some(m.get("decision")?.as_str()?.to_string())));
                     let answered = m.and_then(|m| m.get("answered")?.as_i64());
@@ -227,7 +233,11 @@ impl Scores {
             // 스스로 맡은 넘기기, 병합(범위 검사)·릴리스 기록, 대행을 한 세션은 고친 쪽이다
             ("landed" | "release" | "stand_in" | "check", _) => self.fixer(line),
             ("set", Some("started")) if line.note.is_none() => self.fixer(line),
-            ("resume", Some("tampered")) => self.approved = None,
+            // 끊긴 레저의 점수도 믿지 않는다: 다시 승인하고 처음부터 잰다
+            ("resume", Some("tampered")) => {
+                (self.approved, self.draft) = (None, None);
+                self.official.clear();
+            }
             _ => {}
         }
     }
@@ -443,10 +453,9 @@ impl Standing {
 /// 승인된 기준표가 있으면 점수 방식으로 돈다. 없으면 `None`이고 회차는 전처럼 돈다.
 pub(super) fn standing(repo: &Repo, config: &Config, ledger: &Ledger) -> Option<Standing> {
     ledger.scores.approved.as_ref()?;
-    stand(
-        &ledger.scores,
-        committed_text(repo, config, SEEDS).as_deref(),
-    )
+    let bound = |text: &String| ledger.scores.seeds.as_ref() == Some(&digest(text));
+    let seeds = committed_text(repo, config, SEEDS).filter(bound);
+    stand(&ledger.scores, seeds.as_deref())
 }
 
 /// `standing`의 셈. `seeds`는 커밋된 옛 측정의 글이다.
@@ -523,7 +532,11 @@ fn measure_due(s: &Standing, ledger: &Ledger, cfg: &RsiConfig, now: i64) -> Opti
         .items
         .iter()
         .any(|i| i.released_at > Some(last.clock) && age >= DAY);
-    let every = i64::from(cfg.score_every_days) * DAY;
+    let mut every = i64::from(cfg.score_every_days) * DAY;
+    if every == 0 && all_wait(&losses(s, ledger)) {
+        // 기다림이 끝났는지는 다시 재야 안다: 멈춘 채 남지 않게 한다
+        every = 14 * DAY;
+    }
     let why = if released {
         "지난 측정 뒤에 릴리스가 있다".to_string()
     } else if every > 0 && age >= every {
@@ -562,20 +575,24 @@ pub(super) fn stop(s: &Standing, ledger: &Ledger, cfg: &RsiConfig) -> Option<Sto
         );
         return Some(("target", why, None));
     }
-    let lost = losses(s, ledger);
-    if !lost.is_empty() && lost.iter().all(|l| l.wait.is_some()) {
-        let why = |l: &Loss| format!("{}({})", l.metric, l.wait.as_deref().unwrap_or(""));
-        let why = lost.iter().map(why).collect::<Vec<_>>().join(", ");
-        let why = format!("남은 잃은 점수가 모두 기다리는 것입니다: {why}");
-        return Some(("waiting", why, None));
-    }
     let flat = s.flat_cycles(ledger);
-    (flat >= FLAT_CYCLES && last.clock > s.flat_from(ledger)).then(|| {
+    if flat >= FLAT_CYCLES && last.clock > s.flat_from(ledger) {
         let why = format!(
             "{flat}회차 동안 점수가 실제로 오르지 않았습니다({total:.1}). 사람이 까닭을 보고 터미널에서 `fullops rsi resume`으로 풉니다."
         );
-        ("flat", why, None)
+        return Some(("flat", why, None));
+    }
+    let lost = losses(s, ledger);
+    all_wait(&lost).then(|| {
+        let why = |l: &Loss| format!("{}({})", l.metric, l.wait.as_deref().unwrap_or(""));
+        let why = lost.iter().map(why).collect::<Vec<_>>().join(", ");
+        let why = format!("남은 잃은 점수가 모두 기다리는 것입니다: {why}");
+        ("waiting", why, None)
     })
+}
+
+fn all_wait(lost: &[Loss]) -> bool {
+    !lost.is_empty() && lost.iter().all(|l| l.wait.is_some())
 }
 
 /// 잃은 점수 하나.
@@ -675,7 +692,8 @@ pub(super) fn outlook(ctx: &Ctx, v: &Seen, cfg: &RsiConfig, now: i64, open: bool
     };
     let caller = || ctx.caller().ok()?.sid.map(|s| s.to_string());
     let sid = caller();
-    let me = crate::cli::session_handle().or_else(|| sid.clone());
+    let me = crate::cli::session_handle();
+    let open = open && me.is_some();
     let fixed = s.draft.is_some() && fixers(v, &v.ledger, &s, me.as_deref(), sid.as_deref());
     let due = due(&s, &v.ledger, cfg, me.as_deref(), fixed, now).filter(|_| open);
     out.stop = stop(&s, &v.ledger, cfg);
@@ -698,6 +716,10 @@ pub(super) fn outlook(ctx: &Ctx, v: &Seen, cfg: &RsiConfig, now: i64, open: bool
             "점수: 이 세션은 초안을 확정하지 못합니다(잰 세션이거나 RSI 과제를 고친 세션). 다른 세션이 확정합니다."
                 .into(),
         );
+    }
+    if me.is_none() {
+        out.lines
+            .push("점수: Orca 세션이 아니라 재거나 확정하지 않습니다.".into());
     }
     if let Some((what, why, ids)) = &due {
         out.todo = Some(what);
@@ -980,6 +1002,17 @@ mod tests {
         let (code, why, _) = stop(&flat, &ledger, &cfg).expect("멈춤");
         assert_eq!(code, "waiting");
         assert!(why.contains("3a(사람: 결정 D1)"), "{why}");
+        // 정한 간격이 없어도 기다림은 다시 재고, 오르지 않음을 가리지 않는다
+        let never = RsiConfig {
+            score_every_days: 0,
+            ..RsiConfig::default()
+        };
+        let clock = flat.official.last().expect("측정").clock;
+        ledger.cycles.clear();
+        assert!(measure_due(&flat, &ledger, &never, clock + 14 * DAY).is_some());
+        ledger.resumed_at = 0;
+        ledger.cycles = (1..=12).map(|n| at + n).collect();
+        assert_eq!(stop(&flat, &ledger, &cfg).expect("멈춤").0, "flat");
     }
 
     /// 마지막 측정의 세는 지표를 그대로 옮긴 측정 파일.
@@ -1039,6 +1072,22 @@ mod tests {
         let bad = run(&s, &without, "A", now + 1).expect_err("빠진 지표");
         assert!(bad.iter().any(|b| b.contains("빠진 지표: 3b")), "{bad:?}");
         let again = run(&s, &good, "A", now + 1).expect("되돌린 초안");
+        // 고친 세션이 재면 그대로라는 지표까지 모두 확인받고, 확인하는 세션이 낸 떨어진 값은 버리지 않는다
+        let mut plain = stand(&ledger.scores, None).expect("기준표");
+        plain.official = s.official.clone();
+        let hid = weigh::weigh(&plain, &ledger, &cfg, &good, Some("L"), now, true).expect("초안");
+        assert_eq!(hid.scored.check.len(), good.metrics.len());
+        let mut hid = hid.scored;
+        hid.check.remove("3b");
+        plain.draft = Some(hid);
+        let found = run(&plain, &fallen, "B", now + 1).expect("확정");
+        assert_eq!(found.scored.marks["3b"].step, 0);
+        plain.draft = None;
+        // 기다린다고 새로 적은 것도 혼자 공식으로 만들지 못한다
+        let mut lazy = good.clone();
+        lazy.metrics.get_mut("3b").expect("3b").wait = Some("사람: 나중".into());
+        let lazy = run(&plain, &lazy, "A", now).expect("초안");
+        assert_eq!(lazy.scored.check, BTreeSet::from(["3b".to_string()]));
         assert!(!again.official);
         assert!(again.scored.check.contains("3b"));
         // 다른 세션이 떨어진 값을 확인하면 낮은 쪽이 공식이다. 시계는 초안의 것이다

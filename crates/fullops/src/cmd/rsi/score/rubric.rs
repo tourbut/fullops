@@ -293,10 +293,15 @@ pub(in crate::cmd::rsi) fn rubric_cmd(
         return refuse(&format!("기준표가 맞지 않습니다: {}", bad.join("; ")));
     }
     // 이 승인으로 밀려나는 커밋된 글. 다시 묻지 않고 `land`가 승인본으로 바꾼다(커밋하지 않은 글은 덮지 않는다)
-    let replaces = committed_text(repo, config, RUBRIC)
-        .map(|text| digest(&text))
-        .filter(|sha| *sha != t.sha);
-    let more = json!({ "replaces": replaces, "decision": decision, "decided_by": approver(d), "answered": d.closed_at, "before": approved.map(|a| &a.sha) });
+    let committed = [
+        committed_text(repo, config, RUBRIC),
+        text_at(repo, "HEAD".into(), RUBRIC),
+    ];
+    let committed = committed.iter().flatten().map(|text| digest(text));
+    let replaces: BTreeSet<String> = committed.filter(|sha| *sha != t.sha).collect();
+    // 옛 측정도 승인할 때의 글에 묶는다: 나중에 커밋한 만점을 공식으로 치지 않는다
+    let seeds = committed_text(repo, config, SEEDS).map(|text| digest(&text));
+    let more = json!({ "replaces": replaces, "seeds": seeds, "decision": decision, "decided_by": approver(d), "answered": d.closed_at, "before": approved.map(|a| &a.sha) });
     append(repo, &rubric_line(now, "approved", &t.sha, &t.text, more))?;
     ctx.print(
         &format!(

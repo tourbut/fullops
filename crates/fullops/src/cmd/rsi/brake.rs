@@ -331,7 +331,10 @@ pub(super) fn gate_cmd(ctx: &Ctx, now: i64) -> Result<u8, CliError> {
         && view["next"] == "stop"
     {
         // 점수로 멈춘 것이면 그 까닭을 낸다(target·flat·waiting)
-        if let Some(why) = view["score"]["stop"]["why"].as_str() {
+        let stop = &view["score"]["stop"];
+        if let Some(why) = stop["why"].as_str()
+            && !(stop["code"] == "waiting" && score::has_other_work(&view))
+        {
             let code = match view["score"]["stop"]["code"].as_str() {
                 Some("target") => "target",
                 Some("flat") => "flat",
