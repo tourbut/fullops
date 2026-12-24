@@ -189,7 +189,8 @@ pub(super) fn outlook(
         && cfg.dream_every_cycles > 0
         && since_dream >= cfg.dream_every_cycles
         && work_count(&work, &overflow) > 0;
-    let score = score::outlook(ctx, &v, cfg, now);
+    // 회차를 열지 않는 자리에서는 재지도 않는다: 잰 것을 기록할 회차가 없다
+    let score = score::outlook(ctx, &v, cfg, now, !idle(reachable, &v.ledger));
     let dream_due = dream_due && score.stop.is_none();
     let proposed: Vec<&Item> = v
         .ledger

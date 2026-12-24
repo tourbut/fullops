@@ -292,7 +292,11 @@ pub(in crate::cmd::rsi) fn rubric_cmd(
     if let Err(bad) = parse_rubric(&t.text) {
         return refuse(&format!("기준표가 맞지 않습니다: {}", bad.join("; ")));
     }
-    let more = json!({ "decision": decision, "decided_by": approver(d), "answered": d.closed_at, "before": approved.map(|a| &a.sha) });
+    // 이 승인으로 밀려나는 커밋된 글. 다시 묻지 않고 `land`가 승인본으로 바꾼다(커밋하지 않은 글은 덮지 않는다)
+    let replaces = committed_text(repo, config, RUBRIC)
+        .map(|text| digest(&text))
+        .filter(|sha| *sha != t.sha);
+    let more = json!({ "replaces": replaces, "decision": decision, "decided_by": approver(d), "answered": d.closed_at, "before": approved.map(|a| &a.sha) });
     append(repo, &rubric_line(now, "approved", &t.sha, &t.text, more))?;
     ctx.print(
         &format!(
@@ -318,18 +322,19 @@ pub(in crate::cmd::rsi) fn show_rubric(ctx: &Ctx) -> Result<u8, CliError> {
     Ok(EXIT_OK)
 }
 
-/// 승인된 글 중 레포에 커밋할 것. 파일이나 HEAD의 글이 없거나 예전에 승인한 글일 때만이다(사람이 고치던 글을 덮지 않는다).
+/// 승인된 글 중 레포에 커밋할 것. 파일이 없거나 밀려난 글일 때, 파일은 승인본인데 HEAD가 다를 때다(사람이 고치던 글을 덮지 않는다).
 pub(in crate::cmd::rsi) fn rubric_to_land(repo: &Repo) -> Option<String> {
     let scores = read_ledger(repo).scores;
     let approved = scores.approved?;
-    let stale = |text: &Option<String>| {
-        text.as_deref()
-            .map(digest)
-            .is_none_or(|sha| sha != approved.sha && scores.past.contains(&sha))
-    };
     let file = std::fs::read_to_string(repo.root.join(RUBRIC)).ok();
-    // 사람이 고친 파일을 그대로 승인했으면 파일은 같고 커밋만 없다
-    let same = file.as_deref().map(digest).as_ref() == Some(&approved.sha);
-    let found = stale(&file) || (same && stale(&text_at(repo, "HEAD".into(), RUBRIC)));
+    let found = match file.as_deref().map(digest) {
+        None => true,
+        // 사람이 고친 파일을 그대로 승인했으면 파일은 같고 커밋만 없다
+        Some(sha) if sha == approved.sha => {
+            let head = text_at(repo, "HEAD".into(), RUBRIC);
+            head.is_none_or(|text| digest(&text) != approved.sha)
+        }
+        Some(sha) => scores.past.contains(&sha),
+    };
     found.then_some(approved.text)
 }

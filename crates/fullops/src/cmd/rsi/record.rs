@@ -184,8 +184,8 @@ pub(super) fn record_cmd(
     };
     // 관찰: 신호 후보(이슈 조회는 하지 않는다)와 과제 수
     let found = candidates(&v.signals, prunes(&v.signals, &v.ledger), &v.ledger, now);
-    // 점수로 멈췄으면 다음 회차도 돌지 않는다. 남은 점수를 기다리는 멈춤은 다른 후보가 있으면 멈춤이 아니다
-    let halted = score::stop_now(&v, cfg).filter(|c| *c != "waiting" || found.is_empty());
+    // 점수로 멈췄으면 다음 회차도 돌지 않는다(`rsi gate`와 같은 판단)
+    let halted = score::stop_now(ctx, &v, cfg, now)?;
     let gate = match gate {
         "go" => halted.unwrap_or("go"),
         stop => stop,
@@ -289,7 +289,9 @@ pub(super) fn record_cmd(
         )?;
     }
     // 점수로 새로 멈추면 lead에게 한 번 알린다(자동화는 다음 사전 검사에서 말없이 멈춘다)
+    // 다른 할 일이 남았으면 `waiting`은 멈춤이 아니다
     let stopped = scored.iter().find_map(|r| r.stop.clone());
+    let stopped = stopped.filter(|s| s.0 != "waiting" || halted.is_some());
     if let Some((code, why, _)) = &stopped
         && let Some(to) = lead_address(&v.state, cfg)
         && let Err(e) = tell(repo, &to, "status", &format!("RSI 멈춤[{code}]"), why)

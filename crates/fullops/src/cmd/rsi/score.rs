@@ -158,7 +158,7 @@ pub(super) struct Scores {
     pub(super) approved: Option<Text>,
     /// 승인을 기다리는 초안.
     pub(super) waiting: Option<Text>,
-    /// 승인한 적이 있는 기준표의 해시(커밋된 옛 승인본을 새 승인본으로 바꿔도 되는지 가린다).
+    /// 승인한 적이 있거나, 다른 글을 승인할 때 커밋돼 있어 밀려난 기준표의 해시(새 승인본으로 바꿔도 되는지 가린다).
     past: BTreeSet<String>,
     /// 승인에 쓴 결정. 한 결정은 한 번만 쓴다.
     used: BTreeSet<String>,
@@ -189,6 +189,8 @@ impl Scores {
                 let found = Text { sha, text };
                 if status == "approved" {
                     self.past.insert(found.sha.clone());
+                    let pushed = m.and_then(|m| m.get("replaces")?.as_str());
+                    self.past.extend(pushed.map(str::to_string));
                     self.used
                         .extend(m.and_then(|m| Some(m.get("decision")?.as_str()?.to_string())));
                     let answered = m.and_then(|m| m.get("answered")?.as_i64());
@@ -236,10 +238,11 @@ impl Scores {
             .extend(by.map(|session| (line.t, session, line.id.clone())));
     }
 
-    /// 이 세션이 그 과제의 고친 쪽으로 이미 적혔다.
+    /// 공식 점수를 잰 뒤에 이 세션이 그 과제의 고친 쪽으로 이미 적혔다.
     pub(super) fn fixed_by(&self, id: &str, session: &str) -> bool {
+        let since = self.official.last().map_or(0, |s| s.clock);
         let mut all = self.fixers.iter();
-        all.any(|(_, s, i)| s == session && i.as_deref() == Some(id))
+        all.any(|(t, s, i)| *t > since && s == session && i.as_deref() == Some(id))
     }
 
     /// 점수 밖의 급한 과제(결함·보안·손실·주인 지시)로 적었다.
@@ -650,7 +653,8 @@ pub(super) struct Outlook {
     pub(super) work: bool,
 }
 
-pub(super) fn outlook(ctx: &Ctx, v: &Seen, cfg: &RsiConfig, now: i64) -> Outlook {
+/// `open`은 회차를 열 수 있는 자리인가다. 아니면 재거나 확정하라고 하지 않는다.
+pub(super) fn outlook(ctx: &Ctx, v: &Seen, cfg: &RsiConfig, now: i64, open: bool) -> Outlook {
     let mut out = Outlook::default();
     let scores = &v.ledger.scores;
     let asked = proposals(&v.repo, &v.config, scores);
@@ -673,7 +677,7 @@ pub(super) fn outlook(ctx: &Ctx, v: &Seen, cfg: &RsiConfig, now: i64) -> Outlook
     let sid = caller();
     let me = crate::cli::session_handle().or_else(|| sid.clone());
     let fixed = s.draft.is_some() && fixers(v, &v.ledger, &s, me.as_deref(), sid.as_deref());
-    let due = due(&s, &v.ledger, cfg, me.as_deref(), fixed, now);
+    let due = due(&s, &v.ledger, cfg, me.as_deref(), fixed, now).filter(|_| open);
     out.stop = stop(&s, &v.ledger, cfg);
     let losses = losses(&s, &v.ledger);
     out.work = losses.iter().any(|l| l.wait.is_none());
@@ -689,7 +693,7 @@ pub(super) fn outlook(ctx: &Ctx, v: &Seen, cfg: &RsiConfig, now: i64) -> Outlook
             ask_line(&t.sha)
         ));
     }
-    if s.draft.is_some() && due.is_none() {
+    if open && s.draft.is_some() && due.is_none() {
         out.lines.push(
             "점수: 이 세션은 초안을 확정하지 못합니다(잰 세션이거나 RSI 과제를 고친 세션). 다른 세션이 확정합니다."
                 .into(),
@@ -1043,6 +1047,8 @@ mod tests {
         assert!(done.official);
         assert_eq!(done.scored.marks["3b"].step, 0);
         assert_eq!(done.scored.clock, now + 1);
+        // 한쪽만 달라졌다고 한 것은 실제로 달라진 것이 아니다
+        assert_eq!(cause_of(&done.scored.marks["3b"]), "method");
 
         // 확정은 고친 세션에 주지 않는다
         let due = |fixed| due(&s, &ledger, &cfg, Some("B"), fixed, now + 9);
@@ -1083,6 +1089,12 @@ mod tests {
         // 병합의 범위 검사를 적은 세션도 고친 쪽이다
         assert!(ledger.scores.fixed_by("RSI-1", "M"));
         assert!(!ledger.scores.fixed_by("RSI-1", "B"));
+        // 그 뒤에 새로 잰 공식 점수가 있으면 다시 적어야 한다
+        let mut later = ledger.scores.clone();
+        let mut newer = s.last().expect("측정").clone();
+        newer.clock = clock + 11;
+        later.official.push(newer);
+        assert!(!later.fixed_by("RSI-1", "M"));
 
         // 릴리스 앞에 재고 릴리스 뒤에 확정했다
         let last = s.official.last_mut().expect("측정");

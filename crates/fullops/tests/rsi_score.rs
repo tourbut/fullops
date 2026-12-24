@@ -254,6 +254,80 @@ fn a_rubric_works_only_after_a_human_approves_that_text() {
     let head =
         w.sb.git_ok(&w.lead, &["show", "HEAD:.fullops/rsi/rubric.toml"]);
     assert!(head.contains("큰 도구"));
+
+    // 승인하지 않은 글이 커밋돼 있어도, 초안으로 승인받은 글이 그것을 밀어내고 다시 묻지 않는다
+    w.sb.write(&file, &RUBRIC.replace("작은 도구", "승인 없는 도구"));
+    w.sb.git_ok(&w.lead, &["commit", "-qam", "승인 없이"]);
+    w.sb.git_ok(&w.lead, &["push", "-q", "origin", "HEAD"]);
+    w.draft(&RUBRIC.replace("작은 도구", "새 도구"));
+    w.approve();
+    w.ok("A", &["rsi", "check", "rubric"]);
+    w.ok("lead", &["rsi", "land"]);
+    let head =
+        w.sb.git_ok(&w.lead, &["show", "HEAD:.fullops/rsi/rubric.toml"]);
+    assert!(head.contains("새 도구"));
+}
+
+/// 넘길 곳이 없어 회차를 열지 않는 자리에서는 재라고 하지 않는다. 남은 점수가 모두 기다려도 제안이 있으면 `record`와 `gate`가 함께 진행이라 한다.
+#[test]
+fn a_cycle_is_told_to_measure_or_stop_only_when_that_is_true() {
+    let w = World::new();
+    w.draft(RUBRIC);
+    w.approve();
+    let toml = w.lead.join(".fullops/fullops.toml");
+    let text = std::fs::read_to_string(&toml).unwrap();
+    let commit = |text: &str| {
+        w.sb.write(&toml, text);
+        w.sb.git_ok(&w.lead, &["commit", "-qam", "설정"]);
+        w.sb.git_ok(&w.lead, &["push", "-q", "origin", "HEAD"]);
+    };
+    commit(&text.replace("lead = \"term_lead\"\n", ""));
+    // lead 자리가 아닌 rsi 워크트리(분리된 HEAD)
+    let rsi = w.sb.path("rsi");
+    let path = rsi.to_string_lossy();
+    w.sb.git_ok(&w.lead, &["worktree", "add", "-q", "--detach", &path]);
+    let env = [("ORCA_AGENT_SESSION_ID", "A")];
+    let run = w.sb.fullops(&rsi, &["rsi", "tick", "--json"], &env, b"");
+    let seen: Value = serde_json::from_str(&run.stdout).expect("JSON");
+    assert_eq!(seen["records"]["cycle"], Value::Null, "{seen}");
+    assert_eq!(seen["next"], "stop", "{seen}");
+    assert_eq!(seen["score"]["todo"], Value::Null, "{seen}");
+    commit(&text);
+
+    let waits = |mut mark: Value| {
+        mark["wait"] = json!("사람: 결정");
+        mark
+    };
+    let sheet = || json!({ "1a": waits(count(4.0)), "1b": waits(judged(50)) });
+    w.ok("A", &["rsi", "tick"]);
+    assert_eq!(w.score("A", sheet()).code, Some(0));
+    let add = [
+        "rsi",
+        "add",
+        "--kind",
+        "improve",
+        "--title",
+        "t",
+        "--hypothesis",
+        "h",
+        "--done-when",
+        "d",
+    ];
+    w.ok("A", &add);
+    w.ok("B", &["rsi", "tick"]);
+    let run = w.score("B", sheet());
+    assert_eq!(run.code, Some(0), "{}", said(&run));
+    assert!(said(&run).contains("다음 회차: go"), "{}", said(&run));
+    assert!(!said(&run).contains("RSI 멈춤"), "{}", said(&run));
+    w.ok("B", &["rsi", "gate"]);
+    w.ok(
+        "A",
+        &["rsi", "set", "RSI-1", "--status", "dropped", "--note", "n"],
+    );
+    w.refused("B", &["rsi", "gate"], 2, "waiting");
+    w.ok("B", &["rsi", "tick"]);
+    let run = w.ok("B", &[&["rsi", "record"][..], &WORDS].concat());
+    assert!(said(&run).contains("다음 회차: waiting"), "{}", said(&run));
 }
 
 /// 측정은 다른 세션이 따로 채점해야 공식이 된다. 과제는 지표를 겨누고, 목표에 닿으면 멈춰 알린다.

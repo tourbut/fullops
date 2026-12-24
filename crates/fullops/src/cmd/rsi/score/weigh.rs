@@ -260,6 +260,10 @@ pub(super) fn settle(first: &Graded, second: Graded) -> Graded {
         .find(|g| g.mark.cause.as_deref().is_some_and(|c| c != "real"));
     if let Some(g) = doubted {
         (out.mark.cause, out.mark.why) = (g.mark.cause.clone(), g.mark.why.clone());
+    } else if first.mark.cause.is_some() != second.mark.cause.is_some() {
+        // 한 채점만 앞 점수에서 바뀌었다고 했다: 둘 다 `real`이라 해야 실제로 달라진 것이다
+        let why = "한 채점에서만 단계가 바뀌었다".to_string();
+        (out.mark.cause, out.mark.why) = (Some("method".into()), Some(why));
     }
     out
 }
@@ -419,9 +423,20 @@ pub(in crate::cmd::rsi) fn standing_line(v: &Seen, cfg: &RsiConfig) -> Option<St
     Some(format!("- {}", head_line(&s, last, cfg)))
 }
 
-/// 방금 적은 측정까지 본 점수 쪽 멈춤.
-pub(in crate::cmd::rsi) fn stop_now(v: &Seen, cfg: &RsiConfig) -> Option<&'static str> {
+/// 방금 적은 측정까지 본 점수 쪽 멈춤. 판정이나 넘길 것이 남았으면 `rsi gate`처럼 멈춤이 아니다.
+pub(in crate::cmd::rsi) fn stop_now(
+    ctx: &Ctx,
+    v: &Seen,
+    cfg: &RsiConfig,
+    now: i64,
+) -> Result<Option<&'static str>, CliError> {
     let ledger = read_ledger(&v.repo);
-    let s = standing(&v.repo, &v.config, &ledger)?;
-    stop(&s, &ledger, cfg).map(|(code, ..)| code)
+    let s = standing(&v.repo, &v.config, &ledger);
+    let Some((code, ..)) = s.and_then(|s| stop(&s, &ledger, cfg)) else {
+        return Ok(None);
+    };
+    let view = super::super::view::outlook(ctx, now, false, false)?;
+    Ok(view
+        .is_ok_and(|(_, view)| view["next"] == "stop")
+        .then_some(code))
 }
