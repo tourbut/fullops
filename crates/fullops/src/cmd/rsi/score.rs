@@ -490,8 +490,11 @@ pub(super) fn stand(scores: &Scores, seeds: Option<&str>) -> Option<Standing> {
             outcomes: Vec::new(),
         })
     };
+    // 때가 미래로 적힌 측정은 다음 차례를 막는다
+    let now = fullops_store::now();
     let official = seeds
         .into_iter()
+        .filter(|s| s.at <= now)
         .filter_map(of)
         .chain(scores.official.iter().cloned())
         // 다른 기준표로 잰 점수와는 견주지 않는다
@@ -568,7 +571,12 @@ fn measure_due(s: &Standing, ledger: &Ledger, cfg: &RsiConfig, now: i64) -> Opti
     // 기다림이 끝났는지도 다시 재야 안다
     let waits = |id: &String| last.marks.get(id).is_some_and(|g| g.mark.wait.is_some());
     let ids = ids.filter(|m| m.by == By::Count || touched.contains(m.id.as_str()) || waits(&m.id));
-    Some(("measure", why, ids.map(|m| m.id.clone()).collect()))
+    let mut ids: Vec<String> = ids.map(|m| m.id.clone()).collect();
+    if ids.is_empty() {
+        // 세는 지표가 없는 기준표: 잴 것이 없으면 차례가 끝나지 않으므로 전부 다시 잰다
+        ids = s.rubric.metrics.iter().map(|m| m.id.clone()).collect();
+    }
+    Some(("measure", why, ids))
 }
 
 /// 점수로 멈출 까닭: 목표에 닿음, 오르지 않음. 확정된 점수만 본다.
@@ -958,6 +966,11 @@ mod tests {
         let (what, _, ids) = due(&ledger, &s, at + 14 * DAY).expect("간격");
         assert_eq!((what, ids.len()), ("measure", 11));
         assert!(!ids.contains(&"8a".to_string()));
+        let mut judged = stand(&ledger.scores, None).expect("기준표");
+        judged.official = s.official.clone();
+        judged.rubric.metrics.retain(|m| m.by == By::Judge);
+        let (_, _, ids) = due(&ledger, &judged, at + 14 * DAY).expect("간격");
+        assert_eq!(ids.len(), 17);
 
         let line = |ev: &str, t: i64| Line {
             t,

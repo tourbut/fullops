@@ -299,7 +299,7 @@ pub(in crate::cmd::rsi) fn rubric_cmd(
     if ledger.scores.used.contains(decision) {
         return refuse("이미 승인에 쓴 결정입니다. 새로 묻습니다.");
     }
-    if approved.is_some() && d.closed_at.is_none_or(|t| t <= ledger.scores.answered) {
+    if d.closed_at.is_none_or(|t| t <= ledger.scores.answered) {
         return refuse("지금 기준표를 승인한 답보다 먼저 난 답입니다. 새로 묻습니다.");
     }
     // 보호 경로 면제와 같은 규칙: 사람 입력이 확인된 답만 받는다
