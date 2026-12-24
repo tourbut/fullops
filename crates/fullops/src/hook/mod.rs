@@ -146,6 +146,8 @@ fn decode_snake(
             .map(clip),
         agent_id: text(&v, "agent_id"),
         awaiting: false,
+        waits: Vec::new(),
+        merging: false,
     };
     Ok((input, v))
 }

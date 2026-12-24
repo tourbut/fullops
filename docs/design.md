@@ -582,7 +582,8 @@ for f in sorted(glob.glob(sys.argv[1] + '/fullops/usage/*.jsonl')):  # 인자: g
   "dispatch": { "id": "dsp_01", "task": "task_9", "bound_by": "preamble" },
   "routed": ["PAY-12"],
   "blocks": { "X-07": { "fp": "9c1e…", "turn": 3 } },
-  "noticed": ["hook-error:io", "plan-parse"] }
+  "noticed": ["hook-error:io", "plan-parse"],
+  "waits": { "b1a2c3": 1764547200 } }
 ```
 
 - `host`: `claude`·`codex`·`grok`·`agy`. hook 인자로 고른 어댑터의 ID다(7.2절).
@@ -796,7 +797,7 @@ pub struct ToolCall {                    // 어댑터가 호스트의 도구 이
 }
 ```
 
-환경 변수는 `ORCA_TERMINAL_HANDLE`, `ORCA_AGENT_SESSION_ID`, `ORCA_CLI_COMMAND`, `GROK_HOOK_EVENT`(7.1절)를 읽는다. `stop_hook_active`는 쓰지 않는다(7.6절). Stop의 `background_tasks`(Claude Code)는 X-01·X-03이 기다리는 중인지 볼 때만 쓴다: `status`가 `running`인 `subagent`·`workflow`, 그리고 명령이 끝이 있는 결과(시험·빌드·lint·CI·바깥을 확인하는 폴링)임을 알 수 있는 `shell`·`monitor`만 센다(`running.rs`). 개발 서버, `tail -f`, 자기만 하는 `sleep`, 모르는 스크립트, 잘린 명령, 그 밖의 종류, `session_crons`는 세지 않는다. X-05는 쓰지 않는다.
+환경 변수는 `ORCA_TERMINAL_HANDLE`, `ORCA_AGENT_SESSION_ID`, `ORCA_CLI_COMMAND`, `GROK_HOOK_EVENT`(7.1절)를 읽는다. `stop_hook_active`는 쓰지 않는다(7.6절). Stop의 `background_tasks`(Claude Code)는 X-01·X-03이 기다리는 중인지 볼 때만 쓴다: `status`가 `running`인 `subagent`·`workflow`, 그리고 명령이 끝이 있는 결과(시험·빌드·lint·CI·바깥을 확인하는 폴링)임을 알 수 있는 `shell`·`monitor`만 센다(`running.rs`). 개발 서버, `tail -f`, 자기만 하는 `sleep`, 모르는 스크립트, 잘린 명령, 그 밖의 종류, `session_crons`는 세지 않는다. 명령은 그 작업을 처음 본 Stop부터 한 시간(`running::WAIT_LIMIT`)까지만 센다. 호스트가 시작 시각을 주지 않으므로 세션 파일의 `waits`에 처음 본 시각을 적는다. 하위 에이전트와 워크플로에는 한계가 없다. X-05는 쓰지 않는다.
 
 하위 에이전트의 도구 호출도 부모의 세션 ID로 PreToolUse를 탄다(`agent_id`가 붙는다). v1은 부모의 호출과 구분하지 않는다. 호스트의 worktree 격리로 다른 워크트리에서 도는 서브에이전트의 호출은 그 워크트리에서 레포를 찾으므로 세션 파일이 없고 좌석이 브랜치로만 정해진다. 병렬 안내(8.15절)는 격리를 쓰지 않게 한다.
 
@@ -1056,7 +1057,7 @@ P-02의 분류. 프롬프트의 앞 공백과 줄바꿈을 뗀 글을 P라 한�
 | T-06 | lead, coor 모드 | 편집 대상이 있는 인박스이고 그 front matter의 `route`가 `design`·`product`이며 `from`이 `lead`가 아니다 | Deny | 통과 | 설계 역할에 넘긴다: `fullops dispatch <KEY> --role <설계 역할>` |
 | T-07 | 좌석이 `Role { kind: Design }` | 편집 대상 경로가 `.fullops/` 밖이고 확장자가 코드 확장자 목록에 있다 | Deny | 통과 | 지시서에 적어 구현 역할에 넘긴다 |
 | T-08 | 전부 | 도구가 `SubAgent`이고 병렬 방침(8.15절)이 아래 (e)~(g) 중 하나에 걸린다. `parallel`이 `on`·`ultra`면 걸리지 않는다 | Deny | 통과 | (e) 직접 처리한다. 방침은 사람이 `fullops.toml`의 `parallel`로 바꾼다 (f) 지시에 `Purpose: research` 또는 `Purpose: review`와 `read only`를 적는다 (g) 읽기 전용 조사·리뷰로 좁히거나 직접 처리한다. 구현을 맡기려면 사람이 `parallel`을 `on`으로 바꾼다 |
-| T-09 | 전부 | `GitCommit`이 있고 링크 없는 QA 미디어가 커밋 대상에 있다(아래) | Deny | 통과 | 보고서 판정 항목에 링크하거나 `<과제 폴더>/raw/`로 옮긴다 |
+| T-09 | 전부 | `GitCommit`이 있고 링크 없는 QA 미디어가 커밋 대상에 있다(아래). 같은 Bash 명령이 커밋 앞에서 지운 미디어(`rm -f <파일>`)와 here-doc으로 보고서에 적은 링크는 반영한다. 그 앞의 조각을 모두 알 때만이고(`certain.rs`), 이미 스테이지에 오른 미디어는 지워도 대상이다 | Deny | 통과 | 보고서 판정 항목에 링크하거나 `<과제 폴더>/raw/`로 옮긴다 |
 | T-10 | 전부 | 편집이 차수 이름의 새 과제 폴더 아래 `qa/`에 쓴다(아래) | Deny | 통과 | 기존 `tasks/<KEY>/qa/report.md`에 절을 덧붙인다. 재작업은 `fullops task reopen` |
 | T-11 | lead | `OrcaCheck { peek: false }` | 효과: Orca `orchestration check [--run R] --peek`(2.5초)를 불러 8.6절과 같은 방법으로 completion과 메시지를 기록한다. 판정은 통과 | 통과 | - |
 | T-12 | 전부 | Intent에 `Fullops`가 있다 | 효과: `current.json` 쓰기. 판정은 통과 | 통과 | - |
@@ -1067,7 +1068,7 @@ P-02의 분류. 프롬프트의 앞 공백과 줄바꿈을 뗀 글을 P라 한�
 | T-17 | 전체 | 셸 명령에 `fullops … rsi … resume`이 있다(아래) | Deny | 통과(명령을 나누지 못했다) | 멈춘 이유를 사용자에게 알리고 회차를 끝낸다. 브레이크는 사람이 터미널에서 직접 `fullops rsi resume`으로 푼다 |
 | T-18 | 전체 | 편집 도구의 대상이나, 읽기 전용이 아닌 셸 명령이 가리킨 경로가 RSI 기록 폴더(`…/fullops/rsi`) 아래다(아래) | Deny | 통과 | `fullops rsi add\|set\|lesson\|dream\|pause`로 적는다. 읽기는 `fullops rsi observe` |
 | T-19 | 전체 | 셸 명령이 범위 없는 파괴적 정리(`docker`·`podman`의 `volume prune`·`system prune`·`image prune -a`에 `--filter`가 없다)이거나, 재귀 삭제(`rm -r`·`Remove-Item -Recurse`)나 `git clean`의 대상이 작업 폴더 밖이다(아래) | Deny | 통과 | 이 작업이 만든 대상만 이름이나 `--filter label=<프로젝트>`로 지정해 지운다. 지울 경로는 작업 폴더 안에서 적는다. 범위 밖 정리가 꼭 필요하면 사람에게 맡긴다 |
-| T-20 | worker | 셸 명령이 강제 push(`--force`·`-f`·`--force-with-lease`·`+<ref>`), `git reset --hard`, 강제 브랜치 삭제(`branch -D`, `--delete --force`)다 | Deny | 통과 | 멈추고 preamble의 Orca `ask`로 lead에게 무엇을 왜 지우거나 덮어쓰려는지 묻는다. 내 변경만 되돌리려면 `git revert`나 새 커밋, 브랜치 정리는 lead의 `fullops merge`에 맡긴다 |
+| T-20 | worker | 셸 명령이 강제 push(`--force`·`-f`·`--force-with-lease`·`+<ref>`), `git reset --hard`, 강제 브랜치 삭제(`branch -D`, `--delete --force`)다. 이 워크트리의 HEAD 기록에 그 브랜치에서 한 커밋이 있고 tip이 통합 기준 ref의 조상인 브랜치의 삭제는 뺀다. 기준·역할 브랜치, 이름이나 앞 조각을 모르는 명령, 다른 위험한 git과 함께 부른 삭제는 그대로 걸린다. git 상한(2.2절) 때문에 한 번에 하나만 확인한다 | Deny | 통과 | 멈추고 preamble의 Orca `ask`로 lead에게 무엇을 왜 지우거나 덮어쓰려는지 묻는다. 내 변경만 되돌리려면 `git revert`나 새 커밋, 브랜치 정리는 lead의 `fullops merge`에 맡긴다 |
 
 T-05의 조건:
 
@@ -1120,11 +1121,11 @@ RSI 기록과 브레이크(T-17·T-18. 2.7.0. 8.16절). 가변 하네스가 자�
 |---|---|---|---|---|---|---|
 | X-00 | 전부 | 정책 오류 | BlockOnce | 오류 종류 | - | 설정을 고치거나 새 세션 |
 | X-01 | 좌석이 `Lead`·`Role`이고 하위 worker(`sub`)가 아니다. 하위 worker의 변경은 부모의 워크트리에 있고 부모의 X-01이 본다 | 하위 작업 남음(6.6절)이 거짓이고, `changed()`가 비어 있지 않고, `pass_covers(HEAD)`가 거짓이거나 작업 트리에 대상 파일의 미커밋 변경이 있다. 기다리는 중이면 건너뛴다: 도는 백그라운드 결과(7.2절의 `background_tasks`), 배정된 세션의 답 없는 질문(X-03과 같은 Orca 확인. `state.json`의 기록만으로는 치지 않는다), dev 직접 작업이면 주 담당 인박스의 과제에 묶인 열린 결정(만료 전이고, 카드가 아니고, 물은 뒤 사람 턴이 없다. 턴 기록이 없으면 치지 않는다. 한계: 세션이 스스로 `decision add`를 하고 멈추면 다음 사람 입력까지 통과한다)이나 그 과제의 가장 새 배정을 Orca가 `live`로 확인한 때. 하위 작업 남음이 참이면 건너뛴다(하위 worker가 아직 이 워크트리에 쓰고 있다. X-05가 그 Run을 맡는다) | dev 직접 작업은 BlockAlways, 그 밖은 BlockOnce | `HEAD` + 미커밋 대상 경로와 수정 시각 | 통과 | 커밋한 뒤 `fullops lint --from <시작점>`. dev 직접 작업이면 다시 끝내도 통과하지 않는다: 하위 에이전트가 아직 쓰고 있으면 끝날 때까지 기다린 뒤 커밋한다. 그 밖에는 적용할 검사가 없으면 이유를 말하고 다시 끝낸다 |
-| X-03 | dispatch가 묶인 세션 | 도는 백그라운드 결과를 기다리는 중이 아니고(7.2절의 `background_tasks`), 하위 작업 남음(6.6절)이 거짓이고, 그 dispatch의 처리 표시 안 된 질문(`question`)이 없고, `state.json`에서 그 dispatch의 `settled`가 없고(또는 dispatch가 `state.json`에 없고), Orca 조회(`orchestration worker-show --dispatch <ID>`, 3초)로도 정산이 확인되지 않고, 막기 직전의 두 번째 조회(`orchestration inbox --run <그 배정의 Run> --limit 200 --full`, 2초)로 그 배정의 가장 최근 `question`이 답 없이 열려 있음도 확인되지 않는다. 질문 뒤에 그 worker에게 온 메일은 스레드가 달라도 답으로 보고, 두 번째 조회가 실패하거나 형식이 다르면 막는다. 메일이 아닌 길(세션에 직접 입력)로 온 답은 모르는 한계가 있다. 조회로 정산이 확인되면 효과로 `settled`를 쓴다. 하위 작업 남음이 참이면 Orca 조회 없이 건너뛴다(그때의 탈출구 `fullops done`은 R-11이 거절한다. X-05가 그 Run을 맡는다) | BlockOnce | dispatch ID | 통과 | `fullops done`을 실행하고 출력된 본문으로 preamble의 `worker_done`을 보낸다. lint·CI·하위 에이전트 결과를 기다리는 중이면 턴을 끝내지 않고 포그라운드로 기다린다. 판단이 필요하면 preamble의 `ask`(답을 기다리는 동안은 막지 않는다), 막혔으면 `escalation`. 하위 worker(`sub`)는 `fullops done` 없이 preamble의 `worker_done`을 바로 보낸다(8.15절). 역할 좌석이 아니면(`fullops done`이 늘 R-01로 거절되는 자리) `fullops done` 대신 preamble의 `worker_done`을 바로 보내라고 한다 |
+| X-03 | dispatch가 묶인 세션 | 도는 백그라운드 결과를 기다리는 중이 아니고(7.2절의 `background_tasks`), 하위 작업 남음(6.6절)이 거짓이고, 그 dispatch의 처리 표시 안 된 질문(`question`)이 없고, `state.json`에서 그 dispatch의 `settled`가 없고(또는 dispatch가 `state.json`에 없고), Orca 조회(`orchestration worker-show --dispatch <ID>`, 3초)로도 정산이 확인되지 않고, 막기 직전의 두 번째 조회(`orchestration inbox --run <그 배정의 Run> --limit 200 --full`, 2초)로 그 배정의 가장 최근 `question`이 답 없이 열려 있음도 확인되지 않는다. 질문 뒤에 그 worker에게 온 메일은 스레드가 달라도 답으로 보고, 두 번째 조회가 실패하거나 형식이 다르면 막는다. 메일이 아닌 길(세션에 직접 입력)로 온 답은 모르는 한계가 있다. 조회로 정산이 확인되면 효과로 `settled`를 쓴다. 하위 작업 남음이 참이면 Orca 조회 없이 건너뛴다(그때의 탈출구 `fullops done`은 R-11이 거절한다. X-05가 그 Run을 맡는다) | BlockOnce | dispatch ID | 통과 | `fullops done`을 실행하고 출력된 본문으로 preamble의 `worker_done`을 보낸다. lint·CI·하위 에이전트 결과를 기다리는 중이면, Claude Code는 백그라운드로 돌려 두고 턴을 끝내도 된다(끝나면 깨운다. 끝을 알 수 없는 명령과 처음 본 뒤 한 시간이 지난 명령은 기다림으로 치지 않는다). 다른 호스트는 포그라운드로 기다린다. 판단이 필요하면 preamble의 `ask`(답을 기다리는 동안은 막지 않는다), 막혔으면 `escalation`. 하위 worker(`sub`)는 `fullops done` 없이 preamble의 `worker_done`을 바로 보낸다(8.15절). 역할 좌석이 아니면(`fullops done`이 늘 R-01로 거절되는 자리) `fullops done` 대신 preamble의 `worker_done`을 바로 보내라고 한다 |
 | X-04 | 세션의 `routed`가 있는 세션 | `routed`의 키 가운데, `state.json`에 dispatch가 없고, `archive.jsonl`에 `landed_at`이 있는 줄도 없고(병합으로 닫혀 배정 기록이 보관된 과제. 인박스 없는 설계·질문 전달 과제는 이것만 남는다), 이 체크아웃의 어떤 인박스의 `key`도 아니고, `PLANS.md` 과제 표의 키도 아니고, `tasks/<KEY>/`로 시작하는 파일도 없는 것이 있다 | BlockOnce | 그 키 목록 | 통과 | `fullops task new`와 `fullops dispatch`로 배정하거나 `fullops plan add <KEY> --status "보류(<사유>)"` |
 | X-05 | lead는 `owner == "lead"`인 열린 Run, dispatch가 묶인 세션은 `owner == "dispatch:<자기 ID>"`인 열린 Run | Run마다: (a) `acked_at`이 없는 메시지가 있다. 또는 (b) (a)가 아니고 `settled`가 없는 dispatch가 있는데 아래 "깨움 보장"이 거짓이다 | BlockOnce | Run ID + 미처리 메시지 ID + 미정산 dispatch ID + (a)/(b) | 통과 | (a) 미처리 메시지를 `ack_by`(8.6절. `state.json`만으로 계산한다)로 두 갈래로 나눠 ID와 함께 적는다. `merge`인 것(통합 대기인 Build·Fix 성공 보고): `fullops merge <KEY>`(또는 `hold`)가 처리 표시까지 한다. `ack`인 것(Review·Research 보고, `outcome`이 `failed`인 보고, `question`·`escalation`과 그 밖의 종류): 처리한 뒤 `fullops wait --run <R> --ack <메시지 ID> --no-wait` (b) `fullops wait --run <R>`. 세션 핸들이 있는 세션에서는 이 명령이 Run을 이 세션에 다시 묶고 받은 것만 돌려준 뒤 바로 끝난다(그 뒤로는 Orca가 깨운다). 세션 핸들이 없는 세션에서는 기다린다: `background_wake`가 참인 호스트(Claude Code)는 백그라운드로 한 번 걸고 끝낸다. 그 밖의 호스트는 포그라운드로 실행해 결과를 기다린다 |
-| X-06 | lead | 통합 대기 completion이 있다(그 과제에 정산되지 않은 `review` dispatch나 열린 결정이 있으면 대기로 세지 않는다). 평가 전에 `landed_at`이 없는 completion마다 `landing()`을 다시 계산해, `Landed`면 효과로 `landed_at`을 쓰고 hold를 `released_hold`로 옮기고 그 completion의 메시지에 `acked_at`이 없으면 쓴다(6.2.1절) | BlockAlways | 키와 SHA 목록 | 통과(그 건은 대기로 세지 않는다) | `fullops merge <KEY>`. 미룰 때는 `fullops hold <KEY> --reason … --owner … --resume …`. 키 없는 보고는 `fullops completion set-sha <메시지 ID> <SHA> --key <KEY>`로 키와 SHA를 적은 뒤 병합하거나 `fullops hold --completion <메시지 ID> --reason … --owner … --resume …`로 미룬다. 문구에 건마다 `병합 남음`·`push 남음`·`SHA 없음`을 적고, 키 없는 건은 `키 없음(메시지 <ID>, SHA 없음)` 또는 `키 없음(메시지 <ID>, <sha7>, 병합 남음\|push 남음)`으로 적는다(R3-1) |
-| X-07 | lead | `ready()`가 비어 있지 않거나 이어 갈 일(`flow::leftover`. 6.6절: 배정되지 않은 설계 작성 지시서, 실패한 채 남은 과제)이 있다 | BlockOnce | 준비된 키 목록과 이어 갈 과제 | 통과 | 계속할지 묻지 말고 배정한다: 준비된 행은 `fullops task new` → `fullops dispatch`, 괄호에 명령이 적힌 과제는 그 명령. 기다려야 하면 `fullops plan set <KEY> "보류(<사유>)"` 또는 `"대기(사람: …)"` |
+| X-06 | lead | 통합 대기 completion이 있다(그 과제에 열린 결정이 있거나, Orca가 `live`로 확인한 `review` dispatch나 보고 뒤에 같은 역할로 보낸 재작업 dispatch가 있으면 대기로 세지 않는다. `push 남음`은 백그라운드 `fullops merge`가 돌고(X-01의 한계 안) lint 잠금이 잡혀 있으면 병합 lint 중으로 보고 세지 않는다). 평가 전에 `landed_at`이 없는 completion마다 `landing()`을 다시 계산해, `Landed`면 효과로 `landed_at`을 쓰고 hold를 `released_hold`로 옮기고 그 completion의 메시지에 `acked_at`이 없으면 쓴다(6.2.1절) | BlockAlways | 키와 SHA 목록 | 통과(그 건은 대기로 세지 않는다) | `fullops merge <KEY>`. 미룰 때는 `fullops hold <KEY> --reason … --owner … --resume …`. 키 없는 보고는 `fullops completion set-sha <메시지 ID> <SHA> --key <KEY>`로 키와 SHA를 적은 뒤 병합하거나 `fullops hold --completion <메시지 ID> --reason … --owner … --resume …`로 미룬다. 문구에 건마다 `병합 남음`·`push 남음`·`SHA 없음`을 적고, 키 없는 건은 `키 없음(메시지 <ID>, SHA 없음)` 또는 `키 없음(메시지 <ID>, <sha7>, 병합 남음\|push 남음)`으로 적는다(R3-1) |
+| X-07 | lead | `ready()`가 비어 있지 않거나 이어 갈 일(`flow::leftover`. 6.6절: 배정되지 않은 설계 작성 지시서, 실패한 채 남은 과제)이 있다. 준비된 행 가운데 그 과제에 답을 기다리는 열린 결정(X-01과 같은 조건)이 있거나, 앞 과제(`선행:`)의 통합 대기 보고에 그런 결정이나 살아 있는 리뷰·재작업(X-06)이 있는 것은 뺀다. 세션의 말과 보류 기록만으로는 빼지 않는다 | BlockOnce | 준비된 키 목록과 이어 갈 과제 | 통과 | 계속할지 묻지 말고 배정한다: 준비된 행은 `fullops task new` → `fullops dispatch`, 괄호에 명령이 적힌 과제는 그 명령. 기다려야 하면 `fullops plan set <KEY> "보류(<사유>)"` 또는 `"대기(사람: …)"` |
 
 X-05에서 `settled`가 없는 dispatch가 없고 미처리 메시지도 없는 Run은 효과로 닫는다(`closed_at`).
 
@@ -2949,7 +2950,7 @@ grok과 agy에 ponytail을 스킬로 넣는 줄은 1.24.0의 `portable_skills`�
 | `frontend.json`, 외부 스킬 설정 문서 3종, Unity 패키지 | - | 버림 |
 | 엔트리 문서 블록(AGENTS·CLAUDE·GEMINI.md) | 셋 다 같은 글이다. grok과 hook이 돌지 않는 세션에서 S-01을 대신한다(10.6절) | v1 |
 | 설치 대상 호스트 넷(Claude Code·Codex·grok은 마켓플레이스, agy는 폴더 경로), 공통 사용자 스킬(agy는 스킬 폴더가 달라 따로), 호스트 전용 플러그인 | `fullops install`(10.3절). Claude Code·Codex는 마켓플레이스로, grok·agy는 조립한 패키지의 폴더 경로로 설치한다. 9.5절의 호스트 표, `deps.toml` | v1 |
-| 역할 컨텍스트 `contexts/<역할>.md`의 150줄·10KB 한도 | 스킬 문서의 규약으로 유지. 기계 검사는 없다 | v1(문서) |
+| 역할 컨텍스트 `contexts/<역할>.md`의 150줄·10KB 한도 | 스킬 문서의 규약으로 유지. `doctor`와 `merge`가 역할·교훈 메모의 한도 초과를 알린다(`memo.rs`). 막지는 않는다 | v1 |
 
 **구현 묶음이 정한 것**(2026-11-14. 건별 근거는 `docs/design-changes.md` 7절).
 

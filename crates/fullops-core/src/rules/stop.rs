@@ -5,10 +5,11 @@ use crate::derive::ready;
 use crate::facts::Facts;
 use crate::layout;
 use crate::model::{
-    AckBy, Actor, DispatchId, HookInput, Known, Landing, MessageId, Plan, RoleId, RunId, RunOwner,
-    Seat, Sha, TaskKey, WorkOutcome, ack_by, orca_wakes,
+    AckBy, Actor, Completion, DispatchId, HookInput, Known, Landing, MessageId, Plan, RoleId,
+    RunId, RunOwner, Seat, Sha, TaskKey, WorkOutcome, ack_by, orca_wakes,
 };
 use crate::model::{DecisionStatus, Purpose};
+use crate::running::WAIT_LIMIT;
 use std::collections::BTreeSet;
 
 /// 하위 작업 남음(설계 6.6절). dispatch가 묶이지 않았거나 `state.json`을 읽지 못하면 거짓이다.
@@ -69,7 +70,7 @@ pub(super) fn x01(input: &HookInput, facts: &mut dyn Facts) -> Finding {
     {
         return Finding::None;
     }
-    if input.awaiting || waiting_for_others(facts, &actor) {
+    if awaiting(input, facts) || waiting_for_others(facts, &actor) {
         return Finding::None;
     }
     let dirty: Vec<String> = changed
@@ -99,6 +100,21 @@ pub(super) fn x01(input: &HookInput, facts: &mut dyn Facts) -> Finding {
     }
 }
 
+/// 도는 백그라운드 결과를 기다리는 중인가. 명령은 처음 본 뒤 `WAIT_LIMIT`까지만 봐준다: 끝나지 않는 명령을 글만 보고 다 가릴 수 없다.
+fn awaiting(input: &HookInput, facts: &mut dyn Facts) -> bool {
+    input.awaiting || command_waits(input, facts)
+}
+
+fn command_waits(input: &HookInput, facts: &mut dyn Facts) -> bool {
+    let now = facts.now();
+    let seen = facts.session().yes().map(|s| &s.waits);
+    let fresh = |id: &String| {
+        seen.and_then(|seen| seen.get(id))
+            .is_none_or(|at| (0..WAIT_LIMIT).contains(&(now - at)))
+    };
+    input.waits.iter().any(fresh)
+}
+
 /// X-01: 이 과제가 다른 사람이나 세션의 답을 기다린다는 기록이 있는가. 확인하지 못하면 아니다.
 fn waiting_for_others(facts: &mut dyn Facts, actor: &Actor) -> bool {
     if let Some(id) = &actor.dispatch {
@@ -117,22 +133,9 @@ fn waiting_for_others(facts: &mut dyn Facts, actor: &Actor) -> bool {
     let Some(Known::Yes(Some(inbox))) = inbox else {
         return false;
     };
-    let now = facts.now();
     let Some(state) = facts.state().yes() else {
         return false;
     };
-    // 만료된 결정은 답을 받을 수 없다. 카드의 답은 도구가 바로 돌려주므로 턴 끝에는 기다릴 것이 없다
-    let asked = state
-        .decisions
-        .iter()
-        .filter(|d| {
-            d.status == DecisionStatus::Open
-                && d.key.as_ref() == Some(&inbox.key)
-                && d.expires_at.is_none_or(|at| now <= at)
-                && !d.extra.contains_key("card")
-        })
-        .map(|d| d.asked_at)
-        .max();
     // 묻는 일은 한 번뿐이라 가장 새 배정만 본다
     let sent = state
         .dispatches
@@ -140,9 +143,47 @@ fn waiting_for_others(facts: &mut dyn Facts, actor: &Actor) -> bool {
         .filter(|d| d.key == inbox.key && d.settled.is_none() && !d.is_reservation())
         .max_by_key(|d| d.started_at)
         .map(|d| d.id.clone());
+    asked(facts, &inbox.key) || sent.is_some_and(|id| facts.orca_running(&id) == Known::Yes(true))
+}
+
+/// 그 과제의 열린 결정이 사람의 답을 기다리는가. 확인하지 못하면 아니다(X-01, X-07).
+fn asked(facts: &mut dyn Facts, key: &TaskKey) -> bool {
+    let now = facts.now();
+    // 만료된 결정은 답을 받을 수 없다. 카드의 답은 도구가 바로 돌려주므로 턴 끝에는 기다릴 것이 없다
+    let at = facts.state().yes().and_then(|state| {
+        let open = state.decisions.iter().filter(|d| {
+            d.status == DecisionStatus::Open
+                && d.key.as_ref() == Some(key)
+                && d.expires_at.is_none_or(|at| now <= at)
+                && !d.extra.contains_key("card")
+        });
+        open.map(|d| d.asked_at).max()
+    });
     // 물은 뒤 사람이 말했으면 답이 왔을 수 있다: 결정을 닫을 때까지 기다림으로 치지 않는다
-    asked.is_some_and(|at| facts.human_since(at) == Known::Yes(false))
-        || sent.is_some_and(|id| facts.orca_running(&id) == Known::Yes(true))
+    at.is_some_and(|at| facts.human_since(at) == Known::Yes(false))
+}
+
+/// 그 완료 보고의 뒤를 맡은 배정이 돌고 있는가: 과제의 독립 리뷰, 또는 보고 뒤에 같은 역할로 보낸 재작업.
+/// Orca가 살아 있다고 볼 때만이다: 죽은 배정은 병합 남음으로 알린다.
+fn followed(facts: &mut dyn Facts, done: &Completion) -> bool {
+    let Some(state) = facts.state().yes() else {
+        return false;
+    };
+    let sent: Vec<DispatchId> = state
+        .dispatches
+        .iter()
+        .filter(|d| done.key.as_ref() == Some(&d.key) && d.settled.is_none() && !d.is_reservation())
+        .filter(|d| {
+            d.purpose == Purpose::Review
+                || (d.is_work()
+                    && !d.is_sub()
+                    && done.role.as_ref() == Some(&d.role)
+                    && d.started_at > done.received_at)
+        })
+        .map(|d| d.id.clone())
+        .collect();
+    sent.iter()
+        .any(|id| facts.orca_live(id) == Known::Yes(true))
 }
 
 /// X-03. 하위 작업 남음이면 Orca 조회 없이 걸리지 않는다: 탈출구인 `fullops done`을 R-11이 거절한다.
@@ -153,7 +194,7 @@ pub(super) fn x03(input: &HookInput, facts: &mut dyn Facts) -> Finding {
     let Some(id) = actor.dispatch else {
         return Finding::None;
     };
-    if input.awaiting {
+    if awaiting(input, facts) {
         return Finding::None;
     }
     // state.json의 기록: 없으면(또는 읽지 못하면) Orca에 묻는다
@@ -378,49 +419,30 @@ pub(super) fn x05(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
 }
 
 /// X-06
-pub(super) fn x06(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
+pub(super) fn x06(input: &HookInput, facts: &mut dyn Facts) -> Finding {
     // dev 직접 작업의 완료 기록은 통합을 기다리지 않는다. 기본 브랜치에 들어갔으면 통합 시각만 적는다(RSI가 병합을 안다)
     let state = known!(facts.state());
-    // 그 과제의 독립 리뷰가 돌고 있거나 결정이 열려 있으면 병합하지 않고 기다리는 중이다(M-04 흐름).
-    // 리뷰는 Orca가 살아 있다고 볼 때만 기다린다: 죽은 배정은 병합 남음으로 알린다
+    // 그 과제의 독립 리뷰나 재작업이 돌고 있거나 결정이 열려 있으면 병합하지 않고 기다리는 중이다(M-04 흐름)
     let decided: BTreeSet<TaskKey> = state
         .decisions
         .iter()
         .filter(|d| d.status == DecisionStatus::Open)
         .filter_map(|d| d.key.clone())
         .collect();
-    let reviews: Vec<(TaskKey, DispatchId)> = state
-        .dispatches
-        .iter()
-        .filter(|d| d.purpose == Purpose::Review && d.settled.is_none() && !d.is_reservation())
-        .map(|d| (d.key.clone(), d.id.clone()))
-        .collect();
-    let open: Vec<(MessageId, Option<TaskKey>, Option<Sha>, bool)> = state
+    let open: Vec<Completion> = state
         .completions
         .iter()
         .filter(|c| c.outcome == WorkOutcome::Succeeded && c.landed_at.is_none())
-        .map(|c| {
-            (
-                c.id.clone(),
-                c.key.clone(),
-                c.sha.clone(),
-                c.hold.is_some() || c.direct,
-            )
-        })
+        .cloned()
         .collect();
-    let mut waiting = |key: &Option<TaskKey>| {
-        key.as_ref().is_some_and(|key| {
-            decided.contains(key)
-                || reviews
-                    .iter()
-                    .any(|(k, id)| k == key && facts.orca_live(id) == Known::Yes(true))
-        })
-    };
     let open: Vec<(MessageId, Option<TaskKey>, Option<Sha>, bool)> = open
         .into_iter()
-        .map(|(id, key, sha, held)| {
-            let held = held || waiting(&key);
-            (id, key, sha, held)
+        .map(|c| {
+            let held = c.hold.is_some()
+                || c.direct
+                || c.key.as_ref().is_some_and(|key| decided.contains(key))
+                || followed(facts, &c);
+            (c.id, c.key, c.sha, held)
         })
         .collect();
     let (mut landed, mut left) = (Vec::new(), Vec::new());
@@ -443,6 +465,12 @@ pub(super) fn x06(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
                 continue;
             }
             Known::Yes(Landing::MergeLeft) => "병합 남음",
+            // 이 세션이 백그라운드로 돌린 `fullops merge`가 push 전 lint를 도는 중이다. 끝나면 호스트가 깨운다
+            Known::Yes(Landing::PushLeft)
+                if input.merging && command_waits(input, facts) && facts.lint_running() =>
+            {
+                continue;
+            }
             Known::Yes(Landing::PushLeft) => "push 남음",
             Known::Unknown(_) => continue,
         };
@@ -462,7 +490,22 @@ pub(super) fn x06(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
 /// X-07
 pub(super) fn x07(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
     let (keys, plan) = known!(ready_rows(facts));
-    let mut keys: Vec<String> = keys.iter().map(|k| k.to_string()).collect();
+    // 사람의 답이나, 앞 과제의 리뷰·재작업·결정이 끝나기를 기다리는 과제는 이어 갈 일이 아니다
+    let unlanded: Vec<Completion> = known!(facts.state()).pending().cloned().collect();
+    let mut blocked = |key: &TaskKey| {
+        let row = plan.rows.iter().find(|r| &r.key == key);
+        let before = row.map(|r| r.after.clone()).unwrap_or_default();
+        asked(facts, key)
+            || unlanded
+                .iter()
+                .filter(|c| c.key.as_ref().is_some_and(|k| before.contains(k)))
+                .any(|c| c.key.as_ref().is_some_and(|k| asked(facts, k)) || followed(facts, c))
+    };
+    let mut keys: Vec<String> = keys
+        .iter()
+        .filter(|k| !blocked(k))
+        .map(|k| k.to_string())
+        .collect();
     // 표에 없어도 이어 갈 일: 배정되지 않은 지시서(설계 완료 뒤의 구현 지시서)와 실패한 채 남은 과제
     let actor = known!(call::actor(facts));
     let state = facts.state().yes().cloned();

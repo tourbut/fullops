@@ -36,6 +36,7 @@ fn is_session_effect(effect: &Effect) -> bool {
             | Effect::BindDispatch { .. }
             | Effect::RecordBlock { .. }
             | Effect::RecordNotice(_)
+            | Effect::SeeWaits(_)
             | Effect::AppendRouted(_)
             | Effect::SetPromptFp(_)
     )
@@ -82,6 +83,7 @@ pub fn before_output(
             routed: Vec::new(),
             blocks: Default::default(),
             noticed: Vec::new(),
+            waits: Default::default(),
             extra: Extra::new(),
         };
         if let Err(e) = fullops_store::create_session(&facts.repo, &session, HOOK_WAIT) {
@@ -122,6 +124,7 @@ pub fn before_output(
                 Effect::RecordNotice(key) => {
                     s.notice(key);
                 }
+                Effect::SeeWaits(ids) => s.see_waits(ids, now),
                 Effect::AppendRouted(key) => s.add_routed(key),
                 Effect::SetPromptFp(fp) => s.prompt_fp = Some(fp.clone()),
                 _ => {}

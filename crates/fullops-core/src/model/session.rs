@@ -46,6 +46,9 @@ pub struct Session {
     /// 세션당 한 번 낸 안내·경고의 키.
     #[serde(default)]
     pub noticed: Vec<String>,
+    /// 결과를 기다리는 백그라운드 명령의 작업 ID → 처음 본 시각. 마지막 Stop에 돌고 있던 것만 남긴다.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub waits: BTreeMap<String, i64>,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -76,6 +79,14 @@ impl Session {
             self.noticed.push(key.to_string());
         }
         fresh
+    }
+
+    /// 지금 도는 결과 대기 명령들. 이미 본 것의 시각은 그대로 두고 끝난 것은 지운다.
+    pub fn see_waits(&mut self, ids: &[String], now: i64) {
+        self.waits.retain(|id, _| ids.contains(id));
+        for id in ids {
+            self.waits.entry(id.clone()).or_insert(now);
+        }
     }
 
     /// 합치기 연산. 이미 있으면 그대로 둔다.

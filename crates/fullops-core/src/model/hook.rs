@@ -175,9 +175,13 @@ pub struct HookInput {
     pub error_details: Option<String>,
     /// 하위 에이전트 안에서 불렸을 때만 있다. 읽기만 하고 판정에 쓰지 않는다.
     pub agent_id: Option<String>,
-    /// Stop: 호스트가 알려 준 진행 중 작업 가운데 끝나면 세션을 깨우는 결과 대기(하위 에이전트, 시험·검사·CI를 도는 명령)가 있다.
+    /// Stop: 호스트가 알려 준 진행 중 작업 가운데 하위 에이전트나 워크플로가 있다. 끝나면 세션을 깨운다.
     /// 호스트가 알려 주지 않으면 거짓이다.
     pub awaiting: bool,
+    /// Stop: 진행 중 작업 가운데 끝이 있는 결과(시험·검사·CI)를 기다리는 명령의 작업 ID. 처음 본 뒤 `running::WAIT_LIMIT`까지만 기다림이다.
+    pub waits: Vec<String>,
+    /// Stop: `waits` 가운데 `fullops merge`가 있다(X-06의 병합 lint).
+    pub merging: bool,
 }
 
 /// 셸 명령 하나의 분류(설계 7.4절). `Other`와 `Unparsed`에는 어떤 규칙도 걸리지 않는다.

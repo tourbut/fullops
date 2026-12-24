@@ -734,8 +734,11 @@ const READS: [&str; 23] = [
     "split-path",
     "resolve-path",
 ];
+/// 파일로 쓰는 옵션이 없는 읽기(`sort -o`, `diff --output`, `uniq <입력> <출력>`은 뺀다). 인자에 명령 치환이 없을 때만 읽기로 본다.
+/// 경로를 찍는 `find`, `du`, `sha256sum`은 넣지 않는다: 그것을 `xargs rm`에 넘기면 그쪽에는 기록 폴더 이름이 없어 가릴 수 없다.
+const PLAIN_READS: [&str; 5] = ["jq", "cut", "nl", "tac", "cmp"];
 /// 작업 폴더를 옮기는 명령. 옮기기만으로는 쓰지 않는다: 옮긴 뒤의 쓰기를 본다(`classify`).
-const MOVES: [&str; 5] = ["cd", "pushd", "set-location", "sl", "push-location"];
+pub(crate) const MOVES: [&str; 5] = ["cd", "pushd", "set-location", "sl", "push-location"];
 /// 기록 폴더로 옮겨 간 뒤에도 쓰지 않는 조각: 화면에 찍거나 받은 글을 다듬기만 한다. 명령 치환이 든 인자는 모르는 것으로 본다.
 const SHOWS: [&str; 16] = [
     "for",
@@ -886,9 +889,11 @@ fn reads(name: &str, tokens: &[Token]) -> bool {
         t.text.starts_with("--in-place")
             || (t.text.starts_with('-') && !t.text.starts_with("--") && t.text.contains('i'))
     };
+    let runs = |t: &Token| t.text.contains(['`', '(']) && t.var;
     READS.contains(&name)
         || MOVES.contains(&name)
         || (name == "sed" && !tokens.iter().any(in_place))
+        || (PLAIN_READS.contains(&name) && !tokens.iter().any(runs))
 }
 
 /// 명령의 이름(앞 대입과 제어 키워드를 뗀 첫 낱말).
@@ -900,7 +905,7 @@ fn head_name(tokens: &[Token]) -> Option<String> {
 }
 
 /// RSI 기록 폴더로 옮겨 간 뒤의 명령이 쓰는가: 출력 방향 바꾸기나, 읽기·옮기기가 아닌 명령.
-fn writes_after_move(tokens: &[Token]) -> bool {
+pub(crate) fn writes_after_move(tokens: &[Token]) -> bool {
     let quiet = ["2>/dev/null", "2>&1", "2>$null"];
     let redirects = tokens
         .iter()
@@ -1539,6 +1544,9 @@ mod tests {
             "cd D:/w/app/.git/fullops/rsi/records && grep -h '^at:' *.md | tr '\\n' ' '; echo; grep -l done *.md | head",
             "for f in .git/fullops/rsi/records/*; do head -3 $f; done",
             "cp \"$(git rev-parse --git-common-dir)/fullops/rsi/ledger.jsonl\" \"$TEMP/ledger-before.jsonl\"",
+            // 파일로 쓰는 옵션이 없는 읽기
+            "jq -r .id .git/fullops/rsi/ledger.jsonl | sort | uniq -c",
+            "nl .git/fullops/rsi/lessons.md | head; tac .git/fullops/rsi/ledger.jsonl | cut -c1-80",
         ] {
             assert!(!has(command, Bash, Intent::RsiRecord), "{command}");
         }
@@ -1563,6 +1571,18 @@ mod tests {
             "cd .git/fullops/rsi && echo \"$(rm ledger.jsonl)\"",
             "cd .git/fullops/rsi && if true; then rm ledger.jsonl; fi",
             "echo .git/fullops/rsi/ledger.jsonl | xargs rm",
+            "find .git/fullops/rsi -name '*.md' -delete",
+            "find .git/fullops/rsi -name '*.md' | xargs rm",
+            "rm $(find .git/fullops/rsi -type f)",
+            "du -a .git/fullops/rsi | cut -f2 | xargs rm",
+            "sha256sum .git/fullops/rsi/* | awk '{print $2}' | xargs rm",
+            "for f in $(find .git/fullops/rsi -name '*.md'); do rm $f; done",
+            "find .git/fullops/rsi -type f | while read f; do sed -i s/a/b/ $f; done",
+            "cd .git/fullops/rsi && jq -r \"$(rm ledger.jsonl)\" x",
+            "jq . a.json > .git/fullops/rsi/ledger.jsonl",
+            "sort -o .git/fullops/rsi/ledger.jsonl a",
+            "uniq a .git/fullops/rsi/ledger.jsonl",
+            "python read.py .git/fullops/rsi/ledger.jsonl",
             "cp /tmp/x .git/fullops/rsi/ledger.jsonl",
             "cp .git/fullops/rsi/a .git/fullops/rsi/ledger.jsonl > /tmp/o",
             "cp -t .git/fullops/rsi /tmp/a /tmp/b",
