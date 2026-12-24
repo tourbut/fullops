@@ -1677,7 +1677,9 @@ Subject: 답
     let out = ask("로그를 남길까?");
     assert!(
         reason(&out).starts_with("FullOps[T-14]") && reason(&out).contains("fullops decision add"),
-        "{out}"
+        "{out} 턴: {:?} 추적: {:?}",
+        fullops_store::read_turns(&h.repo("lead")),
+        fullops_store::trace::read_trace(&h.repo("lead"), &"s".into())
     );
     let plain =
         h.sb.cli(&lead, &["decision", "answer", "D002", "--answer", "예"]);

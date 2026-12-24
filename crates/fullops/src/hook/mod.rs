@@ -613,7 +613,7 @@ pub fn run(args: Vec<OsString>) -> ExitCode {
 mod tests {
     use super::*;
 
-    /// 등록 타임아웃보다 1초 이상 일찍 답하고, 러너가 3초쯤 멈춰도(2026-12-12 CI) 입력 기록을 잃지 않는다.
+    /// 기한 값의 범위: 3초쯤 멈추는 것(2026-12-12 CI)보다 길고 등록 타임아웃보다 1초 이상 짧다.
     #[test]
     fn deadlines_survive_a_short_stall_and_beat_the_registered_timeout() {
         for (name, seconds) in fullops_core::deps::HOOK_TIMEOUTS {
