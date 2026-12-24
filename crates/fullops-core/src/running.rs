@@ -120,7 +120,11 @@ fn finite(script: &str) -> bool {
     ];
     let mut parts = script.split([':', '-']);
     parts.next().is_some_and(|first| known.contains(&first))
-        && !parts.any(|part| stays.contains(&part.to_lowercase().as_str()))
+        && !parts.any(|part| {
+            let part = part.to_lowercase();
+            stays.contains(&part.as_str())
+                || ["watch", "serve", "dev"].iter().any(|w| part.contains(w))
+        })
 }
 
 /// 패키지 관리자의 하위 명령부터. 값을 받는지 모르는 옵션이 앞에 있으면 `None`이다.
@@ -159,7 +163,9 @@ fn kind(name: &str, args: &[Token]) -> Kind {
     let first = words.first().copied().unwrap_or("");
     let second = words.get(1).copied().unwrap_or("");
     // `gh pr checks --watch`는 검사가 끝나면 끝난다
-    let watching = args.iter().any(|t| t.text.starts_with("--watch"));
+    let watching = args
+        .iter()
+        .any(|t| t.text.starts_with("--watch") || ["--ui", "--debug"].contains(&t.text.as_str()));
     let result = match name {
         "fullops" => {
             ["lint", "review", "merge", "wait"].contains(&first)
@@ -290,10 +296,19 @@ fn look(text: &str, dialect: Dialect, depth: u8) -> Option<bool> {
             }
             // PowerShell 대입: 오른쪽이 한 낱말이면 값이고, 여럿이면 그 결과를 담는 명령이다
             if args.first().is_some_and(|t| t.text == "=") {
-                rest = args
-                    .get(1..)
-                    .filter(|value| value.len() > 1)
-                    .unwrap_or_default();
+                let value = args.get(1..).unwrap_or_default();
+                // 한 낱말짜리 실행은 값과 가릴 수 없다. fullops 말고는 실행으로 본다
+                let runs = |t: &Token| {
+                    let path = t.text.to_lowercase();
+                    [".exe", ".ps1", ".cmd", ".bat"]
+                        .iter()
+                        .any(|x| path.ends_with(x))
+                        && command_name(&t.text) != "fullops"
+                };
+                if value.len() == 1 && value.iter().any(runs) {
+                    return None;
+                }
+                rest = if value.len() > 1 { value } else { &[] };
                 continue;
             }
             // 앞에 온 방향 바꾸기(`> 파일`, `>파일 명령`)
@@ -325,8 +340,12 @@ fn look(text: &str, dialect: Dialect, depth: u8) -> Option<bool> {
             if let Some(word) = KEYWORDS.iter().find(|k| **k == name) {
                 looping |= matches!(*word, "while" | "until");
                 inside |= *word == "do";
-                last = word;
+                if *word != "!" {
+                    last = word;
+                }
                 rest = args;
+                // `while (true)`: 조건이 다른 조각으로 나뉘어 끝을 모른다
+                endless |= rest.is_empty() && matches!(last, "while" | "until");
                 continue;
             }
             if let Some((_, valued)) = PREFIXES.iter().find(|(p, _)| *p == name) {
@@ -351,7 +370,14 @@ fn look(text: &str, dialect: Dialect, depth: u8) -> Option<bool> {
             }
             // 끝나지 않는 조건: `while true`, `until false`
             // 끝날 수 있는 조건은 바뀌는 것을 재는 확인뿐이다. `while sleep 30`, `for ((;;))`은 끝을 모른다
-            let settles = PROBES.contains(&name.as_str()) && name != "git";
+            // `[ 1 ]`처럼 상수 하나만 재는 조건도 바뀌지 않는다
+            let constant = matches!(name.as_str(), "[" | "[[" | "test")
+                && args
+                    .iter()
+                    .filter(|t| !matches!(t.text.as_str(), "]" | "]]"))
+                    .count()
+                    < 2;
+            let settles = PROBES.contains(&name.as_str()) && name != "git" && !constant;
             endless |= matches!(last, "while" | "until") && !settles;
             endless |= name == "for" && args.get(1).is_none_or(|t| t.text != "in");
             inside &= name != "done";
@@ -444,6 +470,13 @@ mod tests {
             "pnpm --filter e2e dev",
             "npm --loglevel test run dev",
             "npm run test:ui",
+            "npm run test:devserver",
+            "npm test -- --ui",
+            "npx vitest run --ui",
+            "while [ 1 ]; do cargo test; sleep 60; done",
+            "while ! false; do git fetch; sleep 60; done",
+            "while (true); do git fetch; sleep 60; done",
+            "$log = .\\server.exe; npm test",
             "docker compose logs -f build",
             "go test -fuzz=FuzzX ./...",
             "npm test; & \"C:\\Program Files\\app\\server.exe\"",
