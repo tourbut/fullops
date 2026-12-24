@@ -162,7 +162,7 @@ paths = ["crates/fullops-core/src/code_map.rs", ".fullops/docs/design-docs/code-
 name = "RSI"
 kind = "feature"
 summary = "자기개선 회차: tick, record, land, 자율 권한"
-paths = ["crates/fullops/src/cmd/rsi.rs", "plugin/skills/fullops-rsi/**", ".fullops/rsi/**"]
+paths = ["crates/fullops/src/cmd/rsi.rs", "crates/fullops/src/cmd/rsi/**", "plugin/skills/fullops-rsi/**", ".fullops/rsi/**"]
 uses = ["배정", "병합"]
 
 [[part]]
