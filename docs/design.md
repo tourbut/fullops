@@ -1029,7 +1029,7 @@ P-02의 분류. 프롬프트의 앞 공백과 줄바꿈을 뗀 글을 P라 한�
 | 조건 | `kind` | 근거 |
 |---|---|---|
 | P가 `You have`로 시작하고 `orchestration message`를 담는다 | `machine:orca-message` | Orca가 터미널 세션에 넣는 알림 `You have <N> orchestration message(s). Run …`. Orca가 넣는 글은 줄바꿈으로 시작한다 |
-| P가 `──── From:`으로 시작하고 첫 줄의 괄호 안 주소 하나가 `[decision].relay`에 있다(앞의 `dispatch:`를 떼고 대소문자 무시) | `human-relay` | 사람의 답을 옮기는 중계 발신자(2.4.0). 터미널 방식 lead는 알림 글에 발신자가 없어 T-11(`check` 미리 보기)과 `fullops wait`가 메시지를 읽을 때 같은 판정으로 `human-relay` 한 줄을 더한다 |
+| P가 `──── From:`으로 시작하고 첫 줄의 괄호 안 주소 하나가 `[decision].relay`에 있다(앞의 `dispatch:`를 떼고 대소문자 무시) | `human-relay` | 사람의 답을 옮기는 중계 발신자(2.4.0). 터미널 방식 lead는 알림 글에 발신자가 없어 T-11(`check` 미리 보기)과 `fullops wait`가 메시지를 읽을 때 같은 판정으로 `human-relay` 한 줄을 더한다. 쓰지 못하면 T-11은 추적의 `err`에 `io`를, `wait`는 stderr에 한 줄을 남긴다 |
 | P가 `──── From:`으로 시작한다 | `machine:orca-message` | Orca가 채팅 방식 세션에 메시지를 통째로 넣을 때의 첫 줄(코드에서 읽은 형태. 실제 글은 미정-M5) |
 | P가 `/loop`, `<<autonomous-loop`, `/fullops:fullops-rsi`로 시작한다 | `machine:loop` | RSI 회차를 다시 부르는 `/loop`·Orca 자동화 프롬프트. 사람이 친 글이 아니므로 리뷰 면제(SHA 고정 결정)의 사람 턴으로 세지 않는다 |
 | P가 `<task-notification>`을 담는다 | `machine:task-notification` | Claude Code의 백그라운드 작업 알림(태그 이름만 확인했다. hook의 `prompt`에 실리는지는 미정-M5) |
@@ -1049,8 +1049,8 @@ P-02의 분류. 프롬프트의 앞 공백과 줄바꿈을 뗀 글을 P라 한�
 | ID | 대상 | 조건 | 결과 | 모름 | 탈출구(문구에 넣는다) |
 |---|---|---|---|---|---|
 | T-00 | 전부 | 정책 오류다. 단 명령 이름이 `fullops`이고 하위 명령이 `doctor`·`mode`·`init`·`migrate`·`upgrade`·`status`·`why`·`install`·`rules`인 단일 명령, 그리고 `.fullops/fullops.toml` 편집은 통과 | Deny | - | 설정을 고치거나 새 세션을 연다. `fullops doctor` |
-| T-01 | 전부 | Intent에 `OrcaWorkerStart`가 있다(날것 `worker-start`와 `--inject`·`--dry-run`이 없는 날것 `orchestration dispatch`. 7.4절 8번) | Deny | 통과 | `fullops dispatch <KEY>` |
-| T-02 | 전부 | Intent에 `OrcaInject`가 있다 | Deny | 통과 | `fullops dispatch <KEY>` |
+| T-01 | 전부 | Intent에 `OrcaWorkerStart`가 있다(날것 `worker-start`와 `--inject`·`--dry-run`이 없는 날것 `orchestration dispatch`. 7.4절 8번) | Deny | 통과 | `fullops dispatch <KEY>`(lead나 배정을 받은 세션만. 그 밖의 세션은 lead에게 맡긴다) |
+| T-02 | 전부 | Intent에 `OrcaInject`가 있다 | Deny | 통과 | `fullops dispatch <KEY>`(lead나 배정을 받은 세션만. 그 밖의 세션은 lead에게 맡긴다) |
 | T-03 | lead | `OrcaTerminalSend { chars > 20 }`. `--terminal`의 handle이 배정 기록에 없고 터미널을 모르는 열린 배정도 없으면 통과(lead가 연 셸) | Deny | 통과 | 실행 중인 worker에게 보내는 후속 지시는 `orca orchestration send --to dispatch:<ID> --subject … --body …`(Orca가 권하는 길이고 fullops가 감싸지 않는다). 새 과제나 재작업은 `fullops task reopen` → `fullops dispatch <KEY>`. 에이전트 없는 셸 터미널이면 `--terminal <handle>`을 밝힌다 |
 | T-04 | lead | `OrcaTaskCreate { spec }`이고, spec에 `Task key:` 뒤의 키 K가 없거나, `tasks/K/route.json`이 없거나 `class`가 `unresolved`다. 단 spec에 `Purpose: review`가 있고 `tasks/K/route.json`의 `tuples.reviewer`가 있으면 통과 | Deny | 통과(`--spec-file`로 준 spec 포함) | `fullops route <KEY>` 뒤 spec에 `Task key: <KEY>`를 넣거나 `fullops dispatch`(Task는 `dispatch`가 만든다) |
 | T-05 | 전부 | 편집 대상이 `.fullops/inbox/` 바로 아래 `.md`이며 아래 (a)~(d) 중 하나다 | Deny | 통과 | (a)(b) `fullops task new`, 다른 과제는 `fullops plan add` (c) `fullops done` (d) 같은 과제 수정은 본문만, 다른 과제는 `fullops plan add` |
@@ -2689,7 +2689,7 @@ Claude Code 등록을 exec form으로 고른 이유는 셋이다. (1) Git Bash�
   | agy 패키지 | `deps-state.json`의 `hosts.agy.self_version` | 지금 버전보다 낮으면 "agy의 fullops 플러그인과 그 hook 실행본이 낡았다. `fullops install --hosts agy`". agy를 쓰는 레포에는 "agy의 hook은 CLI에서만 돈다"를 한 줄 낸다 |
   | 병렬 방침 | 활성 레포에서 `fullops.toml`의 `parallel` | `ultra`면 "Claude Code worker를 울트라코드로 띄운다. 사용량이 빨리 준다"를 안내한다(알림일 뿐이다) |
   | Git Bash | Windows에서 Claude Code 등록이 shell form일 때만(10.4절의 대안) Git Bash의 유무 | 없으면 "hook이 돌지 않는다" |
-  | 레포 | `fullops.toml` 검증, `state.json` 읽기, Git 공용 디렉터리가 네트워크·동기화 폴더에 있는지, `.fullops/` 아래에 무시 목록에 있으면서 추적되는 파일이 있는지(`git ls-files -ci --exclude-standard -- .fullops`. 수와 앞의 다섯 개를 내고 `git rm --cached`를 안내한다), 옛 자리 레포인지(13.6절. 비활성 레포의 행에 안내를 낸다) | 오류와 알림 |
+  | 레포 | `fullops.toml` 검증, `state.json` 읽기, Git 공용 디렉터리가 네트워크·동기화 폴더에 있는지, `.fullops/` 아래에 무시 목록에 있으면서 추적되는 파일이 있는지(`git ls-files -ci --exclude-standard -- .fullops`. 수와 앞의 다섯 개를 내고 `git rm --cached`를 안내한다), `AGENTS.md`·`CLAUDE.md`·`GEMINI.md`에 관리 블록이 한 쌍의 표식으로 있는지(없으면 `init`을, 깨졌으면 표식을 고친 뒤 `init`을 안내한다. 블록의 글이 지금 판과 같은지는 보지 않는다), 옛 자리 레포인지(13.6절. 비활성 레포의 행에 안내를 낸다) | 오류와 알림 |
   | 메모 | 활성 레포에서 메모 위생 세 가지(6.1.6절) | 경고가 있다. 처음 10건과 나머지 건수, `merge`가 정리 과제 행을 더한다는 안내 |
   | hook 실행 | 최근 24시간 추적의 오류·시간 초과 수, 추적과 `seen` 표식이 없는 최근 세션 수 | 0이 아니다 |
   | 사용량 기록 | 활성 레포에서 `usage/` 날 파일 수와 처음·마지막 날(6.2.4절) | 알리지 않는다(쌓이는지 보는 줄이다) |
@@ -2699,7 +2699,7 @@ Claude Code 등록을 exec form으로 고른 이유는 셋이다. (1) Git Bash�
 
 - `init`은 `.fullops-squad/fullops.json`(Python판)이 있는 레포에서 아무것도 쓰기 전에 `FullOps[init]`(종료 코드 2)로 거절하고 `fullops migrate --from-python`을 탈출구로 낸다(두 판의 hook이 함께 활성이 되던 길).
 - 2.1.0: `init`은 새 트리(6.1절)를 만든다. 빈 폴더 `inbox/`·`tasks/`·`guide/roles/`와 `docs/` 아래 폴더에 `.gitkeep`을 둔다. 레포 루트가 사용자 홈이면 `FullOps[init]`(종료 코드 2)로 거절한다(레포 폴더가 `~/.fullops/`와 겹친다). 옛 자리 레포에서는 `FullOps[layout]`로 거절된다(13.6절).
-- 관리 블록 찾기는 `init::block_span` 하나를 `init`·`migrate`·`upgrade`가 쓴다. 시작·끝 표식이 각각 하나이고 순서가 맞을 때만 자리를 돌려준다. 아니면 `init`은 그 문서를 고치지 않고 결과에 알린다(종료 코드 0, JSON `broken`. 사람이 쓴 글을 지우지 않는다). `migrate`는 전제 위반으로 거절한다. `upgrade`의 managed-block 검사는 '블록이 한 쌍으로 있다'이고 깨진 블록을 통과로 보지 않는다. delegation-rule 검사는 front matter가 찍힌 1.24.0 글도 1.24.0 글로 본다(13.2절의 `is_stock_1_24`).
+- 관리 블록 찾기는 `init::block_span` 하나를 `init`·`migrate`·`upgrade`·`doctor`가 쓴다. 시작·끝 표식이 각각 하나이고 순서가 맞을 때만 자리를 돌려준다. 아니면 `init`은 그 문서를 고치지 않고 결과에 알린다(종료 코드 0, JSON `broken`. 사람이 쓴 글을 지우지 않는다). `migrate`는 전제 위반으로 거절한다. `upgrade`의 managed-block 검사는 '블록이 한 쌍으로 있다'이고 깨진 블록을 통과로 보지 않는다. delegation-rule 검사는 front matter가 찍힌 1.24.0 글도 1.24.0 글로 본다(13.2절의 `is_stock_1_24`).
 - `doctor`의 실행본 행이 `install.json`의 `pinned`를 알린다(10.3절).
 
 **구현 묶음이 정한 것**(2026-11-14. 건별 근거는 `docs/design-changes.md` 7절).

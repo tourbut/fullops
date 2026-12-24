@@ -146,7 +146,8 @@ macro_rules! rule {
     };
 }
 
-const DISPATCH: &str = "`fullops dispatch <KEY>`";
+const DISPATCH: &str =
+    "`fullops dispatch <KEY>`(lead나 배정을 받은 세션만. 그 밖의 세션은 lead에게 맡긴다)";
 const TASK_NEW: &str = "`fullops task new`, 다른 과제는 `fullops plan add`";
 
 #[rustfmt::skip]

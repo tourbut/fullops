@@ -343,7 +343,7 @@ fn rules_table_matches_design() {
     assert!(
         markdown
             .stdout
-            .contains("| T-01 | PreToolUse | Deny | `fullops dispatch <KEY>` |")
+            .contains("| T-01 | PreToolUse | Deny | `fullops dispatch <KEY>`(lead나 배정을 받은 세션만. 그 밖의 세션은 lead에게 맡긴다) |")
     );
     assert!(
         markdown

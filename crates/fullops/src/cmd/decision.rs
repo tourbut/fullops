@@ -94,8 +94,13 @@ pub(crate) fn open(state: &mut State, ask: Ask, now: i64, floor: u32) -> Decisio
 }
 
 /// `[decision].relay` 발신자의 메시지가 있으면 `human-relay` 턴을 한 줄 남긴다(hook의 T-11과 `wait`).
-/// 터미널 방식 lead는 알림 글에 발신자가 없어 P-02가 가리지 못하고, 메시지를 읽을 때에야 안다. 실패는 무시한다(지표 줄과 같다).
-pub(crate) fn note_relay(repo: &Repo, config: &Config, sid: &SessionId, messages: &[OrcaMessage]) {
+/// 터미널 방식 lead는 알림 글에 발신자가 없어 P-02가 가리지 못하고, 메시지를 읽을 때에야 안다. 쓰지 못하면 그 답으로 결정을 닫지 못하므로(DC-04) 실패를 돌려준다: hook은 추적에, `wait`는 stderr에 남긴다.
+pub(crate) fn note_relay(
+    repo: &Repo,
+    config: &Config,
+    sid: &SessionId,
+    messages: &[OrcaMessage],
+) -> std::io::Result<()> {
     let relayed = |m: &OrcaMessage| m.from.as_deref().is_some_and(|f| config.relays(f));
     if messages.iter().any(relayed) {
         let turn = Turn {
@@ -103,8 +108,9 @@ pub(crate) fn note_relay(repo: &Repo, config: &Config, sid: &SessionId, messages
             sid: sid.clone(),
             kind: TurnKind::HumanRelay,
         };
-        let _ = fullops_store::append_turn(repo, &turn);
+        fullops_store::append_turn(repo, &turn)?;
     }
+    Ok(())
 }
 
 pub(super) fn expired(decision: &Decision, now: i64) -> bool {

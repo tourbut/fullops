@@ -228,8 +228,12 @@ fn record(
             .collect::<Vec<_>>()
     })?;
     // 세션을 모르는 `wait`(hook 밖의 셸)는 턴을 남기지 않는다
-    if let Some(sid) = ctx.caller().ok().and_then(|c| c.sid) {
-        super::note_relay(ctx.repo()?, config, &sid, messages);
+    if let Some(sid) = ctx.caller().ok().and_then(|c| c.sid)
+        && let Err(e) = super::note_relay(ctx.repo()?, config, &sid, messages)
+    {
+        ctx.note(&format!(
+            "중계 답의 턴을 `turns.jsonl`에 쓰지 못했다({e}). 이 답으로는 `fullops decision answer`가 DC-04로 거절될 수 있다."
+        ));
     }
     for (msg, note) in messages.iter().zip(notes) {
         match (note.absorbed, msg.kind.as_str()) {

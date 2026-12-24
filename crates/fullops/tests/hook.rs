@@ -1701,6 +1701,39 @@ Subject: 답
     assert_eq!((all.len(), &all[2].extra["card"]), (3, &json!(true)));
 }
 
+/// 중계 턴을 쓰지 못하면 그 답으로 결정을 닫지 못한다. hook은 추적에, `wait`는 stderr에 남긴다.
+#[test]
+fn a_relay_turn_that_cannot_be_written_is_reported() {
+    let h = Hooks::new(&Setup::default());
+    let lead = h.sb.path("lead");
+    let config = lead.join(".fullops/fullops.toml");
+    let text = std::fs::read_to_string(&config).unwrap()
+        + "\n[decision]\nrelay = [\"orca_session_id:kooeo\"]\n";
+    h.sb.write(&config, &text);
+    h.set_state(json!({"v": 1, "runs": [run_of("run_1", "lead", None)], "dispatches": []}));
+    let mut answer = orca_shapes::message("msg_1", "status", "ctx_1", "task_1", "답", "예", None);
+    answer["from"] = json!("orca_session_id:kooeo");
+    h.orca(&["check"], orca_shapes::checked(vec![answer]));
+    // 같은 이름의 폴더가 있으면 덧붙이지 못한다
+    std::fs::create_dir_all(lead.join(".git/fullops/turns.jsonl")).unwrap();
+    let out = h.bash("lead", "s", "orca orchestration check --run run_1");
+    assert_eq!(out, json!({}));
+    let trace = fullops_store::trace::read_trace(&h.repo("lead"), &SessionId::new("s").unwrap());
+    assert!(
+        trace.iter().any(|l| l.err.as_deref() == Some("io")),
+        "{trace:?}"
+    );
+    // `wait`는 hook이 본 `fullops` 호출로 세션을 안다
+    h.bash("lead", "s", "fullops wait --run run_1 --no-wait");
+    let wait = h.sb.cli(&lead, &["wait", "--run", "run_1", "--no-wait"]);
+    assert!(
+        wait.code == Some(0) && wait.stderr.contains("turns.jsonl"),
+        "{:?} {}",
+        wait.code,
+        wait.stderr
+    );
+}
+
 #[test]
 fn hook_survives_bad_input_and_contention() {
     let h = Hooks::new(&Setup::default());
@@ -2791,6 +2824,122 @@ fn a_dispatched_dev_primary_session_is_told_to_send_worker_done() {
     let run = h.sb.cli(&lead, &["done"]);
     assert_eq!(run.code, Some(2));
     assert!(run.stderr.contains("FullOps[R-01]"), "{}", run.stderr);
+}
+
+/// 글이 권하는 `fullops …` 명령. 하지 말라거나 남이 한다는 말에 붙은 것은 권한 것이 아니다.
+/// `can_dispatch`는 lead이거나 배정을 받은 자리다.
+fn advised(text: &str, can_dispatch: bool) -> Vec<&str> {
+    let parts: Vec<&str> = text.split('`').collect();
+    let mut found = Vec::new();
+    for i in (1..parts.len()).step_by(2) {
+        let (before, line) = (parts[i - 1], parts[i]);
+        let after = parts.get(i + 1).copied().unwrap_or_default();
+        let not_here = after.starts_with(" 없이")
+            || after.starts_with("이 R-01로 거절된다")
+            || before.ends_with("lead의 ")
+            || text.contains(&format!("(`{line}`·`worker_done`)는 없고"))
+            || (after.starts_with("(lead나 배정을 받은 세션만") && !can_dispatch);
+        if line.starts_with("fullops ") && !not_here {
+            found.push(line);
+        }
+    }
+    found
+}
+
+/// 자리(역할, dev 주 담당, 역할 없음)마다 시작 안내와 거절 문구가 권한 명령을 실제로 부른다. 그 자리라서 거절되면
+/// 그대로 따른 세션이 막힌다. 인자가 모자라거나 과제가 없어서 난 거절은 보지 않는다.
+#[test]
+fn advised_commands_are_not_refused_for_the_seat() {
+    let check = |seat: &str, mode: &str, detach: bool, dispatched: bool| -> Vec<String> {
+        let who = if seat == "lead" { "lead" } else { "dev" };
+        let h = Hooks::new(&Setup {
+            mode: mode.into(),
+            primary_role: (mode == "dev").then(|| "dev".into()),
+            ..Setup::default()
+        });
+        let dir = h.sb.path(who);
+        if detach {
+            h.sb.git_ok(&dir, &["checkout", "-q", "--detach"]);
+        }
+        let mut env = Vec::new();
+        if dispatched {
+            let live = orca_shapes::worker("run_1", "ctx_1", "task_ctx_1", "term_1", false, "live");
+            h.orca(&["worker-show"], json!({"ok": true, "result": live}));
+            h.set_state(json!({"v": 1, "runs": [run_of("run_1", "lead", None)],
+                "dispatches": [dispatch("ctx_1", "run_1", "term_1", &dir, json!({}))]}));
+            env.push(("ORCA_TERMINAL_HANDLE", "term_1"));
+        }
+        let start = json!({"source": "startup"});
+        let start = h.claude(who, "s", "SessionStart", start, &env);
+        let start = start["hookSpecificOutput"]["additionalContext"].as_str();
+        let mut texts = vec![start.unwrap().to_string()];
+        let tool = |name: &str, input: Value| {
+            let more = json!({"tool_name": name, "tool_input": input});
+            reason(&h.claude(who, "s", "PreToolUse", more, &env)).to_string()
+        };
+        let bash = |command: &str| tool("Bash", json!({"command": command}));
+        for command in [
+            "orca orchestration worker-start --agent claude --task t",
+            "orca orchestration task-create --title x --spec y",
+            "git push --force origin main",
+        ] {
+            texts.push(bash(command));
+        }
+        let inbox = dir.join(".fullops/inbox/to_dev.md");
+        texts.push(tool(
+            "Write",
+            json!({"file_path": inbox, "content": "# A-9\n"}),
+        ));
+        // 배정을 받은 자리는 X-03, 역할이 있는 자리는 X-01로 막힌다
+        texts.push(reason(&h.stop(who, "s", &env)).to_string());
+        h.commit(who, "src/new.rs", "fn main() {}\n");
+        texts.push(reason(&h.stop(who, "s", &env)).to_string());
+
+        let can_dispatch = who == "lead" || dispatched;
+        let lines: std::collections::BTreeSet<&str> = texts
+            .iter()
+            .flat_map(|text| advised(text, can_dispatch))
+            .collect();
+        assert!(!lines.is_empty(), "{seat}: {texts:?}");
+        let mut wrong = Vec::new();
+        for line in lines {
+            let line = line.replace("<KEY>", "A-1").replace(['"', '…'], "");
+            let mut args: Vec<&str> = line.split_whitespace().skip(1).collect();
+            if args.first() == Some(&"wait") {
+                args.push("--no-wait");
+            }
+            let denied = bash(&line);
+            let run = h.sb.fullops(&dir, &args, &env, b"");
+            let by_seat = [
+                "FullOps[R-01]",
+                "FullOps[M-01]",
+                "FullOps[RT-01]",
+                "FullOps[D-04]: 배정은 lead나",
+            ];
+            if !denied.is_empty() || by_seat.iter().any(|word| run.stderr.contains(word)) {
+                wrong.push(format!("{seat}: `{line}`: {denied}{}", run.stderr));
+            }
+        }
+        wrong
+    };
+    // 자리마다 임시 레포를 만들므로 함께 돌린다
+    let wrong: Vec<String> = std::thread::scope(|scope| {
+        let seats = [
+            ("lead", "coor", false, false),
+            ("역할", "coor", false, false),
+            ("배정받은 역할", "coor", false, true),
+            ("역할 없음", "coor", true, false),
+            ("배정받은 역할 없음", "coor", true, true),
+            ("lead", "dev", false, false),
+            ("lead", "dev", false, true),
+        ];
+        let check = &check;
+        let runs = seats.map(|(seat, mode, detach, dispatched)| {
+            scope.spawn(move || check(seat, mode, detach, dispatched))
+        });
+        runs.into_iter().flat_map(|r| r.join().unwrap()).collect()
+    });
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// X-03: 도는 백그라운드 결과를 기다리는 Stop은 막지 않는다. 근거는 호스트가 준 `background_tasks`뿐이고, 끝나지 않을 수 있는 것은 세지 않는다.
