@@ -14,7 +14,7 @@ Orca 안에서 개발이 사람 없이 이어지게 하는 하네스의 **Rust �
 - 처음 컨셉에서 나중에 바뀐 것은 바뀐 뒤가 기준입니다(예: Jev의 모델 선택은 1.10.0에서 없앴습니다).
 - 구현은 빠르게 하고 검증은 통합 시험에서 합니다. 단위 시험은 최소로 둡니다.
 
-실사용 레포는 합격 기준을 통과한 뒤에만 전환하며, 전환은 사람 승인을 받습니다. 옮기는 순서는 [docs/migrate-from-python.md](docs/migrate-from-python.md)에 있습니다.
+실사용 레포는 합격 기준을 통과한 뒤 사람 승인을 받아 전환했습니다. 다른 레포를 옮기는 순서는 [docs/migrate-from-python.md](docs/migrate-from-python.md)에 있습니다.
 
 ## 기존 Python판의 실제 구조 (v1.24.0)
 
@@ -56,9 +56,9 @@ Orca 안에서 개발이 사람 없이 이어지게 하는 하네스의 **Rust �
 
 [docs/design.md](docs/design.md) 18절의 구현 계획을 따릅니다. 공용 뼈대(타입·인터페이스·저장·시험 도구)를 먼저 깔고, 여덟 묶음(hook, 흐름 명령, lint·문서, 리뷰·통합, 설치·이행·배포·스킬, 비교·성능, Orca 패널, 탐색)을 서로 다른 워크트리에서 동시에 만들었습니다.
 
-### 현재 상태 (2026-12-11)
+### 현재 상태
 
-구현, 통합, 검증과 수정, 1.24.0 대비 비교, 실환경 점검, 전환까지 끝났습니다. 실사용 레포 둘과 이 레포가 이 판으로 돌고 있습니다. 지금 판은 2.9.23입니다.
+구현, 통합, 검증과 수정, 1.24.0 대비 비교, 실환경 점검, 전환까지 끝났습니다. 실사용 레포 둘과 이 레포가 이 판으로 돌고 있습니다. 판 번호는 [릴리스 목록](https://github.com/tourbut/fullops/releases)이나 `fullops --version`으로 봅니다.
 
 | 단계 | 상태 |
 |---|---|
@@ -107,9 +107,9 @@ npx --yes github:tourbut/fullops check      # 빠진 것만 봅니다
 
 npx가 받는 것은 작은 실행기([npx/fullops.cjs](npx/fullops.cjs))와 main에 커밋된 통합 패키지(`dist/native/fullops`)입니다. 실행기는 이 PC의 바이너리를 골라 `SHA256SUMS`로 검증한 뒤 `fullops install`에 넘기기만 하고, 설치 로직은 Rust에 있습니다. Node 없이 설치하는 길(마켓플레이스, 패키지 폴더의 `bin/fullops install`)은 [plugin/INSTALL.md](plugin/INSTALL.md)에 있습니다.
 
-Orca 패널은 따로 설치합니다: `orca plugin catalog add tourbut/fullops` 뒤 `orca plugin install tourbut.fullops-panel`(Orca가 보여 주는 `--approve` 명령으로 사람이 승인합니다). 패널은 이 저장소의 `panel/`이고 루트의 `orca-catalog.json`이 가리킵니다. 카탈로그는 첫 패널 릴리스 때 생기므로 이 명령은 그 뒤부터 통합니다.
+Orca 패널은 따로 설치합니다: `orca plugin catalog add tourbut/fullops` 뒤 `orca plugin install tourbut.fullops-panel`(Orca가 보여 주는 `--approve` 명령으로 사람이 승인합니다). 패널은 이 저장소의 `panel/`이고 루트의 `orca-catalog.json`이 가리킵니다. 카탈로그는 릴리스마다 함께 갱신됩니다.
 
-배포본(`dist/native/fullops`, 바이너리 다섯 포함)과 카탈로그는 **릴리스 커밋에서만** main에 올립니다. 릴리스 커밋은 버전 올림 PR이 머지되면 릴리스 워크플로(`.github/workflows/release.yml`)가 검사한 뒤 main에 바로 올리고 태그를 겁니다. 개발 커밋은 `dist/`를 건드리지 않습니다. 지금 main에는 아직 릴리스 커밋이 없어 npx 설치가 "배포본이 없다"고 알리고 멈춥니다. 빌드와 릴리스 절차는 [docs/build.md](docs/build.md), 옛 판(fullops-squad 1.24.0)을 쓰던 레포를 옮기는 순서는 [docs/migrate-from-python.md](docs/migrate-from-python.md), PC 쪽 정리의 세부는 [docs/install-and-retire.md](docs/install-and-retire.md)에 있습니다.
+배포본(`dist/native/fullops`, 바이너리 다섯 포함)과 카탈로그는 **릴리스 커밋에서만** main에 올립니다. 릴리스 커밋은 버전 올림 PR이 머지되면 릴리스 워크플로(`.github/workflows/release.yml`)가 검사한 뒤 main에 바로 올리고 태그를 겁니다. 개발 커밋은 `dist/`를 건드리지 않습니다. 빌드와 릴리스 절차는 [docs/build.md](docs/build.md), 옛 판(fullops-squad 1.24.0)을 쓰던 레포를 옮기는 순서는 [docs/migrate-from-python.md](docs/migrate-from-python.md), PC 쪽 정리의 세부는 [docs/install-and-retire.md](docs/install-and-retire.md)에 있습니다.
 
 ## Claude 계정 플러그인 정리·재설정
 
@@ -155,5 +155,5 @@ Claude 계정(설정 폴더)이 여러 개이고 계정마다 플러그인이 �
 |---|---|
 | [tourbut/fullops](https://github.com/tourbut/fullops) | 이 레포. Rust 본체 |
 | [tourbut/fullops-spec](https://github.com/tourbut/fullops-spec) | 언어 무관 동작 명세와 실행기 |
-| [tourbut/Fullops-Squad-plugin](https://github.com/tourbut/Fullops-Squad-plugin) | 기존 Python 플러그인(v1.24.0이 기준선). 전환 전까지 실사용 |
+| [tourbut/Fullops-Squad-plugin](https://github.com/tourbut/Fullops-Squad-plugin) | 기존 Python 플러그인(v1.24.0이 기준선). 이 판으로 옮긴 뒤에는 쓰지 않음 |
 | [tourbut/FullOps-Squad](https://github.com/tourbut/FullOps-Squad) | 이전 저장소. 이 Rust판이 아님 |

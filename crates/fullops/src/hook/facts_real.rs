@@ -42,6 +42,10 @@ pub struct RealFacts {
     event: EventKind,
     /// `orca_settled`가 본 정산 전 배정의 Run과 메일 주소. 열린 질문을 물을 때 쓴다.
     asker: Option<(RunId, Vec<String>)>,
+    /// 이 이벤트에서 이미 물은 답. 두 규칙이 같은 배정을 물어도 Orca를 다시 부르지 않는다.
+    settled: BTreeMap<String, Known<bool>>,
+    asked: BTreeMap<String, Known<bool>>,
+    live: BTreeMap<String, Known<bool>>,
     gate: GitGate,
     orca_used: u32,
     config: Option<Result<Config, PolicyError>>,
@@ -72,6 +76,9 @@ impl RealFacts {
             event: input.event,
             orca_used: 0,
             asker: None,
+            settled: BTreeMap::new(),
+            asked: BTreeMap::new(),
+            live: BTreeMap::new(),
             config: None,
             session: None,
             state: None,
@@ -443,6 +450,45 @@ impl Facts for RealFacts {
         )
     }
     fn orca_settled(&mut self, id: &DispatchId) -> Known<bool> {
+        if let Some(known) = self.settled.get(id.as_str()) {
+            return known.clone();
+        }
+        let answer = self.ask_settled(id);
+        self.settled.insert(id.to_string(), answer.clone());
+        answer
+    }
+    fn orca_question_open(&mut self, id: &DispatchId) -> Known<bool> {
+        if let Some(known) = self.asked.get(id.as_str()) {
+            return known.clone();
+        }
+        let answer = self.ask_question_open(id);
+        self.asked.insert(id.to_string(), answer.clone());
+        answer
+    }
+    fn orca_live(&mut self, id: &DispatchId) -> Known<bool> {
+        if let Some(known) = self.live.get(id.as_str()) {
+            return known.clone();
+        }
+        let answer = self.ask_live(id);
+        self.live.insert(id.to_string(), answer.clone());
+        answer
+    }
+    fn waiter_alive(&mut self, run: &RunId) -> Known<bool> {
+        let waiter = know!(fullops_store::read_json::<Waiter>(
+            &self.repo.waiter_path(run)
+        ));
+        Known::Yes(waiter.is_some_and(|w| self.now() - w.heartbeat <= WAITER_FRESH))
+    }
+    fn session_handle(&self) -> Option<String> {
+        crate::cli::session_handle()
+    }
+    fn user_skill(&mut self, name: &str) -> Known<Option<SkillText>> {
+        Self::skill_of(self.host, name)
+    }
+}
+
+impl RealFacts {
+    fn ask_settled(&mut self, id: &DispatchId) -> Known<bool> {
         let Some(orca) = self.orca(Duration::from_secs(3)) else {
             return Known::Unknown("orca_cap");
         };
@@ -466,7 +512,7 @@ impl Facts for RealFacts {
             Err(_) => Known::Unknown("orca"),
         }
     }
-    fn orca_question_open(&mut self, id: &DispatchId) -> Known<bool> {
+    fn ask_question_open(&mut self, id: &DispatchId) -> Known<bool> {
         // 이벤트당 한 번의 상한 밖이다: X-03이 막기 직전에만, 방금 답한 Orca에 한 번 더 묻는다
         let Some((run, mine)) = self.asker.take() else {
             return Known::Unknown("orca_cap");
@@ -479,7 +525,7 @@ impl Facts for RealFacts {
             Err(_) => Known::Unknown("orca"),
         }
     }
-    fn orca_live(&mut self, id: &DispatchId) -> Known<bool> {
+    fn ask_live(&mut self, id: &DispatchId) -> Known<bool> {
         let Some(orca) = self.orca(Duration::from_secs(3)) else {
             return Known::Unknown("orca_cap");
         };
@@ -488,21 +534,7 @@ impl Facts for RealFacts {
             Err(_) => Known::Unknown("orca"),
         }
     }
-    fn waiter_alive(&mut self, run: &RunId) -> Known<bool> {
-        let waiter = know!(fullops_store::read_json::<Waiter>(
-            &self.repo.waiter_path(run)
-        ));
-        Known::Yes(waiter.is_some_and(|w| self.now() - w.heartbeat <= WAITER_FRESH))
-    }
-    fn session_handle(&self) -> Option<String> {
-        crate::cli::session_handle()
-    }
-    fn user_skill(&mut self, name: &str) -> Known<Option<SkillText>> {
-        Self::skill_of(self.host, name)
-    }
-}
 
-impl RealFacts {
     /// 사용자 스킬의 글. 레포가 필요 없어서 비활성 레포의 SessionStart(S-06)도 쓴다.
     pub(super) fn skill_of(host: HostId, name: &str) -> Known<Option<SkillText>> {
         // `~/.agents/skills`를 먼저 보고 그다음 호스트의 스킬 폴더를 본다. 같은 폴더는 한 번만 본다

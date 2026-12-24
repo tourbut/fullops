@@ -205,6 +205,41 @@ fn lint_writes_result_and_pass_from_the_default_start() {
     }
 }
 
+/// 역할 없이 작업한 변경의 통과는 공용 기록에 남는다. 완료 보고나 리뷰처럼 보이는 것은 남기지 않고, 역할 체크아웃과 기본 브랜치는 적지 않는다.
+#[test]
+fn a_pass_without_a_role_is_kept_in_the_shared_state() {
+    let sb = Sandbox::with(&Setup::default());
+    let (dev, lead) = (sb.path("dev"), sb.path("lead"));
+    let state = || read_json(&lead.join(".git/fullops/state.json"));
+    let lint = |note: bool| {
+        let run = sb.cli(&dev, &["lint", "--from", "origin/main"]);
+        assert_eq!(run.code, Some(0), "{}{}", run.stdout, run.stderr);
+        assert_eq!(
+            run.stderr.contains("리뷰나 완료 보고를 한 것은 아닙니다"),
+            note,
+            "{}",
+            run.stderr
+        );
+    };
+    sb.write(&dev.join("src/a.py"), "print(1)\n");
+    commit(&sb, &dev, "역할 브랜치");
+    lint(false);
+    assert!(!lead.join(".git/fullops/state.json").exists());
+
+    sb.git_ok(&dev, &["checkout", "-q", "-b", "feature/x"]);
+    lint(true);
+    sb.write(&dev.join("src/a.py"), "print(2)\n");
+    let head = commit(&sb, &dev, "둘째");
+    lint(true);
+    let kept = state();
+    let passes = kept["lint_passes"].as_array().unwrap();
+    assert_eq!(
+        (passes.len(), &passes[0]["branch"], &passes[0]["head"]),
+        (1, &Value::from("feature/x"), &Value::from(head))
+    );
+    assert_eq!(kept["completions"], Value::Array(Vec::new()));
+}
+
 #[test]
 fn lint_keeps_logs_and_reports_setup_problems() {
     let sb = Sandbox::with(&Setup {

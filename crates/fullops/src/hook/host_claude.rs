@@ -4,6 +4,7 @@ use super::{DecodeError, Host, decode_snake, edit_op, encode_claude, joined, tex
 use fullops_core::model::{
     Card, Dialect, EventKind, HookInput, HostId, ToolCall, ToolKind, Verdict,
 };
+use fullops_core::running::awaits_result;
 use serde_json::Value;
 
 pub struct Claude;
@@ -25,6 +26,22 @@ fn cards_of(args: &Value) -> Vec<Card> {
     questions
         .and_then(|list| list.iter().map(card).collect())
         .unwrap_or_default()
+}
+
+/// Stop 입력의 `background_tasks`에 결과를 기다리는 작업이 있는가. 글로 "기다린다"고 한 것과 스스로 한 예약(`session_crons`)은 보지 않는다.
+/// 개발 서버처럼 끝나지 않을 수 있는 명령과 모르는 종류의 작업은 세지 않는다.
+fn awaiting(v: &Value) -> bool {
+    let waits = |t: &Value| {
+        t["status"] == "running"
+            && match t["type"].as_str().unwrap_or("") {
+                "subagent" | "workflow" => true,
+                "shell" | "monitor" => text(t, "command").is_some_and(|c| awaits_result(&c)),
+                _ => false,
+            }
+    };
+    v["background_tasks"]
+        .as_array()
+        .is_some_and(|tasks| tasks.iter().any(waits))
 }
 
 fn tool_of(name: &str, args: &Value) -> ToolCall {
@@ -76,7 +93,10 @@ impl Host for Claude {
     }
 
     fn decode(&self, raw: &[u8], event_arg: Option<&str>) -> Result<HookInput, DecodeError> {
-        decode_snake(raw, event_arg, tool_of).map(|(input, _)| input)
+        decode_snake(raw, event_arg, tool_of).map(|(input, v)| HookInput {
+            awaiting: input.event == EventKind::Stop && awaiting(&v),
+            ..input
+        })
     }
 
     fn encode(&self, event: EventKind, v: &Verdict) -> String {

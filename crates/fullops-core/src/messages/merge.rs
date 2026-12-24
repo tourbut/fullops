@@ -200,7 +200,7 @@ fn text(id: &str, case: &str, a: &[&str]) -> Option<(String, String)> {
         ),
         ("HD-02", "landed") => (
             format!("완료 보고 {}는 이미 통합됐습니다.", v(0)),
-            String::new(),
+            "이 보고에 더 할 일은 없습니다. 고칠 것이 남았으면 새 과제로 보냅니다(`fullops status`로 남은 것을 봅니다).".into(),
         ),
         ("HD-02", "sha") => (
             format!("`{}`를 커밋으로 풀지 못했습니다.", v(0)),
@@ -230,12 +230,18 @@ fn text(id: &str, case: &str, a: &[&str]) -> Option<(String, String)> {
             format!("{}는 결정 {}에 답할 수 있는 사람이 아닙니다.", v(1), v(0)),
             format!("허용된 사람({})이 `--by`로 답합니다.", v(2)),
         ),
-        ("DC-04", _) => (
+        ("DC-04", case) => (
             format!(
                 "결정 {}를 연 뒤 lead 세션에 사람 턴이 없습니다. 사람이 정할 것을 에이전트가 스스로 답할 수 없습니다.",
                 v(0)
             ),
-            "사용자에게 물어 답을 받은 뒤 다시 실행합니다.".into(),
+            match (case, v(1)) {
+                ("sha", _) => "사용자에게 물어 lead 세션에서 직접 답을 받은 뒤 다시 실행합니다. SHA에 고정된 결정은 중계 채팅의 답으로 닫히지 않습니다.".into(),
+                (_, "") => "사용자에게 물어 답을 받은 뒤 다시 실행합니다.".into(),
+                (_, relay) => format!(
+                    "사용자에게 물어 답을 받은 뒤 다시 실행합니다. 중계 채팅의 답을 이미 받았는데도 이 거절이 나오면 `.fullops/fullops.toml`의 `[decision] relay`에 등록된 주소({relay})가 옛것일 수 있습니다. 지금 중계 채팅의 주소와 다르면 사용자에게 고쳐 달라고 합니다."
+                ),
+            },
         ),
         ("RV-00", "implementer") => (
             format!("{}의 구현자 세션을 알 수 없습니다.", v(0)),
@@ -284,6 +290,14 @@ fn text(id: &str, case: &str, a: &[&str]) -> Option<(String, String)> {
                 v(1)
             ),
             "그 SHA에 고정된 결정에 사용자의 답을 `fullops decision answer`로 기록합니다.".into(),
+        ),
+        ("RV-00", "human") => (
+            format!("결정 {}의 답은 사람 입력을 확인하지 못한 채 기록됐습니다. 리뷰를 면제할 수 없습니다.", v(0)),
+            format!(
+                "독립 리뷰를 받습니다. 사용자가 생략을 원하면 `fullops decision add --key {} --sha {} --question …`으로 다시 묻고, lead 세션에서 사용자가 직접 답한 뒤 `fullops decision answer`로 기록합니다.",
+                v(1),
+                v(2)
+            ),
         ),
         ("RV-00", "supersede") => (
             format!("{}를 {}로 대체할 수 없습니다: {}", v(0), v(1), v(2)),

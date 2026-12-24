@@ -51,7 +51,9 @@ pub(super) fn x00(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
 }
 
 /// X-01. 하위 작업 남음이면 걸리지 않는다: 하위 worker가 아직 이 워크트리에 쓰고 있다.
-pub(super) fn x01(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
+///
+/// 기다리는 중이면 걸리지 않는다: 도는 백그라운드 결과, 답이 없는 질문, 그 과제에 배정한 살아 있는 worker. 모두 호스트나 기록에서 확인한다.
+pub(super) fn x01(input: &HookInput, facts: &mut dyn Facts) -> Finding {
     let actor = known!(call::actor(facts));
     if sub_open(facts, &actor) {
         return Finding::None;
@@ -65,6 +67,9 @@ pub(super) fn x01(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
     if changed.dirty.is_empty()
         && (facts.lint_running() || known!(facts.pass_covers(&head, &changed.start)))
     {
+        return Finding::None;
+    }
+    if input.awaiting || waiting_for_others(facts, &actor) {
         return Finding::None;
     }
     let dirty: Vec<String> = changed
@@ -94,12 +99,61 @@ pub(super) fn x01(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
     }
 }
 
+/// X-01: 이 과제가 다른 사람이나 세션의 답을 기다린다는 기록이 있는가. 확인하지 못하면 아니다.
+fn waiting_for_others(facts: &mut dyn Facts, actor: &Actor) -> bool {
+    if let Some(id) = &actor.dispatch {
+        let recorded = facts.state().yes().map(|s| {
+            let settled = s.dispatch(id).is_some_and(|d| d.settled.is_some());
+            (s.asking(id), settled)
+        });
+        return match recorded {
+            Some((true, _)) => true,
+            Some((_, true)) => false,
+            _ => {
+                facts.orca_settled(id) == Known::Yes(false)
+                    && facts.orca_question_open(id) == Known::Yes(true)
+            }
+        };
+    }
+    // dev 직접 작업: 주 담당 인박스의 과제에 묶인 것만 본다
+    let role = facts.config().ok().and_then(|c| c.primary_role.clone());
+    let inbox = role.filter(|_| actor.direct_dev).map(|r| facts.inbox(&r));
+    let Some(Known::Yes(Some(inbox))) = inbox else {
+        return false;
+    };
+    let now = facts.now();
+    let Some(state) = facts.state().yes() else {
+        return false;
+    };
+    // 만료된 결정은 답을 받을 수 없다: 기다릴 것이 없다
+    let asked = state.decisions.iter().any(|d| {
+        d.status == DecisionStatus::Open
+            && d.key.as_ref() == Some(&inbox.key)
+            && d.expires_at.is_none_or(|at| now <= at)
+    });
+    let sent: Vec<DispatchId> = state
+        .dispatches
+        .iter()
+        .filter(|d| d.key == inbox.key && d.settled.is_none() && !d.is_reservation())
+        .map(|d| d.id.clone())
+        .collect();
+    asked
+        || sent
+            .iter()
+            .any(|id| facts.orca_live(id) == Known::Yes(true))
+}
+
 /// X-03. 하위 작업 남음이면 Orca 조회 없이 걸리지 않는다: 탈출구인 `fullops done`을 R-11이 거절한다.
-pub(super) fn x03(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
+///
+/// 백그라운드 결과를 기다리는 중이면 걸리지 않는다: 끝나면 호스트가 세션을 깨우고 그 Stop에서 다시 본다.
+pub(super) fn x03(input: &HookInput, facts: &mut dyn Facts) -> Finding {
     let actor = known!(call::actor(facts));
     let Some(id) = actor.dispatch else {
         return Finding::None;
     };
+    if input.awaiting {
+        return Finding::None;
+    }
     // state.json의 기록: 없으면(또는 읽지 못하면) Orca에 묻는다
     let recorded = match facts.state() {
         Known::Yes(state) if state.sub_open(&id) || state.asking(&id) => return Finding::None,

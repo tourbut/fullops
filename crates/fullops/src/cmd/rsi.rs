@@ -3526,9 +3526,21 @@ fn check_cmd(
                 ),
             );
         };
-        // 같은 SHA의 면제를 이미 적었으면 줄을 또 쌓지 않는다
+        // 같은 SHA의 면제를 이미 적었으면 줄을 또 쌓지 않는다(옛 면제도 그대로 통한다)
         if !c.waived {
             let human_turn = d.extra.get("human_turn") == Some(&json!(true));
+            if !human_turn {
+                return halt(
+                    ctx,
+                    (
+                        "decision",
+                        format!(
+                            "결정 {decision}의 답은 사람 입력을 확인하지 못한 채 기록돼 면제를 적지 않습니다. 결정을 새로 열고 lead 세션에서 사용자가 직접 답한 뒤 `fullops decision answer <ID> --answer \"…\" --sha <SHA>`로 기록합니다."
+                        ),
+                        None,
+                    ),
+                );
+            }
             let _lock = lock(&v.repo)?;
             append(
                 &v.repo,

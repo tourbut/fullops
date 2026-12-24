@@ -17,6 +17,7 @@ pub mod patch;
 pub mod plan;
 pub mod review;
 pub mod rules;
+pub mod running;
 pub mod shell;
 pub mod wiki;
 

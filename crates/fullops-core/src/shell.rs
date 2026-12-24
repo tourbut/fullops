@@ -5,9 +5,9 @@ use std::collections::BTreeMap;
 
 /// 토큰 하나. `var`는 작은따옴표 밖에 `$`가 있었다는 뜻이다(리터럴이 아니다).
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Token {
-    text: String,
-    var: bool,
+pub(crate) struct Token {
+    pub(crate) text: String,
+    pub(crate) var: bool,
 }
 
 /// 큰따옴표 안 `$(`의 짝 `)` 자리. here-doc 본문의 괄호는 세지 않는다(`git commit -m "$(cat <<'EOF' … EOF)"`의 본문은 글이다).
@@ -56,7 +56,7 @@ fn closing(chars: &[char], from: usize, dialect: Dialect) -> Option<usize> {
 /// 명령 문자열을 명령(토큰 목록)들로 나눈다. 따옴표나 here-string이 닫히지 않으면 `None`이다.
 /// 둘째 값은 큰따옴표 안의 명령 치환(`$(…)`, Bash의 백틱) 본문이다: 따옴표 안에서도 실행된다.
 /// 괄호, 명령을 여닫는 중괄호, 따옴표 밖의 백틱은 명령 구분자로 본다(서브셸·묶음·치환의 안쪽이 명령으로 나뉜다).
-fn split(command: &str, dialect: Dialect) -> Option<(Vec<Vec<Token>>, Vec<String>)> {
+pub(crate) fn split(command: &str, dialect: Dialect) -> Option<(Vec<Vec<Token>>, Vec<String>)> {
     let escape = match dialect {
         Dialect::Bash => '\\',
         Dialect::PowerShell => '`',
@@ -347,7 +347,7 @@ pub fn command_name(token: &str) -> String {
         .to_string()
 }
 
-fn var_name(text: &str) -> Option<&str> {
+pub(crate) fn var_name(text: &str) -> Option<&str> {
     let name = text.strip_prefix('$')?;
     let name = name
         .strip_prefix('{')
@@ -655,9 +655,9 @@ fn recursive_remove(args: &[Token]) -> Option<Intent> {
 }
 
 /// 명령 앞에 붙는 제어 키워드. 뒤따르는 것이 실제 명령이다.
-const KEYWORDS: [&str; 8] = ["then", "do", "else", "elif", "!", "if", "while", "until"];
+pub(crate) const KEYWORDS: [&str; 8] = ["then", "do", "else", "elif", "!", "if", "while", "until"];
 /// 앞붙이 명령과, 값을 따로 받는 그 짧은 옵션 글자. 옵션을 건너뛴 다음 토큰이 실제 명령이다.
-const PREFIXES: [(&str, &str); 8] = [
+pub(crate) const PREFIXES: [(&str, &str); 8] = [
     ("env", "uCS"),
     ("command", ""),
     ("exec", "a"),
@@ -670,12 +670,12 @@ const PREFIXES: [(&str, &str); 8] = [
 /// 셸 안의 셸과 명령 치환을 따라 들어가는 깊이.
 const DEPTH: u8 = 3;
 
-fn is_assignment(token: &Token) -> bool {
+pub(crate) fn is_assignment(token: &Token) -> bool {
     token.text.split_once('=').is_some_and(|(n, _)| is_name(n))
 }
 
 /// 앞붙이 명령의 옵션과 `NAME=value`를 건너뛴 나머지.
-fn after_options<'a>(mut args: &'a [Token], valued: &str) -> &'a [Token] {
+pub(crate) fn after_options<'a>(mut args: &'a [Token], valued: &str) -> &'a [Token] {
     while let Some((first, rest)) = args.split_first() {
         if is_assignment(first) {
             args = rest;
@@ -692,7 +692,7 @@ fn after_options<'a>(mut args: &'a [Token], valued: &str) -> &'a [Token] {
 }
 
 /// 셸에 넘기는 스크립트: `flag`에 맞는 첫 토큰의 뒤. `whole`이면 남은 토큰 전부를 공백으로 잇고 아니면 하나만 본다.
-fn script(args: &[Token], flag: impl Fn(&str) -> bool, whole: bool) -> Option<String> {
+pub(crate) fn script(args: &[Token], flag: impl Fn(&str) -> bool, whole: bool) -> Option<String> {
     let rest = args.get(args.iter().position(|t| flag(&t.text))? + 1..)?;
     let take = if whole { rest.len() } else { 1 };
     let words: Vec<&str> = rest.iter().take(take).map(|t| t.text.as_str()).collect();
@@ -736,6 +736,25 @@ const READS: [&str; 23] = [
 ];
 /// 작업 폴더를 옮기는 명령. 옮기기만으로는 쓰지 않는다: 옮긴 뒤의 쓰기를 본다(`classify`).
 const MOVES: [&str; 5] = ["cd", "pushd", "set-location", "sl", "push-location"];
+/// 기록 폴더로 옮겨 간 뒤에도 쓰지 않는 조각: 화면에 찍거나 받은 글을 다듬기만 한다. 명령 치환이 든 인자는 모르는 것으로 본다.
+const SHOWS: [&str; 16] = [
+    "for",
+    "done",
+    "if",
+    "fi",
+    "echo",
+    "printf",
+    "cut",
+    "tr",
+    "jq",
+    "select-object",
+    "measure-object",
+    "format-table",
+    "format-list",
+    "out-string",
+    "write-output",
+    "convertfrom-json",
+];
 /// 스크립트를 인자로 받는 해석기. 공백이 든 인자도 경로를 품을 수 있다.
 const INTERPRETERS: [&str; 7] = ["python", "python3", "py", "node", "perl", "ruby", "php"];
 
@@ -799,7 +818,8 @@ fn touches_rsi(name: &str, tokens: &[Token]) -> bool {
     redirect_targets(tokens)
         .iter()
         .any(|t| rsi_record(&outside_subs(t)))
-        || (named && !reads(name, tokens))
+        // `for`가 도는 목록은 읽기다. 도는 동안의 쓰기는 옮겨 간 뒤처럼 본다(`classify`)
+        || (named && name != "for" && !reads(name, tokens) && !copies_out(tokens))
 }
 
 /// 출력 방향 바꾸기의 대상(`>x`·`> x`·`1>>x`). 오류 출력만 버리거나 합치는 꼴은 뺀다.
@@ -819,6 +839,36 @@ fn redirect_targets(tokens: &[Token]) -> Vec<String> {
     out
 }
 
+/// `cp <기록 폴더의 파일>… <밖>`: 밖으로 뜬 사본은 읽기다. 대상이 어디인지 모르면(변수, 치환, 모르는 옵션) 쓰기로 본다.
+fn copies_out(tokens: &[Token]) -> bool {
+    let quiet = ["2>/dev/null", "2>&1", "2>$null"];
+    let mut args = tokens
+        .iter()
+        .skip_while(|t| is_assignment(t) || KEYWORDS.contains(&t.text.as_str()))
+        .filter(|t| !quiet.contains(&t.text.as_str()));
+    if args.next().is_none_or(|t| command_name(&t.text) != "cp") {
+        return false;
+    }
+    let (flags, paths): (Vec<&Token>, Vec<&Token>) = args.partition(|t| t.text.starts_with('-'));
+    let [_, .., dest] = paths.as_slice() else {
+        return false;
+    };
+    let temp = ["$TEMP/", "$TMP/", "$TMPDIR/"];
+    let known = temp
+        .iter()
+        .find_map(|t| dest.text.strip_prefix(t))
+        .unwrap_or(&dest.text);
+    flags
+        .iter()
+        .all(|f| ["-p", "-a", "-f", "-r", "-R", "-v"].contains(&f.text.as_str()))
+        && !tokens
+            .iter()
+            .any(|t| t.text.contains(['>', '<']) && !quiet.contains(&t.text.as_str()))
+        && !known.contains(['$', '`', '*', '%'])
+        && !known.contains("..")
+        && !rsi_record(&dest.text)
+}
+
 /// 읽기만 하는 명령인가: 읽기·옮기기 목록, 또는 제자리 고치기(`-i`·`--in-place`)가 없는 `sed`.
 fn reads(name: &str, tokens: &[Token]) -> bool {
     let in_place = |t: &Token| {
@@ -830,11 +880,11 @@ fn reads(name: &str, tokens: &[Token]) -> bool {
         || (name == "sed" && !tokens.iter().any(in_place))
 }
 
-/// 명령의 이름(앞 대입을 뗀 첫 낱말).
+/// 명령의 이름(앞 대입과 제어 키워드를 뗀 첫 낱말).
 fn head_name(tokens: &[Token]) -> Option<String> {
     tokens
         .iter()
-        .find(|t| !is_assignment(t))
+        .find(|t| !is_assignment(t) && !KEYWORDS.contains(&t.text.as_str()))
         .map(|t| command_name(&t.text))
 }
 
@@ -844,8 +894,14 @@ fn writes_after_move(tokens: &[Token]) -> bool {
     let redirects = tokens
         .iter()
         .any(|t| t.text.contains('>') && !quiet.contains(&t.text.as_str()));
-    let name = head_name(tokens).unwrap_or_default();
-    redirects || !reads(&name, tokens)
+    let runs_more = tokens.iter().any(|t| t.text.contains(['`', '(']) && t.var);
+    match head_name(tokens) {
+        // 키워드나 대입뿐이다
+        None => redirects || runs_more,
+        Some(name) => {
+            redirects || !(reads(&name, tokens) || (SHOWS.contains(&name.as_str()) && !runs_more))
+        }
+    }
 }
 
 /// 명령 하나를 Intent로 옮긴다. 완벽한 셸 해석이 아니다: 놓치는 꼴은 통과한다.
@@ -974,14 +1030,14 @@ fn classify(line: &str, dialect: Dialect, orca_names: &[String], depth: u8) -> V
         depth,
     };
     let mut out = Vec::new();
-    // RSI 기록 폴더로 옮겨 간 뒤에는 상대 경로의 쓰기도 그 자리를 향한다
+    // RSI 기록 폴더로 옮겨 가거나 그 목록을 도는(`for`) 뒤에는 상대 경로와 변수의 쓰기도 그 자리를 향한다
     let mut moved = false;
     for tokens in &commands {
         command(tokens, scope, &mut out);
         if moved && writes_after_move(tokens) {
             out.push(Intent::RsiRecord);
         }
-        if head_name(tokens).is_some_and(|n| MOVES.contains(&n.as_str()))
+        if head_name(tokens).is_some_and(|n| n == "for" || MOVES.contains(&n.as_str()))
             && tokens.iter().any(|t| rsi_record(&outside_subs(&t.text)))
         {
             moved = true;
@@ -1454,6 +1510,12 @@ mod tests {
             "cd .git/fullops/rsi && ls; grep -c . ledger.jsonl",
             "d=$(git rev-parse --git-common-dir)/fullops/rsi; ls $d; grep -rl RSI-50 $d",
             "ls .git/fullops/rsi; grep -rl RSI-50 .git/fullops/rsi",
+            // 실제로 헛막힌 읽기: 기록을 도는 반복, 글 다듬기, 밖으로 뜬 사본
+            "cd D:/w/app/.git/fullops/rsi && ls records; for f in records/*; do echo \"== $f\"; grep -E \"^(- )?(요약|next)|^## \" $f | head -8; done 2>/dev/null | head -60; cat lessons.md | head -20",
+            "cd /d/w/app/.git/fullops/rsi && ls; grep -c . ledger.jsonl; grep -i 'idle\\|gate' ledger.jsonl | cut -c1-500 | head",
+            "cd D:/w/app/.git/fullops/rsi/records && grep -h '^at:' *.md | tr '\\n' ' '; echo; grep -l done *.md | head",
+            "for f in .git/fullops/rsi/records/*; do head -3 $f; done",
+            "cp \"$(git rev-parse --git-common-dir)/fullops/rsi/ledger.jsonl\" \"$TEMP/ledger-before.jsonl\"",
         ] {
             assert!(!has(command, Bash, Intent::RsiRecord), "{command}");
         }
@@ -1471,6 +1533,20 @@ mod tests {
         }
         for command in [
             "cd .git/fullops/rsi && echo x > lessons.md",
+            // 새로 읽기로 보는 꼴에 숨은 쓰기
+            "for f in .git/fullops/rsi/records/*; do rm $f; done",
+            "for f in .git/fullops/rsi/records/*; do echo x > $f; done",
+            "cd .git/fullops/rsi && for f in *; do sed -i s/a/b/ $f; done",
+            "cd .git/fullops/rsi && echo \"$(rm ledger.jsonl)\"",
+            "cd .git/fullops/rsi && if true; then rm ledger.jsonl; fi",
+            "echo .git/fullops/rsi/ledger.jsonl | xargs rm",
+            "cp /tmp/x .git/fullops/rsi/ledger.jsonl",
+            "cp .git/fullops/rsi/a .git/fullops/rsi/ledger.jsonl > /tmp/o",
+            "cp -t .git/fullops/rsi /tmp/a /tmp/b",
+            "cp .git/fullops/rsi/ledger.jsonl $d/x",
+            "cp -l .git/fullops/rsi/ledger.jsonl /tmp/x",
+            "cd .git/fullops/rsi && cp /tmp/x ledger.jsonl",
+            "cd .git/fullops/rsi && python -c \"print(1)\"",
             "cd .git/fullops/rsi && mv lessons.md old.md",
             "cd .git/fullops/rsi && cat a | tee lessons.md",
             "sed -i.bak 's/a/b/' .git/fullops/rsi/ledger.jsonl",
