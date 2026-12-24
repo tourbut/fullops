@@ -161,7 +161,10 @@ fn kind(name: &str, args: &[Token]) -> Kind {
     // `gh pr checks --watch`는 검사가 끝나면 끝난다
     let watching = args.iter().any(|t| t.text.starts_with("--watch"));
     let result = match name {
-        "fullops" => ["lint", "review", "merge", "wait"].contains(&first),
+        "fullops" => {
+            ["lint", "review", "merge", "wait"].contains(&first)
+                || (first == "done" && has("--lint"))
+        }
         "gh" => matches!((first, second), ("pr", "checks") | ("run", "watch")),
         _ if watching => return Kind::Unknown,
         "cargo" => ["test", "build", "check", "clippy", "nextest", "fmt"].contains(&first),
@@ -398,6 +401,7 @@ mod tests {
             "cd web && TEST_DB=1 npm run test:unit > out.txt 2>&1; tail -5 out.txt",
             "npm test 2>&1 | Select-String \"PASS|FAIL\" | Select-Object -Last 20; \"test=$LASTEXITCODE\"",
             "timeout 600 cargo test -p a",
+            "fullops done --lint",
             "go build ./... && go test ./...",
             "bash -lc 'npx playwright test'",
             "sleep 240; gh pr checks 12",

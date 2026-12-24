@@ -5,7 +5,7 @@
 use super::board;
 use super::hold::value;
 use crate::assets::{PLANS_MD, RSI_CYCLE_TEMPLATE};
-use crate::cli::{CliError, Ctx, EXIT_OK, EXIT_REFUSED};
+use crate::cli::{CliError, Ctx, EXIT_ERROR, EXIT_OK, EXIT_REFUSED};
 use fullops_core::config::{RsiAutonomy, RsiConfig};
 use fullops_core::frontmatter::{FmValue, parse_front_matter};
 use fullops_core::model::{
@@ -2619,13 +2619,13 @@ fn run_verb(
     if closes {
         narration(&opts)?;
     }
-    let code = match verb.as_deref() {
+    let done = match verb.as_deref() {
         Some("gate") => gate_cmd(ctx, now),
         Some("tick") => observe_cmd(ctx, now, true, all, dream),
         Some("observe") if lesson.is_some() => item_cmd(ctx, id()?),
         Some("observe") => observe_cmd(ctx, now, false, all, false),
         Some("add") if hand => add_and_handoff(ctx, now, &opts, myself),
-        Some("add") => add_cmd(ctx, now, &opts).map(|(code, _)| code),
+        Some("add") => add_cmd(ctx, now, &opts),
         Some("handoff") => handoff_cmd(ctx, now, id()?, &opts, myself),
         Some("check") => check_cmd(ctx, now, id()?, &opts),
         Some("set") => set_cmd(ctx, now, id()?, &opts),
@@ -2682,15 +2682,25 @@ fn run_verb(
         }
         Some(other) => Err(CliError::Usage(format!("모르는 하위 명령입니다: {other}"))),
         None => Err(CliError::Usage("하위 명령이 없습니다.".into())),
-    }?;
+    };
     if !closes {
-        return Ok(code);
+        return done;
     }
-    if code != EXIT_OK {
+    if !matches!(done, Ok(EXIT_OK)) {
         ctx.note("회차 기록은 적지 않았습니다. 멈춘 이유를 `--end`에 적어 `fullops rsi record`를 실행합니다.");
-        return Ok(code);
+        return done;
     }
-    ctx.aside(|ctx| record_cmd(ctx, now, &opts))
+    // 앞 명령의 결과는 이미 stdout에 있다. 기록만 실패하면 그 까닭을 stderr에 적고 1로 끝낸다
+    // (2는 앞 명령의 거절, 4는 전부 다시 실행하라는 뜻이라 쓰지 않는다)
+    let why = match ctx.aside(|ctx| record_cmd(ctx, now, &opts)) {
+        Ok(EXIT_OK) => return Ok(EXIT_OK),
+        Ok(_) => String::new(),
+        Err(e) => format!(" {}", e.message()),
+    };
+    ctx.note(&format!(
+        "앞 명령은 적용됐고 회차 기록만 끝내지 못했습니다.{why} 앞 명령을 다시 부르지 않습니다. `fullops rsi observe`의 알림을 보고 `fullops rsi record`나 `fullops rsi land`를 실행합니다."
+    ));
+    Ok(EXIT_ERROR)
 }
 
 /// 과제 선택 권한의 승인(`rsi resume --autonomy agent`). 사람이 터미널에서만 적는다: `resume`의 터미널 확인과 T-17을 그대로 탄다.
@@ -3205,19 +3215,51 @@ fn add_and_handoff(
     if autonomy_now(ctx, &rsi_config(ctx)?, &ledger)?.is_ok() && opt(opts, "why").is_none() {
         return Err(CliError::Usage(NEEDS_WHY.into()));
     }
-    let (code, id) = ctx.aside(|ctx| add_cmd(ctx, now, opts))?;
-    match id {
-        Some(id) => handoff_cmd(ctx, now, id, opts, myself),
-        None => Ok(code),
+    let added = match add(ctx, now, opts)? {
+        Ok(added) => added,
+        Err(stop) => return halt(ctx, stop),
+    };
+    if added.kind == UPSTREAM {
+        return added.show(ctx);
+    }
+    ctx.note(&added.human);
+    let id = added.id;
+    // 보내지 못했어도 제안은 적혔다: 이 명령을 다시 부르면 겹치므로 `handoff`만 다시 부르게 한다
+    handoff_cmd(ctx, now, id.clone(), opts, myself).map_err(|e| match e {
+        CliError::External(why) => CliError::Internal(format!(
+            "{why}. {id}는 제안으로 적혀 있습니다. `fullops rsi handoff {id}`만 다시 실행합니다."
+        )),
+        other => other,
+    })
+}
+
+/// 레저에 적은 제안.
+struct Added {
+    id: String,
+    kind: String,
+    human: String,
+}
+
+impl Added {
+    fn show(&self, ctx: &Ctx) -> Result<u8, CliError> {
+        ctx.print(&self.human, json!({ "id": self.id, "kind": self.kind }));
+        Ok(EXIT_OK)
     }
 }
 
-/// 제안을 레저에 적는다. 넘길 수 있는 제안이면 그 ID를 함께 돌려준다(업스트림 제안은 넘기지 않는다).
-fn add_cmd(
+fn add_cmd(ctx: &Ctx, now: i64, opts: &BTreeMap<&str, String>) -> Result<u8, CliError> {
+    match add(ctx, now, opts)? {
+        Ok(added) => added.show(ctx),
+        Err(stop) => halt(ctx, stop),
+    }
+}
+
+/// 제안을 레저에 적는다. 출력은 부른 쪽이 한다.
+fn add(
     ctx: &Ctx,
     now: i64,
     opts: &BTreeMap<&str, String>,
-) -> Result<(u8, Option<String>), CliError> {
+) -> Result<Result<Added, Stop>, CliError> {
     let need = |name: &str| {
         opt(opts, name).ok_or_else(|| CliError::Usage(format!("--{name}가 없습니다.")))
     };
@@ -3254,18 +3296,14 @@ fn add_cmd(
         matches!(i.status.as_str(), "refuted" | "regressed" | "no_effect")
             && similar(&i.hypothesis, hypothesis)
     }) {
-        return halt(
-            ctx,
-            (
-                "refuted",
-                format!(
-                    "{}에서 {}된 가설입니다. 다시 제안하지 않습니다.",
-                    old.id, old.status
-                ),
-                None,
+        return Ok(Err((
+            "refuted",
+            format!(
+                "{}에서 {}된 가설입니다. 다시 제안하지 않습니다.",
+                old.id, old.status
             ),
-        )
-        .map(|code| (code, None));
+            None,
+        )));
     }
     if let Some(old) = signal.and_then(|sg| {
         ledger
@@ -3273,20 +3311,16 @@ fn add_cmd(
             .iter()
             .find(|i| i.signal.as_deref() == Some(sg) && HOLDS_SIGNAL.contains(&i.status.as_str()))
     }) {
-        return halt(
-            ctx,
-            (
-                "duplicate",
-                format!(
-                    "신호 {}는 {}({})가 잡고 있습니다.",
-                    signal.unwrap_or(""),
-                    old.id,
-                    old.status
-                ),
-                None,
+        return Ok(Err((
+            "duplicate",
+            format!(
+                "신호 {}는 {}({})가 잡고 있습니다.",
+                signal.unwrap_or(""),
+                old.id,
+                old.status
             ),
-        )
-        .map(|code| (code, None));
+            None,
+        )));
     }
     let state = fullops_store::read_state(repo).yes().unwrap_or_default();
     let taken = |n: &usize| {
@@ -3316,8 +3350,11 @@ fn add_cmd(
         ),
         false => format!("레저에 {id}를 제안으로 적었습니다. 넘기기: `fullops rsi handoff {id}`"),
     };
-    ctx.print(&human, json!({ "id": id, "kind": kind }));
-    Ok((EXIT_OK, (kind != UPSTREAM).then_some(id)))
+    Ok(Ok(Added {
+        id,
+        kind: kind.into(),
+        human,
+    }))
 }
 
 fn handoff_body(item: &Item, granted: Option<&Grant>, release: Option<&str>) -> String {

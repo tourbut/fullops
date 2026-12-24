@@ -61,7 +61,7 @@ worker 질문(`actionable`의 `question`)은 터미널에 붙여 넣지 않고 `
 
 ## 메시지
 
-RSI 세션(`fullops-rsi`)이 보낸 `handoff`는 본문대로 등록·배정한다. 병합 전에 `fullops rsi check <KEY>`를 돌리고 종료 코드 2면 병합하지 않는다(`fullops merge`도 같은 검사로 막는다). 무엇을 묻지 않고 하고 무엇이 사람 승인인지(과제 선택 권한, 삭제, 병합·push, 릴리스)는 본문에 적혀 온다. 대행과 회차 기록 커밋은 `fullops-rsi` 스킬의 `operate.md`를 본다.
+RSI 세션(`fullops-rsi`)이 보낸 `handoff`는 본문대로 등록·배정한다. 병합 전에 `fullops rsi check <KEY>`를 돌리고 종료 코드 2면 병합하지 않는다(`fullops merge`도 같은 검사로 막는다). 무엇을 묻지 않고 하고 무엇이 사람 승인인지(과제 선택 권한, 삭제, 병합·push, 릴리스)는 본문에 적혀 온다. 본문의 권한은 보낸 때의 것이다: 묻지 않고 병합·push·삭제·릴리스하기 전에 `fullops rsi observe`의 `autonomy`가 지금도 `agent`인지 보고, 아니면 사용자에게 묻는다. 대행과 회차 기록 커밋은 `fullops-rsi` 스킬의 `operate.md`를 본다.
 
 worker의 완료 보고는 `fullops done`이 출력한 본문으로 Orca preamble의 `worker_done`을 한 번 보내는 것이다(`fullops-work`). 보고에 SHA가 없어 기록이 비면 `fullops completion set-sha <메시지 ID> <SHA> [--key <KEY>]`로 채운다.
 

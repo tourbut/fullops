@@ -8,8 +8,8 @@ use fullops_core::flow::refusal;
 use fullops_core::layout;
 use fullops_core::messages;
 use fullops_core::model::{
-    Completion, Config, Dispatch, Extra, Followup, HeadRef, Known, LintResult, MessageId, Reported,
-    RoleId, RoleKind, Seat, ShaSource, State, TaskKey, TestLevel, WorkOutcome, path_text,
+    Completion, Config, Dispatch, Extra, Followup, HeadRef, Known, LintResult, MessageId, Refusal,
+    Reported, RoleId, RoleKind, Seat, ShaSource, State, TaskKey, TestLevel, WorkOutcome, path_text,
     same_path,
 };
 use fullops_ext::{Git, GitCli};
@@ -230,11 +230,31 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                     evidence = changes::pass_covers(&mut gate, repo, &now_head, Some(&start))
                         .yes()
                         .flatten();
-                    // `--lint`: 통과 기록이 없을 때만 같은 기준으로 돌린다. 인정과 거절은 아래 R-03이 그대로 한다
-                    if lint && dirty == 0 && !code.is_empty() && evidence.is_none() {
+                    // `--lint`: 통과 기록이 없을 때만 같은 기준으로 돌린다. 코드가 없어도(문서만 바꿔도) 돌린다
+                    if lint && dirty == 0 && start != now_head && evidence.is_none() {
                         let from = ["--from", start.as_str()];
                         let args = lexopt::Parser::from_args(from);
-                        ctx.aside(|ctx| super::lint::run(ctx, args))?;
+                        let code_now = ctx.aside(|ctx| super::lint::run(ctx, args))?;
+                        // 이 명령의 거절 사유는 lint의 것이 아니라 아래 규칙이다
+                        let _ = (crate::usage::take_reason(), crate::usage::take_case());
+                        // R-02를 다시 본다: 검사 명령이 파일을 고쳤으면 통과한 트리와 커밋이 다르다
+                        let left = git.status(None).yes().map_or(1, |entries| entries.len());
+                        if left > 0 {
+                            refused.push(refusal(
+                                "R-02",
+                                &[&left.to_string()],
+                                "lint가 고친 파일을 확인해 커밋하고 다시 실행한다",
+                                2,
+                            ));
+                        }
+                        if code_now != EXIT_OK && code.is_empty() {
+                            refused.push(Refusal {
+                                rule: "R-03",
+                                reason: "lint가 통과하지 못했다(위 출력).".into(),
+                                escape: "고쳐 커밋하고 다시 실행한다".into(),
+                                exit: 2,
+                            });
+                        }
                         evidence = changes::pass_covers(&mut gate, repo, &now_head, Some(&start))
                             .yes()
                             .flatten();

@@ -83,7 +83,7 @@ impl CliError {
         }
     }
 
-    fn message(&self) -> String {
+    pub fn message(&self) -> String {
         match self {
             CliError::Usage(m) | CliError::Internal(m) | CliError::External(m) => m.clone(),
             CliError::Human { message, .. } => message.clone(),

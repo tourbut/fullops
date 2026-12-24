@@ -5498,6 +5498,11 @@ fn an_rsi_cycle_is_added_handed_off_and_recorded_in_one_call() {
         "w",
     ]);
     assert_eq!(up.code, Some(0), "{}", said(&up));
+    let shown: Value = serde_json::from_str(&up.stdout).unwrap();
+    assert_eq!(
+        (shown["id"].clone(), shown["kind"].clone()),
+        (json!("RSI-1"), json!("upstream"))
+    );
     assert_eq!(observed()["items"][0]["status"], "proposed");
 
     let done = add(&[&improve[..], &["--why", "w"], &words].concat());
@@ -5615,8 +5620,22 @@ content = "value = eval('1')\n"
         "{}",
         said(&bad)
     );
+    // 문서만 남은 과제도 검사를 거친다
+    sb.git_ok(&lead, &["rm", "-q", "src/a.py"]);
+    sb.write(&lead.join(".fullops/docs/x.md"), "# front matter 없음\n");
+    sb.git_ok(&lead, &["add", "-A"]);
+    sb.git_ok(&lead, &["commit", "-qm", "문서만"]);
+    let doc = sb.cli(&lead, &["done", "--lint"]);
+    assert_eq!(doc.code, Some(2), "{}", said(&doc));
+    assert!(
+        doc.stderr.contains("DOC-003") && doc.stderr.contains("R-03"),
+        "{}",
+        said(&doc)
+    );
+    sb.git_ok(&lead, &["rm", "-q", ".fullops/docs/x.md"]);
     sb.write(&lead.join("src/a.py"), "value = 1\n");
-    sb.git_ok(&lead, &["commit", "-qam", "고침"]);
+    sb.git_ok(&lead, &["add", "-A"]);
+    sb.git_ok(&lead, &["commit", "-qm", "고침"]);
     let good = sb.cli(&lead, &["done", "--lint", "--json"]);
     assert_eq!(good.code, Some(0), "{}", said(&good));
     assert!(
@@ -5624,4 +5643,40 @@ content = "value = eval('1')\n"
         "{}",
         good.stdout
     );
+}
+
+/// lint가 부른 명령이 파일을 고치면 `done --lint`는 R-02로 거절한다(통과한 트리와 보고할 커밋이 다르다).
+#[test]
+fn done_with_lint_refuses_files_the_lint_changed() {
+    let mut d = Driver::new(&Setup {
+        mode: "dev".into(),
+        primary_role: Some("dev".into()),
+        ..Setup::default()
+    });
+    let lead = d.sb.path("lead");
+    let config = json!({"schema_version": 1, "commands": [
+        {"name": "fix", "run": ["git", "config", "-f", "made.cfg", "a.b", "1"]}]});
+    d.sb.write(&lead.join(".fullops/config/lint.json"), &config.to_string());
+    d.sb.git_ok(&lead, &["add", "-A"]);
+    d.sb.git_ok(&lead, &["commit", "-qm", "검사 명령"]);
+    d.sb.git_ok(&lead, &["push", "-q", "origin", "HEAD"]);
+    steps(
+        &mut d,
+        &format!(
+            r#"[[step]]
+act = "runs_fullops"
+args = ["task", "new", "--role", "dev", "--key", "A-1", "--goal", "직접 구현"]
+expect = {{ verdict = "pass" }}
+[[step]]
+act = "file"
+path = "src/a.py"
+content = "value = 1\n"
+{}"#,
+            report("lead").replace("to_lead.md", "to_dev.md")
+        ),
+    );
+    let run = d.sb.cli(&lead, &["done", "--lint"]);
+    assert!(lead.join("made.cfg").is_file(), "{}", said(&run));
+    assert_eq!(run.code, Some(2), "{}", said(&run));
+    assert!(run.stderr.contains("R-02"), "{}", said(&run));
 }
