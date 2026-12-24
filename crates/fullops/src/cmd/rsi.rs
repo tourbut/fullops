@@ -5,7 +5,7 @@
 use super::board;
 use super::hold::value;
 use crate::assets::{PLANS_MD, RSI_CYCLE_TEMPLATE};
-use crate::cli::{CliError, Ctx, EXIT_OK, EXIT_REFUSED};
+use crate::cli::{CliError, Ctx, EXIT_ERROR, EXIT_OK, EXIT_REFUSED};
 use fullops_core::config::{RsiAutonomy, RsiConfig};
 use fullops_core::frontmatter::{FmValue, parse_front_matter};
 use fullops_core::model::{
@@ -2064,6 +2064,10 @@ pub(super) fn merge_gate(
 struct Track {
     id: String,
     title: String,
+    hypothesis: String,
+    done_when: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    note: Option<String>,
     phase: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     landed_at: Option<i64>,
@@ -2079,6 +2083,12 @@ struct Track {
     signal: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     count: Option<u32>,
+}
+
+/// 판정하고 고를 때 읽는 과제의 글.
+fn told(hypothesis: &str, done_when: &str, note: Option<&str>) -> String {
+    let note = note.map(|n| format!(" / 메모: {n}")).unwrap_or_default();
+    format!("  가설: {hypothesis} / 완료 조건: {done_when}{note}")
 }
 
 /// 과제가 잡고 있는 신호의 창 안 사건 수를 줄 끝에 붙이는 글.
@@ -2154,6 +2164,9 @@ fn track(item: &Item, v: &Seen, now: i64) -> Track {
     Track {
         id: item.id.clone(),
         title: item.title.clone(),
+        hypothesis: item.hypothesis.clone(),
+        done_when: item.done_when.clone(),
+        note: item.note.clone(),
         phase,
         landed_at: landed,
         ungated: ungated(item, &v.state).is_some(),
@@ -2166,6 +2179,8 @@ fn track(item: &Item, v: &Seen, now: i64) -> Track {
             .map(|sg| v.signals.count(sg, now - WINDOW, now + 1)),
     }
 }
+
+const NEEDS_WHY: &str = "과제 선택 권한이 켜져 있습니다. 여러 후보 가운데 이 과제를 고른 근거를 `--why \"…\"`로 적습니다(레저에 남아 사람이 나중에 봅니다).";
 
 const NO_LEAD: &str = "lead 주소를 모릅니다(열린 lead Run이 없고 `[rsi] lead`도 없습니다). `fullops.toml`에 `[rsi] lead = \"<Orca 주소>\"`를 적어 커밋하거나, lead 세션에서 `handoff --self`로 돌립니다.";
 
@@ -2320,7 +2335,10 @@ fn dream_work(v: &Seen, tracks: &[Track], now: i64) -> (Value, Vec<String>) {
                     similar(&i.hypothesis, &o.hypothesis).then_some((o, "hypothesis"))
                 }
             })?;
-            Some(json!({"id": i.id, "of": of.id, "of_status": of.status, "why": why}))
+            Some(json!({
+                "id": i.id, "of": of.id, "of_status": of.status, "why": why,
+                "hypothesis": i.hypothesis, "of_hypothesis": of.hypothesis,
+            }))
         })
         .collect();
     // 오래 못 닫은 과제: 사용량 기록이 사라지기 전에 닫을지 본다
@@ -2335,8 +2353,12 @@ fn dream_work(v: &Seen, tracks: &[Track], now: i64) -> (Value, Vec<String>) {
             let judged = tracks
                 .iter()
                 .any(|t| t.id == i.id && t.judge.as_ref().is_some_and(|j| j.verdict != "pending"));
-            (now - since > STALE && !judged)
-                .then(|| json!({"id": i.id, "status": i.status, "days": (now - since) / DAY}))
+            (now - since > STALE && !judged).then(|| {
+                json!({
+                    "id": i.id, "status": i.status, "days": (now - since) / DAY,
+                    "title": i.title, "hypothesis": i.hypothesis, "note": i.note,
+                })
+            })
         })
         .collect();
     // 교훈 후보: 아직 어느 교훈도 근거로 들지 않았고 근거가 확인된 닫힌 과제가 같은 구성요소·같은 결과로 2건 이상
@@ -2526,7 +2548,7 @@ fn run_verb(
     (verb, id): &mut (Option<String>, Option<String>),
 ) -> Result<u8, CliError> {
     let mut opts: BTreeMap<&'static str, String> = BTreeMap::new();
-    let (mut myself, mut all) = (false, false);
+    let (mut myself, mut all, mut dream, mut hand) = (false, false, false, false);
     while let Some(arg) = args.next()? {
         let name = match arg {
             Long("kind") => "kind",
@@ -2559,6 +2581,14 @@ fn run_verb(
                 all = true;
                 continue;
             }
+            Long("dream") => {
+                dream = true;
+                continue;
+            }
+            Long("handoff") => {
+                hand = true;
+                continue;
+            }
             Long("supersede") => {
                 opts.insert("supersede", String::new());
                 continue;
@@ -2581,11 +2611,20 @@ fn run_verb(
         id.clone()
             .ok_or_else(|| CliError::Usage("과제 ID가 없습니다.".into()))
     };
-    match verb.as_deref() {
+    // 회차의 마지막 명령에 서술 셋을 함께 주면 기록까지 한 번에 끝낸다. 명령을 돌리기 전에 셋이 다 있는지 본다
+    let closes = matches!(verb.as_deref(), Some("add" | "handoff" | "set" | "lesson"))
+        && ["summary", "next", "end"]
+            .iter()
+            .any(|k| opts.contains_key(k));
+    if closes {
+        narration(&opts)?;
+    }
+    let done = match verb.as_deref() {
         Some("gate") => gate_cmd(ctx, now),
-        Some("tick") => observe_cmd(ctx, now, true, all),
+        Some("tick") => observe_cmd(ctx, now, true, all, dream),
         Some("observe") if lesson.is_some() => item_cmd(ctx, id()?),
-        Some("observe") => observe_cmd(ctx, now, false, all),
+        Some("observe") => observe_cmd(ctx, now, false, all, false),
+        Some("add") if hand => add_and_handoff(ctx, now, &opts, myself),
         Some("add") => add_cmd(ctx, now, &opts),
         Some("handoff") => handoff_cmd(ctx, now, id()?, &opts, myself),
         Some("check") => check_cmd(ctx, now, id()?, &opts),
@@ -2643,7 +2682,25 @@ fn run_verb(
         }
         Some(other) => Err(CliError::Usage(format!("모르는 하위 명령입니다: {other}"))),
         None => Err(CliError::Usage("하위 명령이 없습니다.".into())),
+    };
+    if !closes {
+        return done;
     }
+    if !matches!(done, Ok(EXIT_OK)) {
+        ctx.note("회차 기록은 적지 않았습니다. 멈춘 이유를 `--end`에 적어 `fullops rsi record`를 실행합니다.");
+        return done;
+    }
+    // 앞 명령의 결과는 이미 stdout에 있다. 기록만 실패하면 그 까닭을 stderr에 적고 1로 끝낸다
+    // (2는 앞 명령의 거절, 4는 전부 다시 실행하라는 뜻이라 쓰지 않는다)
+    let why = match ctx.aside(|ctx| record_cmd(ctx, now, &opts)) {
+        Ok(EXIT_OK) => return Ok(EXIT_OK),
+        Ok(_) => String::new(),
+        Err(e) => format!(" {}", e.message()),
+    };
+    ctx.note(&format!(
+        "앞 명령은 적용됐고 회차 기록만 끝내지 못했습니다.{why} 앞 명령을 다시 부르지 않습니다. `fullops rsi observe`의 알림을 보고 `fullops rsi record`나 `fullops rsi land`를 실행합니다."
+    ));
+    Ok(EXIT_ERROR)
 }
 
 /// 과제 선택 권한의 승인(`rsi resume --autonomy agent`). 사람이 터미널에서만 적는다: `resume`의 터미널 확인과 T-17을 그대로 탄다.
@@ -2842,9 +2899,18 @@ fn item_text(item: &Item, events: &[Line]) -> String {
     text
 }
 
-fn observe_cmd(ctx: &Ctx, now: i64, tick: bool, all: bool) -> Result<u8, CliError> {
+fn observe_cmd(ctx: &Ctx, now: i64, tick: bool, all: bool, dream: bool) -> Result<u8, CliError> {
     match outlook(ctx, now, tick, all)? {
-        Ok((text, value)) => {
+        Ok((mut text, mut value)) => {
+            if dream && value["next"] == "dream" {
+                match dream_now(ctx, now)? {
+                    Ok((more, material)) => {
+                        text = format!("{text}\n\n{more}");
+                        value["dream"]["material"] = material;
+                    }
+                    Err(stop) => return halt(ctx, stop),
+                }
+            }
             ctx.print(&text, value);
             Ok(EXIT_OK)
         }
@@ -3048,6 +3114,10 @@ fn outlook(
             t.title,
             held(t.signal.as_deref(), &v.signals, now)
         ));
+        // 판정에 쓸 글을 함께 낸다(항목을 다시 묻지 않게)
+        if judge.iter().any(|j| j.id == t.id) {
+            out.push(told(&t.hypothesis, &t.done_when, t.note.as_deref()));
+        }
     }
     for i in &proposed {
         out.push(format!(
@@ -3057,6 +3127,7 @@ fn outlook(
             i.title,
             held(i.signal.as_deref(), &v.signals, now)
         ));
+        out.push(told(&i.hypothesis, &i.done_when, i.note.as_deref()));
     }
     for i in &upstream {
         out.push(format!(
@@ -3113,7 +3184,7 @@ fn outlook(
     Ok(Ok((
         out.join("\n"),
         json!({
-            "go": gated.is_ok(), "next": next, "then": then, "lead": lead, "budget": budget,
+            "now": now, "go": gated.is_ok(), "next": next, "then": then, "lead": lead, "budget": budget,
             "level": { "n": cfg.level(), "kinds": cfg.kinds(), "web": cfg.web_research(), "guide": cfg.level_guide() },
             "autonomy": if granted.is_ok() { "agent" } else { "off" },
             "in_flight": tracks, "judge": judge, "proposed": proposed, "upstream": upstream,
@@ -3132,7 +3203,63 @@ fn opt<'a>(opts: &'a BTreeMap<&str, String>, name: &str) -> Option<&'a str> {
         .filter(|v| !v.trim().is_empty())
 }
 
+/// `rsi add --handoff`: 제안을 적고 바로 넘긴다. 넘기지 못하면 제안은 남고 그 까닭과 종료 코드가 결과다.
+fn add_and_handoff(
+    ctx: &Ctx,
+    now: i64,
+    opts: &BTreeMap<&str, String>,
+    myself: bool,
+) -> Result<u8, CliError> {
+    // 근거가 빠진 넘기기는 제안을 적기 전에 거절한다(다시 부르면 같은 신호가 중복으로 걸린다)
+    let ledger = read_ledger(ctx.repo()?);
+    if autonomy_now(ctx, &rsi_config(ctx)?, &ledger)?.is_ok() && opt(opts, "why").is_none() {
+        return Err(CliError::Usage(NEEDS_WHY.into()));
+    }
+    let added = match add(ctx, now, opts)? {
+        Ok(added) => added,
+        Err(stop) => return halt(ctx, stop),
+    };
+    if added.kind == UPSTREAM {
+        return added.show(ctx);
+    }
+    ctx.note(&added.human);
+    let id = added.id;
+    // 보내지 못했어도 제안은 적혔다: 이 명령을 다시 부르면 겹치므로 `handoff`만 다시 부르게 한다
+    handoff_cmd(ctx, now, id.clone(), opts, myself).map_err(|e| match e {
+        CliError::External(why) => CliError::Internal(format!(
+            "{why}. {id}는 제안으로 적혀 있습니다. `fullops rsi handoff {id}`만 다시 실행합니다."
+        )),
+        other => other,
+    })
+}
+
+/// 레저에 적은 제안.
+struct Added {
+    id: String,
+    kind: String,
+    human: String,
+}
+
+impl Added {
+    fn show(&self, ctx: &Ctx) -> Result<u8, CliError> {
+        ctx.print(&self.human, json!({ "id": self.id, "kind": self.kind }));
+        Ok(EXIT_OK)
+    }
+}
+
 fn add_cmd(ctx: &Ctx, now: i64, opts: &BTreeMap<&str, String>) -> Result<u8, CliError> {
+    match add(ctx, now, opts)? {
+        Ok(added) => added.show(ctx),
+        Err(stop) => halt(ctx, stop),
+    }
+}
+
+/// 제안을 레저에 적는다. 출력은 부른 쪽이 한다.
+fn add(
+    ctx: &Ctx,
+    now: i64,
+    opts: &BTreeMap<&str, String>,
+) -> Result<Result<Added, Stop>, CliError> {
     let need = |name: &str| {
         opt(opts, name).ok_or_else(|| CliError::Usage(format!("--{name}가 없습니다.")))
     };
@@ -3169,17 +3296,14 @@ fn add_cmd(ctx: &Ctx, now: i64, opts: &BTreeMap<&str, String>) -> Result<u8, Cli
         matches!(i.status.as_str(), "refuted" | "regressed" | "no_effect")
             && similar(&i.hypothesis, hypothesis)
     }) {
-        return halt(
-            ctx,
-            (
-                "refuted",
-                format!(
-                    "{}에서 {}된 가설입니다. 다시 제안하지 않습니다.",
-                    old.id, old.status
-                ),
-                None,
+        return Ok(Err((
+            "refuted",
+            format!(
+                "{}에서 {}된 가설입니다. 다시 제안하지 않습니다.",
+                old.id, old.status
             ),
-        );
+            None,
+        )));
     }
     if let Some(old) = signal.and_then(|sg| {
         ledger
@@ -3187,19 +3311,16 @@ fn add_cmd(ctx: &Ctx, now: i64, opts: &BTreeMap<&str, String>) -> Result<u8, Cli
             .iter()
             .find(|i| i.signal.as_deref() == Some(sg) && HOLDS_SIGNAL.contains(&i.status.as_str()))
     }) {
-        return halt(
-            ctx,
-            (
-                "duplicate",
-                format!(
-                    "신호 {}는 {}({})가 잡고 있습니다.",
-                    signal.unwrap_or(""),
-                    old.id,
-                    old.status
-                ),
-                None,
+        return Ok(Err((
+            "duplicate",
+            format!(
+                "신호 {}는 {}({})가 잡고 있습니다.",
+                signal.unwrap_or(""),
+                old.id,
+                old.status
             ),
-        );
+            None,
+        )));
     }
     let state = fullops_store::read_state(repo).yes().unwrap_or_default();
     let taken = |n: &usize| {
@@ -3229,8 +3350,11 @@ fn add_cmd(ctx: &Ctx, now: i64, opts: &BTreeMap<&str, String>) -> Result<u8, Cli
         ),
         false => format!("레저에 {id}를 제안으로 적었습니다. 넘기기: `fullops rsi handoff {id}`"),
     };
-    ctx.print(&human, json!({ "id": id, "kind": kind }));
-    Ok(EXIT_OK)
+    Ok(Ok(Added {
+        id,
+        kind: kind.into(),
+        human,
+    }))
 }
 
 fn handoff_body(item: &Item, granted: Option<&Grant>, release: Option<&str>) -> String {
@@ -3392,9 +3516,7 @@ fn handoff_cmd(
     let granted = autonomy_now(ctx, cfg, &ledger)?.ok();
     let why = opt(opts, "why");
     if granted.is_some() && why.is_none() {
-        return Err(CliError::Usage(
-            "과제 선택 권한이 켜져 있습니다. 여러 후보 가운데 이 과제를 고른 근거를 `--why \"…\"`로 적습니다(레저에 남아 사람이 나중에 봅니다).".into(),
-        ));
+        return Err(CliError::Usage(NEEDS_WHY.into()));
     }
     let body = handoff_body(&item, granted, cfg.release.as_deref());
     let mut sent_to = None;
@@ -3860,12 +3982,22 @@ fn note_cmd(ctx: &Ctx, now: i64, id: String, note: &str) -> Result<u8, CliError>
 /// 드리밍의 결정적 부분. 회차 하나를 쓴다(`tick`이 방금 연 회차가 있으면 그 회차에 든다).
 /// 넘친 교훈을 보관으로 내리고, LLM 단계가 쓸 재료(중복·오래된 과제·교훈 후보·근거 없는 교훈)를 낸다. 지침·규칙·코드는 건드리지 않는다.
 fn dream_cmd(ctx: &Ctx, now: i64) -> Result<u8, CliError> {
+    match dream_now(ctx, now)? {
+        Ok((text, value)) => {
+            ctx.print(&text, value);
+            Ok(EXIT_OK)
+        }
+        Err(stop) => halt(ctx, stop),
+    }
+}
+
+fn dream_now(ctx: &Ctx, now: i64) -> Result<Result<(String, Value), Stop>, CliError> {
     let (repo, cfg) = (ctx.repo()?, &rsi_config(ctx)?);
     let _lock = lock(repo)?;
     let ledger = read_ledger(repo);
     let opened = ledger.cycles.last().is_some_and(|c| *c > ledger.last_dream);
     match gate(cfg, &ledger, now) {
-        Err(stop) if !(opened && stop.0 == "daily_cycles") => return halt(ctx, stop),
+        Err(stop) if !(opened && stop.0 == "daily_cycles") => return Ok(Err(stop)),
         _ => {}
     }
     for ev in ["cycle", "dream"].into_iter().skip(usize::from(opened)) {
@@ -3897,10 +4029,11 @@ fn dream_cmd(ctx: &Ctx, now: i64) -> Result<u8, CliError> {
     let lessons = lessons.active_lessons();
     let count = |k: &str| work[k].as_array().map_or(0, Vec::len);
     let mut out = vec![format!(
-        "RSI 드리밍: 중복 제안 {} · 오래된 과제 {} · 교훈 후보 {} · 근거 없는 교훈 {} · 보관으로 내림 {} · 색인 {}줄",
+        "RSI 드리밍: 중복 제안 {} · 오래된 과제 {} · 교훈 후보 {} · 의심할 전제 {} · 근거 없는 교훈 {} · 보관으로 내림 {} · 색인 {}줄",
         count("duplicates"),
         count("stale"),
         count("promote"),
+        count("premises"),
         count("unfounded"),
         overflow.len(),
         lessons.len()
@@ -3910,6 +4043,7 @@ fn dream_cmd(ctx: &Ctx, now: i64) -> Result<u8, CliError> {
         ("duplicates", "중복"),
         ("stale", "오래됨"),
         ("promote", "후보"),
+        ("premises", "전제"),
         ("unfounded", "근거 없음"),
     ] {
         out.extend(
@@ -3920,15 +4054,14 @@ fn dream_cmd(ctx: &Ctx, now: i64) -> Result<u8, CliError> {
                 .map(|w| format!("- {label} {w}")),
         );
     }
-    ctx.print(
-        &out.join("\n"),
+    Ok(Ok((
+        out.join("\n"),
         json!({
             "level": cfg.level(),
             "duplicates": work["duplicates"], "stale": work["stale"], "promote": work["promote"],
-            "unfounded": work["unfounded"], "archived": overflow, "lessons": lessons,
+            "premises": work["premises"], "unfounded": work["unfounded"], "archived": overflow, "lessons": lessons,
         }),
-    );
-    Ok(EXIT_OK)
+    )))
 }
 
 /// 교훈을 적거나(`<L-ID>` 없음) 고치거나 합치거나 내린다. LLM이 쓰는 것은 글뿐이고 근거는 여기서 확인한다.
@@ -4168,16 +4301,20 @@ fn render_record(fields: &[(&str, String)]) -> String {
     fullops_core::lint_rules::ordered(&fm).render() + &fill(&RSI_CYCLE_TEMPLATE[body_at..])
 }
 
-/// 이번 회차(가장 최근 `cycle` 줄)의 기록을 쓴다. 기계가 아는 칸은 레저와 관찰에서 채우고, 세션은 서술 셋(`--summary`·`--next`·`--end`)만 준다.
-/// 회차마다 한 번이다(이미 기록한 회차면 `recorded`로 멈춘다).
-fn record_cmd(ctx: &Ctx, now: i64, opts: &BTreeMap<&str, String>) -> Result<u8, CliError> {
-    // 서술은 한 줄로 접는다(front matter에도 든다)
+/// 회차 기록의 서술 셋(요약, 다음, 끝난 이유). 한 줄로 접는다(front matter에도 든다).
+fn narration(opts: &BTreeMap<&str, String>) -> Result<(String, String, String), CliError> {
     let need = |name: &str| {
         opt(opts, name)
             .map(|v| v.split_whitespace().collect::<Vec<_>>().join(" "))
             .ok_or_else(|| CliError::Usage(format!("`--{name}`이 필요합니다.")))
     };
-    let (summary, next, end) = (need("summary")?, need("next")?, need("end")?);
+    Ok((need("summary")?, need("next")?, need("end")?))
+}
+
+/// 이번 회차(가장 최근 `cycle` 줄)의 기록을 쓴다. 기계가 아는 칸은 레저와 관찰에서 채우고, 세션은 서술 셋(`--summary`·`--next`·`--end`)만 준다.
+/// 회차마다 한 번이다(이미 기록한 회차면 `recorded`로 멈춘다).
+fn record_cmd(ctx: &Ctx, now: i64, opts: &BTreeMap<&str, String>) -> Result<u8, CliError> {
+    let (summary, next, end) = narration(opts)?;
     let (repo, cfg) = (ctx.repo()?, &rsi_config(ctx)?);
     let v = see(ctx, now)?;
     if let Some(stop) = tampered(&v.ledger) {

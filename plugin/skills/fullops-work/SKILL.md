@@ -5,11 +5,11 @@ description: FullOps setup이 완료된 레포에서 기능 개발을 역할별�
 
 # 핸드오버와 작업 기록
 
-활성 레포(`.fullops/fullops.toml`이 있는 레포)에서만 쓴다. 표식이 없으면 `setup-fullops`를 안내한다. 세션을 시작하면 `fullops status`를 먼저 실행한다. 역할, 현재 인박스, 병렬 방침, lead의 할 일이 거기 나온다.
+활성 레포(`.fullops/fullops.toml`이 있는 레포)에서만 쓴다. 표식이 없으면 `setup-fullops`를 안내한다. 세션을 시작하면 `fullops status`를 한 번 실행한다.
 
 명령 표기: 이 문서의 `fullops`는 Claude Code 세션에서 그대로 실행된다. Codex·grok·agy 세션에서는 고정 위치 실행본을 전체 경로로 부른다: `~/.fullops/bin/fullops`(Windows는 `%USERPROFILE%\.fullops\bin\fullops.exe`). 배정받은 worker는 spec의 끝 문장에 적힌 실행 명령을 그대로 쓴다.
 
-worker는 받은 지시서와 거기 적힌 `먼저 읽을 문서`로 범위를 확인한다. 코드와 문서는 평소 검색 도구(`rg` 등)로 찾는다. 코드를 바꿀 때 `.fullops/guide/rules/common/README.md`와 연결된 규칙을, 프로젝트 정본이 필요할 때 `.fullops/guide/project.md`를 읽는다. 문서를 쓰거나 검토할 때는 `.fullops/guide/agents/document-writing.md`를 따른다. 이 본문은 흔한 경로만 담고 드문 경로는 참조 파일에서 필요할 때 읽는다(근거: 단일 에이전트 루프의 점진적 공개).
+worker는 받은 지시서와 거기 적힌 `먼저 읽을 문서`로 범위를 확인한다. 코드와 문서는 평소 검색 도구(`rg` 등)로 찾는다. 코드를 바꿀 때 `.fullops/guide/rules/common/README.md`와 연결된 규칙을, 프로젝트 정본이 필요할 때 `.fullops/guide/project.md`를 읽는다. 문서를 쓰거나 검토할 때는 `.fullops/guide/agents/document-writing.md`를 따른다.
 
 dev 모드의 주 담당은 기술 계획·구현·검증을 직접 한다. 직접 작업도 과제 키, 완료 조건, 검증 결과를 남기고 lint를 통과시킨다. 변경이 리뷰 기준을 넘으면 다른 세션의 독립 리뷰를 받는다(`fullops-review`).
 
@@ -43,13 +43,13 @@ dev 모드의 주 담당은 기술 계획·구현·검증을 직접 한다. 직�
 
 worker는 지시서의 완료 기준을 채울 때까지 진행 보고나 승인 대기 없이 작업한다. 지시서가 정한 예외와 설계·범위·공유 계약·되돌릴 수 없는 일에서만 멈추고 Orca preamble의 `ask`로 묻는다(과제 키, 막힌 지점, 선택지와 각각의 영향을 적는다. 추측으로 진행하지 않는다). 되돌릴 수 있는 디자인·문구·배치 선택과 버그 수정 여부는 묻지 않고 추천안으로 정한다. `해야 할 일` 항목을 끝낼 때마다 인박스에 체크한다.
 
-순서는 구현 커밋 → lint → 완료 보고 작성 → `fullops done` → `worker_done` 전송이다. 그 사이 lint·CI는 포그라운드로 끝까지 기다린다(Claude Code는 Bash 도구 `timeout`을 600000으로 준다). 더 걸리는 lint·시험·빌드만 백그라운드로 건다. 호스트가 그 작업이 도는 것을 알리는 동안에는 X-03이 막지 않지만, 알리지 않는 호스트와 끝이 없는 명령(개발 서버, `tail -f`)은 막는다. 답이 필요하면 preamble의 `ask`로 묻고 답이 올 때까지 포그라운드로 기다린 뒤 이어 간다.
+순서는 구현 커밋 → 완료 보고 작성과 커밋 → `fullops done --lint` → `worker_done` 전송이다. `--lint`는 통과 기록이 없을 때만 lint를 돌리고(문서만 바꿨어도 돌린다), 떨어지거나 검사가 파일을 고치면 `done`도 거절한다. 그 사이 lint·CI는 포그라운드로 끝까지 기다린다(Claude Code는 Bash 도구 `timeout`을 600000으로 준다). 더 걸리는 lint·시험·빌드만 백그라운드로 건다. 호스트가 그 작업이 도는 것을 알리는 동안에는 X-03이 막지 않지만, 알리지 않는 호스트와 끝이 없는 명령(개발 서버, `tail -f`)은 막는다. 답이 필요하면 preamble의 `ask`로 묻고 답이 올 때까지 포그라운드로 기다린 뒤 이어 간다.
 
 1. 구현과 함께 영향을 받는 원천 문서를 `.fullops/docs/`에 갱신한다. 검증 결과의 정본은 `.fullops/tasks/<KEY>/qa/report.md` 하나다(`fullops-test`). 지시서의 `갱신할 산출물`은 `fullops-deliverables`로 갱신한다.
 2. 새 코드 파일은 맨 위 주석이나 docstring 1~3줄에 무엇을 하는지 적는다(없으면 lint의 DOC-001 경고다).
-3. 변경을 커밋하고 `fullops lint --from <기준>`을 통과시킨다. 코드를 바꾸고 통과 기록 없이 턴을 끝내면 종료가 한 번 막힌다(dev 직접 작업은 계속 막힌다). lint 통과 뒤 기록 경로(`.fullops/` 아래 `PLANS.md`, `inbox/`, `tasks/`)만 바꾼 커밋은 다시 돌리지 않아도 된다.
+3. 변경을 커밋한다. 작업 도중 검사 결과가 필요하면 `fullops lint --from <기준>`을 따로 돌린다. 코드를 바꾸고 통과 기록 없이 턴을 끝내면 종료가 한 번 막힌다(dev 직접 작업은 계속 막힌다). lint 통과 뒤 기록 경로(`.fullops/` 아래 `PLANS.md`, `inbox/`, `tasks/`)만 바꾼 커밋은 다시 돌리지 않아도 된다.
 4. 인박스의 `## 완료 보고`에 변경 이유, 지시와 달라진 판단과 범위, 검증한 것과 못 한 것, 스스로 정한 선택과 되돌리는 방법, 산출물과 후속을 항목당 1~2줄로 쓴다.
-5. `fullops done`을 실행한다. 완료 기록을 `.fullops/tasks/<KEY>/`로 옮겨 커밋하고, 보낼 본문 한 줄을 출력한다. 역할 브랜치는 원격에 올리지 않는다(lead의 `merge`가 로컬 커밋을 병합한다. 다른 PC의 worker를 쓰는 레포만 `[git].push_role_branch = true`로 올린다). 그래서 원격 push 승인을 이유로 `done`을 미루지 않는다. 다른 역할이나 다른 과제로 넘길 일은 `--followup "<역할>: <글>"`로 준다(반복할 수 있다). 실패로 끝내려면 `--failed "<사유>"`를 준다. 적용할 검사가 없는 변경은 `--no-checks "<사유>"`를 준다.
+5. `fullops done --lint`를 실행한다. 완료 기록을 `.fullops/tasks/<KEY>/`로 옮겨 커밋하고, 보낼 본문 한 줄을 출력한다. 역할 브랜치는 원격에 올리지 않는다(lead의 `merge`가 로컬 커밋을 병합한다. 다른 PC의 worker를 쓰는 레포만 `[git].push_role_branch = true`로 올린다). 그래서 원격 push 승인을 이유로 `done`을 미루지 않는다. 다른 역할이나 다른 과제로 넘길 일은 `--followup "<역할>: <글>"`로 준다(반복할 수 있다). 실패로 끝내려면 `--failed "<사유>"`를 준다. 적용할 검사가 없는 변경은 `--lint` 대신 `--no-checks "<사유>"`를 준다.
 6. 출력된 본문으로 Orca preamble의 `worker_done` 명령을 한 번 보낸다. `fullops done`은 보내지 않는다. `--failed`로 끝냈으면 preamble 명령에 `--outcome failed`를 쓴다.
 7. 역할 메모 `.fullops/guide/roles/<역할>.md`에 남길 것이 있거나 `fullops doctor`가 메모를 알리면 [memo.md](memo.md)를 읽는다.
 

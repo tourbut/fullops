@@ -596,21 +596,19 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             ctx.note("이 통과를 공용 기록(`state.json`)에 적지 못했습니다. 검사 결과에는 영향이 없습니다.");
         }
     }
-    if ctx.json {
-        let mut fields = serde_json::to_value(&result)
-            .map_err(|e| CliError::Internal(format!("결과를 JSON으로 쓰지 못했습니다: {e}")))?;
-        fields["ok"] = result.passed.into();
-        fields["result"] = path_text(&result_path).into();
-        if let Some(kept) = &last_fail {
-            fields["last_fail"] = path_text(kept).into();
-        }
-        println!("{fields}");
-    } else {
-        println!("{}", human(&result));
-        if let Some(kept) = &last_fail {
-            println!("실패 기록: {} (다음 실행이 지우지 않는다)", path_text(kept));
-        }
+    let mut fields = serde_json::to_value(&result)
+        .map_err(|e| CliError::Internal(format!("결과를 JSON으로 쓰지 못했습니다: {e}")))?;
+    fields["ok"] = result.passed.into();
+    fields["result"] = path_text(&result_path).into();
+    let mut text = human(&result);
+    if let Some(kept) = &last_fail {
+        fields["last_fail"] = path_text(kept).into();
+        text.push_str(&format!(
+            "\n실패 기록: {} (다음 실행이 지우지 않는다)",
+            path_text(kept)
+        ));
     }
+    ctx.print(&text, fields);
     Ok(if result.passed { EXIT_OK } else { EXIT_REFUSED })
 }
 
