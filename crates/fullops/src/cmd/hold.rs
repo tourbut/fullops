@@ -163,13 +163,15 @@ const DAY: i64 = 24 * 60 * 60;
 /// 그 과제가 보관되지 않고 그 워크트리의 동기화가 계속 미뤄진다. 닫힌 snapshot은 M-04의 구현자 확인이 쓰므로 두고,
 /// 예약 기록은 아무것도 막지 않고 지우면 같은 요청 ID로 다시 보낼 수 없어 둔다.
 pub(super) fn sweep_old(repo: &Repo, state: &mut State, now: i64) {
-    // 부모가 돌아오지 않는 것이 확실할 때만 고아다: 기록이 없거나, 완료를 보고했거나, 그 뒤에 그 과제가 통합됐다.
+    // 부모가 돌아오지 않는 것이 확실할 때만 고아다: 기록이 없거나, 완료를 보고했거나, 그 배정 뒤에 받은 보고가 통합됐다.
     // 한도·끊김(`escalated`·`lost`)으로 정산된 부모는 이어서 일하거나 다시 배정된다
     let landed = |parent: &Dispatch| {
         state.completions.iter().any(|c| {
             c.key.as_ref() == Some(&parent.key)
                 && c.role.as_ref() == Some(&parent.role)
-                && c.landed_at.is_some_and(|at| at > parent.started_at)
+                && c.landed_at.is_some()
+                // 앞 차수의 보고는 도는 수정 차수보다 늦게 통합되기도 한다
+                && c.received_at > parent.started_at
         })
     };
     let orphaned = |owner: &RunOwner| match owner {

@@ -170,7 +170,7 @@ pub const REMOVED: &[(&str, &str)] = &[
     ),
     (
         "gc",
-        "닫힌 기록은 `fullops merge`가 정리합니다. 끝난 부모가 남긴 하위 배정은 하루가 지난 뒤의 병합에서 닫힙니다.",
+        "닫힌 기록은 `fullops merge`가 정리합니다. 끝난 부모가 남긴 하위 배정은 하루가 지난 뒤의 병합에서 닫히고, 끊긴 부모가 남긴 것은 `fullops task recover`가 닫습니다.",
     ),
 ];
 

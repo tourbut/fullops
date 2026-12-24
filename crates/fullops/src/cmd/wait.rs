@@ -5,8 +5,8 @@ use super::dispatch::{step_refusal, usage, value};
 use crate::cli::{CliError, Ctx, EXIT_OK, session_handle};
 use fullops_core::flow::{self, body_shas};
 use fullops_core::model::{
-    AckBy, Extra, Known, Landing, MessageId, OrcaMessage, RoleId, Run, RunId, RunOwner, Settled,
-    SettledHow, Sha, State, TaskKey, Waiter, ack_by, orca_wakes,
+    AckBy, DispatchId, Extra, Known, Landing, MessageId, OrcaMessage, RoleId, Run, RunId, RunOwner,
+    Settled, SettledHow, Sha, State, TaskKey, Waiter, ack_by, orca_wakes,
 };
 use fullops_ext::{CheckMode, ExtError, Git, GitCli, Orca, OrcaCli};
 use lexopt::prelude::*;
@@ -251,6 +251,72 @@ fn record(
     Ok(())
 }
 
+/// 기록 없이 읽음 처리된 완료 보고(hook 시간 초과 중의 날것 check 등)를 되찾는다: 아직 정산되지 않은 이 Run 배정의 worker_done만
+fn record_missed(
+    ctx: &Ctx,
+    git: &GitCli,
+    orca: &OrcaCli,
+    run: &RunId,
+    received: &mut Received,
+) -> Result<(), CliError> {
+    let Ok(mail) = orca.inbox(run) else {
+        return Ok(());
+    };
+    let state = fullops_store::read_state(ctx.repo()?)
+        .yes()
+        .unwrap_or_default();
+    let open: BTreeSet<&DispatchId> = state
+        .dispatches
+        .iter()
+        .filter(|d| &d.run == run && d.settled.is_none())
+        .map(|d| &d.id)
+        .collect();
+    let missed: Vec<OrcaMessage> = mail
+        .into_iter()
+        .filter(|m| m.kind == "worker_done")
+        .filter(|m| m.dispatch_id.as_ref().is_some_and(|d| open.contains(d)))
+        .filter(|m| !state.messages.iter().any(|known| known.id == m.id))
+        .collect();
+    record(ctx, git, run, &missed, received)
+}
+
+/// 끊긴 부모가 남긴 하위 배정(`left`)을 정산한다. 보고했으면 기록해 이어받은 배정이 읽게 하고, 보고 없이 끝났으면 `lost`다.
+/// 도는 것과 Orca에 확인하지 못한 것은 남긴다: 닫으면 그 보고 없이 `fullops done`이 통과한다(R-11). 남긴 것을 돌려준다.
+pub(super) fn settle_subs(
+    ctx: &Ctx,
+    git: &GitCli,
+    left: &dyn Fn(&State) -> Vec<(DispatchId, RunId)>,
+) -> Result<Vec<DispatchId>, CliError> {
+    let repo = ctx.repo()?;
+    let now_left = || left(&fullops_store::read_state(repo).yes().unwrap_or_default());
+    let orca = OrcaCli::new(repo.root.clone(), Duration::from_secs(15));
+    let runs: BTreeSet<RunId> = now_left().into_iter().map(|(_, run)| run).collect();
+    for run in &runs {
+        record_missed(ctx, git, &orca, run, &mut Received::default())?;
+    }
+    let (exited, kept): (Vec<_>, Vec<_>) =
+        now_left().into_iter().map(|(id, _)| id).partition(|id| {
+            orca.worker_show(id)
+                .is_ok_and(|view| !view.settled() && view.liveness == "exited")
+        });
+    if !exited.is_empty() {
+        ctx.update_state(None, |s| {
+            for d in &mut s.dispatches {
+                if d.settled.is_none() && exited.contains(&d.id) {
+                    d.settled = Some(Settled {
+                        how: SettledHow::Lost,
+                        outcome: None,
+                        message: None,
+                        at: fullops_store::now(),
+                        extra: Default::default(),
+                    });
+                }
+            }
+        })?;
+    }
+    Ok(kept)
+}
+
 pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let (mut run, mut acks, mut max_minutes, mut no_wait) = (None, Vec::new(), None, false);
     while let Some(arg) = args.next()? {
@@ -389,23 +455,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let minutes = max_minutes.unwrap_or(config.wait.check_minutes);
     let (started, limit) = (Instant::now(), Duration::from_secs(minutes * 60));
     let mut received = Received::default();
-    // 기록 없이 읽음 처리된 완료 보고(hook 시간 초과 중의 날것 check 등)를 되찾는다: 아직 정산되지 않은 이 Run 배정의 worker_done만
-    if let Ok(mail) = orca.inbox(&run) {
-        let state = fullops_store::read_state(repo).yes().unwrap_or_default();
-        let open: BTreeSet<&fullops_core::model::DispatchId> = state
-            .dispatches
-            .iter()
-            .filter(|d| d.run == run && d.settled.is_none())
-            .map(|d| &d.id)
-            .collect();
-        let missed: Vec<OrcaMessage> = mail
-            .into_iter()
-            .filter(|m| m.kind == "worker_done")
-            .filter(|m| m.dispatch_id.as_ref().is_some_and(|d| open.contains(d)))
-            .filter(|m| !state.messages.iter().any(|known| known.id == m.id))
-            .collect();
-        record(ctx, &git, &run, &missed, &mut received)?;
-    }
+    record_missed(ctx, &git, &orca, &run, &mut received)?;
     let (mut idle_timeout, mut expired, mut lost) = (false, false, Vec::new());
     loop {
         // 5·6. 받기: 미리 보기를 기록한 뒤에 소비한다

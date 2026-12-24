@@ -463,6 +463,21 @@ fn recover(ctx: &Ctx, options: Options) -> Result<u8, CliError> {
             });
         }
     })?;
+    // 그 worker가 띄운 하위 배정도 정산한다. 남으면 이 워크트리의 동기화가 계속 미뤄진다
+    let left = |s: &State| {
+        let gone = |parent| s.dispatch(parent).is_none_or(|p| p.settled.is_some());
+        s.dispatches
+            .iter()
+            .filter(|d| d.settled.is_none() && !d.is_reservation() && d.key == key)
+            .filter(|d| d.sub_of.as_ref().is_some_and(gone) && same_path(&d.worktree, &here))
+            .map(|d| (d.id.clone(), d.run.clone()))
+            .collect()
+    };
+    for id in super::wait::settle_subs(ctx, &git, &left)? {
+        ctx.note(&format!(
+            "하위 배정 `{id}`은 남겼다. 아직 돌고 있거나 Orca에 확인하지 못했다. 끝난 뒤 이 명령을 다시 실행한다."
+        ));
+    }
     let head = git.rev_parse("HEAD").yes();
     ctx.print(
         &format!(

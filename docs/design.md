@@ -456,7 +456,7 @@ parallel: on
 
 - `runs[].owner`: `"lead"` 또는 `"dispatch:<DispatchId>"`(dispatch 받은 세션이 만든 하위 Run).
 - `runs[].coordinator`: 그 Run이 Orca에서 묶여 있는 세션의 세션 핸들(4절) 또는 `null`. `dispatch`가 Run을 만들 때 호출한 세션의 핸들을 쓰고, `wait`가 `run-use`로 Run을 다시 묶으면 그 세션의 핸들로 바꾼다. Orca가 깨우는 대상이 이 세션이다(X-05).
-- `dispatches[].id`: Orca의 dispatch ID(형태는 `ctx_<16진수 12자>`이고 형태에 기대지 않는다). Orca 응답을 받기 전의 예약 기록은 `"pending:<request>"`다. 예약 기록은 dispatch로 세지 않는다: X-03·X-05·D-10·R-11·`stage_of`·하위 작업 남음(6.6절)·`status.json`이 건너뛴다. `merge`가 24시간 지난 예약 기록을 지운다.
+- `dispatches[].id`: Orca의 dispatch ID(형태는 `ctx_<16진수 12자>`이고 형태에 기대지 않는다). Orca 응답을 받기 전의 예약 기록은 `"pending:<request>"`다. 예약 기록은 dispatch로 세지 않는다: X-03·X-05·D-10·R-11·`stage_of`·하위 작업 남음(6.6절)·`status.json`이 건너뛴다. 예약 기록은 저절로 지우지 않는다(6.8절).
 - `dispatches[].request`: `fullops dispatch`가 만든 요청 ID(`req_` + 16진수 16자). Orca `worker-start`의 `--retry-request` 값으로 쓴다(8.5절 8단계).
 - `dispatches[].terminal`: worker 터미널의 핸들 또는 `null`. 채팅 방식으로 뜬 worker는 터미널이 없다.
 - `dispatches[].purpose`: `build`·`fix`·`review`·`research`. `session_mode`: `fresh`·`retain`. `reason`: `null`·`"limit"`.
@@ -707,7 +707,7 @@ for f in sorted(glob.glob(sys.argv[1] + '/fullops/usage/*.jsonl')):  # 인자: g
 - 세션 파일·추적·`seen`: `last_seen`이 14일 지난 것을 lead의 SessionStart가 지운다(50ms 예산).
 - 추적 파일은 1MB를 넘으면 앞 절반을 버린다.
 - `waiters/<run>.json`: Run이 닫히면 지운다.
-- 하위 배정의 뒷정리: 부모 dispatch가 돌아오지 않는 것이 확실하면(기록이 없거나, `done`으로 정산됐거나, 시작한 뒤에 그 과제가 통합됐다) `settled`가 없는 하위 dispatch는 `merge`가 `settled = { how: "lost" }`로 닫고, 그 부모가 소유한 Run(`owner == "dispatch:<부모 ID>"`)을 닫는다. `escalated`·`lost`로 정산된 부모는 이어서 일하거나 다시 배정되므로 남긴다. Run을 연 지, 그리고 그 Run의 하위 배정이 모두 시작한 지 24시간이 지난 것만 닫는다: 방금 끝난 부모의 하위 worker가 아직 워크트리에 쓰고 있을 수 있다.
+- 하위 배정의 뒷정리: 부모 dispatch가 돌아오지 않는 것이 확실하면(기록이 없거나, `done`으로 정산됐거나, 그 배정 뒤에 받은 보고가 통합됐다) `settled`가 없는 하위 dispatch는 `merge`가 `settled = { how: "lost" }`로 닫고, 그 부모가 소유한 Run(`owner == "dispatch:<부모 ID>"`)을 닫는다. `escalated`·`lost`로 정산된 부모는 이어서 일하거나 다시 배정되므로 남긴다. Run을 연 지, 그리고 그 Run의 하위 배정이 모두 시작한 지 24시간이 지난 것만 닫는다: 방금 끝난 부모의 하위 worker가 아직 워크트리에 쓰고 있을 수 있다.
 - 결과를 모르는 배정의 예약 기록은 지우지 않는다. 지우면 다시 보낼 때 요청 ID가 바뀌어 worker가 둘 뜰 수 있다.
 - 통합된 과제의 dispatch·completion·처리한 메시지와 닫힌 결정(30일 경과)은 `merge`가 `archive.jsonl`로 옮긴다. 닫힌 snapshot은 M-04가 구현자 세션을 확인하는 근거라 지우지 않는다. 닫힌 Run과 완료 보고 없이 끝난 dispatch도 남는다(다른 판정에 걸리지 않는다). 결정은 `archive.jsonl`에 `{"decision":{…}}` 줄로 남긴다.
 - `turns.jsonl`·`archive.jsonl`은 지우지 않는다.
@@ -1369,6 +1369,7 @@ H-03의 탈출구는 경우마다 다르다: 열린 인박스가 같은 키의 �
 **구현 묶음이 정한 것**(2026-11-14. 건별 근거는 `docs/design-changes.md` 7절).
 
 - `task recover`의 호출자 검사는 '그 역할의 브랜치를 체크아웃한 워크트리인가' 하나다. WIP 커밋은 `commit_only(["."])`로 만든다.
+- `task recover`는 끊긴 worker가 띄운 하위 배정도 정산한다. Orca 메일함에 보고가 있으면 기록하고, 보고 없이 `exited`면 `lost`로 닫는다. 도는 것과 확인하지 못한 것은 남기고 알린다(R-11이 계속 본다).
 
 ### 8.5 `dispatch`
 

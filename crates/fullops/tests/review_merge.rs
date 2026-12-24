@@ -1478,6 +1478,16 @@ fn merge_sweeps_old_records() {
         landed.id = MessageId::new("msg_b").unwrap();
         landed.key = Some(TaskKey::new("B-1").unwrap());
         landed.landed_at = Some(now - 50);
+        state.completions.push(landed.clone());
+        // F-1은 앞 차수의 보고가 수정 차수를 배정한 뒤에 통합됐다. O-1은 다른 역할의 보고만 통합됐다
+        landed.id = MessageId::new("msg_f").unwrap();
+        landed.key = Some(TaskKey::new("F-1").unwrap());
+        landed.received_at = now - 100_000;
+        state.completions.push(landed.clone());
+        landed.id = MessageId::new("msg_o").unwrap();
+        landed.key = Some(TaskKey::new("O-1").unwrap());
+        landed.received_at = now - 50;
+        landed.role = Some(RoleId::new("art").unwrap());
         state.completions.push(landed);
         // (이름, 과제, 부모의 정산, Run의 나이, 하위 배정의 나이)
         use SettledHow::{Done, Escalated};
@@ -1489,6 +1499,8 @@ fn merge_sweeps_old_records() {
             ("reused", "U-1", None, 90_000, 10),
             ("limited", "E-1", Some(Escalated), 90_000, 90_000),
             ("heir", "B-1", Some(Escalated), 90_000, 90_000),
+            ("fix", "F-1", Some(Escalated), 90_000, 90_000),
+            ("other", "O-1", Some(Escalated), 90_000, 90_000),
         ] {
             let id = DispatchId::new(format!("ctx_{name}")).unwrap();
             let run = RunId::new(format!("run_{name}")).unwrap();
@@ -1547,6 +1559,8 @@ fn merge_sweeps_old_records() {
             ("sub_reused", None),
             ("sub_limited", None),
             ("sub_heir", None),
+            ("sub_fix", None),
+            ("sub_other", None),
             ("pending:req_old", None)
         ]
     );
@@ -1562,6 +1576,8 @@ fn merge_sweeps_old_records() {
         ("reused", false),
         ("limited", false),
         ("heir", false),
+        ("fix", false),
+        ("other", false),
     ] {
         assert_eq!(closed(&format!("run_{name}")), want, "{name}");
     }

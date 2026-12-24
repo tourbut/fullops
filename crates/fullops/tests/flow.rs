@@ -1569,6 +1569,62 @@ fn task_new_reopen_and_recover() {
     assert_eq!(state(sb)["tasks"]["A-1"]["rounds"], 1);
 }
 
+/// `task recover`는 끊긴 worker가 띄운 하위 배정을 정산한다: 보고한 것은 기록하고, 보고 없이 끝난 것은 닫고, 도는 것은 남긴다.
+#[test]
+fn recover_settles_subs_that_are_no_longer_running() {
+    let mut d = Driver::new(&Setup::default());
+    steps(&mut d, DISPATCH);
+    let sb = &d.sb;
+    let dev = sb.path("dev");
+    let mut st = state(sb);
+    let mut run = st["runs"][0].clone();
+    (run["id"], run["owner"]) = (json!("run_s"), json!("dispatch:ctx_1"));
+    st["runs"].as_array_mut().unwrap().push(run);
+    for (id, ended, liveness) in [
+        ("ctx_done", true, "exited"),
+        ("ctx_dead", false, "exited"),
+        ("ctx_live", false, "live"),
+    ] {
+        let mut sub = st["dispatches"][0].clone();
+        (sub["id"], sub["run"]) = (json!(id), json!("run_s"));
+        (sub["sub_of"], sub["task_id"]) = (json!("ctx_1"), json!(format!("task_{id}")));
+        st["dispatches"].as_array_mut().unwrap().push(sub);
+        let view = orca_shapes::worker("run_s", id, "t", "term_s", ended, liveness);
+        sb.orca_rule(json!({"when": ["worker-show", id], "stdout": {"ok": true, "result": view}}));
+    }
+    let path = sb.path("lead").join(".git/fullops/state.json");
+    std::fs::write(&path, st.to_string()).unwrap();
+    let done = orca_shapes::message(
+        "msg_s",
+        "worker_done",
+        "ctx_done",
+        "task_ctx_done",
+        "끝",
+        "맡은 파일 끝",
+        Some("succeeded"),
+    );
+    sb.orca_rule(json!({"when": ["orchestration", "inbox"], "stdout": {"ok": true, "result": {"messages": [done]}}}));
+
+    let run = sb.cli(&dev, &["task", "recover", "--role", "dev", "--key", "A-1"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(
+        run.stderr.contains("`ctx_live`") && !run.stderr.contains("`ctx_dead`"),
+        "{}",
+        run.stderr
+    );
+    let st = state(sb);
+    let how: Vec<&Value> = (0..4)
+        .map(|i| &st["dispatches"][i]["settled"]["how"])
+        .collect();
+    assert_eq!(
+        how,
+        [&json!("lost"), &json!("done"), &json!("lost"), &Value::Null]
+    );
+    // 이어받은 배정이 읽을 보고는 처리 표시 없이 남고 Run도 열려 있다(R-11, X-05)
+    assert_eq!(st["messages"][0]["id"], "msg_s");
+    assert!(st["messages"][0]["acked_at"].is_null() && st["runs"][1]["closed_at"].is_null());
+}
+
 #[test]
 fn task_new_writes_a_lint_clean_qa_report() {
     let sb = Sandbox::with(&Setup::default());
