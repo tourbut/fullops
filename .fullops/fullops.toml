@@ -36,6 +36,8 @@ autonomy = "agent"
 # 주인이 2026-12-22에 하루 상한 제거를 승인했다. "무제한" 값이 없어 99로 둔다
 max_cycles_per_day = 99
 max_tasks_per_day = 99
+# 기준표(.fullops/rsi/rubric.toml)의 목표 점수. 확정된 총점이 닿으면 RSI가 멈추고 알린다
+target_score = 90
 # 과제 선택 권한이 켜져 있을 때 lead가 RSI 과제를 병합한 뒤 따르는 릴리스 절차(설계 8.16절)
 release = "`cargo xtask bump <판>`으로 판을 올리고 노트 뼈대(crates/fullops/assets/releases/<판>.md)를 채워 패치 판 올림 PR을 연다. 병합 전 `gh release list -L 1`로 진행 중인 릴리스가 없는지 본다 → CI 통과 뒤 main에 병합하면 ci가 release를 불러 dist 커밋·태그 v<판>·GitHub Release를 만든다 → `cargo xtask verify-release v<판>`으로 배포본의 VERSION·SHA256SUMS를 확인한다. 이 PC 설치와 다른 레포 적용은 RSI 세션이 한다"
 
