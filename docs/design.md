@@ -1149,7 +1149,7 @@ T-22의 조건(2026-12-24 레포 주인 결정: 꾸민 입력 막기). 승인(T-
 **남는 길.** 같은 사용자로 도는 프로그램이라 다 막지 못한다. 이 규칙은 글에 드러난 것만 본다. 알려진 것은 다음과 같다.
 
 - 글을 숨긴다: 문자열을 이어 붙여 경로나 명령을 만든 스크립트, 경로를 `argparse` 같은 것으로 받는 스크립트, base64와 `-EncodedCommand`, 백틱 치환, 8.3 짧은 이름, 빌드한 프로그램, 셸이 아닌 도구(MCP)로 하는 쓰기.
-- 따라가지 않는 실행: 별칭, 배열 변수(`"${a[@]}"`, `@params`), `find -exec`·`parallel`·`script`·`make`·`docker run -v`·`tmux send-keys`·`[Diagnostics.Process]`를 거친 호출, `git -c alias.x='!…'`.
+- 따라가지 않는 실행: 별칭, 배열 변수(`"${a[@]}"`, `@params`), `find -exec`·`parallel`·`script`·`make`·`docker run -v`·`tmux send-keys`·`[Diagnostics.Process]`를 거친 호출, `git -c alias.x='!…'`. 따로 정한 함수로 hook을 부르면서 같은 문장에서 글을 찍거나 쓰는 것(`print('rc', fo('hook', 'claude', …))`).
 - 따라가지 않는 쓰기: `sed`의 `w`, `git config -f`, `GIT_TRACE=<파일>`, `patch`, `sqlite3 .output`처럼 드문 길. `exec 3>>`로 열어 둔 기록에 쓰기, PowerShell의 `Remove-Item @('…')`, `(Get-Item …).Delete()`, `foreach ($f in gci .git/fullops) { $f | Remove-Item }`처럼 반복 안에서 메서드나 파이프로 하는 쓰기. `.git` 폴더를 통째로 지우거나 옮기거나 덮는 것. 기록의 이름만 아는 `find . -name turns.jsonl | xargs rm`.
 - 임시 폴더에서 도는 스크립트가 대상 레포를 다른 길(환경 변수, 파일)로 받는다.
 - 다른 세션의 터미널에 결정 ID가 없고 `승인`·`거절`로 시작하지 않는 글(`네`, `네, 승인합니다`)이나 치환(`"$(cat x)"`)을 쳐 넣는다. 화면을 조작하는 도구(`orca computer`)로 친다.

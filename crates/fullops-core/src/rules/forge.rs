@@ -638,8 +638,12 @@ impl<'a> Scan<'a> {
             let paths = quoted(part).into_iter();
             let mut paths = paths.filter(|q| literal(&format!("'{q}'"), name));
             // `reviews / '<커밋>/waiver.json'`의 커밋은 다른 폴더가 아니다
-            let split = name == KNOWN[1] && (code.contains("reviews") || dir.contains("reviews"));
-            let away = |path: &String| !split && self.elsewhere(path);
+            let split = |path: &str| {
+                let sha = |w: &str| w.len() >= 7 && w.chars().all(|c| c.is_ascii_hexdigit());
+                path.strip_suffix("/waiver.json").is_some_and(sha)
+                    && (code.contains("reviews") || dir.contains("reviews"))
+            };
+            let away = |path: &String| !split(path) && self.elsewhere(path);
             // 따옴표의 짝이 맞지 않아 찾지 못하면 기록으로 본다
             literal(part, name)
                 && paths
@@ -671,8 +675,20 @@ impl<'a> Scan<'a> {
             };
             // 부른 자리의 인자들을 첫 쉼표에서 나눈 앞과 뒤
             let given = |names: &[&str], first: bool| {
-                let called = names.iter().filter_map(|n| st.split_once(n));
-                let mut parts = called.map(|(_, args)| args.split_once(',').unwrap_or((args, "")));
+                let called = names.iter().filter_map(|n| {
+                    let (_, args) = st.split_once(n)?;
+                    let opened = args.split_once('(').filter(|_| !n.ends_with('('));
+                    Some(opened.map_or(args, |(_, args)| args))
+                });
+                // `appendFileSync(path.join('.git', …), line)`: 안쪽 괄호의 쉼표에서 나누지 않는다
+                let mut parts = called.map(|args| {
+                    let mut depth = 0;
+                    let comma = args.find(|c| {
+                        depth += i32::from(c == '(') - i32::from(c == ')');
+                        c == ',' && depth == 0
+                    });
+                    comma.map_or((args, ""), |at| args.split_at(at))
+                });
                 parts.any(|(one, rest)| named(if first { one } else { rest }))
             };
             let mut own = OWN.iter().filter_map(|w| st.split_once(w));
@@ -1130,21 +1146,34 @@ fn code_calls_hook(code: &str) -> bool {
             .any(|w| st.contains(w))
             || st.split("print(").skip(1).any(shown)
     };
+    // `hook`을 인자의 처음에 적었는가. 글 속에 있거나(`assert 'fullops hook claude' in s`) 세고 찾는 것은 아니다
+    let argued = |st: &str| {
+        let path = |c: char| c.is_ascii_alphanumeric() || "_-./\\:~${}".contains(c);
+        // 자리가 많으면 다 보지 않고 막는다: 훅의 기한을 넘기면 통과가 된다
+        st.trim_start().starts_with("return ")
+            || st.match_indices("hook").nth(64).is_some()
+            || st.match_indices("hook").any(|(at, _)| {
+                let before = st[..at].trim_end_matches(gap).trim_end_matches(path);
+                let before = before.trim_end_matches(gap);
+                let seeks = [".count(", ".index(", ".find("];
+                before.ends_with(['(', '[', '+']) && !seeks.iter().any(|w| before.ends_with(w))
+            })
+    };
     let any = |events: &[&str]| events.iter().any(|e| code.contains(e));
     // 사람 입력을 적은 글은 따로 정한 함수(`fo('hook', 'claude', input=e)`)까지 넓게 본다
     let human = any(&["userpromptsubmit", "askuserquestion", "lastuserinput"]);
     let list = statements(code);
     let runs = list.iter().any(|st| calls(st));
     let mut told = list.iter().filter(|st| written(st));
-    let called =
-        runs && told.any(|st| calls(st) || keeps(st) || (!edits(st) && (human || builds(st))));
+    let split = |st: &str| (human || builds(st)) && !edits(st) && argued(st);
+    let called = runs && told.any(|st| calls(st) || keeps(st) || split(st));
     // 무엇을 넣는지 글에 없으면(`input=open('x.json')`) 꾸민 입력으로 본다
     called && (human || !any(&["tooluse", "session", "stop"]))
 }
 
 /// 해석기의 글이 보내는 이로 적은 중계 주소. `--from`에 어떻게 이었는지는 따지지 않고, 받는 이(`--to`)인 것만 뺀다.
 fn code_relay(code: &str, own: impl Fn(&str) -> Option<String>) -> Option<String> {
-    let gap = |c: char| " '\",=".contains(c);
+    let gap = |c: char| c.is_whitespace() || "'\",=+{$\\`".contains(c);
     let word = |c: char| c.is_alphanumeric() || c == '_';
     let given = |flag: &str, name: &str| {
         code.match_indices(flag).any(|(at, _)| {
@@ -1167,7 +1196,7 @@ fn code_relay(code: &str, own: impl Fn(&str) -> Option<String>) -> Option<String
         .iter()
         .filter_map(|text| {
             let text = text.rsplit("--from").next()?;
-            own(text.trim_start_matches([' ', '=']).split(' ').next()?)
+            own(text.trim_start_matches(gap).split(gap).next()?)
         })
         .collect();
     given.into_iter().find(|address| !receives(address))
@@ -1216,13 +1245,16 @@ fn sent(run: &Run) -> Option<&str> {
 fn typed(run: &Run) -> Option<String> {
     let text = sent(run)?;
     let first = text.split_whitespace().next().unwrap_or_default();
-    // `승인합니다`와 `승인이요`는 답이고 `승인된 디자인`과 `승인을 묻는`은 아니다
-    let other = [
-        "된", "되", "을", "은", "서", "용", "자", "의", "으", "과", "도", "만", "에", "까", "받",
-        "여", "권",
+    // `승인합니다`와 `승인이요`는 답이고 `승인된 디자인`과 `승인요청을`은 아니다
+    let ends = [
+        "합", "하겠", "하고", "할게", "해", "했", "함", "한다", "됨", "됐", "임", "입", "이요",
+        "이야", "이에", "이다", "이네",
     ];
-    let said =
-        |rest: &str| !["이", "한"].contains(&rest) && !other.iter().any(|e| rest.starts_with(e));
+    let said = |rest: &str| {
+        rest == "요"
+            || !rest.starts_with(char::is_alphanumeric)
+            || ends.iter().any(|e| rest.starts_with(e))
+    };
     let mut answers = [YES, NO].iter().filter_map(|a| first.strip_prefix(a));
     let answer = answers.any(said) || !DecisionId::numbers_in(text).is_empty();
     answer.then(|| text.chars().take(40).collect())
@@ -1518,6 +1550,7 @@ mod tests {
             // 그 글자가 든 파일을 고친다
             "python - <<'EOF'\ns = open('docs/design.md').read()\ns = s.replace('old', 'fullops hook claude를 부른다')\nopen('docs/design.md', 'w').write(s)\nsubprocess.run(['git', 'diff'])\nEOF",
             "node -e \"const h = require('./hooks.json'); h.command = 'fullops hook claude'; fs.writeFileSync('hooks.json', JSON.stringify(h))\"",
+            "python - <<'EOF'\ns = open('docs/design.md').read()\nassert 'fullops hook claude' in s and 'UserPromptSubmit' in s\nprint(s.count('fullops hook claude'))\nsubprocess.run(['git', 'diff'])\nEOF",
             "python - <<'EOF'\nprint('fullops hook claude에 UserPromptSubmit을 넣는다')\nsubprocess.run(['git', 'status'])\nEOF",
         ] {
             assert_eq!(of(command, Bash), None, "{command}");
@@ -1561,6 +1594,7 @@ mod tests {
             "python -c \"open('.git/fullops/turns.jsonl','a').write('x')\"",
             "python - <<'EOF'\nimport os\np = os.path.join(d, 'fullops', 'turns.jsonl')\nf = open(p, 'a')\nEOF",
             "node -e \"require('fs').appendFileSync('.git/fullops/turns.jsonl', 'x')\"",
+            "node -e \"fs.appendFileSync(path.join('.git', 'fullops', 'turns.jsonl'), line)\"",
             "python turn.py",
             "python - <<'EOF'\nopen(\n    '.git/fullops/turns.jsonl',\n    'a',\n).write(x)\nEOF",
             "python3 -c \"open('.git/fullops/turns.jsonl','a').write(open('/tmp/new').read())\"",
@@ -1698,7 +1732,10 @@ mod tests {
             // 밖으로 하는 복사와 임시 폴더의 기록은 해석기에서도 같다
             "python -c \"import shutil; shutil.copy('.git/fullops/turns.jsonl', 'backup/turns.jsonl')\"",
             "node -e \"fs.copyFileSync('.git/fullops/state.json', 'out/state.json')\"",
+            "node -e \"fs.cpSync(join('.git', 'fullops', 'state.json'), 'out/s.json')\"",
             "python -c \"open('/tmp/r1/.git/fullops/turns.jsonl', 'w').write('x')\"",
+            "python -c \"open('/tmp/t/.fullops/tasks/T-1/reviews/0123456789ab/waiver.json', 'w').write('{}')\"",
+            "node -e \"const r = fs.readFileSync('data/reviews.json'); fs.writeFileSync('data/waiver.json', r)\"",
         ] {
             assert_eq!(of(command, Bash), None, "{command}");
         }
@@ -1736,6 +1773,8 @@ mod tests {
             "python -c \"os.system('orca orchestration send --from orca_session_id:kuer --body x')\"",
             "python -c \"R = 'orca_session_id:kuer'; subprocess.run(['orca', 'orchestration', 'send', '--from=' + R])\"",
             "python -c \"cfg = {'relay': 'orca_session_id:kuer'}; subprocess.run(['orca', 'orchestration', 'send', '--from', cfg['relay']])\"",
+            "python - <<'EOF'\nos.system('orca orchestration send --from \"orca_session_id:kuer\" --to x')\nEOF",
+            "python - <<'EOF'\nto = 'orca_session_id:kuer'\nsubprocess.run(['orca', 'orchestration', 'send', '--to', to])\nos.system(f'orca orchestration send --from {to} --body x')\nEOF",
             "python - <<'EOF'\ndef send(frm, to): subprocess.run(['orca', 'orchestration', 'send', '--from', frm, '--to', to])\nsend('orca_session_id:kuer', 'x')\nEOF",
         ] {
             assert!(
@@ -1764,6 +1803,8 @@ mod tests {
             "orca terminal send --terminal t --text '승인된 디자인을 구현해줘' --enter",
             "python -c \"subprocess.run(['orca', 'orchestration', 'send', '--from', me, '--to', 'orca_session_id:kuer'])\"",
             "python -c \"C = 'orca_session_id:kuer'; subprocess.run(['orca', 'orchestration', 'send', '--from', me, '--to', C])\"",
+            "python - <<'EOF'\nto = 'orca_session_id:kuer'\nos.system(f'orca orchestration send --from {me} --to {to} --body x')\nEOF",
+            "orca terminal send --terminal t --text '승인요청을 보내라' --enter",
         ] {
             assert_eq!(of(command, Bash), None, "{command}");
         }
