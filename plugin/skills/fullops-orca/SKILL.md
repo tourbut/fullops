@@ -7,11 +7,11 @@ description: FullOps setup이 완료된 레포에서 요청 라우팅·Orca work
 
 lead(coor 모드의 coordinator, dev 모드의 주 담당)가 요청을 받아 분류하고, 역할 worker에게 배정하고, 완료 보고를 받아 병합하는 흐름이다. 배정·대기·병합은 `fullops` 명령이 Orca와 git을 감싸고 상태를 쓴다. 날것 `orca orchestration worker-start`와 터미널에 지시서를 붙여 넣는 배정은 hook이 거부한다.
 
-이 본문은 흔한 경로만 담고 드문 경로는 참조 파일에서 필요할 때 읽는다(근거: 단일 에이전트 루프의 점진적 공개).
+이 본문은 흔한 경로만 담는다. 드문 경로는 참조 파일에서 필요할 때 읽는다.
 
 명령 표기: 이 문서의 `fullops`는 Claude Code 세션에서 그대로 실행된다. Codex·grok·agy 세션에서는 고정 위치 실행본을 전체 경로로 부른다: `~/.fullops/bin/fullops`(Windows는 `%USERPROFILE%\.fullops\bin\fullops.exe`).
 
-세션을 시작하면 `fullops status`를 먼저 실행한다. 역할, 현재 인박스, 병렬 방침, 준비된 행, 열린 결정, 통합 대기와 보류, 열린 Run이 나온다. 막힌 이유는 `fullops why`로, 규칙 전체는 `fullops rules`로 본다. 과제별 자리(진행·리뷰·병합 대기·배포 대기·결정 대기)와 놀고 있는 역할만 보려면 `fullops status --summary`다. 상태를 쓰지 않으므로 상위 조율자도 lead에게 묻지 않고 직접 본다.
+세션을 시작하면 `fullops status`를 한 번 실행한다. 막힌 이유는 `fullops why`로, 규칙 전체는 `fullops rules`로 본다. 과제별 자리(진행·리뷰·병합 대기·배포 대기·결정 대기)와 놀고 있는 역할만 보려면 `fullops status --summary`다. 상태를 쓰지 않으므로 상위 조율자도 lead에게 묻지 않고 직접 본다.
 
 ## route: 요청을 받을 때
 
@@ -61,7 +61,7 @@ worker 질문(`actionable`의 `question`)은 터미널에 붙여 넣지 않고 `
 
 ## 메시지
 
-RSI 세션(`fullops-rsi`)이 보낸 `handoff`는 본문대로 등록·배정하고 병합 전에 `fullops rsi check <KEY>`를 돌린다(종료 코드 2면 병합하지 않는다. `fullops merge`도 같은 검사로 막는다). `fullops rsi observe`의 `autonomy`가 `agent`면 주인이 RSI 과제의 선택을 맡긴 것이다: 등록·배정 여부를 묻지 않고 판단하고, 받지 않으면 `fullops rsi set <KEY> --status dropped --note "<왜>"`로 닫는다. 프루닝 과제의 삭제(git이 추적하는 레포 안 파일)도 결정 카드 없이 한다. 리뷰와 범위 검사를 통과한 완료 보고는 묻지 않고 `fullops merge <KEY>`로 병합·push하고, 본문에 릴리스 절차(`[rsi] release`)가 있으면 그대로 릴리스까지 한 뒤 `fullops rsi release <KEY> --version <판> --tag <태그>`로 적는다. 절차가 없으면 병합까지다. 운영 배포, 외부 공개 채널 게시, 범위 검사 위반의 면제는 그대로 사람 승인이다.
+RSI 세션(`fullops-rsi`)이 보낸 `handoff`는 본문대로 등록·배정한다. 병합 전에 `fullops rsi check <KEY>`를 돌리고 종료 코드 2면 병합하지 않는다(`fullops merge`도 같은 검사로 막는다). 무엇을 묻지 않고 하고 무엇이 사람 승인인지(과제 선택 권한, 삭제, 병합·push, 릴리스)는 본문에 적혀 온다. 대행과 회차 기록 커밋은 `fullops-rsi` 스킬의 `operate.md`를 본다.
 
 worker의 완료 보고는 `fullops done`이 출력한 본문으로 Orca preamble의 `worker_done`을 한 번 보내는 것이다(`fullops-work`). 보고에 SHA가 없어 기록이 비면 `fullops completion set-sha <메시지 ID> <SHA> [--key <KEY>]`로 채운다.
 

@@ -67,9 +67,11 @@ fn dispatch_here<'a>(state: &'a State, repo: &Repo, key: &TaskKey) -> Option<&'a
 
 pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let (mut failed, mut no_checks, mut followups) = (None, None, Vec::new());
+    let mut lint = false;
     while let Some(arg) = args.next()? {
         match arg {
             Long("failed") => failed = Some(value(&mut args)?),
+            Long("lint") => lint = true,
             Long("no-checks") => no_checks = Some(value(&mut args)?),
             Long("followup") => {
                 let text = value(&mut args)?;
@@ -88,6 +90,9 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             }
             other => return Err(other.unexpected().into()),
         }
+    }
+    if lint && no_checks.is_some() {
+        return Err(usage("`--lint`와 `--no-checks`는 함께 쓰지 않는다."));
     }
     let (repo, config) = (ctx.repo()?, ctx.config()?);
     let caller = ctx.caller()?;
@@ -225,6 +230,15 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                     evidence = changes::pass_covers(&mut gate, repo, &now_head, Some(&start))
                         .yes()
                         .flatten();
+                    // `--lint`: 통과 기록이 없을 때만 같은 기준으로 돌린다. 인정과 거절은 아래 R-03이 그대로 한다
+                    if lint && dirty == 0 && !code.is_empty() && evidence.is_none() {
+                        let from = ["--from", start.as_str()];
+                        let args = lexopt::Parser::from_args(from);
+                        ctx.aside(|ctx| super::lint::run(ctx, args))?;
+                        evidence = changes::pass_covers(&mut gate, repo, &now_head, Some(&start))
+                            .yes()
+                            .flatten();
+                    }
                     if !code.is_empty() && evidence.is_none() && no_checks.is_none() {
                         refused.push(refusal(
                             "R-03",

@@ -38,7 +38,7 @@ fullops dispatch <KEY> --reason <원인> --wait-until \"<리셋 시각>\"",
     ),
     (
         "done",
-        "fullops done [--failed \"<사유>\"] [--followup \"<역할>: <글>\"]... [--no-checks \"<사유>\"]",
+        "fullops done [--failed \"<사유>\"] [--followup \"<역할>: <글>\"]... [--lint | --no-checks \"<사유>\"]   # --lint: 통과 기록이 없으면 `fullops lint`를 먼저 돌린다",
     ),
     (
         "merge",
@@ -95,9 +95,9 @@ fullops doc stamp --path <경로> [--owner <담당>] [--summary \"<요약>\"] [-
     (
         "rsi",
         "fullops rsi gate
-fullops rsi tick [--all]
+fullops rsi tick [--dream] [--all]   # --dream: 드리밍 차례면 `rsi dream`까지 이어 한다
 fullops rsi observe [<ID>] [--all]
-fullops rsi add --kind <improve|feature|prune|upstream> --title \"<제목>\" --hypothesis \"<가설>\" --done-when \"<완료 조건>\" [--signal <신호>] [--component <구성요소>]
+fullops rsi add --kind <improve|feature|prune|upstream> --title \"<제목>\" --hypothesis \"<가설>\" --done-when \"<완료 조건>\" [--signal <신호>] [--component <구성요소>] [--handoff [--to <주소> | --self] [--why \"<고른 근거>\"]]
 fullops rsi handoff <ID> [--to <주소> | --self] [--why \"<고른 근거>\"]
 fullops rsi check <ID> [--decision <결정 ID>]
 fullops rsi set <ID> --status <adopted|no_effect|regressed|rejected|refuted|dropped|reverted> [--note \"<왜>\"] [--evidence \"<명령과 결과>\"] [--supersede]
@@ -105,6 +105,7 @@ fullops rsi set <ID> --note \"<메모>\"
 fullops rsi land [<ID> --sha <병합 커밋>]
 fullops rsi release <ID> --version <판> --tag <태그>
 fullops rsi record --summary \"<이번 회차에 한 일>\" --next \"<다음 회차에 볼 것>\" --end \"<끝난 이유>\"
+    (add·handoff·set·lesson에 이 셋을 함께 주면 그 명령이 성공한 뒤 기록까지 한다)
 fullops rsi dream
 fullops rsi lesson [<L-ID>] [--text \"<한 줄, 200자까지>\"] [--evidence <ID,ID>] [--status <active|retired>] [--note \"<왜>\"]
 fullops rsi pause --minutes <N> [--reason <limit|credit>]
@@ -154,10 +155,30 @@ pub fn forms(command: &str, sub: &str) -> Vec<&'static str> {
 
 /// 명령 하나의 도움말: 한 줄 설명, 사용법, 공통 옵션.
 pub fn text(command: &Command) -> String {
-    let usage = USAGE
+    text_of(command, None)
+}
+
+/// `sub`가 아는 하위 명령이면 그 사용법만 싣는다(이어지는 들여쓴 줄까지). 모르면 전부다.
+pub fn text_of(command: &Command, sub: Option<&str>) -> String {
+    let all = USAGE
         .iter()
         .find(|(name, _)| *name == command.name)
         .map_or("", |(_, u)| u);
+    let head = ["fullops", command.name, sub.unwrap_or_default()];
+    let mut mine = false;
+    let picked: Vec<&str> = all
+        .lines()
+        .filter(|line| {
+            if line.starts_with("fullops ") {
+                mine = line.split_whitespace().take(3).eq(head);
+            }
+            mine
+        })
+        .collect();
+    let usage = match picked.is_empty() {
+        true => all.to_string(),
+        false => picked.join("\n"),
+    };
     format!(
         "fullops {}: {}\n\n사용법:\n{usage}\n\n모든 명령이 받는 옵션: --repo <경로>, --json\n",
         command.name, command.about
@@ -199,6 +220,18 @@ mod tests {
             "doctor" => include_str!("doctor.rs"),
             other => panic!("소스 파일을 모르는 명령: {other}"),
         }
+    }
+
+    #[test]
+    fn a_known_sub_command_gets_only_its_own_usage() {
+        let named = |n: &str| super::super::COMMANDS.iter().find(|c| c.name == n).unwrap();
+        let add = text_of(named("decision"), Some("add"));
+        assert!(
+            add.contains("--question") && add.contains("--allow") && !add.contains("decision drop")
+        );
+        // 모르는 낱말과 하위 명령이 없는 명령은 전부 낸다
+        assert_eq!(text_of(named("review"), Some("A-1")), text(named("review")));
+        assert_eq!(text_of(named("lint"), Some("--help")), text(named("lint")));
     }
 
     /// 모든 명령에 사용법이 있고, 소스가 받는 긴 옵션(`Long("…")`)이 같은 파일의 명령들 사용법 어딘가에 있다.
