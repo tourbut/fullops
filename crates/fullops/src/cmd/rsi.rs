@@ -122,6 +122,10 @@ const PROTECTED: &[&str] = &[
     // 판정이 세는 사용량 기록기와 범위 검사를 강제하는 병합 게이트
     "crates/fullops/src/usage.rs",
     "crates/fullops/src/cmd/merge.rs",
+    // 사람 입력을 적고 승인을 확인하는 코드
+    "crates/fullops/src/hook/**",
+    "crates/fullops/src/cmd/decision.rs",
+    "crates/fullops/src/approval.rs",
     "plugin/skills/fullops-rsi/**",
     // 점수의 잣대와 옛 점수
     score::RUBRIC,

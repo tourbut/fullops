@@ -584,6 +584,14 @@ fn violations_cover_scope_tests_leak_and_complexity() {
     assert_eq!(found.len(), 5, "{found:?}");
     assert!(found[0].contains("fullops.toml"));
     assert!(found[1].contains("tests/a.rs"));
+    for path in [
+        "crates/fullops/src/hook/facts_real.rs",
+        "crates/fullops/src/cmd/decision.rs",
+        "crates/fullops/src/approval.rs",
+    ] {
+        let (found, _) = violations(&[('M', path.into())], "", &keys);
+        assert!(found[0].contains("보호 경로"), "{path}: {found:?}");
+    }
     let clean = "+++ b/plugin/skills/x/SKILL.md\n@@ -1 +1 @@\n-옛 줄\n+새 줄\n";
     assert_eq!(
         violations(&[('M', "src/lib.rs".into())], clean, &keys),
