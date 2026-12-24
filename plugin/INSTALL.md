@@ -22,6 +22,8 @@ Windows에서는 `<플러그인 폴더>\bin\fullops.exe install`을 실행한다
 
 설치가 끝나면 고정 위치 실행본이 `~/.fullops/bin/fullops`(Windows는 `%USERPROFILE%\.fullops\bin\fullops.exe`)에 생긴다. Claude Code 세션에서는 `fullops`라는 이름이 그대로 실행된다. Codex·grok·agy 세션과 호스트 밖 터미널에서는 고정 위치 실행본을 전체 경로로 부른다. fullops는 사용자 PATH를 바꾸지 않는다.
 
+받은 실행본이 이 저장소의 릴리스 워크플로에서 나왔는지 직접 볼 수 있다(선택. 설치에는 필요 없다). 명령은 저장소의 `docs/build.md` '유통'에 있다.
+
 ## `fullops install`이 하는 일
 
 ```

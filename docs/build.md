@@ -101,7 +101,7 @@ cargo xtask dist [--root <폴더>] [--target <타깃>]... [--prebuilt <폴더>] 
 
 ## 릴리스 워크플로
 
-`.github/workflows/release.yml`이 배포본을 만들고 검사한 뒤 릴리스 커밋을 main에 바로 push하고, 그 커밋에 태그 `v<버전>`과 GitHub Release를 만든다(`docs/install-and-retire.md` 1.8절, 5절 D1·D2·D4·D5·D10). 배포본 PR은 열지 않는다. 공개 승인은 버전 올림 PR의 머지다. 릴리스 커밋과 패널 카탈로그 항목은 손으로 만들지 않는다. 서명 없이 시작하고 출처는 `tourbut/fullops`(`plugin/deps.toml`의 `[self].source`)다.
+`.github/workflows/release.yml`이 배포본을 만들고 검사한 뒤 릴리스 커밋을 main에 바로 push하고, 그 커밋에 태그 `v<버전>`과 GitHub Release를 만든다(`docs/install-and-retire.md` 1.8절, 5절 D1·D2·D4·D5·D10). 배포본 PR은 열지 않는다. 공개 승인은 버전 올림 PR의 머지다. 릴리스 커밋과 패널 카탈로그 항목은 손으로 만들지 않는다. 바이너리 서명은 하지 않는다. 대신 실행본과 `SHA256SUMS`에 GitHub 출처 증명(artifact attestation)을 남긴다. 출처는 `tourbut/fullops`(`plugin/deps.toml`의 `[self].source`)다.
 
 - 릴리스 커밋에는 `dist/native/fullops`(바이너리 다섯 포함), 카탈로그 둘(`.claude-plugin/marketplace.json`, `.agents/plugins/marketplace.json`), Orca 패널 카탈로그 `orca-catalog.json`만 싣는다. `dist/directory/`는 싣지 않는다. 개발 커밋은 이것들을 건드리지 않는다.
 - 버전 올림 PR에서 `Cargo.toml`의 workspace 버전, `package.json`의 `version`, `.fullops/fullops.toml`의 `applied_version`을 함께 올리고 `crates/fullops/assets/releases/<버전>.md`를 쓴다. 패널을 바꿨으면 `panel/orca-plugin.json`의 `version`도 올린다. 이 레포의 적용 기록을 따로 PR로 올리지 않는다.
@@ -113,7 +113,7 @@ cargo xtask dist [--root <폴더>] [--target <타깃>]... [--prebuilt <폴더>] 
 |---|---|
 | `check` | `build`와 나란히 돈다. main에서 돌았는지, 버전이 `Cargo.toml`·`package.json`·`applied_version`과 같은지, 릴리스 노트가 있는지 본다. 수동 실행이면 그 커밋의 ci 시험 통과를 본다. `cargo xtask orca-catalog --root .`로 패널 버전이 겹치지 않는지도 빌드 전에 미리 본다 |
 | `build` | 타깃마다 `cargo build --release -p fullops --target <타깃>`. Windows 러너가 `x86_64-pc-windows-msvc`, macOS 러너가 `aarch64-apple-darwin`과 `x86_64-apple-darwin`, Linux 러너가 `x86_64-unknown-linux-gnu`, arm64 Linux 러너(`ubuntu-24.04-arm`)가 `aarch64-unknown-linux-gnu`를 빌드하고 `file`로 리눅스 실행본의 아키텍처가 이름과 맞는지 본 뒤 패키지 안의 이름으로 아티팩트에 올린다. `Swatinem/rust-cache`로 의존 크레이트 빌드를 캐시한다 |
-| `dist` | Linux 러너에서 바이너리 다섯을 모으고 검사용 호스트 CLI(판 고정한 `@anthropic-ai/claude-code`, Orca 서버판 묶음의 `orca-ide`)를 받는다. `cargo xtask dist --root . --prebuilt prebuilt --no-validate`, `cargo xtask orca-catalog --root . --commit <이 실행의 main 커밋>`. 이어 `claude plugin validate dist/native/fullops`, `orca plugin validate orca-catalog.json --json`, `SHA256SUMS`, 바이너리 모드 100755, 배포본 `VERSION`과 `fullops-linux-x64 --version`이 버전과 같은지 본다. 통과하면 main 끝 위에 배포본만 커밋해 push하고(main이 움직였으면 다시 얹는다, 세 번까지) 그 커밋에 `gh release create v<버전> --title "fullops <버전>" --notes-file crates/fullops/assets/releases/<버전>.md` |
+| `dist` | Linux 러너에서 바이너리 다섯을 모으고 검사용 호스트 CLI(판 고정한 `@anthropic-ai/claude-code`, Orca 서버판 묶음의 `orca-ide`)를 받는다. `cargo xtask dist --root . --prebuilt prebuilt --no-validate`, `cargo xtask orca-catalog --root . --commit <이 실행의 main 커밋>`. 이어 `claude plugin validate dist/native/fullops`, `orca plugin validate orca-catalog.json --json`, `SHA256SUMS`, 바이너리 모드 100755, 배포본 `VERSION`과 `fullops-linux-x64 --version`이 버전과 같은지 본다. 통과하면 `actions/attest`로 `bin/*`와 `SHA256SUMS`의 출처를 증명하고(실패하면 여기서 멈춰 커밋·태그가 남지 않는다. `dry_run`은 건너뛴다) main 끝 위에 배포본만 커밋해 push하고(main이 움직였으면 다시 얹는다, 세 번까지) 그 커밋에 `gh release create v<버전> --title "fullops <버전>" --notes-file crates/fullops/assets/releases/<버전>.md` |
 
 - POSIX 러너에서 만들므로 런처와 macOS·Linux 바이너리의 실행 비트가 커밋에 잡힌다(위 '실행 비트').
 - `GITHUB_TOKEN`의 push는 워크플로를 다시 부르지 않는다. 릴리스 커밋 뒤에 ci가 또 돌지 않는다.
@@ -159,11 +159,11 @@ cargo xtask orca-catalog [--root <폴더>] [--commit <SHA>]
 
 레포 주인이 정했다(2026-11-15, `docs/design.md` 17절 H3·H14·H16, `docs/install-and-retire.md` 5절).
 
-- 출처는 `tourbut/fullops`의 기본 브랜치(main) 하나다. `npx --yes github:tourbut/fullops install|update|check`와 Claude Code·Codex의 `marketplace add tourbut/fullops`가 같은 트리를 읽는다. 서명은 하지 않는다.
+- 출처는 `tourbut/fullops`의 기본 브랜치(main) 하나다. `npx --yes github:tourbut/fullops install|update|check`와 Claude Code·Codex의 `marketplace add tourbut/fullops`가 같은 트리를 읽는다. 바이너리 서명은 하지 않는다(출처 증명은 위 '릴리스 워크플로').
 - main 루트에 두는 것: `package.json`과 `npx/fullops.cjs`(실행기. 개발 커밋에서도 바뀐다), 그리고 **릴리스 커밋에서만 바뀌는** `dist/native/fullops/`(바이너리 넷 포함)와 카탈로그 둘(`.claude-plugin/marketplace.json`, `.agents/plugins/marketplace.json`), Orca 카탈로그 `orca-catalog.json`.
 - 개발 커밋은 `dist/`와 세 카탈로그를 건드리지 않는다. `xtask dist`의 기본 루트가 `target/dist`라 평소에는 저장소 루트에 생기지 않는다. `dist/directory/`는 `.gitignore`가 막는다(디렉터리판은 저장소에 두지 않는다).
 - 실행기(`npx/fullops.cjs`)는 저장소 루트에 있고 배포 폴더 밖이라 G4 검사와 부딪치지 않는다. Node 내장 모듈만 쓰고 npm 의존과 `prepare` 스크립트가 없다(있으면 npx가 받을 때 그것을 설치·실행한다).
-- 실행기는 바이너리를 고르고 `SHA256SUMS`로 검증한 뒤 셸 없이 `fullops install`에 넘기기만 한다. `SHA256SUMS`는 전송 손상만 잡는다.
+- 실행기는 바이너리를 고르고 `SHA256SUMS`로 검증한 뒤 셸 없이 `fullops install`에 넘기기만 한다. `SHA256SUMS`는 전송 손상만 잡는다. 출처는 원하는 사람이 따로 본다(출처 증명을 넣은 뒤의 판부터): `gh attestation verify <실행본> --repo tourbut/fullops --signer-workflow tourbut/fullops/.github/workflows/release.yml`. 설치는 이것을 부르지 않는다.
 
 ### 릴리스에서 사람이 하는 일
 
