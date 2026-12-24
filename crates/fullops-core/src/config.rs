@@ -132,6 +132,11 @@ pub struct RsiConfig {
     pub max_consecutive_failures: u32,
     /// 지난 드리밍 뒤 회차가 이만큼 쌓이고 정리할 것이 있으면 `rsi tick`이 `next = dream`을 낸다. 0이면 끈다.
     pub dream_every_cycles: u32,
+    /// 목표 점수(0~100). 확정된 총점이 여기에 닿으면 새 과제를 내지 않고 멈춰 알린다. 없으면 목표로는 멈추지 않는다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_score: Option<u32>,
+    /// 릴리스가 없어도 점수를 다시 재는 간격(일). 0이면 릴리스 뒤에만 잰다.
+    pub score_every_days: u32,
     /// lead 세션의 고정 Orca 주소. 열린 lead Run이 없으면 `rsi handoff`가 이 주소로 넘긴다. 둘 다 없으면 넘기지 않는다.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lead: Option<String>,
@@ -153,6 +158,8 @@ impl Default for RsiConfig {
             max_in_flight: 1,
             max_consecutive_failures: 2,
             dream_every_cycles: 12,
+            target_score: None,
+            score_every_days: 14,
             lead: None,
             autonomy: RsiAutonomy::Off,
             release: None,

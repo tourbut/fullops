@@ -197,6 +197,8 @@ pub fn host_of_agent(orca_agent: &str) -> Option<HostId>;  // "claude"·"codex"�
 | `guide/FULLOPS.md`, `guide/project.md`, `guide/lint.md`, `guide/rules/…`, `guide/roles/<역할>.md`, `guide/agents/…` | Markdown | 사람·에이전트 | 에이전트가 읽는 규칙과 안내. 기계는 메모 위생(6.1.6절)과 `task new`의 메모 경로(8.4절)만 본다 |
 | `templates/handover.md`, `templates/review-report.md`, `templates/intent.md` | Markdown | 사람 | fullops가 복사해 쓰는 틀. 인박스 본문은 실행본에 내장한 틀로 만든다(레포의 사본은 사람이 읽는 것이다) |
 | `rsi/cycles/<YYYY-MM-DD>-<NN>.md` | front matter + Markdown | `rsi record`가 쓰고 `rsi land`가 커밋한다 | RSI 회차 기록(8.16절). 회차마다 하나. 손으로 고치지 않는다 |
+| `rsi/rubric.toml` | TOML | 사람, `rsi land`(승인된 초안) | RSI 기준표(8.16절 "점수"). 사람이 승인한 글만 듣는다 |
+| `rsi/scores.json` | JSON | 사람 | 레저 앞에 잰 측정. 기본 브랜치에 커밋된 것만 읽고, 승인된 기준표로 잰 것만 쓴다 |
 | `inbox/to_<역할>.md` | front matter + Markdown | `task new\|reopen`이 만들고 본문은 사람·에이전트 | 현재 지시서, 진행 체크, 완료 보고. 역할마다 하나 |
 | `tasks/<KEY>/route.json` | JSON | `route`, `dispatch`(tuple 기록) | 분류 기록(6.1.4절) |
 | `tasks/<KEY>/request.md` | Markdown | `route --request` | 요청 원문 |
@@ -247,6 +249,8 @@ level = 2                     # RSI 적극성(2.9.19). 1 유지(버그·시험·
 max_in_flight = 1             # 넘겼고 아직 병합되지 않은 RSI 과제 상한
 max_consecutive_failures = 2  # 끝에서부터 연속 실패(rejected·no_effect·regressed·refuted)가 닿으면 `rsi resume`까지 멈춘다
 # lead = "term_…"             # lead 세션의 고정 Orca 주소. 열린 lead Run이 없을 때 `rsi handoff`가 여기로 넘긴다
+# target_score = 90           # 목표 점수(8.16절 "점수"). 확정된 총점이 닿으면 멈춘다. 커밋된 값만 듣는다
+score_every_days = 14         # 릴리스가 없어도 점수를 다시 재는 간격(일). 0이면 릴리스 뒤에만
 # autonomy = "agent"          # 과제 선택 권한(8.16절). "off"(기본) | "agent"(2.8.0). 기본 브랜치에 커밋된 값만 듣고, 사람의 터미널 승인이 있어야 켜진다
 # release = "…"               # 이 레포의 릴리스 절차(명령이나 절차 문서의 자리. 8.16절). 과제 선택 권한이 켜져 있고 커밋돼 있으면 lead가 RSI 과제를 병합한 뒤 릴리스까지 한다. 없으면 병합까지다
 
@@ -2080,15 +2084,26 @@ fullops가 관리하는 세션(lead와 worker)은 나눌 수 있는 일을 서�
 
 **판정.** 사건 수를 활동량(그 창의 사용량 기록 줄 수 + 배정 수)당 비율로 비교한다. 기준 창은 넘기기(handoff) 전 28일이다(구현 기간의 사건을 빼고, 후보를 고른 14일 창보다 길게 잡아 평균 회귀를 줄인다). 기준 창 사건 수 B, 활동량 비 r = 병합 뒤 활동량 ÷ 기준 활동량, 기대 사건 수 E = B·r, 실제 수 A다. 노이즈 바닥 δ = 2·√(max(E·D, 1)·(1 + r))이다. D는 기준 창 일별 사건 수의 과분산(피어슨, 활동이 있던 날만, 1 이상)이고, (1 + r)은 E도 추정값이라 붙는 분산이다(RRSI calibrate가 두 평가의 차이에 √2를 곱하는 것과 같다. 반복 실행 대신 기록으로 잰다). 순서대로 본다: 병합 뒤 7일이 안 됐거나 기준 활동량이 0이면 `pending`, A − E > δ면 `worse`, E ≤ δ면 `pending`(0건이 되어도 바닥을 못 넘는 표본이다. 효과 없음으로 적지 않는다), E − A > δ면 개선이고 비용 규칙 ΔC ≤ 0.10 + 1.0·ΔS(ΔS = (E − A)/E, ΔC = 과제당 배정 수의 변화율)를 지키면 `improved`, 아니면 `costly`, 그 밖은 `within_noise`다. β0 = 0.10은 RRSI 값이고 β1 = 1.0은 보정하지 않은 값이다(ΔS가 한 신호의 상대 감소율이라 RRSI의 β1과 단위가 다르다). 신호로 못 재는 과제(이슈·기능·프루닝)는 `manual`이고 `adopted`에 `--evidence`가 필요하다. `pending`인 과제는 `adopted`·`no_effect`·`regressed`로 닫지 못한다. `adopted`는 병합됐고 판정이 `improved`(또는 증거 있는 `manual`)이고 범위 검사를 했고 막는 위반이 없을 때만 받는다.
 
+**점수.** 회차는 레포의 기준표로 잰 점수에서 출발해 점수를 올릴 과제를 고른다. 세션은 잰 값과 근거만 주고, 단계·총점·증감·멈춤은 이 명령이 정한다(`cmd/rsi/score.rs`와 `score/{rubric,weigh}.rs`).
+
+- 기준표(`.fullops/rsi/rubric.toml`): 목적, 눈금 맞춤, 채점 규칙, 항목, 지표(배점, 다섯 단계의 조건, 재는 방법, 세는 지표의 경계). 배점의 합은 100이다. 없는 레포에서는 회차가 양식(`rsi observe rubric`)으로 초안을 만들어 `rsi record --rubric`으로 낸다.
+- 승인: `rsi check rubric --decision <ID>`. 결정의 SHA 칸에 기준표 sha256의 앞 40자를 묶고, 사람 턴이 확인된 `승인` 답만 받는다(DC-04, 보호 경로 면제와 같은 규칙). 효력이 있는 글은 레저의 `rubric` 줄에 든 승인된 글이다. 파일을 고쳐 커밋해도 다시 승인받기 전에는 옛 글로 잰다. 결정은 한 번만 쓰고, 지금 승인의 답보다 먼저 난 답은 받지 않는다(옛 기준표를 옛 답으로 되살리지 못한다). 파일에 남은 옛 승인본과, 다른 글을 승인할 때 커밋돼 있던 글은 물을 것으로 치지 않고 `land`가 승인본으로 바꾼다. 승인된 기준표가 없으면 점수 없이 전처럼 돈다. `scores.json`이 커밋돼 있으면 그 글도 결정의 40자에 함께 묶고 질문에 총점을 보인다. 답이 난 뒤에 바뀐 글은 듣지 않는다. 두 파일과 세는 스크립트(`rsi_score*`)는 보호 경로다.
+- 재기: 처음, 릴리스 뒤(하루 한 번까지), `score_every_days`마다, 마지막으로 오른 뒤 12회차를 돌았을 때 `next = measure`다. 넘길 곳이 없어 회차를 열지 않는 자리에서는 내지 않는다. 처음에는 전부, 그 뒤에는 세는 지표(`by = "count"`)와 끝난 과제가 겨눈 판단 지표, 기다림(`wait`)을 적은 지표만 잰다(그런 지표가 하나도 없으면 전부). 나머지는 앞 값을 잇는다. 다음 차례는 확정한 때가 아니라 잰 때(`clock`)부터 센다. 차례가 아닐 때 스스로 잰 것은 다음 차례를 미루지 않는다. 이 명령은 기준표의 명령을 스스로 실행하지 않는다.
+- 채점: 경계가 있는 지표의 단계는 값에서 계산하고 더 높게 적으면 거절한다. 모름은 25%(흔들림 0~100%), 표본 20 미만은 75%까지(흔들림 위아래 한 단계)다. 세는 지표는 표본 수가 필수다. 단계가 바뀌면 까닭을 `real`(실제)·`method`(세는 방법)·`window`(기간)로 가른다. 새 판 뒤의 기록만으로 잰 값(`fresh`)은 따로 보이고 총점에 넣지 않는다.
+- 확정: 단계가 바뀐 측정은 초안이다. 다른 세션이 같은 지표를 따로 채점해야(`next = confirm`) 공식이 된다. 잰 세션이 초안을 고쳐 다시 내도 앞 초안에서 바뀐 지표와 차례의 지표를 모두 내야 하고, 바뀐 지표는 계속 다른 세션을 기다린다. 잰 세션과, 공식 점수를 잰 뒤에 RSI 과제를 맡거나 병합(범위 검사)·릴리스를 적은 세션은 확정하지 못하고 `next`로도 받지 않는다. 갈리면 낮은 단계, 하나라도 `real`이 아니면 그 까닭을 쓴다. 확정하는 세션이 맡은 지표 밖의 값을 함께 냈고 첫 채점과 다르면 그것도 낮은 쪽을 쓴다. 고친 세션이 쟀으면 그대로라는 지표까지, 기다림을 새로 적었으면 그 지표도 다른 세션이 확인한다. 그 밖에 단계가 하나도 바뀌지 않은 측정은 바로 공식이다. Orca 세션이 아니면 재지도 확정하지도 않는다(`gate`는 곧 뜰 새 세션을 대신해 묻는 것이라 세션 없이도 차례를 센다).
+- 과제: 확정된 점수가 있으면 `rsi add`에 `--metric "<지표>:<목표 단계>"`가 필수다. 점수에 안 잡히는 결함·보안·손실·주인 지시는 `none:<갈래> <까닭>`이고 점수로 멈춘 뒤에도 넘긴다. 과제가 끝난 뒤(릴리스했으면 릴리스 뒤)의 측정이 가설을 맞음·틀림·까닭이 다름·새 판에서만 닿음으로 가려 레저와 회차 기록에 남긴다.
+- 멈춤: 확정된 총점이 `[rsi] target_score`에 닿으면 `target`, 마지막으로 실제로 오른 뒤 12회차를 돌고 다시 재도 오르지 않으면 `flat`(사람이 `rsi resume`으로 푼다), 남은 잃은 점수가 모두 사람 결정·시간·진행 중 과제를 기다리고 다른 후보도 없으면 `waiting`이다. `waiting`은 다시 재서 기다림이 끝났으면 풀린다(`score_every_days`가 0이어도 14일마다 잰다). 측정이 확정되어 새로 멈추면 lead에게 Orca로 한 번 알린다.
+- 남는 틈: 세션 구별은 Orca가 준 환경 변수에 기댄다. 값을 잘못 적은 두 세션이 같으면 이 명령은 모른다. 이미 거둔 배정의 worker 세션은 기록에 없어 고친 쪽으로 치지 못한다. 고치지 않은 세션이 단계가 그대로라고 적은 지표는 다음에 잴 때까지 확인되지 않는다. 근거 자리를 회차 기록에 남겨 사람이 다시 셀 수 있게 한다.
+
 **회차 기록.** 회차마다 사람이 읽는 기록 파일 하나를 남긴다. 양식은 실행본에 내장한다(`assets/repo/templates/rsi-cycle.md`. 레포에 사본을 깔지 않는다). `rsi record`가 양식의 `<이름>` 자리를 채운다: 회차 순번과 이름(`<UTC 날짜>-<그날 순번>`), 회차 시각, 실행본 판, 기록할 때의 gate 결과, 관찰(신호 후보와 사건 수, 진행 중·제안 수. 이슈 조회는 하지 않는다), 이번 회차의 레저 사건(제안·넘기기·판정·버리기·릴리스·드리밍·교훈·업스트림 제안마다 레저 ID와 근거. 20줄까지), 과제 선택 권한의 상태와 꺼진 이유. 세션은 서술 셋(`--summary` 한 일, `--next` 다음 회차에 볼 것, `--end` 끝난 이유)만 주고 파일을 손으로 쓰지 않는다. 서술은 한 줄로 접는다. front matter는 문서 공통 필드(`title`·`status: approved`·`updated`·`owner: rsi`·`summary`)와 `at`·`autonomy`·`cycle`·`end`·`gate`·`version`이고 `doc stamp`와 같은 순서·표기로 써서 lint의 DOC-003을 통과한다. 기록은 회차마다 한 번이다(회차를 적지 않은 빈 `tick` 뒤에 앞 회차의 기록을 덮어쓰지 않게).
 
-기본 브랜치에 들어가는 길. rsi 워크트리는 분리된 HEAD라 커밋하지 않는다. `rsi record`는 파일을 `<git-common-dir>/fullops/rsi/records/`(레저 옆. T-18이 세션의 직접 편집을 막는다)에 두고 레저에 `record` 줄을 적는다. lead가 `rsi land`로 그 파일들을 작업 트리의 `.fullops/rsi/cycles/`로 옮겨 기록만 담은 커밋 하나(`commit --only`)를 만들고 기다리는 파일을 지운다. 넘기는 본문이 등록 전에 `rsi land`를 한 번 부르라고 적고, lead 자리의 `observe`가 기다리는 수를 알린다. lead 세션에서 돈 회차(`handoff --self`)는 `record`가 바로 커밋한다. 이 길을 고른 까닭: 회차마다 이름이 다른 새 파일만 더하므로 lead 작업과 병합 충돌이 없고, 기본 브랜치에 쓰는 쪽이 lead 하나로 남고, 사람 승인 없이 돈다(push는 하지 않는다. 원격 반영은 lead의 기존 흐름이다). 접은 안: 회차 세션이 기본 브랜치에 직접 push(외부 공개라 사람 승인이 필요하고 보호 브랜치에서 실패하며 lead의 로컬 브랜치가 뒤처진다), 전용 브랜치에 쌓기(병합하는 단계가 따로 필요하고 병합 커밋이 늘어난다), 넘길 때만 함께 커밋(넘기지 않은 회차의 기록이 남지 않는다). `.fullops/rsi/cycles/`는 레저 자리(`<git-common-dir>/fullops/rsi`)가 아니어서 T-18에 걸리지 않는다.
+기본 브랜치에 들어가는 길. rsi 워크트리는 분리된 HEAD라 커밋하지 않는다. `rsi record`는 파일을 `<git-common-dir>/fullops/rsi/records/`(레저 옆. T-18이 세션의 직접 편집을 막는다)에 두고 레저에 `record` 줄을 적는다. RSI 과제의 `route`나 lead의 `rsi land`가 그 파일들을 작업 트리의 `.fullops/rsi/cycles/`로 옮겨 기록만 담은 커밋 하나(`commit --only`)를 만들고 기다리는 파일을 지운다. 넘기는 본문이 등록 전에 `rsi land`를 한 번 부르라고 적고, lead 자리의 `observe`가 기다리는 수를 알린다. lead 세션에서 돈 회차(`handoff --self`)는 `record`가 바로 커밋한다. 이 길을 고른 까닭: 회차마다 이름이 다른 새 파일만 더하므로 lead 작업과 병합 충돌이 없고, 기본 브랜치에 쓰는 쪽이 lead 하나로 남고, 사람 승인 없이 돈다(push는 하지 않는다. 원격 반영은 lead의 기존 흐름이다). 접은 안: 회차 세션이 기본 브랜치에 직접 push(외부 공개라 사람 승인이 필요하고 보호 브랜치에서 실패하며 lead의 로컬 브랜치가 뒤처진다), 전용 브랜치에 쌓기(병합하는 단계가 따로 필요하고 병합 커밋이 늘어난다), 넘길 때만 함께 커밋(넘기지 않은 회차의 기록이 남지 않는다). `.fullops/rsi/cycles/`는 레저 자리(`<git-common-dir>/fullops/rsi`)가 아니어서 T-18에 걸리지 않는다.
 
 자동승인 모드의 대행: 과제 선택 권한(`[rsi] autonomy = "agent"`, 사람 승인이 듣는 상태)이 켜져 있으면 lead 터미널이 닫혀 있어도 기록이 쌓이지 않게, lead가 아닌 세션(Orca worker 등)이 lead 기록 명령을 대신 한다. 대상은 `rsi land`(분리된 HEAD가 아닐 때), 레저의 RSI 과제 키에 대한 `route`(RT-01)와 `merge`(M-01)다. 대행할 때마다 레저에 `stand_in` 줄(명령, 호출자 `actor` 표기와 세션 핸들, 근거 `autonomy=agent`)을 남긴다. 리뷰·lint·범위 검사·SHA 고정 같은 병합 게이트는 그대로이고, 권한이 꺼져 있으면 지금처럼 lead 전용이다. `rsi add`·`set`(폐기 `dropped` 포함)·`handoff`는 원래 호출자 검사가 없다.
 
 기록이 빠진 회차는 `tick`·`observe`가 알린다: 가장 최근에 끝난 회차(`tick`은 방금 연 회차의 앞 회차)에 `record` 줄이 없으면 `notes`와 JSON `records.missing`에 그 이름이 나온다. 가장 최근 하나만 본다(이 기능 전의 옛 회차를 모두 알리지 않는다). `records.cycle`은 이번 `tick`이 연 회차의 이름이고(적지 않은 빈 회차면 `null`. 그때는 기록하지 않는다) `records.waiting`은 기다리는 기록의 수다.
 
-**범위 검사(`check`).** 가변 하네스는 자기 권한 경계·채점기·감사 기록을 제어하지 않는다. 보호 경로(`**/fullops.toml`, `.fullops/config/**`, 리뷰 기록, `.claude/settings*.json`, `CODEOWNERS`, CI 설정, `crates/fullops-core/src/rules/**`, 이 명령과 `fullops-rsi` 스킬, 판정이 세는 사용량 기록기 `usage.rs`, 병합 게이트 `merge.rs`, T-17·T-18이 명령을 가리는 셸 분류기 `shell.rs`)는 어떤 변경도 위반이다. 이름을 바꾼 파일은 옛 경로도 본다. 시험 경로는 새 파일만 되고 고치거나 지우면 위반이다. 소스 안 시험 표지(`#[test]`·`#[cfg(test)]`·`def test_`·`@Test`)가 파일에서 줄어도 위반이다. 지침 문서(`.fullops/guide/**`, `plugin/skills/**`, `SKILL.md`, `AGENTS.md`, `CLAUDE.md`)에 더한 줄에 레포가 아는 과제 키, 이슈·PR 번호(`이슈 #N`, `issues/N`, 맨 `#N`), 12자 넘는 커밋 SHA, Orca 실행 ID가 있으면 누출이고, 지침 줄이 순증하면 복잡도 위반이다. dev 직접 작업(`direct`인 완료 보고)은 완료 SHA가 기본 브랜치 위에 있어 merge-base가 SHA 자신이다(범위가 빈다). 그래서 그 과제 첫 차수 지시서 기록(`tasks/<KEY>/<역할>.r0.md`를 완료 SHA에서 읽는다)의 `base`부터 완료 SHA까지, 그 브랜치에 직접 올린 커밋(첫 부모 줄기의 병합 아닌 커밋)의 변경만 모아 본다. 당겨 온 병합(다른 PR)은 세지 않는다. 지시서 기록을 못 읽으면 검사하지 못한 것이다. `fullops merge`는 레저에 있는 과제를 M-04 자리에서 같은 검사로 막는다(위반이나 검사 불가는 종료 3. 레저에 없는 과제는 그대로다). 본 SHA와 기준은 레저의 `check` 줄로 남아 병합 뒤 다시 볼 때 쓴다(같은 SHA와 기준이면 줄을 또 쌓지 않는다). 위반을 풀려면 `fullops decision add --key <ID> --sha <SHA>`로 사람 승인을 받고 `rsi check <ID> --decision <결정 ID>`로 면제(`waive` 줄)를 적는다. `waive` 줄은 답한 쪽(`decided_by`: 결정의 `--by`, 없으면 `via`)과 `via`·`human_turn`을 담고, 결정 기록에 둘 다 없으면 면제를 적지 않는다(8.9절 `waive`와 같은 규칙). 같은 SHA의 면제도 한 번만 적는다.
+**범위 검사(`check`).** 가변 하네스는 자기 권한 경계·채점기·감사 기록을 제어하지 않는다. 보호 경로(`**/fullops.toml`, `.fullops/config/**`, 리뷰 기록, `.claude/settings*.json`, `CODEOWNERS`, CI 설정, `crates/fullops-core/src/rules/**`, 이 명령과 `fullops-rsi` 스킬, 기준표와 옛 점수(`.fullops/rsi/rubric.toml`·`scores.json`), 세는 스크립트 `rsi_score*`, 판정이 세는 사용량 기록기 `usage.rs`, 병합 게이트 `merge.rs`, T-17·T-18이 명령을 가리는 셸 분류기 `shell.rs`)는 어떤 변경도 위반이다. 이름을 바꾼 파일은 옛 경로도 본다. 시험 경로는 새 파일만 되고 고치거나 지우면 위반이다. 소스 안 시험 표지(`#[test]`·`#[cfg(test)]`·`def test_`·`@Test`)가 파일에서 줄어도 위반이다. 지침 문서(`.fullops/guide/**`, `plugin/skills/**`, `SKILL.md`, `AGENTS.md`, `CLAUDE.md`)에 더한 줄에 레포가 아는 과제 키, 이슈·PR 번호(`이슈 #N`, `issues/N`, 맨 `#N`), 12자 넘는 커밋 SHA, Orca 실행 ID가 있으면 누출이고, 지침 줄이 순증하면 복잡도 위반이다. dev 직접 작업(`direct`인 완료 보고)은 완료 SHA가 기본 브랜치 위에 있어 merge-base가 SHA 자신이다(범위가 빈다). 그래서 그 과제 첫 차수 지시서 기록(`tasks/<KEY>/<역할>.r0.md`를 완료 SHA에서 읽는다)의 `base`부터 완료 SHA까지, 그 브랜치에 직접 올린 커밋(첫 부모 줄기의 병합 아닌 커밋)의 변경만 모아 본다. 당겨 온 병합(다른 PR)은 세지 않는다. 지시서 기록을 못 읽으면 검사하지 못한 것이다. `fullops merge`는 레저에 있는 과제를 M-04 자리에서 같은 검사로 막는다(위반이나 검사 불가는 종료 3. 레저에 없는 과제는 그대로다). 본 SHA와 기준은 레저의 `check` 줄로 남아 병합 뒤 다시 볼 때 쓴다(같은 SHA와 기준이면 줄을 또 쌓지 않는다). 위반을 풀려면 `fullops decision add --key <ID> --sha <SHA>`로 사람 승인을 받고 `rsi check <ID> --decision <결정 ID>`로 면제(`waive` 줄)를 적는다. `waive` 줄은 답한 쪽(`decided_by`: 결정의 `--by`, 없으면 `via`)과 `via`·`human_turn`을 담고, 결정 기록에 둘 다 없으면 면제를 적지 않는다(8.9절 `waive`와 같은 규칙). 같은 SHA의 면제도 한 번만 적는다.
 
 **드리밍.** 레저와 교훈만 정리한다(지침·규칙·코드는 바꾸지 않는다). `rsi tick`은 판정할 것이 없고, 지난 드리밍 뒤 회차가 `dream_every_cycles`(기본 12, 0이면 끔)만큼 쌓였고, 정리할 것이 있으면 `next = dream`을 낸다. `rsi dream`은 LLM 없이 재료를 낸다. 세션 로그는 읽지 않는다.
 
@@ -2108,7 +2123,7 @@ fullops가 관리하는 세션(lead와 worker)은 나눌 수 있는 일을 서�
 |---|---|---|
 | 후보 고르기, 제안 적기(`add`) | 없다(스킬의 고르는 순서: 적힌 제안, 그다음 맨 앞 후보) | 순서에 묶이지 않고 에이전트가 견주어 고른다 |
 | 넘기기(`handoff`) | 기계 브레이크뿐이다 | `--why`가 필수고 `why`·`autonomy` 줄로 남는다 |
-| lead의 등록·배정 | 기계 게이트는 없다. 역할 안내(제품 범위 변경은 사용자 확인, 묶음 작업은 승인 뒤 배정)와 `PLANS.md`의 원천 칸·위임 범위에 따라 lead가 새 기능·범위 변경을 질문 카드로 묻는다 | 넘기는 본문이 묻지 않고 판단하라고 적는다. lead는 `rsi observe`의 `autonomy`로 확인한다 |
+| lead의 등록·배정 | 기계 게이트는 없다. 역할 안내(제품 범위 변경은 사용자 확인, 묶음 작업은 승인 뒤 배정)와 `PLANS.md`의 원천 칸·위임 범위에 따라 lead가 새 기능·범위 변경을 질문 카드로 묻는다 | 넘기는 본문이 묻지 않고 판단하라고 적는다. 이 문단은 권한이 켜졌을 때만 실린다 |
 | 버리기(`set --status dropped\|rejected`) | 없다(`--note`는 선택) | `--note`가 필수고 `autonomy` 줄로 남는다 |
 | 프루닝 과제(`prune`)의 삭제 | 결정 카드(넘기는 본문과 스킬) | 결정 카드 없이 지운다. 넘기는 본문이 대상을 git이 추적하는 레포 안 파일(커밋으로 되돌릴 수 있는 것)로 좁히고, 근거는 `handoff --why`로 남는다. 보호 경로와 기존 시험의 삭제는 범위 검사가 그대로 막는다 |
 | 병합·push와 릴리스(판 올림·릴리스 노트·태그·배포본) | 기계 게이트는 리뷰 판정·lint·범위 검사다. 그 밖에 lead가 병합·릴리스 전에 사람에게 묻던 것과 레포의 릴리스 절차가 사람 승인으로 적은 단계 | 넘기는 본문이 묻지 않고 `fullops merge`로 병합·push하라고 적는다. `[rsi] release`가 커밋돼 있으면 그 절차대로 릴리스까지 하고 `rsi release`로 레저에 적는다. 없으면 병합까지다. 과제가 릴리스 절차 자체를 바꿨거나 절차가 실패하면 결정 카드다. 기계 게이트는 그대로다 |
@@ -2253,6 +2268,7 @@ crates/
                                # cli.rs: 종료 코드·--repo·--json·거절 출력·Ctx::caller(A). assets.rs: 내장 자산의 상수(아래)
     cmd/{mod,help,route,task,plan,dispatch,wait,done,merge,merge_jobs,hold,sync,review,decision,lint,doc,board,status,why,rules,
          lead,rsi,init,mode,models,upgrade,migrate,relocate,retire,install,doctor,env,gc}.rs
+    cmd/rsi/{ledger,brake,signals,scope,track,dream,view,tasks,record,landing,score}.rs, cmd/rsi/score/{rubric,weigh}.rs
     cmd/dispatch/{cli_facts,worktree}.rs  cmd/install/{runtime,skills}.rs  cmd/migrate/{undo,finalize}.rs  cmd/review/cleanup.rs   # 자식 모듈
     assets/                    # include_str!의 원본. assets/repo/는 .fullops/의 내장 템플릿이고 그 밖은 릴리스 노트다. deps.toml의 내장 사본은 파일을 따로 두지 않고 plugin/deps.toml을 include_str!로 읽는다(assets::DEPS_TOML)
   fullops-testkit/             # dev: 임시 레포 빌더, fake-orca, fake-host, fake-curl, 시나리오 실행기
@@ -2272,6 +2288,7 @@ dist/native/fullops/           # 릴리스 커밋만 바꾸는 통합 패키지.
 |---|---|---|
 | `PLANS_MD` | `assets/repo/PLANS.md` | `parse_plan`·`read_plan`의 `template` 인자(B의 `Facts::plan`, C의 `plan`) |
 | `HANDOVER_TEMPLATE` | `assets/repo/templates/handover.md` | `task new`(C), `done`의 R-04가 보는 템플릿 안내 문장(C) |
+| `RSI_RUBRIC_TEMPLATE` | `assets/repo/templates/rsi-rubric.toml` | `rsi observe rubric`이 내는 기준표 양식(8.16절). 레포에 깔지 않는다 |
 | `RSI_CYCLE_TEMPLATE` | `assets/repo/templates/rsi-cycle.md` | `rsi record`가 채우는 회차 기록 양식(8.16절). 레포에 깔지 않는다 |
 | `LINT_JSON` | `assets/repo/config/lint.json` | `lint_excludes`의 `template_lint_json` 인자(B·C·D·E·J) |
 | `DELIVERABLES_README` | `assets/repo/docs/deliverables/README.md` | 산출물 인덱스 표의 기준(D의 `parse_deliverable_index`, `doc check`) |
