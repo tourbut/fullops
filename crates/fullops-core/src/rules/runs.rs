@@ -4,10 +4,11 @@
 
 use crate::model::Dialect;
 use crate::shell::{
-    DEPTH, INTERPRETERS, MOVES, Token, actual, after_options, assignments, command_name, inner,
-    is_assignment, outside_subs, parse, resolve, var_name,
+    DEPTH, INTERPRETERS, MOVES, Token, actual, after_options, arrow, assignments, command_name,
+    inner, is_assignment, outside_subs, parse, resolve, var_name,
 };
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 /// 실제로 도는 명령 하나.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -16,6 +17,10 @@ pub(crate) struct Run {
     pub dir: String,
     /// 그 명령에 준 환경 변수(`NAME=값`).
     pub env: Vec<String>,
+    /// 대신 부른 도구나 해석기의 앞부분(`uv run --env-file=prod.env`). 무엇에 대한 일인지 바꿀 수 있는 옵션이 있을 때만이다.
+    pub via: Vec<String>,
+    /// `env`와 `via`에서 값을 모르는 것.
+    pub loose: Vec<String>,
     /// 명령과 인자. 경로 구분자는 `/`다. 셸이나 해석기로 부른 스크립트는 스크립트 경로부터다.
     pub words: Vec<String>,
     /// `ssh`로 넘긴 명령이다. `words`는 `ssh <호스트>`부터이고 `dir`은 그쪽의 폴더다.
@@ -23,7 +28,7 @@ pub(crate) struct Run {
     /// `words`에서 풀지 못한 변수나 치환이 든 자리.
     pub vars: Vec<usize>,
     /// 스크립트 파일 속의 명령이면 그 스크립트를 부른 명령이다. 승인은 부른 명령에 받는다.
-    pub outer: Option<Box<Run>>,
+    pub outer: Option<Rc<Run>>,
     /// 출력 방향 바꾸기(`> x`)가 쓰는 자리.
     pub to: Vec<String>,
     /// 해석기가 돌리는 글(`python -c`, `node - <<EOF`, `python fix.py`의 파일).
@@ -52,12 +57,43 @@ const RUNNERS: [(&str, &str); 11] = [
 ];
 /// 값을 따로 받는 `ssh`의 짧은 옵션.
 const SSH_VALUED: &str = "bcDEeFIiJLlmOopQRSWw";
+/// 값을 따로 받는 `RUNNERS`와 해석기의 옵션.
+const VALUED: [&str; 24] = [
+    "--with",
+    "--with-requirements",
+    "--from",
+    "--package",
+    "-p",
+    "--python",
+    "--extra",
+    "--group",
+    "--env-file",
+    "--directory",
+    "--project",
+    "--workspace",
+    "-w",
+    "--filter",
+    "--dir",
+    "--cwd",
+    "-C",
+    "-W",
+    "-X",
+    "-r",
+    "--require",
+    "--import",
+    "--loader",
+    "--conditions",
+];
+/// 명령마다 옮겨 적는 환경 변수의 수. 넘치면 모르는 값이 있는 것으로 본다.
+const EXPORTS: usize = 64;
 
 struct Walk<'a, 'b> {
     read: Read<'a>,
     /// `ssh <호스트>` 안쪽이면 그 두 낱말이다. 안쪽에서는 이 PC의 파일을 읽지 않는다.
     prefix: Vec<String>,
-    outer: Option<Run>,
+    outer: Option<Rc<Run>>,
+    /// 바깥 셸이 안쪽 셸(`A=1 bash -c '…'`)에 물려준 환경 변수와, 값을 아는가.
+    env: Vec<(String, bool)>,
     out: &'b mut Vec<Run>,
 }
 
@@ -68,6 +104,7 @@ pub(crate) fn runs(command: &str, dialect: Dialect, read: Read) -> Vec<Run> {
         read,
         prefix: Vec::new(),
         outer: None,
+        env: Vec::new(),
         out: &mut out,
     };
     walk.line(command, dialect, String::new(), 0);
@@ -135,9 +172,7 @@ fn redirects(args: &[Token]) -> (Vec<&Token>, Option<String>, Vec<Token>) {
     let (mut kept, mut input, mut to) = (Vec::new(), None, Vec::new());
     let mut args = args.iter();
     while let Some(t) = args.next() {
-        let body = t
-            .text
-            .trim_start_matches(|c: char| c.is_ascii_digit() || "&*".contains(c));
+        let body = arrow(&t.text);
         // 따옴표로 묶은 글 속의 `<`는 방향 바꾸기가 아니다
         if !body.starts_with(['<', '>']) || outside_subs(&t.text).contains(char::is_whitespace) {
             kept.push(t);
@@ -166,14 +201,48 @@ impl Walk<'_, '_> {
             return;
         };
         let vars = assignments(&line.commands);
-        let mut exported: Vec<String> = Vec::new();
+        let mut exported = self.env.clone();
+        // 괄호 안에서 옮긴 폴더는 닫을 때 되돌린다
+        let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for (from, end) in line.groups.iter().filter(|_| dialect == Dialect::Bash) {
+            groups.entry(*from).or_default().push(*end);
+        }
+        let mut back: BTreeMap<usize, String> = BTreeMap::new();
         for (at, tokens) in line.commands.iter().enumerate() {
+            if let Some(before) = back.remove(&at) {
+                dir = before;
+            }
+            for end in groups.remove(&at).unwrap_or_default() {
+                back.entry(end).or_insert_with(|| dir.clone());
+            }
+            // PowerShell: `$r = npm publish`는 명령이다. 값 하나(`$p = 'x'`)와 식은 아니다
+            let named = |t: &Token| {
+                t.text
+                    .starts_with(|c: char| c.is_alphabetic() || "./\\~".contains(c))
+                    && !t.text.ends_with(',')
+            };
+            let tokens = match tokens.as_slice() {
+                [to, eq, rest @ ..]
+                    if to.text.starts_with('$')
+                        && eq.text == "="
+                        && rest.len() > 1
+                        && named(&rest[0]) =>
+                {
+                    rest
+                }
+                all => all,
+            };
+            if exported.len() > EXPORTS {
+                exported.truncate(EXPORTS);
+                exported.push(("…=$?".into(), false));
+            }
             // PowerShell: `$env:NAME = 값`
-            if let [name, eq, value] = tokens.as_slice()
+            if let [name, eq, value] = tokens
                 && eq.text == "="
                 && let Some(name) = name.text.strip_prefix("$env:")
             {
-                exported.push(format!("{name}={}", expand(value, &vars).0));
+                let (value, open) = expand(value, &vars);
+                exported.push((format!("{name}={value}"), !open));
                 continue;
             }
             let Some((name, args)) = actual(tokens, &vars) else {
@@ -183,15 +252,19 @@ impl Walk<'_, '_> {
             if bare == "export" {
                 // `export A=1`과, 앞에서 정한 것을 내보내는 `export A`
                 exported.extend(args.iter().filter_map(|t| match is_assignment(t) {
-                    true => Some(expand(t, &vars).0),
-                    false => Some(format!("{}={}", t.text, vars.get(&t.text)?.as_ref()?)),
+                    true => Some(expand(t, &vars)).map(|(text, open)| (text, !open)),
+                    false => Some(match vars.get(&t.text)? {
+                        Some(value) => (format!("{}={value}", t.text), true),
+                        None => (format!("{0}=${0}", t.text), false),
+                    }),
                 }));
                 continue;
             }
             if MOVES.contains(&bare.as_str()) {
                 dir = match args {
                     [to] if !to.text.starts_with('-') => match expand(to, &vars) {
-                        (to, false) => join(&dir, &to),
+                        // `cd a`를 끝없이 이은 글이 hook의 기한을 넘기지 않게 한다
+                        (to, false) if dir.len() < 1000 => join(&dir, &to),
                         _ => "?".into(),
                     },
                     _ => "?".into(),
@@ -202,21 +275,27 @@ impl Walk<'_, '_> {
                 dir = "?".into();
                 continue;
             }
+            let head = tokens.len() - args.len();
+            let given = tokens.iter().take(head).filter(|t| is_assignment(t));
+            let given = given.map(|t| expand(t, &vars));
+            let mut env = exported.clone();
+            env.extend(given.map(|(text, open)| (text, !open)));
             if let Some((text, inside)) = inner(&bare, args, dialect) {
                 if depth < DEPTH {
+                    let before = std::mem::replace(&mut self.env, env);
                     self.line(&text, inside, dir.clone(), depth + 1);
+                    self.env = before;
                 }
                 continue;
             }
-            let head = tokens.len() - args.len();
-            let mut run = Run {
+            let loose = env.iter().filter(|(_, known)| !known);
+            let run = Run {
                 dir: dir.clone(),
-                env: exported.clone(),
+                loose: loose.map(|(text, _)| text.clone()).collect(),
+                env: env.into_iter().map(|(text, _)| text).collect(),
                 fed: tokens.iter().take(head).any(|t| t.text == "xargs"),
                 ..Run::default()
             };
-            let given = tokens.iter().take(head).filter(|t| is_assignment(t));
-            run.env.extend(given.map(|t| expand(t, &vars).0));
             let doc = || {
                 let mine = line.docs.iter().find(|(owner, _)| *owner == at);
                 mine.map(|(_, body)| body.clone())
@@ -273,17 +352,35 @@ impl Walk<'_, '_> {
             return self.remote(&args, vars, run, input, doc, depth);
         }
         // 대신 부르는 도구(`npx vercel@latest --prod`, `uv run python x.py`)는 부른 명령으로 바꿔 본다
+        let skipped = options(&args);
         let tool = RUNNERS.iter().find(|(tool, sub)| {
-            *tool == bare && (sub.is_empty() || args.first().is_some_and(|t| t.text == *sub))
+            *tool == bare && (sub.is_empty() || args.get(skipped).is_some_and(|t| t.text == *sub))
         });
-        let rest = tool.and_then(|(_, sub)| args.get(usize::from(!sub.is_empty())..));
-        let rest = rest.filter(|_| depth < DEPTH);
-        if let Some((first, rest)) = rest.and_then(|rest| after_options(rest, "p").split_first()) {
+        let at = tool.map(|(_, sub)| match sub.is_empty() {
+            true => skipped,
+            false => skipped + 1 + options(&args[skipped + 1..]),
+        });
+        if let Some(at) = at.filter(|at| *at < args.len() && depth < DEPTH) {
+            // `npx -c 'vercel --prod'`
+            let call = |t: &Token| ["-c", "--call"].contains(&t.text.as_str());
+            if let Some(text) = args[..at]
+                .iter()
+                .position(call)
+                .and_then(|i| args.get(i + 1))
+            {
+                return self.line(&text.text, Dialect::Bash, run.dir, depth + 1);
+            }
+            via(&mut run, &bare, &args[..at], vars);
+            let (first, rest) = (&args[at], &args[at + 1..]);
             let (name, open) = expand(first, vars);
             let name = match name.rsplit_once('@') {
                 Some((name, _)) if !name.is_empty() => name.to_string(),
                 _ => name,
             };
+            // `uv run bash -c '…'`
+            if let Some((text, inside)) = inner(&command_name(&name), rest, Dialect::Bash) {
+                return self.line(&text, inside, run.dir, depth + 1);
+            }
             return self.command(
                 (!open).then_some(name),
                 rest,
@@ -302,12 +399,15 @@ impl Walk<'_, '_> {
         let start = if dry {
             None
         } else if shell {
-            script_at(&args)
+            script_at(&args, matches!(bare.as_str(), "pwsh" | "powershell"))
         } else if INTERPRETERS.contains(&bare.as_str()) {
             program_at(&args)
         } else {
             None
         };
+        if let Some(at) = start.filter(|_| !shell) {
+            via(&mut run, &bare, &args[..at], vars);
+        }
         if start.is_none() {
             match name {
                 Some(name) => run.words.push(plain(&name)),
@@ -331,7 +431,7 @@ impl Walk<'_, '_> {
         run.remote = !self.prefix.is_empty();
         run.words.splice(0..0, self.prefix.iter().cloned());
         run.vars.iter_mut().for_each(|at| *at += self.prefix.len());
-        run.outer = self.outer.clone().map(Box::new);
+        run.outer = self.outer.clone();
 
         // 셸이 돌릴 글: 스크립트 파일, here-doc, 표준 입력, 앞 명령이 넘긴 글
         let file = run
@@ -377,7 +477,7 @@ impl Walk<'_, '_> {
         if let Some(text) = text {
             let before = self
                 .outer
-                .replace(*run.outer.clone().unwrap_or(Box::new(run)));
+                .replace(run.outer.clone().unwrap_or_else(|| Rc::new(run)));
             self.line(&text, dialect, dir, depth + 1);
             self.outer = before;
         } else if shell && start.is_none() && !dry && depth < DEPTH {
@@ -453,14 +553,49 @@ impl Walk<'_, '_> {
     }
 }
 
+/// 앞의 옵션과 그 값, `--`의 수.
+fn options(args: &[Token]) -> usize {
+    let mut at = 0;
+    while let Some(t) = args.get(at) {
+        match t.text.as_str() {
+            "--" => return at + 1,
+            valued if VALUED.contains(&valued) => at += 2,
+            option if option.starts_with('-') => at += 1,
+            _ if is_assignment(t) => at += 1,
+            _ => break,
+        }
+    }
+    at.min(args.len())
+}
+
+/// 떼어 낸 앞부분을 남긴다. 값이 있는 옵션은 대상이나 설정을 바꾼다: 빼면 다른 대상까지 같은 승인으로 통과한다.
+fn via(run: &mut Run, tool: &str, skipped: &[Token], vars: &BTreeMap<String, Option<String>>) {
+    if !skipped
+        .iter()
+        .any(|t| t.text.contains('=') || VALUED.contains(&t.text.as_str()))
+    {
+        return;
+    }
+    run.via.push(tool.to_string());
+    for token in skipped {
+        let (text, open) = expand(token, vars);
+        if open {
+            run.loose.push(text.clone());
+        }
+        run.via.push(text);
+    }
+}
+
 /// 해석기 인자에서 스크립트 파일이나 모듈(`-m`)의 자리. 글을 바로 돌리면(`-c`, `-e`, `-`) 없다.
 fn program_at(args: &[Token]) -> Option<usize> {
     let mut at = 0;
     while let Some(t) = args.get(at) {
         match t.text.as_str() {
-            "-" | "--eval" | "--print" | "-p" => return None,
+            // 뒤의 둘은 문법만 본다(`node --check`, `php -l`)
+            "-" | "--eval" | "--print" | "-p" | "--check" | "-l" => return None,
             "-m" => return (at + 1 < args.len()).then_some(at + 1),
-            "-W" | "-X" | "-r" | "--require" | "--import" | "--loader" => at += 2,
+            // perl의 `-w`는 값을 받지 않는다
+            valued if VALUED.contains(&valued) && valued != "-w" => at += 2,
             short if !short.starts_with('-') => return Some(at),
             short if !short.starts_with("--") && short.ends_with(['c', 'e']) => return None,
             _ => at += 1,
@@ -469,19 +604,23 @@ fn program_at(args: &[Token]) -> Option<usize> {
     None
 }
 
-/// 셸 인자에서 스크립트 파일의 자리. `-s`면 표준 입력이라 없다.
-fn script_at(args: &[Token]) -> Option<usize> {
+/// 셸 인자에서 스크립트 파일의 자리. `-s`면 표준 입력이라 없다. `windows`는 PowerShell이다.
+fn script_at(args: &[Token], windows: bool) -> Option<usize> {
+    // PowerShell은 옵션 이름을 줄여 쓸 수 있다(`-ex Bypass`). Bash의 `-ex`는 값을 받지 않는다
+    let valued = |lower: &str| match windows {
+        true => ["-ex", "-ep", "-w", "-o", "-i", "-v", "-c"]
+            .iter()
+            .any(|o| lower.starts_with(o)),
+        // `-euo pipefail`
+        false => !lower.starts_with("--") && lower.ends_with('o'),
+    };
     let mut at = 0;
     while let Some(t) = args.get(at) {
         let lower = t.text.to_lowercase();
         match lower.as_str() {
             "-s" => return None,
             "-file" | "-f" => return (at + 1 < args.len()).then_some(at + 1),
-            "-executionpolicy" | "-ep" => at += 2,
-            // `-euo pipefail`
-            _ if lower.starts_with('-') && !lower.starts_with("--") && lower.ends_with('o') => {
-                at += 2
-            }
+            _ if lower.starts_with('-') && valued(&lower) => at += 2,
             _ if lower.starts_with('-') => at += 1,
             _ => return Some(at),
         }
@@ -540,8 +679,22 @@ mod tests {
             ("uv run python -m twine upload x", vec!["twine upload x"]),
             ("npx vercel@latest --prod", vec!["vercel --prod"]),
             ("npx @a/cli@2 up", vec!["@a/cli up"]),
+            ("npx -c 'vercel --prod'", vec!["vercel --prod"]),
+            ("uv run bash -c 'twine upload x'", vec!["twine upload x"]),
+            ("uv run --with twine twine upload x", vec!["twine upload x"]),
+            (
+                "pnpm --filter a exec wrangler deploy",
+                vec!["wrangler deploy"],
+            ),
+            ("node --check ops/up.js", vec!["node --check ops/up.js"]),
             ("bash -euo pipefail ops/up.sh x", vec!["ops/up.sh x"]),
             ("bash -n scripts/ship.sh", vec!["bash -n scripts/ship.sh"]),
+            ("npm publish>log 2>&1", vec!["npm publish"]),
+            ("A=1 >log 2>&1 npm publish x&>y", vec!["npm publish x"]),
+            (
+                "< in npm publish && ((cd a && ls); cd b); (cd c); npm pack",
+                vec!["npm publish", "a: ls", "npm pack"],
+            ),
             (
                 "echo $'it\\'s' && npm publish",
                 vec!["echo it's", "npm publish"],
@@ -600,6 +753,15 @@ mod tests {
                 vec!["ops/up.ps1 prod"],
             ),
             ("cmd /c npm publish *> out.txt", vec!["npm publish"]),
+            (
+                "pwsh -NoProfile -NoLogo -ex Bypass -File ops/up.ps1 prod",
+                vec!["ops/up.ps1 prod"],
+            ),
+            (r"powershell -NoLogo .\ops\up.ps1", vec!["ops/up.ps1"]),
+            (
+                "$r = npm publish; $p = 'x'; $n = $a + 'b'",
+                vec!["npm publish"],
+            ),
         ] {
             assert_eq!(of(command, PowerShell), want, "{command}");
         }

@@ -317,7 +317,8 @@ fn close(ctx: &Ctx, mut args: lexopt::Parser, drop: bool) -> Result<u8, CliError
         && decision.status == DecisionStatus::Answered
         && approval
             .as_ref()
-            .is_some_and(|a| a.days.is_some() || a.used_at.is_none());
+            .is_some_and(|a| a.days.is_some() || a.used_at.is_none())
+        && decision.answer.as_deref() == Some(YES);
     if decision.status != DecisionStatus::Open && !revoke {
         return already(decision);
     }

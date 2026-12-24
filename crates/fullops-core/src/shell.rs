@@ -67,6 +67,47 @@ pub(crate) struct Line {
     pub(crate) subs: Vec<String>,
     /// here-doc 본문과 그것을 받는 명령의 자리(`commands`의 순번).
     pub(crate) docs: Vec<(usize, String)>,
+    /// 괄호로 묶은 명령들의 자리(첫 순번, 다음 순번). Bash의 괄호 안에서 옮긴 폴더는 밖에 남지 않는다.
+    pub(crate) groups: Vec<(usize, usize)>,
+}
+
+/// 앞의 fd 번호를 뗀 글(`2>x`는 `>x`). 방향 바꾸기면 `<`나 `>`로 시작한다.
+pub(crate) fn arrow(text: &str) -> &str {
+    text.trim_start_matches(|c: char| c.is_ascii_digit() || "&*".contains(c))
+}
+
+/// 대상 없이 방향 바꾸기의 머리(`>`, `2>`, `&>>`, `<`)뿐인 글인가.
+fn bare_arrow(text: &str) -> bool {
+    arrow(text).chars().all(|c| matches!(c, '<' | '>'))
+}
+
+/// 명령 앞에 적은 방향 바꾸기(`< x.json tool`, `2>/dev/null tool`)를 뒤로 옮긴다. 셸에서는 같은 뜻이고, 첫 낱말이 명령 이름이 된다.
+fn arrows_last(tokens: &mut Vec<Token>) {
+    if !tokens
+        .first()
+        .is_some_and(|t| arrow(&t.text).starts_with(['<', '>']) || is_assignment(t))
+    {
+        return;
+    }
+    let mut rest = std::mem::take(tokens).into_iter().peekable();
+    let mut moved = Vec::new();
+    while let Some(token) =
+        rest.next_if(|t| arrow(&t.text).starts_with(['<', '>']) || is_assignment(t))
+    {
+        if is_assignment(&token) {
+            tokens.push(token);
+            continue;
+        }
+        let target = if bare_arrow(&token.text) {
+            rest.next()
+        } else {
+            None
+        };
+        moved.push(token);
+        moved.extend(target);
+    }
+    tokens.extend(rest);
+    tokens.append(&mut moved);
 }
 
 pub(crate) fn parse(command: &str, dialect: Dialect) -> Option<Line> {
@@ -82,6 +123,7 @@ pub(crate) fn parse(command: &str, dialect: Dialect) -> Option<Line> {
     // 이 줄이 끝난 뒤 건너뛸 here-doc의 끝 표식(`<<-`면 앞 탭을 봐준다)
     let mut heredocs: Vec<(usize, String, bool)> = Vec::new();
     let mut docs: Vec<(usize, String)> = Vec::new();
+    let (mut opened, mut groups) = (Vec::new(), Vec::new());
     let mut i = 0;
 
     macro_rules! flush {
@@ -161,8 +203,12 @@ pub(crate) fn parse(command: &str, dialect: Dialect) -> Option<Line> {
                 if at(i + 1) == Some('&') {
                     next_command!();
                     i += 1;
-                } else if at(i + 1) == Some('>') || (i > 0 && at(i - 1) == Some('>')) {
-                    // fd 복제(`2>&1`, `>&2`, `&>`)의 `&`는 구분자가 아니다
+                } else if at(i + 1) == Some('>') {
+                    // `&>`의 `&`는 구분자가 아니다
+                    flush!();
+                    push!(c);
+                } else if i > 0 && at(i - 1) == Some('>') {
+                    // fd 복제(`2>&1`, `>&2`)도 같다
                     push!(c);
                 } else if current.is_none() && commands.last().is_some_and(|c| c.is_empty()) {
                     // PowerShell의 호출 연산자
@@ -203,6 +249,11 @@ pub(crate) fn parse(command: &str, dialect: Dialect) -> Option<Line> {
                 }
                 current = current.filter(|t| !t.text.is_empty());
                 next_command!();
+                if c == '(' {
+                    opened.push(commands.len() - 1);
+                } else if let Some(from) = opened.pop() {
+                    groups.push((from, commands.len() - 1));
+                }
             }
             '{' if current.is_none() => {
                 next_command!();
@@ -225,7 +276,8 @@ pub(crate) fn parse(command: &str, dialect: Dialect) -> Option<Line> {
                 let ansi = dialect == Dialect::Bash
                     && current.as_ref().is_some_and(|t| t.text.ends_with('$'))
                     && i > 0
-                    && at(i - 1) == Some('$');
+                    && at(i - 1) == Some('$')
+                    && !(i > 1 && at(i - 2) == Some('\\'));
                 if ansi && let Some(token) = &mut current {
                     token.text.pop();
                     token.var = token.text.contains('$');
@@ -353,6 +405,11 @@ pub(crate) fn parse(command: &str, dialect: Dialect) -> Option<Line> {
                 i = j;
                 continue;
             }
+            // 앞 낱말에 붙은 방향 바꾸기(`echo x>>log`)를 뗀다. `2>`, `>>`의 앞 글자는 그 일부다
+            '<' | '>' if current.as_ref().is_some_and(|t| !bare_arrow(&t.text)) => {
+                flush!();
+                push!(c);
+            }
             e if e == escape => {
                 i += 1;
                 match at(i) {
@@ -374,10 +431,12 @@ pub(crate) fn parse(command: &str, dialect: Dialect) -> Option<Line> {
     flush!();
     // 빈 명령은 끝에만 남는다: `docs`의 순번은 그대로다
     commands.retain(|c| !c.is_empty());
+    commands.iter_mut().for_each(arrows_last);
     Some(Line {
         commands,
         subs,
         docs,
+        groups,
     })
 }
 
