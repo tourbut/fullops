@@ -1139,6 +1139,57 @@ fn direct_dev_blocks_until_lint_pass() {
             && x01.contains("dev 직접 작업이면 다시 끝내도 통과하지 않는다"),
         "{x01}"
     );
+    // 도는 시험을 기다리는 Stop은 통과하고, 끝난 뒤의 Stop은 다시 막는다
+    let running = json!({"background_tasks": [{"id": "b1", "type": "shell", "status": "running", "command": "cargo test -p app"}]});
+    assert_eq!(h.claude("lead", "s", "Stop", running, &[]), json!({}));
+    assert!(reason(&h.stop("lead", "s", &[])).starts_with("FullOps[X-01]: "));
+    // 이 과제에 묶인 열린 질문이 있으면 기다린다. 다른 과제의 질문이나 만료된 질문은 근거가 아니다
+    let inbox = h.repo("lead").root.join(".fullops/inbox/to_dev.md");
+    h.sb.write(
+        &inbox,
+        &format!("---\nkey: A-1\nrole: dev\ngoal: g\nbase: {base}\nroute: direct\nfrom: lead\nround: 0\nbudget: 2\ntest_level: lite\nparallel: read\n---\n\n# A-1\n"),
+    );
+    let decision = |key: &str, expires: Value| {
+        h.set_state(json!({"v": 1, "decisions": [{"id": "D001", "status": "open", "key": key, "question": "q",
+            "asked_at": 1, "origin": "user", "sha": null, "expires_at": expires}]}));
+        reason(&h.stop("lead", "s", &[])).to_string()
+    };
+    // 턴 기록이 없으면 확인하지 못한 것이다
+    assert!(decision("A-1", Value::Null).starts_with("FullOps[X-01]: "));
+    let turn = |at: i64| {
+        let line = json!({"at": at, "kind": "human", "sid": "s"});
+        h.sb.write(&h.repo("lead").turns_path(), &format!("{line}\n"));
+    };
+    turn(0);
+    assert_eq!(decision("A-1", Value::Null), "");
+    // 물은 뒤 사람이 말했으면 답이 왔을 수 있다: 결정을 닫지 않고 멈추면 다시 막는다
+    turn(5);
+    assert!(decision("A-1", Value::Null).starts_with("FullOps[X-01]: "));
+    turn(0);
+    assert!(decision("B-2", Value::Null).starts_with("FullOps[X-01]: "));
+    assert!(decision("A-1", json!(2)).starts_with("FullOps[X-01]: "));
+    // 카드의 답은 도구가 바로 돌려준다: 닫지 않은 카드 결정은 기다림이 아니다
+    let stop = |state: Value| {
+        h.set_state(state);
+        reason(&h.stop("lead", "s", &[])).to_string()
+    };
+    let card = json!({"v": 1, "decisions": [{"id": "D001", "status": "open", "key": "A-1", "question": "q",
+        "asked_at": 1, "origin": "user", "sha": null, "expires_at": null, "card": true}]});
+    assert!(stop(card).starts_with("FullOps[X-01]: "));
+    // 이 과제의 배정은 Orca가 `live`라고 할 때만 기다림이다
+    let sent = json!({"v": 1, "dispatches": [dispatch("ctx_2", "run_1", "term_2", &h.sb.path("lead"), json!({}))]});
+    let show = |liveness: &str| {
+        h.sb.orca_rule(json!({"when": ["worker-show", "ctx_2"], "times": 1,
+            "stdout": {"ok": true, "result": orca_shapes::worker("run_1", "ctx_2", "task", "term_2", false, liveness)}}));
+    };
+    show("live");
+    let out = stop(sent.clone());
+    assert!(!out.contains("X-01"), "{out}");
+    show("unverifiable (host)");
+    let out = stop(sent);
+    assert!(out.contains("X-01"), "{out}");
+    h.set_state(json!({"v": 1}));
+    std::fs::remove_file(&inbox).unwrap();
     let pass = LintPass {
         v: 1,
         base: base.clone(),
@@ -2486,6 +2537,58 @@ fn a_dispatched_dev_primary_session_is_told_to_send_worker_done() {
     let run = h.sb.cli(&lead, &["done"]);
     assert_eq!(run.code, Some(2));
     assert!(run.stderr.contains("FullOps[R-01]"), "{}", run.stderr);
+}
+
+/// X-03: 도는 백그라운드 결과를 기다리는 Stop은 막지 않는다. 근거는 호스트가 준 `background_tasks`뿐이고, 끝나지 않을 수 있는 것은 세지 않는다.
+#[test]
+fn x03_waits_for_a_background_result_the_host_reports() {
+    let h = Hooks::new(&Setup::default());
+    let live = orca_shapes::worker("run_9", "ctx_9", "task_9", "term_9", false, "live");
+    h.sb.orca_rule(json!({"when": ["worker-show"], "stdout": {"ok": true, "result": live}}));
+    let stop = |sid: &str, extra: Value| {
+        h.prompt("dev", sid, PREAMBLE);
+        reason(&h.claude("dev", sid, "Stop", extra, &[])).to_string()
+    };
+    let task = |kind: &str, status: &str, command: &str| json!({"background_tasks": [{"id": "b1", "type": kind, "status": status, "description": "d", "command": command}]});
+    for (sid, extra) in [
+        (
+            "lint",
+            task(
+                "shell",
+                "running",
+                "fullops lint --from main 2>&1 | tail -5",
+            ),
+        ),
+        (
+            "ci",
+            task(
+                "monitor",
+                "running",
+                "until gh pr checks 1 | grep -q pass; do sleep 30; done",
+            ),
+        ),
+        ("agent", task("subagent", "running", "")),
+    ] {
+        assert_eq!(stop(sid, extra), "", "{sid}");
+    }
+    for (sid, extra) in [
+        ("server", task("shell", "running", "npm run dev")),
+        ("timer", task("shell", "running", "sleep 3600")),
+        ("finished", task("shell", "completed", "cargo test")),
+        ("mate", task("teammate", "running", "")),
+        (
+            "cron",
+            json!({"background_tasks": [], "session_crons": [{"id": "c1", "prompt": "x"}]}),
+        ),
+        (
+            "said",
+            json!({"last_assistant_message": "시험 결과를 기다립니다"}),
+        ),
+        ("shape", json!({"background_tasks": "cargo test"})),
+    ] {
+        let text = stop(sid, extra);
+        assert!(text.starts_with("FullOps[X-03]: "), "{sid}: {text}");
+    }
 }
 
 /// X-03: Orca에서 이 배정의 질문이 답 없이 열려 있음을 확인했을 때만 기다리게 둔다. 그 밖에는 전처럼 막는다.

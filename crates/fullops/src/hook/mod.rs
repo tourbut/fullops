@@ -145,6 +145,7 @@ fn decode_snake(
             .or_else(|| failure("last_assistant_message"))
             .map(clip),
         agent_id: text(&v, "agent_id"),
+        awaiting: false,
     };
     Ok((input, v))
 }

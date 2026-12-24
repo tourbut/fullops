@@ -5356,6 +5356,41 @@ fn a_later_report_keeps_the_violations_of_an_ungated_merge() {
     assert!(run.stdout.contains(&want), "{}", run.stdout);
 }
 
+/// 보호 경로 면제는 사람 입력을 확인한 답(`human_turn: true`)만 받는다. 이미 적힌 면제는 다시 묻지 않는다.
+#[test]
+fn a_protected_path_waiver_needs_a_human_turn() {
+    let sb = rsi_repo(1, false);
+    let lead = sb.path("lead");
+    let sha = trunk_commit(&sb, ".github/workflows/ci.yml", "RSI-1: 병합");
+    sb.git_ok(&lead, &["push", "-q", "origin", "HEAD"]);
+    let land = sb.cli(&lead, &["rsi", "land", "RSI-1", "--sha", &sha]);
+    assert_eq!(land.code, Some(0), "{}", said(&land));
+    let check = |human: Value| {
+        let state = json!({"v": 1, "decisions": [{"id": "D001", "status": "answered", "key": "RSI-1", "question": "q",
+            "asked_at": 1, "origin": "bot", "sha": sha, "expires_at": null, "answer": "진행", "decided_by": "owner",
+            "via": "bot", "closed_at": 2, "human_turn": human}]});
+        sb.write(&lead.join(".git/fullops/state.json"), &state.to_string());
+        sb.cli(&lead, &["rsi", "check", "RSI-1", "--decision", "D001"])
+    };
+    let ledger = || read(&lead.join(".git/fullops/rsi/ledger.jsonl"));
+    for human in [json!(false), Value::Null] {
+        let run = check(human);
+        assert_eq!(run.code, Some(2), "{}", said(&run));
+        assert!(
+            said(&run).contains("사람 입력을 확인하지 못한"),
+            "{}",
+            said(&run)
+        );
+        assert!(!ledger().contains("\"waive\""));
+    }
+    let run = check(json!(true));
+    assert_eq!(run.code, Some(0), "{}", said(&run));
+    assert!(ledger().contains("\"waive\""));
+    // 이미 면제한 SHA는 그대로 통한다
+    let run = check(json!(false));
+    assert_eq!(run.code, Some(0), "{}", said(&run));
+}
+
 /// `rsi`의 사용법 오류가 권하는 명령을 그대로 실행하면 이어진다. 잘못 적은 ID를 고쳐 실행하지는 않는다.
 #[test]
 fn rsi_usage_errors_give_a_command_that_runs() {

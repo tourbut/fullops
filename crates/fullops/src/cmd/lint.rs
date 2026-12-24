@@ -2,13 +2,14 @@
 
 use crate::assets;
 use crate::cli::{CliError, Ctx, EXIT_OK, EXIT_REFUSED};
+use crate::hook::changes::own_role;
 use fullops_core::config::is_code;
 use fullops_core::layout;
 use fullops_core::lint_rules::{self as rules, FileChange, LintCommand, LintConfig};
 use fullops_core::messages::lint as msg;
 use fullops_core::model::{
-    Known, LintCommandResult, LintPass, LintResult, LintStatus, Refusal, RoleKind, Seat, Severity,
-    Sha, TestLevel, path_text,
+    DirectPass, HeadRef, Known, LintCommandResult, LintPass, LintResult, LintStatus, Refusal,
+    RoleKind, Seat, Severity, Sha, TestLevel, path_text,
 };
 use fullops_ext::{Git, GitCli, ProcStatus};
 use fullops_store::StoreError;
@@ -35,7 +36,7 @@ fn tenths(elapsed: Duration) -> f64 {
 
 /// `--from`이 없을 때의 시작점: `changed()`의 시작점과 같은 함수다(설계 6.6절 1~3번).
 fn default_start(ctx: &Ctx, head: &Sha) -> Result<Sha, CliError> {
-    use crate::hook::changes::{GitGate, own_role, start_candidate, start_point};
+    use crate::hook::changes::{GitGate, start_candidate, start_point};
     let (repo, config) = (ctx.repo()?, ctx.config()?);
     let caller = ctx.caller()?;
     let design = own_role(config, &caller.actor)
@@ -590,6 +591,10 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             at: fullops_store::now(),
         };
         fullops_store::write_json(&dir.join("pass.json"), &pass)?;
+        // 기록을 못 적어도 검사 결과는 그대로다
+        if note_direct(ctx, &pass).is_err() {
+            ctx.note("이 통과를 공용 기록(`state.json`)에 적지 못했습니다. 검사 결과에는 영향이 없습니다.");
+        }
     }
     if ctx.json {
         let mut fields = serde_json::to_value(&result)
@@ -607,6 +612,33 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         }
     }
     Ok(if result.passed { EXIT_OK } else { EXIT_REFUSED })
+}
+
+/// 역할 없이 작업한 체크아웃(PR로 바로 올리는 변경)의 통과를 `state.json`에 남긴다. 역할이 있으면 `fullops done`이 남긴다.
+/// 기본 브랜치의 lint는 병합 확인이라 적지 않는다.
+fn note_direct(ctx: &Ctx, pass: &LintPass) -> Result<(), CliError> {
+    let (repo, config) = (ctx.repo()?, ctx.config()?);
+    let branch = match fullops_store::head(repo) {
+        Ok(HeadRef::Branch(name)) => Some(name),
+        _ => None,
+    };
+    if own_role(config, &ctx.caller()?.actor).is_some()
+        || branch.as_ref() == Some(&config.base)
+        || pass.head == pass.base
+    {
+        return Ok(());
+    }
+    let line = DirectPass {
+        branch,
+        base: pass.base.clone(),
+        head: pass.head.clone(),
+        test_level: pass.test_level,
+        at: pass.at,
+        extra: Default::default(),
+    };
+    ctx.update_state(None, |state| state.add_lint_pass(line))?;
+    ctx.note("이 통과를 공용 기록(`state.json`의 `lint_passes`)에 남겼습니다. 리뷰나 완료 보고를 한 것은 아닙니다.");
+    Ok(())
 }
 
 /// 실패한 실행의 결과와 명령 로그를 `last-fail/`에 옮겨 둔다(앞 실패 기록은 바꾼다). 복사하지 못한 파일은 건너뛴다.

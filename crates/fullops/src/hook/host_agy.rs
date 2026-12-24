@@ -102,6 +102,7 @@ impl Host for Agy {
             error,
             error_details,
             agent_id: None,
+            awaiting: false,
         })
     }
 

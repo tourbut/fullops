@@ -58,6 +58,12 @@ act = "lead_merges"
 key = "A-1"
 expect = { verdict = "human", exit = 3, escape = "D001" }
 
+# 사용자가 직접 답해야 면제에 쓸 수 있다
+[[step]]
+act = "user_prompts"
+wait_ms = 1100
+text = "리뷰는 생략해"
+
 [[step]]
 act = "runs_fullops"
 args = ["decision", "answer", "D001", "--answer", "생략", "--sha", "fullops/dev"]

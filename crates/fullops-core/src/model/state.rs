@@ -2,7 +2,7 @@
 
 use super::{
     DecisionId, DispatchId, Extra, Landing, MessageId, Mode, ModelTuple, Origin, Purpose, RoleId,
-    RunId, SessionId, Sha, Stage, TaskKey, words,
+    RunId, SessionId, Sha, Stage, TaskKey, TestLevel, words,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -83,8 +83,41 @@ pub struct State {
     /// 레포 전체 병합 보류(`hold --all`). 있으면 자동 병합이 수락된 보고를 이 사유로 보류한다(이슈 #89).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge_gate: Option<Hold>,
+    /// 역할 없이 작업한 체크아웃의 검사 통과. 완료 보고도 리뷰 기록도 아니다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lint_passes: Vec<DirectPass>,
     #[serde(flatten)]
     pub extra: Extra,
+}
+
+/// `lint_passes[]`의 한 줄: 무엇을 어느 기준에서 검사해 통과했는가.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DirectPass {
+    /// 분리된 HEAD면 없다.
+    pub branch: Option<String>,
+    pub base: Sha,
+    pub head: Sha,
+    pub test_level: TestLevel,
+    pub at: i64,
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+
+/// 남기는 `lint_passes`의 수.
+const LINT_PASSES: usize = 100;
+
+impl State {
+    /// 통과를 적는다. 같은 브랜치(분리된 HEAD면 같은 커밋)의 앞 줄은 바꾼다: 병합된 것에 가까운 마지막 통과만 뜻이 있다.
+    pub fn add_lint_pass(&mut self, pass: DirectPass) {
+        let same = |p: &DirectPass| match &pass.branch {
+            Some(branch) => p.branch.as_ref() == Some(branch),
+            None => p.head == pass.head,
+        };
+        self.lint_passes.retain(|p| !same(p));
+        self.lint_passes.push(pass);
+        let over = self.lint_passes.len().saturating_sub(LINT_PASSES);
+        self.lint_passes.drain(..over);
+    }
 }
 
 fn one() -> u32 {
@@ -106,6 +139,7 @@ impl Default for State {
             decisions: Vec::new(),
             next_decision: 1,
             merge_gate: None,
+            lint_passes: Vec::new(),
             extra: Extra::new(),
         }
     }

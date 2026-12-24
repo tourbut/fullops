@@ -941,6 +941,8 @@ pub struct SpecInput<'a> {
     pub request: Option<&'a str>,
     pub review: Option<ReviewSpec<'a>>,
     pub read_only: bool,
+    /// dev 주 담당 브랜치로 가는 배정이다. 거기서 `fullops done`은 늘 R-01로 거절된다.
+    pub primary: bool,
     /// 하위 배정이면 부모 dispatch ID와 `--brief`의 글.
     pub sub: Option<(&'a DispatchId, &'a str)>,
     /// tuple의 `agent`(Orca 에이전트 ID).
@@ -997,6 +999,8 @@ pub fn spec(input: &SpecInput) -> String {
             "끝나면 Review folder의 `result.json`(모든 파일의 `review_status`, `conclusion`, `findings`)과 `report.md`를 채우고, snapshot 안에서 `{command} review check {key}`가 통과한 뒤 본문 `[리뷰] {key} | SHA <head> | 결론 accept|reject | high <n>`으로 preamble의 worker_done을 한 번 보낸다",
             key = input.key
         )
+    } else if input.primary {
+        "끝나면 커밋하고 lint를 통과시킨 뒤 fullops done 없이 preamble의 worker_done을 한 번 보낸다(이 체크아웃에서 done은 거절된다)".to_string()
     } else {
         format!(
             "끝나면 {command} done을 실행하고 출력된 본문으로 preamble의 worker_done을 한 번 보낸다"

@@ -286,6 +286,15 @@ impl World {
         serde_json::from_str(&run.stdout).unwrap_or(Value::Null)
     }
 
+    /// 지금 열린 결정 뒤에 사용자가 lead 세션에 직접 입력한다.
+    fn human(&self, text: &str) {
+        let state = fullops_store::read_state(&self.repo()).yes().unwrap();
+        let asked = state.decisions.iter().map(|d| d.asked_at).max();
+        after(asked.unwrap_or_default());
+        self.hook("lead", "SessionStart", json!({ "source": "startup" }));
+        self.hook("lead", "UserPromptSubmit", json!({ "prompt": text }));
+    }
+
     /// `review cleanup`이 묻는 터미널 목록에 "없음"으로 답한다.
     fn no_terminals(&self) {
         self.sb.orca_rule(
@@ -707,6 +716,38 @@ fn large_change_asks_once_then_waives() {
         2,
         &["FullOps[M-04]", "fullops review waive A-1 --decision D001"],
     );
+    // hook이 돌지 않는 환경의 답은 사람의 답인지 확인하지 못했다(`human_turn: false`): 면제에 쓰지 못한다
+    assert_eq!(w.state().decisions[0].extra["human_turn"], json!(false));
+    expect(
+        &w.cli(&waive),
+        2,
+        &["FullOps[RV-00]", "사람 입력", "decision add --key A-1"],
+    );
+    assert!(!w.review_dir("A-1", &sha).join("waiver.json").exists());
+    // 다시 묻고 lead 세션의 사람이 답하면 면제된다
+    let ask = [
+        "decision",
+        "add",
+        "--key",
+        "A-1",
+        "--question",
+        "리뷰를 생략할까?",
+        "--sha",
+        sha.as_str(),
+    ];
+    expect(&w.cli(&ask), 0, &["D002"]);
+    w.human("생략해");
+    let again = [
+        "decision",
+        "answer",
+        "D002",
+        "--answer",
+        "생략",
+        "--sha",
+        sha.as_str(),
+    ];
+    expect(&w.cli(&again), 0, &[]);
+    let waive = waive.map(|a| if a == "D001" { "D002" } else { a });
     expect(&w.cli(&waive), 0, &[]);
     expect(&w.cli(&waive), 2, &["FullOps[RV-00]"]);
     let waiver: Value = serde_json::from_str(
@@ -719,14 +760,12 @@ fn large_change_asks_once_then_waives() {
             &waiver["decided_by"],
             &waiver["need"]["code_lines"]
         ),
-        (&json!("D001"), &json!("user"), &json!(400))
+        (&json!("D002"), &json!("user"), &json!(400))
     );
-    // hook이 돌지 않는 환경이라 사람의 답인지 확인하지 못했다. 그 사실이 결정과 면제 기록에 남는다
     assert_eq!(
         (&waiver["via"], &waiver["human_turn"]),
-        (&json!("user"), &json!(false))
+        (&json!("user"), &json!(true))
     );
-    assert_eq!(w.state().decisions[0].extra["human_turn"], json!(false));
 
     expect(&w.cli(&["merge", "A-1"]), 0, &[]);
     assert!(w.contains(sha.as_str(), "origin/main"));
@@ -1656,6 +1695,7 @@ fn raw_merge_does_not_skip_gates() {
     assert!(!w.contains(sha.as_str(), "origin/main"));
     assert_eq!(w.state().pending().count(), 1);
     // 리뷰를 면제해도 lint 증거(M-05)가 남는다
+    w.human("리뷰는 생략해");
     let answer = ["decision", "answer", "D001", "--answer", "생략", "--sha"];
     expect(&w.cli(&[&answer[..], &[sha.as_str()]].concat()), 0, &[]);
     let waive = ["review", "waive", "A-1", "--decision", "D001", "--reason"];
@@ -1717,6 +1757,44 @@ fn decision_answer_needs_a_human_turn() {
     expect(&w.cli(&answer), 2, &["FullOps[DC-04]"]);
     let as_bot = [&answer[..], &["--via", "bot"]].concat();
     expect(&w.cli(&as_bot), 2, &["FullOps[DC-04]"]);
+    // 봇이 연 결정에 봇이 답하는 것도 같다: SHA를 고정했든 아니든 사람 턴이 있어야 한다
+    let bot = [
+        "decision",
+        "add",
+        "--origin",
+        "bot",
+        "--question",
+        "생략할까?",
+    ];
+    expect(
+        &w.cli(&[&bot[..], &["--key", "A-1", "--sha", sha.as_str()]].concat()),
+        0,
+        &["D002"],
+    );
+    expect(&w.cli(&bot), 0, &["D003"]);
+    let sham = [
+        "decision",
+        "answer",
+        "D002",
+        "--answer",
+        "생략",
+        "--via",
+        "bot",
+        "--sha",
+        sha.as_str(),
+    ];
+    expect(
+        &w.cli(&sham),
+        2,
+        &["FullOps[DC-04]", "중계 채팅의 답으로 닫히지 않습니다"],
+    );
+    expect(
+        &w.cli(&[
+            "decision", "answer", "D003", "--answer", "예", "--via", "bot",
+        ]),
+        2,
+        &["FullOps[DC-04]"],
+    );
     let open = w.state().decisions[0].clone();
     assert_eq!((open.status.as_str(), open.answer), ("open", None));
 

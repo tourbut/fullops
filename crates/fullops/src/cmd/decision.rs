@@ -244,14 +244,16 @@ fn close(ctx: &Ctx, mut args: lexopt::Parser, drop: bool) -> Result<u8, CliError
                 &[&id, who, &decision.allow.join(", ")],
             ));
         }
-        // 봇이 연 결정에 봇이 답하는 길(8.10절)은 턴 기록과 무관하다
-        let bot = via == Some(Origin::Bot) && decision.origin == Origin::Bot;
         // 질문 카드로 물은 결정(T-16이 `card`를 적는다)은 카드의 답이 사람 턴으로 잡히지 않아도 받는다.
         // SHA를 고정한 결정(리뷰 면제)은 카드를 띄웠다는 것만으로 받지 않는다(R1-5)
         let card = decision.sha.is_none() && decision.extra.get("card") == Some(&json!(true));
         match human_turn(ctx, decision)? {
-            _ if bot => {}
-            Some(false) if !card => return Err(refused("DC-04", "", &[&id])),
+            // `--via bot`도 예외가 아니다: 봇은 사람의 답을 옮기는 통로이지 답하는 쪽이 아니다
+            Some(false) if !card => {
+                let relay = ctx.config()?.relay.join(", ");
+                let case = if decision.sha.is_some() { "sha" } else { "" };
+                return Err(refused("DC-04", case, &[&id, &relay]));
+            }
             Some(false) => {}
             Some(true) => verified = true,
             None => ctx.note(

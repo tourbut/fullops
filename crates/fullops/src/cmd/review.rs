@@ -874,8 +874,10 @@ fn waive(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
     let via = decision.via.unwrap_or(fullops_core::model::Origin::User);
     let human_turn = decision.extra.get("human_turn") == Some(&json!(true));
     if !human_turn {
-        ctx.note(&format!(
-            "결정 {id}의 답은 사람 턴을 확인하지 못한 채 기록된 것입니다. 면제 기록에 그대로 남깁니다."
+        return Err(refused(
+            "RV-00",
+            "human",
+            &[id, key.as_str(), subject.head.as_str()],
         ));
     }
     let record = Waiver {

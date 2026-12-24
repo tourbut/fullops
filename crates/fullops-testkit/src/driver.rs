@@ -29,7 +29,7 @@ const fn verb(name: &'static str, args: &'static str, rs: &'static str) -> Verb 
 pub static VERBS: &[Verb] = &[
     // hook 이벤트
     verb("session_starts", "who?, session?, source?", "SessionStart hook. source 기본값은 startup(agy는 source가 없다)"),
-    verb("user_prompts", "who?, session?, text", "UserPromptSubmit hook. agy는 이벤트가 없어 다음 hook 입력의 lastUserInput으로만 싣는다"),
+    verb("user_prompts", "who?, session?, text, wait_ms?", "UserPromptSubmit hook. wait_ms만큼 쉰 뒤 넣는다(사람 턴은 결정을 연 초보다 뒤여야 한다). agy는 이벤트가 없어 다음 hook 입력의 lastUserInput으로만 싣는다"),
     verb("preamble_arrives", "who, session?, dispatch?, task?", "Orca preamble을 실은 사용자 입력. ID 기본값은 그 역할의 마지막 배정"),
     verb("runs_shell", "who?, session?, command, dialect?", "셸 도구의 PreToolUse hook. 명령은 실행하지 않는다. dialect = \"powershell\"이면 Claude Code의 PowerShell 도구"),
     verb("writes_file", "who?, session?, path, content", "쓰기 도구(Codex는 apply_patch Add File)의 PreToolUse hook. 막히지 않으면 파일을 쓴다"),
@@ -691,7 +691,11 @@ impl Driver {
                 let source = step.str("source").unwrap_or("startup");
                 self.hook(act, who, session, &Event::SessionStart { source }, &env)
             }
-            "user_prompts" => self.prompt(act, who, session, step.req("text")?, &env),
+            "user_prompts" => {
+                let wait = step.args.get("wait_ms").and_then(|v| v.as_integer());
+                std::thread::sleep(std::time::Duration::from_millis(wait.unwrap_or(0) as u64));
+                self.prompt(act, who, session, step.req("text")?, &env)
+            }
             "preamble_arrives" => {
                 let last = self.dispatched.iter().rev().find(|d| d.role == who);
                 let dispatch = step

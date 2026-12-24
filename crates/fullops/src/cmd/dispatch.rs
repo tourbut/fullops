@@ -773,6 +773,8 @@ pub fn run(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
                 _ => None,
             },
             read_only,
+            primary: config.mode == fullops_core::model::Mode::Dev
+                && config.primary_role.as_ref() == Some(&role),
             sub: parent
                 .zip(req.brief.as_deref())
                 .map(|(p, brief)| (&p.id, brief)),
