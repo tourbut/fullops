@@ -25,7 +25,7 @@
 | 세션 시작(lead·worker) | `fullops status`의 `위키:` 한 줄 | 필요할 때 한두 번 |
 | RSI 후보 고르기와 가설 | `fullops rsi tick --json`의 `wiki` | 고른 후보 하나에 찾기 한 번 |
 | 기획·설계 산출물 | `fullops-deliverables` 2번 | 한두 번 |
-| 작업 시작 전 배경 | `fullops-work` 작성과 전달 6번 | 한두 번 |
+| 작업 시작 전 배경 | `fullops-work` 작업과 완료, `handover.md` 작성과 전달 6번 | 한두 번 |
 
 ## 3. 규칙
 
