@@ -216,7 +216,10 @@ pub fn run(ctx: &Ctx, mut parser: lexopt::Parser) -> Result<u8, CliError> {
 
     // 켜는 것은 레포가 정한다: 필수 적용이 아니라 알리기만 한다. 설정이 읽히지 않으면 `doctor`가 먼저 알린다
     if let Ok(config) = fullops_store::parse_config(&text)
-        && let Some(hint) = crate::approval::hint(&repo.root, config.approval.as_ref())
+        && let Some(hint) = crate::approval::hint(
+            &repo.root,
+            crate::approval::current(&repo, &config).as_ref(),
+        )
     {
         lines.push(format!("\n{hint}"));
     }

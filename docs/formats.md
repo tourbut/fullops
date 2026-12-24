@@ -412,7 +412,7 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 | `risks` | 글 목록 | `--risk` |
 | `allow` | 글 목록 | 있으면 답하는 사람이 이 안에 있어야 한다 |
 | `expires_at` | 시각 \| null | `sha`가 있거나 한 번 쓰는 승인이면 `asked_at + 24시간`. 승인은 답할 때 답한 때부터 24시간(상시 승인은 그 기한)으로 다시 적는다 |
-| `approval` | 객체. 없으면 필드가 없다 | 배포·공개·삭제의 승인(설계 8.10절). `act`(`deploy` \| `publish` \| `delete`), `command`(승인할 명령), `days`(상시 승인의 기한), `used_at`·`used_by`(쓴 때와 세션). `days`와 `used_*`는 있을 때만 쓴다 |
+| `approval` | 객체. 없으면 필드가 없다 | 배포·공개·삭제의 승인(설계 8.10절). `acts`(`deploy` \| `publish` \| `delete`의 목록), `command`(승인할 명령), `days`(상시 승인의 기한), `used_at`·`used_by`(쓴 때와 세션). `days`와 `used_*`는 있을 때만 쓴다 |
 | `answer` | 글 \| null | |
 | `decided_by` | 글 \| null | `--by` |
 | `via` | `user` \| `bot` \| null | |
@@ -441,7 +441,7 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 |---|---|---|---|
 | `human` | `Human` | 사람 입력. 사람 턴으로 세는 것은 이것뿐이다 | P-02 |
 | `machine:orca-message` | `OrcaMessage` | Orca가 세션에 넣은 알림 | P-02 |
-| `human-relay` | `HumanRelay` | `[decision].relay` 발신자의 Orca 메시지(사람의 답을 옮긴 것). SHA 없는 결정과 배포·공개·삭제의 승인의 DC-04가 사람 턴으로 센다 | P-02, T-11, `wait` |
+| `human-relay` | `HumanRelay` | `[decision].relay` 발신자의 Orca 메시지(사람의 답을 옮긴 것). SHA 없는 결정의 DC-04가 사람 턴으로 센다. 배포·공개·삭제의 승인은 그 결정 ID를 적은 것만 센다 | P-02, T-11, `wait` |
 | `machine:task-notification` | `TaskNotification` | 호스트의 백그라운드 작업 알림 | P-02 |
 | `machine:loop` | `Loop` | `/loop`·자동화가 다시 넣은 RSI 회차 프롬프트. 사람 턴이 아니다 | P-02 |
 | `subagent` | `Subagent` | 호스트 서브에이전트 도구 호출 하나 | T-13(lead가 아닌 세션도 쓴다) |
@@ -705,7 +705,7 @@ pub fn host_for(arg: &str) -> Option<Box<dyn Host>>;   // 인자만 본다
 | Stop | X-00 ~ X-07 |
 | StopFailure | F-01 |
 
-CLI의 거절 ID(`Refusal.rule`)는 hook 규칙 ID와 겹치지 않는다: `route`는 RT-01~RT-05, `task`는 H-01~H-04, `dispatch`는 D-01~D-13, `done`은 R-01~R-11, `merge`와 통합 명령은 M-01~M-13, 탐색의 J-01~J-04는 `context`·`find`와 함께 뗐다(J-03과 J-10~J-17, `dispatch`의 D-12, `done`의 R-10, `review`의 RV-10은 2.1.0에서 패킷과 함께 뗐고 번호를 다시 쓰지 않는다), `review`는 RV-00~RV-09(RV-01~RV-09는 `review check`의 실패 항목 번호, RV-00은 그 밖의 거절), `resume`·`completion set-sha`는 HD-01·HD-02, `decision`은 DC-00~DC-04이다(DC-04는 결정을 연 뒤의 사람 턴이 없다). `sync`가 반영하지 못한 역할은 M-11, `hold`의 대상 없음은 M-02로 낸다. 번호 없이 단계 이름을 쓰는 거절도 있다: `publish`·`sync`(`dispatch` 3·4단계), `wait`(열린 Run이 여럿), `LINT`(`lint`의 더러운 작업 트리), `install`(마켓플레이스 출처 충돌), `migrate`(전제 위반), 검증 뒤 수정에서 더한 `reopen`(병합 전 `task reopen`이 기록을 덮어쓰게 되는 경우)과 `init`(Python판 레포의 `init`). `wait`는 남의 Run을 `--run`으로 준 경우에도 쓴다. CLI의 거절 ID는 `fullops rules`의 표에 나오지 않는다(그 표는 hook 규칙 34개다). 정본은 설계 8절의 명령별 절이다.
+CLI의 거절 ID(`Refusal.rule`)는 hook 규칙 ID와 겹치지 않는다: `route`는 RT-01~RT-05, `task`는 H-01~H-04, `dispatch`는 D-01~D-13, `done`은 R-01~R-11, `merge`와 통합 명령은 M-01~M-13, 탐색의 J-01~J-04는 `context`·`find`와 함께 뗐다(J-03과 J-10~J-17, `dispatch`의 D-12, `done`의 R-10, `review`의 RV-10은 2.1.0에서 패킷과 함께 뗐고 번호를 다시 쓰지 않는다), `review`는 RV-00~RV-09(RV-01~RV-09는 `review check`의 실패 항목 번호, RV-00은 그 밖의 거절), `resume`·`completion set-sha`는 HD-01·HD-02, `decision`은 DC-00~DC-05이다(DC-04는 결정을 연 뒤의 사람 턴이 없다. DC-05는 배포·공개·삭제의 승인으로 받을 수 없는 명령이나 답이다). `sync`가 반영하지 못한 역할은 M-11, `hold`의 대상 없음은 M-02로 낸다. 번호 없이 단계 이름을 쓰는 거절도 있다: `publish`·`sync`(`dispatch` 3·4단계), `wait`(열린 Run이 여럿), `LINT`(`lint`의 더러운 작업 트리), `install`(마켓플레이스 출처 충돌), `migrate`(전제 위반), 검증 뒤 수정에서 더한 `reopen`(병합 전 `task reopen`이 기록을 덮어쓰게 되는 경우)과 `init`(Python판 레포의 `init`). `wait`는 남의 Run을 `--run`으로 준 경우에도 쓴다. CLI의 거절 ID는 `fullops rules`의 표에 나오지 않는다(그 표는 hook 규칙 34개다). 정본은 설계 8절의 명령별 절이다.
 
 검증 뒤 수정에서 바뀐 CLI 꼴(설계 8절): `fullops hold --completion <메시지 ID> --reason … --owner … --resume …`는 KEY 없이 받는다(키 없는 보고. `merge`·`resume`은 KEY가 필요하다). `fullops merge --json`의 성공 출력에 `ungated`(불. 병합 기록 커밋 없이 이미 통합 기준 ref에 들어가 리뷰·lint를 판정하지 못한 SHA)가 있다. `task new`·`task reopen`의 다음 명령 안내는 `fullops dispatch <KEY> --role <R>`(reopen이면 `--purpose fix`)다.
 

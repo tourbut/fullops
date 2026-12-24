@@ -67,5 +67,6 @@ relay = ["orca_session_id:<조율자 세션 ID>"]
 
 1. ops worker는 배포 스크립트를 쓰고 운영 밖 검증(문법 검사·dry-run)까지 한 뒤 경로와 `sha256`을 완료 보고에 적는다(지시서 템플릿의 `운영 배포 작업`).
 2. lead는 병합 뒤 그 파일의 `sha256`을 다시 계산해 보고와 대조한다(`sha256sum <경로>`, Windows는 `Get-FileHash -Algorithm SHA256 <경로>`).
-3. `fullops decision add --question "<KEY> 배포: <경로> sha256 <값>을 실행할까요?" --option "직접 실행 (추천)" --option "보류"`로 사람에게 실행을 맡긴다. 사람이 실행하고 결과를 알린다.
+3. `fullops.toml`에 `[approval]`이 있는 레포는 hook(T-21)이 배포·공개·삭제 명령을 승인 전까지 막는다. 막힌 워크트리에서 `fullops decision add --approve '<거절문의 명령>'`으로 결정을 열고 그 ID로 묻는다. 사람이 채팅에 직접 답하거나 등록된 중계가 그 ID를 적어 답하면 `fullops decision answer <ID> --answer 승인`으로 적고 같은 명령을 다시 실행한다. 카드의 답만으로는 닫히지 않는다. 절이 없는 레포는 아래처럼 맡긴다.
+   `fullops decision add --question "<KEY> 배포: <경로> sha256 <값>을 실행할까요?" --option "직접 실행 (추천)" --option "보류"`로 사람에게 실행을 맡긴다. 사람이 실행하고 결과를 알린다.
 4. 배포 뒤에는 지시서의 `배포 뒤 확인` 표(배포본·설치본 버전 대조)를 채운다. `fullops doc check`가 표의 유무를 본다.

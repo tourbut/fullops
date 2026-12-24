@@ -102,9 +102,15 @@ fn candidates(root: &Path) -> Vec<String> {
     out
 }
 
+/// 지금 듣는 `[approval]`: 작업 트리와 기본 브랜치의 것을 합친 것이다.
+pub fn current(repo: &Repo, config: &Config) -> Option<Policy> {
+    let git = GitCli::cli(repo.root.clone());
+    policy(repo, config, |sha| show(&git, sha))
+}
+
 /// `[approval]`이 없는 레포에 무엇을 적을지 알린다. 있으면 `None`이다.
-pub fn hint(root: &Path, config: Option<&Policy>) -> Option<String> {
-    if config.is_some() {
+pub fn hint(root: &Path, policy: Option<&Policy>) -> Option<String> {
+    if policy.is_some() {
         return None;
     }
     let mut found = candidates(root);

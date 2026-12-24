@@ -505,7 +505,8 @@ fn repo_rows(report: &mut Report, ctx: &Ctx) {
                 Vec::new()
             };
             report.item("병렬 방침", format!("parallel = \"{parallel}\""), hint);
-            let detail = config.approval.as_ref().map(|p| {
+            let policy = crate::approval::current(&repo, &config);
+            let detail = policy.as_ref().map(|p| {
                 format!(
                     "뻔한 것과 deploy {}개, publish {}개, delete {}개",
                     p.deploy.len(),
@@ -513,7 +514,7 @@ fn repo_rows(report: &mut Report, ctx: &Ctx) {
                     p.delete.len()
                 )
             });
-            let hint = crate::approval::hint(&repo.root, config.approval.as_ref());
+            let hint = crate::approval::hint(&repo.root, policy.as_ref());
             report.item(
                 "배포·공개·삭제의 승인",
                 detail.unwrap_or_else(|| "꺼짐".into()),

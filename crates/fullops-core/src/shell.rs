@@ -221,12 +221,31 @@ pub(crate) fn parse(command: &str, dialect: Dialect) -> Option<Line> {
                 continue;
             }
             '\'' => {
+                // `$'it\'s'`는 안에서 `\`로 벗어난다
+                let ansi = dialect == Dialect::Bash
+                    && current.as_ref().is_some_and(|t| t.text.ends_with('$'))
+                    && i > 0
+                    && at(i - 1) == Some('$');
+                if ansi && let Some(token) = &mut current {
+                    token.text.pop();
+                    token.var = token.text.contains('$');
+                }
                 let token = current.get_or_insert(Token {
                     text: String::new(),
                     var: false,
                 });
                 i += 1;
                 loop {
+                    if ansi && at(i) == Some('\\') {
+                        token.text.push(match at(i + 1)? {
+                            'n' => '\n',
+                            't' => '\t',
+                            'r' => '\r',
+                            other => other,
+                        });
+                        i += 2;
+                        continue;
+                    }
                     match at(i)? {
                         '\'' if dialect == Dialect::PowerShell && at(i + 1) == Some('\'') => {
                             token.text.push('\'');
@@ -683,7 +702,7 @@ fn recursive_remove(args: &[Token]) -> Option<Intent> {
 /// 명령 앞에 붙는 제어 키워드. 뒤따르는 것이 실제 명령이다.
 pub(crate) const KEYWORDS: [&str; 8] = ["then", "do", "else", "elif", "!", "if", "while", "until"];
 /// 앞붙이 명령과, 값을 따로 받는 그 짧은 옵션 글자. 옵션을 건너뛴 다음 토큰이 실제 명령이다.
-pub(crate) const PREFIXES: [(&str, &str); 8] = [
+pub(crate) const PREFIXES: [(&str, &str); 12] = [
     ("env", "uCS"),
     ("command", ""),
     ("exec", "a"),
@@ -692,6 +711,10 @@ pub(crate) const PREFIXES: [(&str, &str); 8] = [
     ("sudo", "ughpCDRTU"),
     ("xargs", "nILPsdEa"),
     ("timeout", "ks"),
+    ("nice", "n"),
+    ("setsid", ""),
+    ("winpty", ""),
+    ("corepack", ""),
 ];
 /// 셸 안의 셸과 명령 치환을 따라 들어가는 깊이.
 pub(crate) const DEPTH: u8 = 3;
