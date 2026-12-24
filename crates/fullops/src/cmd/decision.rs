@@ -6,7 +6,9 @@ use fullops_core::model::{
     Config, Decision, DecisionId, DecisionStatus, Dialect, OrcaMessage, Origin, SessionId, Sha,
     State, TaskKey, Turn, TurnKind,
 };
-use fullops_core::rules::approval::{Act, Approval, Gated, NO, STANDING_DAYS, TTL, YES, place};
+use fullops_core::rules::approval::{
+    Act, Approval, Gated, NO, STANDING_DAYS, TTL, YES, place, reach,
+};
 use fullops_ext::GitCli;
 use fullops_store::Repo;
 use lexopt::prelude::*;
@@ -112,20 +114,23 @@ pub(super) fn expired(decision: &Decision, now: i64) -> bool {
 /// 에이전트가 사람 결정을 스스로 답하지 못하게 한다. `None`은 턴 기록이 없는 환경(hook이 돌지 않는다)이라 가릴 수 없다는 뜻이다.
 /// 중계 턴(`human-relay`)은 SHA 없는 결정에만 센다: Orca 발신자 주소는 부르는 쪽이 정하는 값이라(`--from`,
 /// `ORCA_AGENT_SESSION_ID`) 다른 에이전트가 꾸밀 수 있다. 리뷰 면제(SHA 고정 결정)는 lead 터미널의 사람 입력만 받는다(H22).
-/// 배포·공개·삭제의 승인은 커밋에 묶였어도 중계를 센다(주인 결정 2026-12-24). 대신 결정 ID를 적은 입력은 그 결정에만 센다:
-/// 한마디로 함께 물은 다른 일까지 승인되지 않게 한다.
-fn human_turn(ctx: &Ctx, decision: &Decision) -> Result<Option<bool>, CliError> {
+/// 배포·공개·삭제의 승인은 커밋에 묶였어도 중계를 센다(주인 결정 2026-12-24). 대신 어느 결정의 답인지 가린다: 중계는 다른 일로도
+/// 메시지를 보내므로 그 결정 ID를 적은 것만, 사람 입력은 다른 결정 ID만 적은 것이 아니면 센다.
+fn human_turn(ctx: &Ctx, state: &State, decision: &Decision) -> Result<Option<bool>, CliError> {
     let turns = fullops_store::read_turns(ctx.repo()?)
         .yes()
         .unwrap_or_default();
-    let relay_ok = decision.sha.is_none() || decision.approval().is_some();
-    let other = |t: &Turn| {
-        decision.approval().is_some() && !t.ids.is_empty() && !t.ids.contains(&decision.id)
-    };
+    let approval = decision.approval().is_some();
+    let named = |t: &Turn| t.ids.contains(&decision.id);
+    let other = |t: &Turn| state.decisions.iter().any(|d| t.ids.contains(&d.id));
     let after = |t: &Turn| {
-        (t.kind == TurnKind::Human || (relay_ok && t.kind == TurnKind::HumanRelay))
-            && t.at > decision.asked_at
-            && !other(t)
+        t.at > decision.asked_at
+            && match t.kind {
+                TurnKind::Human => !approval || named(t) || !other(t),
+                TurnKind::HumanRelay if approval => named(t),
+                TurnKind::HumanRelay => decision.sha.is_none(),
+                _ => false,
+            }
     };
     Ok((!turns.is_empty()).then(|| turns.iter().any(after)))
 }
@@ -163,16 +168,14 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
 /// `--approve`의 명령에서 승인받을 일을 읽는다. hook(T-21)이 막는 글과 같은 글이 되어야 승인이 맞는다.
 fn wanted(ctx: &Ctx, command: &str) -> Result<Gated, CliError> {
     let repo = ctx.repo()?;
-    let git = GitCli::cli(repo.root.clone());
-    let config = ctx.config()?;
-    let policy = crate::approval::policy(repo, config, |sha| crate::approval::show(&git, sha));
-    let Some(policy) = policy else {
+    let Some(policy) = crate::approval::current(repo, ctx.config()?) else {
         return Err(refused("DC-05", "off", &[]));
     };
-    let at = |dir: &str| place(&ctx.start, &repo.root, dir);
+    // 거절문의 글은 레포 루트 기준이다(`cd <폴더> &&`). 어느 폴더에서 붙여 넣어도 같은 글이 된다
+    let at = |dir: &str| place(&repo.root, &repo.root, dir);
     // 거절문은 두 셸에 다 맞는 글을 준다. 경로는 이미 `/`다
     let mut found = policy.gated(command, Dialect::Bash, &at, &mut |dir, path| {
-        let path = ctx.start.join(dir).join(path);
+        let path = reach(&repo.root, dir, path)?;
         fullops_store::read_text(&path).yes().flatten()
     });
     match (found.pop(), found.is_empty()) {
@@ -215,16 +218,21 @@ fn add(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     if let Some(command) = approve {
         let gated = wanted(ctx, &command)?;
         // 판도 커밋도 밝히지 않는 배포·공개는 지금 커밋에 묶는다
-        if !standing && gated.act != Act::Delete && ask.sha.is_none() && !gated.names_version() {
+        let outward = !standing && gated.acts != [Act::Delete];
+        if outward && ask.sha.is_none() && !gated.names_version() {
             ask.sha = Some(sha(ctx, "HEAD")?);
         }
         if ask.question.trim().is_empty() {
-            let pin = ask.sha.as_ref().map(|s| format!(" (커밋 {})", s.short(7)));
+            let pin = match &ask.sha {
+                Some(sha) => format!(" (커밋 {})", sha.short(7)),
+                None if outward => " (커밋에 묶지 않음)".into(),
+                None => String::new(),
+            };
             ask.question = format!(
                 "{} 승인: `{}`{}{}",
-                gated.act.label(),
+                Act::labels(&gated.acts),
                 gated.key,
-                pin.unwrap_or_default(),
+                pin,
                 if standing {
                     format!(", 앞으로 {limit}일 동안 묻지 않음")
                 } else {
@@ -236,7 +244,7 @@ fn add(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             ask.options = vec![YES.into(), NO.into()];
         }
         ask.approval = Some(Approval {
-            act: gated.act,
+            acts: gated.acts,
             command: gated.key,
             days: standing.then_some(limit),
             used_at: None,
@@ -255,7 +263,7 @@ fn add(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     })?;
     let text = if approves {
         format!(
-            "결정 {id}를 열었습니다. 사람에게 묻습니다: {id} {question}. 사람이 채팅에 직접 답하거나 등록된 중계로 답하면 `fullops decision answer {id} --answer {YES}`(거절이면 `{NO}`)"
+            "결정 {id}를 열었습니다. 사람에게 묻습니다: {id} {question}. 사람이 채팅에 직접 답하거나 등록된 중계가 `{id}`를 적어 답하면 `fullops decision answer {id} --answer {YES}`(거절이면 `{NO}`)"
         )
     } else {
         format!("결정 {id}를 열었습니다. 답은 `fullops decision answer {id} --answer \"<답>\"`")
@@ -304,10 +312,12 @@ fn close(ctx: &Ctx, mut args: lexopt::Parser, drop: bool) -> Result<u8, CliError
         Ok(EXIT_OK)
     };
     let approval = decision.approval();
-    // 상시 승인을 거두는 것은 답한 뒤에도 받는다
+    // 상시 승인과 아직 쓰지 않은 승인은 답한 뒤에도 거둔다
     let revoke = drop
         && decision.status == DecisionStatus::Answered
-        && approval.as_ref().is_some_and(|a| a.days.is_some());
+        && approval
+            .as_ref()
+            .is_some_and(|a| a.days.is_some() || a.used_at.is_none());
     if decision.status != DecisionStatus::Open && !revoke {
         return already(decision);
     }
@@ -342,7 +352,7 @@ fn close(ctx: &Ctx, mut args: lexopt::Parser, drop: bool) -> Result<u8, CliError
         let card = decision.sha.is_none()
             && approval.is_none()
             && decision.extra.get("card") == Some(&json!(true));
-        match human_turn(ctx, decision)? {
+        match human_turn(ctx, &state, decision)? {
             Some(true) => verified = true,
             _ if approval.is_some() && text == NO => {}
             found if approval.is_some() => {

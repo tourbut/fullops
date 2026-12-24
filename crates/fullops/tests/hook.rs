@@ -2684,7 +2684,7 @@ fn outward_commands_need_a_human_approval() {
     };
     assert_eq!(
         reason(&h.bash("lead", "s", release)),
-        "FullOps[T-21]: `gh release create v1.2.0 --notes …`: 외부 공개에는 사람의 승인이 있어야 한다. 사람의 승인 기록이 없다. 다음: `fullops decision add --approve '<위 명령>'`로 결정을 열고 그 ID로 사람에게 묻는다(worker는 preamble의 `ask`로 lead에게 맡긴다). 사람이 채팅에 직접 답하거나 등록된 중계로 답하면 `fullops decision answer <ID> --answer 승인`으로 적고 같은 명령을 다시 실행한다. dry-run과 상태 보기는 막지 않는다. 헛막았으면 `fullops.toml`의 `[approval] pass`에 적는다"
+        "FullOps[T-21]: `gh release create v1.2.0 --notes …`: 외부 공개에는 사람의 승인이 있어야 한다. 사람의 승인 기록이 없다. 다음: `fullops decision add --approve '<위 명령>'`로 결정을 열고 그 ID로 사람에게 묻는다(worker는 자기 워크트리에서 열고 그 ID를 preamble의 `ask`로 lead에게 보낸다). 사람이 채팅에 직접 답하거나 등록된 중계가 그 ID를 적어 답하면(질문 카드의 답은 세지 않는다) `fullops decision answer <ID> --answer 승인`으로 적고 같은 명령을 다시 실행한다. dry-run과 상태 보기는 막지 않는다. 헛막았으면 `fullops.toml`의 `[approval] pass`에 적는다(기본 브랜치에 들어가야 듣는다)"
     );
     refused(
         "lead",
@@ -2743,6 +2743,9 @@ fn outward_commands_need_a_human_approval() {
 
     // 커밋에 묶인 승인도 중계로 닫히고, 커밋이 바뀌면 듣지 않는다
     h.prompt("lead", "s", &chat.replace("D001 승인", "배포도 승인"));
+    let (code, err) = answer(&h, "D002", "승인");
+    assert!(code == Some(2) && err.contains("FullOps[DC-04]"), "{err}");
+    h.prompt("lead", "s", &chat.replace("D001 승인", "D002 배포 승인"));
     assert_eq!(answer(&h, "D002", "승인").0, Some(0));
     h.commit("lead", "src/new.py", "x = 1\n");
     refused("lead", "s", "scripts/deploy.sh prod", "커밋");
@@ -2758,6 +2761,53 @@ fn outward_commands_need_a_human_approval() {
     ];
     assert_eq!(h.sb.cli(&lead, &hold).code, Some(0));
     refused("dev", "w", release, "열린 결정 D003");
+}
+
+/// 막힌 자리에서 거절문의 글로 연 승인이 그 명령에 맞는다: 하위 폴더, worker의 워크트리. 아직 쓰지 않은 승인은 거둘 수 있다.
+#[test]
+fn an_approval_opened_from_the_refusal_fits_the_command() {
+    let h = Hooks::new(&Setup::default());
+    let lead = h.sb.path("lead");
+    let config = lead.join(".fullops/fullops.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    h.commit(
+        "lead",
+        ".fullops/fullops.toml",
+        &format!("{text}{APPROVAL}"),
+    );
+    h.sb.git_ok(&lead, &["push", "-q", "origin", "main"]);
+    h.prompt("lead", "s", "시작");
+    for (at, (who, command)) in [
+        ("lead", "cd src && npm publish"),
+        ("dev", "bash scripts/deploy.sh prod"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = format!("D{:03}", at + 1);
+        let out = h.bash(who, "w", command);
+        let why = reason(&out);
+        let key = why.split('`').nth(1).unwrap_or_default().to_string();
+        assert!(why.starts_with("FullOps[T-21]"), "{command}: {out}");
+        // 막힌 폴더 안에서 불러도 같은 글이 된다
+        std::fs::create_dir_all(h.sb.path(who).join("src")).unwrap();
+        let run = h.sb.cli(
+            &h.sb.path(who).join("src"),
+            &["decision", "add", "--approve", &key],
+        );
+        assert_eq!(run.code, Some(0), "{key}: {}", run.stderr);
+        later();
+        // 있지도 않은 결정 번호는 다른 결정의 답이 아니다
+        h.prompt("lead", "s", "D777 양식대로 승인");
+        assert_eq!(answer(&h, &id, "승인").0, Some(0), "{key}");
+        if who == "lead" {
+            let drop = ["decision", "drop", &id, "--reason", "내지 않는다"];
+            assert_eq!(h.sb.cli(&lead, &drop).code, Some(0));
+            assert!(reason(&h.bash(who, "w", command)).starts_with("FullOps[T-21]"));
+        } else {
+            assert_eq!(h.bash(who, "w", command), json!({}));
+        }
+    }
 }
 
 /// 상시 승인은 적힌 꼴이 전부 맞는 명령을 기한 동안 묻지 않게 한다. `drop`으로 거둔다.

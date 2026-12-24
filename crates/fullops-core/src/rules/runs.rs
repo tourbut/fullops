@@ -173,7 +173,7 @@ impl Walk<'_, '_> {
                 && eq.text == "="
                 && let Some(name) = name.text.strip_prefix("$env:")
             {
-                exported.push(format!("{name}={}", value.text));
+                exported.push(format!("{name}={}", expand(value, &vars).0));
                 continue;
             }
             let Some((name, args)) = actual(tokens, &vars) else {
@@ -181,11 +181,11 @@ impl Walk<'_, '_> {
             };
             let bare = name.as_deref().map(command_name).unwrap_or_default();
             if bare == "export" {
-                exported.extend(
-                    args.iter()
-                        .filter(|t| is_assignment(t))
-                        .map(|t| t.text.clone()),
-                );
+                // `export A=1`과, 앞에서 정한 것을 내보내는 `export A`
+                exported.extend(args.iter().filter_map(|t| match is_assignment(t) {
+                    true => Some(expand(t, &vars).0),
+                    false => Some(format!("{}={}", t.text, vars.get(&t.text)?.as_ref()?)),
+                }));
                 continue;
             }
             if MOVES.contains(&bare.as_str()) {
@@ -216,7 +216,7 @@ impl Walk<'_, '_> {
                 ..Run::default()
             };
             let given = tokens.iter().take(head).filter(|t| is_assignment(t));
-            run.env.extend(given.map(|t| t.text.clone()));
+            run.env.extend(given.map(|t| expand(t, &vars).0));
             let doc = || {
                 let mine = line.docs.iter().find(|(owner, _)| *owner == at);
                 mine.map(|(_, body)| body.clone())
@@ -272,28 +272,41 @@ impl Walk<'_, '_> {
         if bare == "ssh" {
             return self.remote(&args, vars, run, input, doc, depth);
         }
+        // 대신 부르는 도구(`npx vercel@latest --prod`, `uv run python x.py`)는 부른 명령으로 바꿔 본다
+        let tool = RUNNERS.iter().find(|(tool, sub)| {
+            *tool == bare && (sub.is_empty() || args.first().is_some_and(|t| t.text == *sub))
+        });
+        let rest = tool.and_then(|(_, sub)| args.get(usize::from(!sub.is_empty())..));
+        let rest = rest.filter(|_| depth < DEPTH);
+        if let Some((first, rest)) = rest.and_then(|rest| after_options(rest, "p").split_first()) {
+            let (name, open) = expand(first, vars);
+            let name = match name.rsplit_once('@') {
+                Some((name, _)) if !name.is_empty() => name.to_string(),
+                _ => name,
+            };
+            return self.command(
+                (!open).then_some(name),
+                rest,
+                vars,
+                run,
+                doc,
+                fed,
+                depth + 1,
+            );
+        }
         let shell = SHELLS.contains(&bare.as_str()) || matches!(bare.as_str(), "source" | ".");
+        // `bash -n x.sh`는 문법만 본다
+        let mut options = args.iter().take_while(|t| t.text.starts_with('-'));
+        let dry = shell && options.any(|t| t.text == "-n");
         // 실제로 도는 것이 시작하는 자리: 셸·해석기는 스크립트부터, 대신 부르는 도구는 부른 도구부터다
-        let start = if shell {
+        let start = if dry {
+            None
+        } else if shell {
             script_at(&args)
         } else if INTERPRETERS.contains(&bare.as_str()) {
-            match args.first().map(|t| t.text.as_str()) {
-                Some("-m") => (args.len() > 1).then_some(1),
-                Some(first) if !first.starts_with('-') => Some(0),
-                _ => None,
-            }
+            program_at(&args)
         } else {
-            RUNNERS
-                .iter()
-                .find(|(tool, sub)| {
-                    *tool == bare
-                        && (sub.is_empty() || args.first().is_some_and(|t| t.text == *sub))
-                })
-                .map(|(_, sub)| usize::from(!sub.is_empty()))
-                .and_then(|skip| {
-                    let rest = after_options(args.get(skip..)?, "p");
-                    (!rest.is_empty()).then(|| args.len() - rest.len())
-                })
+            None
         };
         if start.is_none() {
             match name {
@@ -367,7 +380,7 @@ impl Walk<'_, '_> {
                 .replace(*run.outer.clone().unwrap_or(Box::new(run)));
             self.line(&text, dialect, dir, depth + 1);
             self.outer = before;
-        } else if shell && start.is_none() && depth < DEPTH {
+        } else if shell && start.is_none() && !dry && depth < DEPTH {
             let text = doc().or_else(|| match (input, fed()) {
                 (Some(path), _) => self.file(&dir, &path),
                 (_, Some((path, true))) => self.file(&dir, &path),
@@ -440,6 +453,22 @@ impl Walk<'_, '_> {
     }
 }
 
+/// 해석기 인자에서 스크립트 파일이나 모듈(`-m`)의 자리. 글을 바로 돌리면(`-c`, `-e`, `-`) 없다.
+fn program_at(args: &[Token]) -> Option<usize> {
+    let mut at = 0;
+    while let Some(t) = args.get(at) {
+        match t.text.as_str() {
+            "-" | "--eval" | "--print" | "-p" => return None,
+            "-m" => return (at + 1 < args.len()).then_some(at + 1),
+            "-W" | "-X" | "-r" | "--require" | "--import" | "--loader" => at += 2,
+            short if !short.starts_with('-') => return Some(at),
+            short if !short.starts_with("--") && short.ends_with(['c', 'e']) => return None,
+            _ => at += 1,
+        }
+    }
+    None
+}
+
 /// 셸 인자에서 스크립트 파일의 자리. `-s`면 표준 입력이라 없다.
 fn script_at(args: &[Token]) -> Option<usize> {
     let mut at = 0;
@@ -448,7 +477,11 @@ fn script_at(args: &[Token]) -> Option<usize> {
         match lower.as_str() {
             "-s" => return None,
             "-file" | "-f" => return (at + 1 < args.len()).then_some(at + 1),
-            "-executionpolicy" | "-ep" | "-o" => at += 2,
+            "-executionpolicy" | "-ep" => at += 2,
+            // `-euo pipefail`
+            _ if lower.starts_with('-') && !lower.starts_with("--") && lower.ends_with('o') => {
+                at += 2
+            }
             _ if lower.starts_with('-') => at += 1,
             _ => return Some(at),
         }
@@ -503,6 +536,16 @@ mod tests {
                 vec!["vercel --prod"],
             ),
             ("python -m twine upload dist/x", vec!["twine upload dist/x"]),
+            ("python -u -X dev ops/up.py x", vec!["ops/up.py x"]),
+            ("uv run python -m twine upload x", vec!["twine upload x"]),
+            ("npx vercel@latest --prod", vec!["vercel --prod"]),
+            ("npx @a/cli@2 up", vec!["@a/cli up"]),
+            ("bash -euo pipefail ops/up.sh x", vec!["ops/up.sh x"]),
+            ("bash -n scripts/ship.sh", vec!["bash -n scripts/ship.sh"]),
+            (
+                "echo $'it\\'s' && npm publish",
+                vec!["echo it's", "npm publish"],
+            ),
             (
                 "bash ./scripts/ship.sh v1",
                 vec![

@@ -19,12 +19,17 @@ words!(
 );
 
 impl Act {
-    pub fn label(self) -> &'static str {
+    fn label(self) -> &'static str {
         match self {
             Act::Deploy => "운영 배포",
             Act::Publish => "외부 공개",
             Act::Delete => "데이터 삭제",
         }
+    }
+
+    pub fn labels(acts: &[Act]) -> String {
+        let labels: Vec<&str> = acts.iter().map(|a| a.label()).collect();
+        labels.join("·")
     }
 }
 
@@ -39,7 +44,7 @@ pub struct Policy {
     pub pass: Vec<String>,
 }
 
-/// 어느 레포에서나 바깥에 내거나 지우는 명령.
+/// 어느 레포에서나 바깥에 내거나 지우는 명령. 하위 명령은 제자리에 있어야 맞는다([`obvious`]).
 const OBVIOUS: &[(Act, &str)] = &[
     (Act::Publish, "gh release create"),
     (Act::Publish, "gh release edit --draft=false"),
@@ -49,6 +54,8 @@ const OBVIOUS: &[(Act, &str)] = &[
     (Act::Publish, "npm publish"),
     (Act::Publish, "pnpm publish"),
     (Act::Publish, "yarn publish"),
+    (Act::Publish, "yarn npm publish"),
+    (Act::Publish, "yarn workspace * npm publish"),
     (Act::Publish, "bun publish"),
     (Act::Publish, "cargo publish"),
     (Act::Publish, "twine upload"),
@@ -58,13 +65,15 @@ const OBVIOUS: &[(Act, &str)] = &[
     (Act::Publish, "dotnet nuget push"),
     (Act::Publish, "vsce publish"),
     (Act::Deploy, "vercel --prod"),
+    (Act::Deploy, "vercel deploy --prod"),
     (Act::Deploy, "netlify deploy --prod"),
+    (Act::Deploy, "netlify-cli deploy --prod"),
     (Act::Delete, "gh repo delete"),
     (Act::Delete, "gh release delete"),
     (Act::Delete, "npm unpublish"),
 ];
 
-/// 승인 글에서 줄이는 자유 글 옵션. 값은 무엇에 대한 일인지를 바꾸지 않는다. 뒤 묶음(짧은 옵션)은 값이 글일 때만이다.
+/// 승인 글에서 줄이는 자유 글 옵션. 값은 무엇에 대한 일인지를 바꾸지 않는다. 뒤 묶음(짧은 옵션)은 `gh release`에서 값이 글일 때만이다.
 const NOTES: [&str; 7] = [
     "--notes",
     "--notes-file",
@@ -93,7 +102,7 @@ const RETRY: i64 = 10 * 60;
 /// 승인 결정이 `extra.approval`에 담는 내용. 커밋과 기한은 결정의 `sha`·`expires_at`이다.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Approval {
-    pub act: Act,
+    pub acts: Vec<Act>,
     /// 승인할 명령([`Gated::key`]). 상시 승인이면 `*`·`**`를 쓸 수 있다.
     pub command: String,
     /// 상시 승인의 기한(일). 없으면 한 번 쓰는 승인이다.
@@ -144,7 +153,8 @@ impl Approval {
 /// 승인을 받아야 하는 명령 하나.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Gated {
-    pub act: Act,
+    /// 그 명령이 하는 일의 갈래. 스크립트 하나가 공개도 하고 삭제도 할 수 있다.
+    pub acts: Vec<Act>,
     /// 승인과 견주는 글. 폴더, 환경 변수, 명령과 인자를 담고 자유 글은 `…`로 줄인다.
     pub key: String,
     /// 풀지 못한 변수나 치환이 있어 무엇에 대한 일인지 모른다.
@@ -161,26 +171,38 @@ impl Gated {
     }
 }
 
-/// `1.2`, `v1.2.3`(IP 주소는 아니다)이나 7자 이상의 커밋 해시.
+/// `1.2`, `v1.2.3`(IP 주소는 아니다)이나 7자 이상의 커밋 해시(숫자뿐이면 날짜나 번호로 본다).
 fn versioned(part: &str) -> bool {
     let numbers: Vec<&str> = part.trim_start_matches('v').split('.').collect();
     let digits = |n: &&str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
     let hex = (7..=40).contains(&part.len())
         && part.bytes().all(|b| b.is_ascii_hexdigit())
-        && part.bytes().any(|b| b.is_ascii_digit());
+        && part.bytes().any(|b| b.is_ascii_digit())
+        && part.bytes().any(|b| b.is_ascii_alphabetic());
     hex || ((2..=3).contains(&numbers.len()) && numbers.iter().all(digits))
 }
 
-/// `*`만 아는 글자 견주기. `*`는 `/`를 넘지 않는다.
+/// `*`만 아는 글자 견주기. `*`는 `/`를 넘지 않는다. 되짚지 않는다: `*`가 많은 글이 hook의 기한을 넘기면 모든 규칙이 꺼진다.
 pub(super) fn wild(pattern: &str, text: &str) -> bool {
-    match pattern.split_once('*') {
-        None => pattern == text,
-        Some((head, rest)) => text.strip_prefix(head).is_some_and(|text| {
-            let end = text.find('/').unwrap_or(text.len());
-            let starts = text[..end].char_indices().map(|(i, _)| i).chain([end]);
-            starts.into_iter().any(|i| wild(rest, &text[i..]))
-        }),
-    }
+    let part = |pattern: &str, text: &str| {
+        let mut pieces = pattern.split('*');
+        let Some(mut rest) = text.strip_prefix(pieces.next().unwrap_or_default()) else {
+            return false;
+        };
+        let Some(last) = pieces.next_back() else {
+            return rest.is_empty();
+        };
+        for piece in pieces {
+            match rest.find(piece) {
+                Some(at) => rest = &rest[at + piece.len()..],
+                None => return false,
+            }
+        }
+        rest.ends_with(last)
+    };
+    let (pattern, text): (Vec<_>, Vec<_>) =
+        (pattern.split('/').collect(), text.split('/').collect());
+    pattern.len() == text.len() && pattern.iter().zip(text).all(|(p, t)| part(p, t))
 }
 
 /// 낱말 하나. 경로는 뒤쪽 마디만 적어도 맞는다(`deploy-*.sh`와 `/tmp/deploy-1.sh`).
@@ -232,14 +254,64 @@ fn caught(pattern: &Run, run: &Run, dir: &str) -> bool {
         && rest.iter().all(|p| left.any(|w| word_hit(p, w)))
 }
 
+/// 뻔한 명령인가. 하위 명령 앞에는 옵션과 그 값만 올 수 있다: `npm test -- src/publish`와 `gh pr create --label release`는 아니다.
+fn obvious(pattern: &Run, run: &Run) -> bool {
+    let (Some((head, want)), Some((name, words))) =
+        (pattern.words.split_first(), run.words.split_first())
+    else {
+        return false;
+    };
+    if run.remote || !(run.vars.contains(&0) || command_name(name) == *head) {
+        return false;
+    }
+    let option = |at: usize| words.get(at).is_some_and(|w| w.starts_with(['-', '+']));
+    // 옵션도 옵션의 값도 아닌 낱말
+    let plain = |at: usize| !option(at) && !at.checked_sub(1).is_some_and(option);
+    let subs = want.iter().take_while(|w| !w.starts_with('-')).count();
+    let (subs, options) = want.split_at(subs);
+    let mut at = 0;
+    for sub in subs {
+        while words.get(at).is_some_and(|w| !wild(sub, &w.to_lowercase())) {
+            if plain(at) {
+                return false;
+            }
+            at += 1;
+        }
+        if at >= words.len() {
+            return false;
+        }
+        at += 1;
+    }
+    // `vercel --prod`의 자리에는 올릴 폴더만 온다: `vercel build --prod`는 로컬 빌드다
+    let other = |at: &usize| plain(*at) && !words[*at].contains(['/', '.']);
+    if subs.is_empty() && (0..words.len()).any(|at| other(&at)) {
+        return false;
+    }
+    let mut left = words[at..].iter();
+    options
+        .iter()
+        .all(|p| left.any(|w| w.eq_ignore_ascii_case(p)))
+}
+
 /// 명령 전체가 맞는가: `*`는 낱말 안, 홀로 선 `**`는 남은 낱말 몇 개든.
 fn whole(pattern: &[&str], words: &[&str]) -> bool {
-    match (pattern.split_first(), words.split_first()) {
-        (None, None) => true,
-        (Some((&"**", rest)), _) => (0..=words.len()).any(|i| whole(rest, &words[i..])),
-        (Some((p, rest)), Some((w, words))) => wild(p, w) && whole(rest, words),
-        _ => false,
+    let (mut p, mut w, mut star) = (0, 0, None);
+    while w < words.len() {
+        match (pattern.get(p), star) {
+            (Some(&"**"), _) => {
+                star = Some((p, w));
+                p += 1;
+            }
+            (Some(want), _) if wild(want, words[w]) => (p, w) = (p + 1, w + 1),
+            // 마지막 `**`가 낱말 하나를 더 맡는다
+            (_, Some((at, from))) => {
+                star = Some((at, from + 1));
+                (p, w) = (at + 1, from + 1);
+            }
+            _ => return false,
+        }
     }
+    pattern[p..].iter().all(|p| *p == "**")
 }
 
 fn whole_text(pattern: &str, key: &str) -> bool {
@@ -249,18 +321,28 @@ fn whole_text(pattern: &str, key: &str) -> bool {
     whole(&pattern, &key)
 }
 
+/// `gh release …`인가. `-n`·`-t`·`-d` 같은 짧은 옵션은 명령마다 뜻이 다르다.
+fn gh_release(words: &[String]) -> bool {
+    words.iter().any(|w| command_name(w) == "gh") && words.iter().any(|w| w == "release")
+}
+
+/// 값이 자유 글인 옵션인가.
+fn takes_note(words: &[String], option: &str) -> bool {
+    NOTES.contains(&option) || (SHORT_NOTES.contains(&option) && gh_release(words))
+}
+
 /// 그 옵션이 다른 옵션의 값이 아니라 옵션으로 쓰였는가(`--title --dry-run`은 아니다).
 fn flag(words: &[String], names: &[&str]) -> bool {
     words.iter().enumerate().any(|(at, word)| {
         let before = at.checked_sub(1).and_then(|i| words.get(i));
         names.iter().any(|n| word.eq_ignore_ascii_case(n))
-            && !before
-                .is_some_and(|b| NOTES.contains(&b.as_str()) || SHORT_NOTES.contains(&b.as_str()))
+            && !before.is_some_and(|b| takes_note(words, b))
+            && words.get(at + 1).is_none_or(|next| next != "false")
     })
 }
 
-/// 실제로 하지 않는 실행: dry-run과 도움말, 초안으로만 만드는 릴리스.
-fn harmless(run: &Run) -> bool {
+/// 실제로 하지 않는 실행: dry-run과 도움말, 초안으로만 만드는 릴리스. `DRY_RUN=1`은 `obvious`한 도구들이 보지 않는다.
+fn harmless(run: &Run, obvious: bool) -> bool {
     let words = &run.words;
     let dry = [
         "--dry-run",
@@ -268,21 +350,32 @@ fn harmless(run: &Run) -> bool {
         "--dry-run=client",
         "--dry-run=server",
         "--dry-run=true",
+        "dry_run=true",
+        "dry-run=true",
+        "dryrun=true",
+        "--help",
+        "-WhatIf",
     ];
-    let fields = ["dry_run=true", "dry-run=true", "dryrun=true"];
     let set = |e: &String| {
-        ["1", "true", "yes"].iter().any(|v| {
-            ["DRY_RUN", "DRYRUN"]
-                .iter()
-                .any(|n| e.eq_ignore_ascii_case(&format!("{n}={v}")))
-        })
+        let (name, value) = e.split_once('=').unwrap_or_default();
+        let on = ["1", "true", "yes"]
+            .iter()
+            .any(|v| value.eq_ignore_ascii_case(v));
+        on && ["DRY_RUN", "DRYRUN"]
+            .iter()
+            .any(|n| name.eq_ignore_ascii_case(n))
+    };
+    let own = |tool: &str, option: &str| {
+        let host = if run.remote { 2 } else { 0 };
+        words.get(host).is_some_and(|w| command_name(w) == tool) && flag(words, &[option])
     };
     flag(words, &dry)
-        || flag(words, &fields)
-        || flag(words, &["--help", "-WhatIf"])
         || words.last().is_some_and(|w| w == "-h")
-        || run.env.iter().any(set)
-        || (words.iter().any(|w| w == "release") && flag(words, &["--draft", "--draft=true", "-d"]))
+        || (!obvious && run.env.iter().any(set))
+        || (gh_release(words) && flag(words, &["--draft", "--draft=true", "-d"]))
+        || own("make", "-n")
+        || own("cargo", "-n")
+        || own("ansible-playbook", "--check")
 }
 
 const SPECIAL: &str = ";|&()<>#{}";
@@ -312,7 +405,10 @@ fn render(run: &Run, dir: &str) -> (String, bool) {
             // 실행 파일을 찾는 자리일 뿐이다
             "PATH" => None,
             _ if secret(name) => Some(format!("{name}=…")),
-            _ => Some(quoted(e)),
+            _ => {
+                open |= e.contains(['$', '`']);
+                Some(quoted(e))
+            }
         }
     }));
     // 앞에 붙일 `ssh <호스트>`의 낱말 수
@@ -321,10 +417,9 @@ fn render(run: &Run, dir: &str) -> (String, bool) {
         let before = at.checked_sub(1).and_then(|i| run.words.get(i));
         let unknown = run.vars.contains(&at);
         let note = before.is_some_and(|b| {
-            NOTES.contains(&b.as_str())
+            let short = SHORT_NOTES.contains(&b.as_str());
+            (takes_note(&run.words, b) && (!short || unknown || word.contains(char::is_whitespace)))
                 || (b.starts_with("--") && !b.contains('=') && secret(b))
-                || (SHORT_NOTES.contains(&b.as_str())
-                    && (unknown || word.contains(char::is_whitespace)))
         });
         let inline = word.split_once('=').map(|(name, _)| name);
         let inline = inline.filter(|n| NOTES.contains(n) || (n.starts_with("--") && secret(n)));
@@ -407,12 +502,12 @@ impl Policy {
         place: &dyn Fn(&str) -> String,
         read: Read,
     ) -> Vec<Gated> {
-        let gates: Vec<(Act, Run)> = self
-            .lists()
-            .into_iter()
-            .flat_map(|(act, list)| list.iter().map(move |text| (act, text.as_str())))
-            .chain(OBVIOUS.iter().copied())
-            .filter_map(|(act, text)| Some((act, pattern(text)?)))
+        let listed = self.lists().into_iter();
+        let listed =
+            listed.flat_map(|(act, list)| list.iter().map(move |t| (act, t.as_str(), false)));
+        let gates: Vec<(Act, Run, bool)> = listed
+            .chain(OBVIOUS.iter().map(|(act, text)| (*act, *text, true)))
+            .filter_map(|(act, text, known)| Some((act, pattern(text)?, known)))
             .collect();
         // 견주는 글과 같은 꼴로 적는다(`./`, 따옴표)
         let pass: Vec<String> = self
@@ -427,11 +522,17 @@ impl Policy {
         };
         for run in runs(command, dialect, read) {
             let dir = placed(&run);
-            let Some((act, _)) = gates.iter().find(|(_, gate)| caught(gate, &run, &dir)) else {
+            let hits = gates.iter().filter(|(_, gate, known)| match known {
+                true => obvious(gate, &run),
+                false => caught(gate, &run, &dir),
+            });
+            let hits: Vec<(Act, bool)> = hits.map(|(act, _, known)| (*act, *known)).collect();
+            if hits.is_empty() {
                 continue;
-            };
+            }
+            let known = hits.iter().all(|(_, known)| *known);
             let asked = run.outer.as_deref().unwrap_or(&run);
-            if harmless(&run) || harmless(asked) {
+            if harmless(&run, known) || harmless(asked, known && run.outer.is_none()) {
                 continue;
             }
             let (bare, _) = render(asked, "");
@@ -439,13 +540,18 @@ impl Policy {
                 continue;
             }
             let (key, open) = render(asked, &placed(asked));
-            if !out.iter().any(|g| g.key == key) {
+            let at = out.iter().position(|g| g.key == key).unwrap_or_else(|| {
                 out.push(Gated {
-                    act: *act,
+                    acts: Vec::new(),
                     key,
                     open,
                 });
-            }
+                out.len() - 1
+            });
+            let all = [Act::Deploy, Act::Publish, Act::Delete];
+            let had = std::mem::take(&mut out[at].acts);
+            let has = |act: &Act| had.contains(act) || hits.iter().any(|(hit, _)| hit == act);
+            out[at].acts = all.into_iter().filter(has).collect();
         }
         out
     }
@@ -457,14 +563,18 @@ fn local(path: &str) -> String {
     let drive = bytes.first() == Some(&b'/')
         && bytes.get(1).is_some_and(u8::is_ascii_alphabetic)
         && matches!(bytes.get(2), None | Some(b'/'));
+    // Git Bash의 `/tmp`는 Windows의 임시 폴더다
+    if let Some(rest) = path.strip_prefix("/tmp/").filter(|_| cfg!(windows)) {
+        return path_text(&std::env::temp_dir().join(rest));
+    }
     match path.get(1..2).filter(|_| cfg!(windows) && drive) {
         Some(letter) => format!("{}:/{}", letter.to_uppercase(), path.get(3..).unwrap_or("")),
         None => path.to_string(),
     }
 }
 
-/// `cwd`에서 `dir`로 옮긴 뒤 적은 `path`의 자리. 어디로 옮겼는지 모르면 `None`이다.
-pub(super) fn reach(cwd: &Path, dir: &str, path: &str) -> Option<PathBuf> {
+/// `cwd`에서 `dir`로 옮긴 뒤 `path`가 가리키는 파일. 어디로 옮겼는지 모르면 없다.
+pub fn reach(cwd: &Path, dir: &str, path: &str) -> Option<PathBuf> {
     (dir != "?").then(|| cwd.join(local(dir)).join(local(path)))
 }
 
@@ -501,12 +611,12 @@ pub fn judge(
 ) -> Judged {
     let live = |d: &Decision| d.expires_at.is_none_or(|at| now <= at);
     let open = |d: &&Decision| d.status == DecisionStatus::Open && live(d);
-    if let Some(held) = state
-        .decisions
-        .iter()
-        .filter(open)
-        .find(|d| d.blocks.iter().any(|b| b == gated.act.as_str()))
-    {
+    if let Some(held) = state.decisions.iter().filter(open).find(|d| {
+        gated
+            .acts
+            .iter()
+            .any(|a| d.blocks.iter().any(|b| b == a.as_str()))
+    }) {
         return Judged::Stop(format!(
             "열린 결정 {}가 이 갈래의 일을 멈춰 두었다",
             held.id
@@ -521,7 +631,7 @@ pub fn judge(
             None => approval.command == gated.key,
             Some(_) => whole_text(&approval.command, &gated.key),
         };
-        if approval.act != gated.act || !same {
+        if !gated.acts.iter().all(|a| approval.acts.contains(a)) || !same {
             continue;
         }
         match d.status {
@@ -585,10 +695,7 @@ fn scan(input: &HookInput, facts: &mut dyn Facts) -> Vec<Gated> {
         return Vec::new();
     };
     let root = call::root();
-    let mut read = |dir: &str, path: &str| {
-        let at = reach(&input.cwd, dir, path)?;
-        facts.file_text(&at).yes().flatten()
-    };
+    let mut read = |dir: &str, path: &str| facts.file_text(&reach(&input.cwd, dir, path)?).yes()?;
     policy.gated(
         command,
         dialect,
@@ -620,7 +727,7 @@ pub(super) fn t21(input: &HookInput, facts: &mut dyn Facts) -> Finding {
         match judged {
             Judged::Go(id) => used.extend(id),
             Judged::Stop(why) => {
-                let args = vec![gated.key.clone(), gated.act.label().into(), why];
+                let args = vec![gated.key.clone(), Act::labels(&gated.acts), why];
                 return hit_case(gated.key.clone(), args, "");
             }
         }
@@ -657,6 +764,7 @@ mod tests {
             let text = match path {
                 "r.sh" => "gh release create \"$1\"",
                 "t.sh" => "cargo test",
+                "both.sh" => "gh release create v1\ngh repo delete o/r",
                 _ => return None,
             };
             Some(text.to_string())
@@ -664,7 +772,15 @@ mod tests {
         policy()
             .gated(command, dialect, &|dir| place(root, root, dir), &mut read)
             .into_iter()
-            .map(|g| format!("{}: {}{}", g.act, g.key, if g.open { " ?" } else { "" }))
+            .map(|g| {
+                let acts: Vec<&str> = g.acts.iter().map(|a| a.as_str()).collect();
+                format!(
+                    "{}: {}{}",
+                    acts.join("+"),
+                    g.key,
+                    if g.open { " ?" } else { "" }
+                )
+            })
             .collect()
     }
 
@@ -745,6 +861,47 @@ mod tests {
                 "delete: psql -c \"DROP DATABASE x;\"",
             ),
             ("vercel deploy --prod", "deploy: vercel deploy --prod"),
+            (
+                "npx vercel@latest ./out --prod",
+                "deploy: vercel ./out --prod",
+            ),
+            ("pnpm -r publish", "publish: pnpm -r publish"),
+            (
+                "gh -R o/r release create v1",
+                "publish: gh -R o/r release create v1",
+            ),
+            // 스크립트 하나가 두 갈래의 일을 한다
+            ("bash both.sh", "publish+delete: both.sh"),
+            // 값을 모르면 환경 변수와 짧은 옵션도 연다
+            ("T=prod; TARGET=$T make up", "deploy: TARGET=prod make up"),
+            (
+                "TARGET=prod; export TARGET; make up",
+                "deploy: TARGET=prod make up",
+            ),
+            (
+                "TARGET=$T scripts/deploy.sh",
+                "deploy: TARGET=$T scripts/deploy.sh ?",
+            ),
+            ("kubectl apply -n $NS", "deploy: kubectl apply -n $NS ?"),
+            (
+                "gh workflow run release.yml -F version=$V",
+                "publish: gh workflow run release.yml -F version=$V ?",
+            ),
+            (
+                "bash -euo pipefail scripts/deploy.sh",
+                "deploy: scripts/deploy.sh",
+            ),
+            // npm은 이 변수를 보지 않는다
+            ("DRY_RUN=1 npm publish", "publish: DRY_RUN=1 npm publish"),
+            (
+                "npm publish --dry-run false",
+                "publish: npm publish --dry-run false",
+            ),
+            ("nice -n 5 corepack pnpm publish", "publish: pnpm publish"),
+            (
+                "yarn workspace a npm publish",
+                "publish: yarn workspace a npm publish",
+            ),
         ] {
             // 레포 밖 폴더는 절대 경로로 남는다
             let other = if cfg!(windows) { "C:/other" } else { "/other" };
@@ -791,6 +948,18 @@ mod tests {
             "npm run build",
             "TARGET=dev make up",
             "bash t.sh",
+            // 하위 명령의 자리가 아닌 낱말
+            "cargo test publish",
+            "cargo clippy -p publish",
+            "npm test -- src/publish",
+            "npm install publish",
+            "gh pr create --label release --title create",
+            "vercel build --prod",
+            "vercel logs --prod",
+            // 하지 않는 실행
+            "bash -n scripts/deploy.sh",
+            "gh workflow run release.yml -F dry_run=true",
+            "cargo publish -n",
             // 글에 적힌 명령은 돌지 않는다
             "git commit -m 'gh release create v1'",
             "echo \"npm publish\"",
@@ -858,7 +1027,7 @@ mod tests {
     fn versions_and_commits_are_recognized() {
         let names = |key: &str| {
             let gated = Gated {
-                act: Act::Deploy,
+                acts: vec![Act::Deploy],
                 key: key.into(),
                 open: false,
             };
@@ -867,6 +1036,18 @@ mod tests {
         assert!(names("gh release create v2.14.0") && names("deploy.sh deploy 3f9c1e2b"));
         assert!(names("gh workflow run release.yml -f version=1.2"));
         assert!(!names("ssh 10.0.0.5 deploy.sh") && !names("npm publish --tag beta"));
+        assert!(!names("deploy.sh --project app-1234567 --day 20261224"));
+    }
+
+    #[test]
+    fn wildcards_do_not_backtrack() {
+        assert!(wild("a*c*e", "abcde") && wild("*", "") && wild("a/*/c", "a/b/c"));
+        assert!(!wild("a*c", "ab/c") && !wild("ab*ba", "aba") && !wild("a", "ab"));
+        let (stars, text) = ("*a".repeat(5000), "a".repeat(9000));
+        assert!(wild(&stars, &text) && !wild(&format!("{stars}x"), &text));
+        let (stars, text) = ("** a ".repeat(200), "a ".repeat(900));
+        assert!(whole_text(&stars, &text) && !whole_text(&format!("{stars} x"), &text));
+        assert!(whole_text("a ** c **", "a b c") && !whole_text("a ** c", "a c b"));
     }
 
     #[test]
@@ -874,7 +1055,7 @@ mod tests {
         let sha = |c: &str| Sha::new(c.repeat(40)).unwrap();
         let sid = |s: &str| SessionId::new(s).unwrap();
         let gated = |key: &str| Gated {
-            act: Act::Publish,
+            acts: vec![Act::Publish],
             key: key.into(),
             open: false,
         };
@@ -885,7 +1066,7 @@ mod tests {
             }))
             .unwrap();
             d.set_approval(&Approval {
-                act: Act::Publish,
+                acts: vec![Act::Publish],
                 command: command.into(),
                 days,
                 used_at: None,
@@ -920,7 +1101,7 @@ mod tests {
             "승인 기록이 없다",
         );
         let mut deploy = gated("npm publish");
-        deploy.act = Act::Deploy;
+        deploy.acts = vec![Act::Publish, Act::Deploy];
         let judged = judge(
             &state(std::slice::from_ref(&one)),
             &deploy,

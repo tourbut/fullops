@@ -221,7 +221,7 @@ pub static RULES: &[Rule] = &[
         "없음"),
     // 승인을 쓰는 규칙이라 다른 규칙이 모두 통과시킨 뒤에 본다
     rule!("T-21", PreToolUse, all, Deny, approval::t21,
-        [("", "`fullops decision add --approve '<위 명령>'`로 결정을 열고 그 ID로 사람에게 묻는다(worker는 preamble의 `ask`로 lead에게 맡긴다). 사람이 채팅에 직접 답하거나 등록된 중계로 답하면 `fullops decision answer <ID> --answer 승인`으로 적고 같은 명령을 다시 실행한다. dry-run과 상태 보기는 막지 않는다. 헛막았으면 `fullops.toml`의 `[approval] pass`에 적는다")],
+        [("", "`fullops decision add --approve '<위 명령>'`로 결정을 열고 그 ID로 사람에게 묻는다(worker는 자기 워크트리에서 열고 그 ID를 preamble의 `ask`로 lead에게 보낸다). 사람이 채팅에 직접 답하거나 등록된 중계가 그 ID를 적어 답하면(질문 카드의 답은 세지 않는다) `fullops decision answer <ID> --answer 승인`으로 적고 같은 명령을 다시 실행한다. dry-run과 상태 보기는 막지 않는다. 헛막았으면 `fullops.toml`의 `[approval] pass`에 적는다(기본 브랜치에 들어가야 듣는다)")],
         "없음"),
     rule!("X-00", Stop, all, BlockOnce, stop::x00, [("", "설정을 고치거나 새 세션")],
         "미설정 레포 빈 판정, fail-open, 정책 오류 차단"),
