@@ -1,11 +1,7 @@
-//! `fullops env link`: 환경 파일 연결(설계 8.5절 6단계). `dispatch`와 `task recover`가 같은 함수를 쓴다.
+//! 환경 파일 연결(설계 8.5절 6단계). `dispatch`·`sync`·`task recover`가 함께 쓴다.
 
-use super::dispatch::{main_checkout, usage};
-use crate::cli::{CliError, Ctx, EXIT_OK};
 use fullops_core::layout;
 use fullops_ext::{Git, GitCli};
-use lexopt::prelude::*;
-use serde_json::json;
 use std::path::Path;
 
 fn symlink(source: &Path, target: &Path) -> std::io::Result<()> {
@@ -46,20 +42,4 @@ pub(super) fn link_env(source_root: &Path, target_root: &Path) -> Vec<String> {
             symlink(&from, &to).is_ok() || std::fs::copy(&from, &to).is_ok()
         })
         .collect()
-}
-
-pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
-    match args.next()? {
-        Some(Value(v)) if v == "link" => {}
-        _ => return Err(usage("사용법: fullops env link")),
-    }
-    let repo = ctx.repo()?;
-    let linked = link_env(&main_checkout(repo), &repo.root);
-    let human = if linked.is_empty() {
-        "연결할 환경 파일이 없다.".to_string()
-    } else {
-        format!("환경 파일을 연결했다: {}", linked.join(", "))
-    };
-    ctx.print(&human, json!({ "linked": linked }));
-    Ok(EXIT_OK)
 }

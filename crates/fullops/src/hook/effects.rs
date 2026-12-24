@@ -440,13 +440,16 @@ pub fn after_output(facts: &mut RealFacts, effects: &[Effect], errors: &mut Vec<
                     .map(|orca| orca.check(run.as_ref(), CheckMode::Peek));
                 match peeked {
                     Some(Ok(result)) if !result.messages.is_empty() => {
-                        if let Ok(config) = facts.config().cloned() {
-                            crate::cmd::note_relay(
+                        if let Ok(config) = facts.config().cloned()
+                            && crate::cmd::note_relay(
                                 &facts.repo,
                                 &config,
                                 &facts.sid,
                                 &result.messages,
-                            );
+                            )
+                            .is_err()
+                        {
+                            errors.push("io");
                         }
                         writes.push(Write::Peeked(run.clone(), result.messages))
                     }

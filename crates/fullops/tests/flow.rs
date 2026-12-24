@@ -231,11 +231,6 @@ fn dispatch_records_state_and_sends_the_spec() {
         std::fs::read_to_string(sb.path("dev").join(".fullops/.env")).unwrap(),
         "TOKEN_FOR_TEST=1\n"
     );
-    // 이미 연결된 뒤의 `env link`는 할 일이 없다
-    assert_eq!(
-        out(&sb.cli(&sb.path("dev"), &["env", "link", "--json"]))["linked"],
-        json!([])
-    );
     let status: Value = serde_json::from_str(
         &std::fs::read_to_string(lead.join(".git/fullops/status.json")).unwrap(),
     )
@@ -1572,6 +1567,115 @@ fn task_new_reopen_and_recover() {
     ));
     assert_eq!(reopened["round"], 1);
     assert_eq!(state(sb)["tasks"]["A-1"]["rounds"], 1);
+}
+
+/// `task recover`는 끊긴 worker가 띄운 하위 배정을 정산한다: 보고한 것은 기록하고, 보고 없이 끝난 것은 닫고, 도는 것은 남긴다.
+#[test]
+fn recover_settles_subs_that_are_no_longer_running() {
+    let mut d = Driver::new(&Setup::default());
+    steps(&mut d, DISPATCH);
+    let sb = &d.sb;
+    let dev = sb.path("dev");
+    let mut st = state(sb);
+    let mut run = st["runs"][0].clone();
+    (run["id"], run["owner"]) = (json!("run_s"), json!("dispatch:ctx_1"));
+    st["runs"].as_array_mut().unwrap().push(run);
+    // (하위 배정, Orca의 state, liveness)
+    for (id, orca, liveness) in [
+        ("ctx_done", "succeeded", "exited"),
+        ("ctx_dead", "ready", "exited"),
+        ("ctx_failed", "failed", "live"),
+        ("ctx_asked", "ready", "exited"),
+        ("ctx_live", "ready", "live"),
+        ("ctx_unknown", "", ""),
+        ("ctx_nomail", "ready", "exited"),
+        ("ctx_lostmail", "succeeded", "exited"),
+        ("ctx_key", "ready", "exited"),
+        ("ctx_tree", "ready", "exited"),
+    ] {
+        let mut sub = st["dispatches"][0].clone();
+        (sub["id"], sub["run"]) = (json!(id), json!("run_s"));
+        (sub["sub_of"], sub["task_id"]) = (json!("ctx_1"), json!(format!("task_{id}")));
+        match id {
+            "ctx_nomail" => sub["run"] = json!("run_m"),
+            "ctx_key" => sub["key"] = json!("B-1"),
+            "ctx_tree" => sub["worktree"] = json!(path_slashes(&sb.path("lead"))),
+            _ => {}
+        }
+        st["dispatches"].as_array_mut().unwrap().push(sub);
+        let mut view = orca_shapes::worker("run_s", id, "t", "term_s", false, liveness);
+        view["state"] = json!(orca);
+        sb.orca_rule(match orca {
+            "" => json!({"when": ["worker-show", id], "exit": 1, "stderr": "끊김"}),
+            _ => json!({"when": ["worker-show", id], "stdout": {"ok": true, "result": view}}),
+        });
+    }
+    let path = sb.path("lead").join(".git/fullops/state.json");
+    std::fs::write(&path, st.to_string()).unwrap();
+    let done = orca_shapes::message(
+        "msg_s",
+        "worker_done",
+        "ctx_done",
+        "task_ctx_done",
+        "끝",
+        "맡은 파일 끝",
+        Some("succeeded"),
+    );
+    let asked = orca_shapes::message(
+        "msg_q",
+        "escalation",
+        "ctx_asked",
+        "task_ctx_asked",
+        "막힘",
+        "반만 했다",
+        None,
+    );
+    // 실제 Orca처럼 조율자가 아닌 세션의 `check --run`은 거절한다
+    sb.orca_rule(json!({"when": ["check", "--run"], "exit": 1, "stderr": "consumer_fenced"}));
+    sb.orca_rule(json!({"when": ["inbox", "run_m"], "exit": 1, "stderr": "끊김"}));
+    sb.orca_rule(json!({"when": ["inbox", "run_s"], "stdout": {"ok": true, "result": {"messages": [done, asked]}}}));
+
+    let run = sb.cli(&dev, &["task", "recover", "--role", "dev", "--key", "A-1"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let told = |id: &str| run.stderr.contains(&format!("`{id}`"));
+    assert!(
+        told("ctx_live") && told("ctx_dead") && !told("ctx_done") && !told("ctx_key"),
+        "{}",
+        run.stderr
+    );
+    let st = state(sb);
+    let how: Vec<(&str, Option<&str>)> = st["dispatches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| (d["id"].as_str().unwrap(), d["settled"]["how"].as_str()))
+        .collect();
+    assert_eq!(
+        how,
+        [
+            ("ctx_1", Some("lost")),
+            ("ctx_done", Some("done")),
+            ("ctx_dead", Some("lost")),
+            ("ctx_failed", Some("lost")),
+            ("ctx_asked", Some("escalated")),
+            ("ctx_live", None),
+            ("ctx_unknown", None),
+            ("ctx_nomail", None),
+            ("ctx_lostmail", None),
+            ("ctx_key", None),
+            ("ctx_tree", None),
+        ]
+    );
+    // 이어받은 배정이 읽을 메시지는 처리 표시 없이 남고 Run도 열려 있다(R-11, X-05)
+    let unread: std::collections::BTreeSet<&str> = st["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["acked_at"].is_null())
+        .map(|m| m["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(unread, ["msg_q", "msg_s"].into());
+    assert!(st["runs"][1]["closed_at"].is_null());
 }
 
 #[test]

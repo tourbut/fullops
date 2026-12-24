@@ -2,6 +2,7 @@
 //! 호스트 CLI에는 `--version`과 목록 조회만 부르고 호스트의 설정 파일은 읽기만 한다.
 
 use super::install;
+use crate::assets;
 use crate::cli::{self, CliError, Ctx, EXIT_OK};
 use fullops_core::deps::ALL_HOSTS;
 use fullops_core::layout;
@@ -492,6 +493,28 @@ fn repo_rows(report: &mut Report, ctx: &Ctx) {
             ignored.len(),
             shown.join(", "),
             if ignored.len() > shown.len() { " …" } else { "" }
+        ));
+    }
+    // `init`이 까는 블록이 없으면 그 문서를 읽는 세션은 막힐 때에야 규칙을 안다
+    let (mut missing, mut broken) = (Vec::new(), Vec::new());
+    for name in assets::ENTRY_DOCS {
+        let text = std::fs::read_to_string(repo.root.join(name)).unwrap_or_default();
+        match super::init::block_span(&text, assets::BLOCK_START, assets::BLOCK_END) {
+            Ok(Some(_)) => {}
+            Ok(None) => missing.push(name),
+            Err(_) => broken.push(name),
+        }
+    }
+    if !missing.is_empty() {
+        notes.push(format!(
+            "관리 블록이 없다: {}. `fullops init`을 다시 실행하면 넣는다.",
+            missing.join(", ")
+        ));
+    }
+    if !broken.is_empty() {
+        notes.push(format!(
+            "관리 블록의 시작·끝 표식이 한 쌍이 아니다: {}. 한 쌍으로 고친 뒤 `fullops init`을 다시 실행한다.",
+            broken.join(", ")
         ));
     }
     match ctx.config() {

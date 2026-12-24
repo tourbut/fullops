@@ -343,7 +343,7 @@ fn rules_table_matches_design() {
     assert!(
         markdown
             .stdout
-            .contains("| T-01 | PreToolUse | Deny | `fullops dispatch <KEY>` |")
+            .contains("| T-01 | PreToolUse | Deny | `fullops dispatch <KEY>`(lead나 배정을 받은 세션만. 그 밖의 세션은 lead에게 맡긴다) |")
     );
     assert!(
         markdown
@@ -414,8 +414,6 @@ fn cli_follows_common_contract() {
         "decision",
         "lint",
         "doc",
-        "env",
-        "gc",
         "status",
         "mode",
         "upgrade",
@@ -447,6 +445,19 @@ fn cli_follows_common_contract() {
     let run = sb.cli(&lead, &["find", "PAY-12", "--role", "dev"]);
     assert_eq!((run.code, run.stderr.trim().lines().count()), (Some(1), 1));
     assert!(run.stderr.contains("없어진 명령") && run.stderr.contains("`rg`"));
+    for (args, instead) in [
+        (&["lead", "handover"][..], "`fullops status --summary`"),
+        (&["env", "link"], "`fullops sync --role <역할>`"),
+        (&["gc"], "`fullops merge`"),
+    ] {
+        let run = sb.cli(&lead, args);
+        assert_eq!((run.code, run.stderr.trim().lines().count()), (Some(1), 1));
+        assert!(
+            run.stderr.contains("없어진 명령") && run.stderr.contains(instead),
+            "{}",
+            run.stderr
+        );
+    }
     let run = sb.cli(&lead, &["없는명령", "--json"]);
     assert_eq!(
         (run.code, &json_of(&run)["error"]["kind"]),

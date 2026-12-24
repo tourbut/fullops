@@ -397,7 +397,7 @@ fn migrate_layout_moves_rewrites_and_untracks() {
         "{claude}"
     );
     assert!(
-        claude.contains("`.fullops/fullops.toml`") && !claude.contains(OLD),
+        claude.contains("`.fullops/guide/FULLOPS.md`") && !claude.contains(OLD),
         "{claude}"
     );
     // 과제 기록, 보관, 제품 문서는 고치지 않는다
@@ -642,7 +642,7 @@ fn migrate_layout_refusals() {
     let run = layout(&sb, &lead);
     assert_eq!(run.code, Some(0), "{}{}", run.stdout, run.stderr);
     assert!(lead.join(".fullops/tasks/A-1/qa/hero.png").is_file());
-    assert!(read(&lead.join("GEMINI.md")).contains("`.fullops/fullops.toml`"));
+    assert!(read(&lead.join("GEMINI.md")).contains("`.fullops/guide/FULLOPS.md`"));
     assert_eq!(sb.git_ok(&lead, &["ls-files", "GEMINI.md"]), "");
     assert_eq!(sb.git_ok(&lead, &["status", "--porcelain"]), "");
 }
@@ -685,6 +685,29 @@ fn lint_warns_on_a_large_qa_image() {
         run.stdout
     );
     assert!(run.stdout.contains("ERROR 0 / WARNING 1"), "{}", run.stdout);
+}
+
+/// doctor: 지시문의 관리 블록이 없거나 표식이 깨졌으면 그 문서를 알린다.
+#[test]
+fn doctor_reports_missing_and_broken_managed_blocks() {
+    let (sb, lead) = repo();
+    let doctor = || sb.cli(&lead, &["doctor"]).stdout;
+    let (missing, broken) = ("관리 블록이 없다: ", "표식이 한 쌍이 아니다: ");
+    let out = doctor();
+    let all = format!("{missing}AGENTS.md, CLAUDE.md, GEMINI.md.");
+    assert!(out.contains(&all) && !out.contains(broken), "{out}");
+    let init = sb.cli(&lead, &["init"]);
+    assert_eq!(init.code, Some(0), "{}", init.stderr);
+    let out = doctor();
+    assert!(!out.contains(missing) && !out.contains(broken), "{out}");
+    let agents = lead.join("AGENTS.md");
+    sb.write(&agents, &read(&agents).replace("<!-- fullops:end -->", ""));
+    let out = doctor();
+    assert!(
+        out.contains(&format!("{broken}AGENTS.md.")) && !out.contains(missing),
+        "{out}"
+    );
+    assert!(out.contains("[알림] 레포"), "{out}");
 }
 
 /// doctor: `.fullops/` 아래에 무시 목록에 있으면서 추적되는 파일이 있으면 알린다.

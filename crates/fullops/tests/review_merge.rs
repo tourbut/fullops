@@ -1458,100 +1458,142 @@ fn snapshot_cleanup_holds_when_unsure() {
     assert_eq!(w.state().snapshots[1].state, SnapshotState::Missing);
 }
 
-/// `gc`: 24시간 지난 예약 기록, 부모가 정산된 하위 dispatch, 30일 지난 결정, 닫힌 snapshot.
+/// `merge`의 자동 정리: 하루 지난 예약 기록, 부모를 잃고 하루 지난 하위 dispatch, 닫힌 지 30일 지난 결정.
 #[test]
-fn gc_sweeps_closed_records() {
+fn merge_sweeps_old_records() {
     let mut w = World::new();
     let sha = w.work("src/a.py", 3);
     w.report("A-1", &sha);
-    w.dispatched("A-1", Purpose::Build, &sha, false);
-    expect(&w.cli(&["review", "snapshot", "A-1"]), 0, &[]);
-    expect(
-        &w.cli(&["decision", "add", "--question", "오래된 결정"]),
-        0,
-        &[],
-    );
-    expect(
-        &w.cli(&["decision", "drop", "D001", "--reason", "끝"]),
-        0,
-        &[],
-    );
-    expect(
-        &w.cli(&["decision", "add", "--question", "열린 결정"]),
-        0,
-        &[],
-    );
+    w.dispatched("B-1", Purpose::Build, &sha, false);
+    for question in ["오래된 결정", "방금 닫은 결정", "열린 결정"] {
+        expect(&w.cli(&["decision", "add", "--question", question]), 0, &[]);
+    }
+    for id in ["D001", "D002"] {
+        expect(&w.cli(&["decision", "drop", id, "--reason", "끝"]), 0, &[]);
+    }
     let now = fullops_store::now();
     w.edit(|state| {
-        // 하위 배정: 정산된 부모(ctx_1)가 소유한 Run에 남은 dispatch(ctx_2)
-        let sub = RunId::new("run_sub").unwrap();
-        state.runs.push(Run {
-            id: sub.clone(),
-            owner: RunOwner::Dispatch(DispatchId::new("ctx_1").unwrap()),
-            coordinator: None,
-            opened_at: now,
-            closed_at: None,
-            extra: Default::default(),
-        });
-        state.dispatches[1].sub_of = Some(DispatchId::new("ctx_1").unwrap());
-        state.dispatches[1].run = sub;
-        // 예약 기록 둘: 하루 넘은 것과 방금 것
-        for (request, age) in [("req_old", 90_000), ("req_new", 10)] {
-            let mut reservation = state.dispatches[0].clone();
-            reservation.id = DispatchId::new(format!("pending:{request}")).unwrap();
-            reservation.request = request.into();
-            reservation.started_at = now - age;
-            reservation.settled = None;
-            state.dispatches.push(reservation);
+        // B-1은 앞 차수가 통합됐고 다시 배정돼 돈다(ctx_2)
+        let mut landed = state.completions[0].clone();
+        landed.id = MessageId::new("msg_b").unwrap();
+        landed.key = Some(TaskKey::new("B-1").unwrap());
+        landed.landed_at = Some(now - 50);
+        state.completions.push(landed.clone());
+        // F-1은 앞 차수의 보고가 수정 차수를 배정한 뒤에 통합됐다. O-1은 다른 역할의 보고만 통합됐다
+        landed.id = MessageId::new("msg_f").unwrap();
+        landed.key = Some(TaskKey::new("F-1").unwrap());
+        landed.received_at = now - 100_000;
+        state.completions.push(landed.clone());
+        landed.id = MessageId::new("msg_o").unwrap();
+        landed.key = Some(TaskKey::new("O-1").unwrap());
+        landed.received_at = now - 50;
+        landed.role = Some(RoleId::new("art").unwrap());
+        state.completions.push(landed);
+        // (이름, 과제, 부모의 정산, Run의 나이, 하위 배정의 나이)
+        use SettledHow::{Done, Escalated};
+        for (name, key, parent, opened, started) in [
+            ("gone", "G-1", None, 90_000, 90_000),
+            ("done", "D-1", Some(Done), 90_000, 90_000),
+            ("landed", "A-1", Some(Escalated), 90_000, 90_000),
+            ("young", "Y-1", None, 10, 10),
+            ("reused", "U-1", None, 90_000, 10),
+            ("limited", "E-1", Some(Escalated), 90_000, 90_000),
+            ("heir", "B-1", Some(Escalated), 90_000, 90_000),
+            ("fix", "F-1", Some(Escalated), 90_000, 90_000),
+            ("other", "O-1", Some(Escalated), 90_000, 90_000),
+        ] {
+            let id = DispatchId::new(format!("ctx_{name}")).unwrap();
+            let run = RunId::new(format!("run_{name}")).unwrap();
+            let mut d = state.dispatches[1].clone();
+            d.key = TaskKey::new(key).unwrap();
+            d.started_at = now - 90_000;
+            if let Some(how) = parent {
+                let mut p = d.clone();
+                p.id = id.clone();
+                p.settled = Some(Settled {
+                    how,
+                    outcome: None,
+                    message: None,
+                    at: now - 80_000,
+                    extra: Default::default(),
+                });
+                state.dispatches.push(p);
+            }
+            d.id = DispatchId::new(format!("sub_{name}")).unwrap();
+            d.started_at = now - started;
+            d.sub_of = Some(id.clone());
+            d.run = run.clone();
+            state.dispatches.push(d);
+            state.runs.push(Run {
+                id: run,
+                owner: RunOwner::Dispatch(id),
+                coordinator: None,
+                opened_at: now - opened,
+                closed_at: None,
+                extra: Default::default(),
+            });
         }
+        let mut reservation = state.dispatches[1].clone();
+        reservation.id = DispatchId::new("pending:req_old").unwrap();
+        reservation.request = "req_old".into();
+        reservation.started_at = now - 90_000;
+        state.dispatches.push(reservation);
         state.decisions[0].closed_at = Some(now - 31 * 86_400);
         // 기한이 남은 상시 승인은 닫힌 지 오래돼도 남는다
         let mut standing = state.decisions[0].clone();
-        standing.id = DecisionId::from_number(3);
+        standing.id = DecisionId::from_number(4);
         standing.status = DecisionStatus::Answered;
         standing.expires_at = Some(now + 86_400);
         state.decisions.push(standing);
-        state.snapshots[0].state = SnapshotState::Missing;
     });
 
-    let run = w.cli(&["gc", "--json"]);
-    expect(&run, 0, &[]);
-    let n = out(&run);
-    assert_eq!(
-        (
-            &n["reservations"],
-            &n["sub_dispatches_lost"],
-            &n["decisions_archived"],
-            &n["snapshots"],
-            &n["tasks_archived"]
-        ),
-        (&json!(1), &json!(1), &json!(1), &json!(1), &json!(0))
-    );
+    expect(&w.cli(&["merge", "A-1"]), 0, &[]);
     let state = w.state();
-    let ids: Vec<&str> = state.dispatches.iter().map(|d| d.id.as_str()).collect();
-    assert_eq!(ids, ["ctx_1", "ctx_2", "pending:req_new"]);
+    let left: Vec<_> = state
+        .dispatches
+        .iter()
+        .filter(|d| d.sub_of.is_some() || d.is_reservation())
+        .map(|d| (d.id.as_str(), d.settled.as_ref().map(|s| s.how)))
+        .collect();
+    // 한도로 멈춘 부모(limited)의 하위 배정이 닫히면 R-11이 통과한다. 통합된 A-1은 하위까지 보관됐다
     assert_eq!(
-        state.dispatches[1].settled.as_ref().map(|s| s.how),
-        Some(SettledHow::Lost)
+        left,
+        [
+            ("sub_gone", Some(SettledHow::Lost)),
+            ("sub_done", Some(SettledHow::Lost)),
+            ("sub_young", None),
+            ("sub_reused", None),
+            ("sub_limited", None),
+            ("sub_heir", None),
+            ("sub_fix", None),
+            ("sub_other", None),
+            ("pending:req_old", None)
+        ]
     );
+    let closed = |id: &str| {
+        let run = state.runs.iter().find(|r| r.id.as_str() == id);
+        run.unwrap().closed_at.is_some()
+    };
+    for (name, want) in [
+        ("gone", true),
+        ("done", true),
+        ("landed", true),
+        ("young", false),
+        ("reused", false),
+        ("limited", false),
+        ("heir", false),
+        ("fix", false),
+        ("other", false),
+    ] {
+        assert_eq!(closed(&format!("run_{name}")), want, "{name}");
+    }
+    let decisions: Vec<&str> = state.decisions.iter().map(|d| d.id.as_str()).collect();
+    assert_eq!(decisions, ["D002", "D003", "D004"]);
+    let archived = w.archive();
     assert!(
-        state
-            .runs
-            .iter()
-            .any(|r| r.id.as_str() == "run_sub" && r.closed_at.is_some())
+        archived.iter().any(|l| l["decision"]["id"] == "D001"),
+        "{archived:?}"
     );
-    let kept: Vec<&str> = state.decisions.iter().map(|d| d.id.as_str()).collect();
-    assert_eq!((kept, state.snapshots.len()), (vec!["D002", "D003"], 0));
-    assert_eq!(w.archive()[0]["decision"]["id"], "D001");
-    // 열린 것은 그대로다
-    assert_eq!(
-        (
-            state.pending().count(),
-            state.decisions[0].question.as_str()
-        ),
-        (1, "열린 결정")
-    );
-    assert_eq!(out(&w.cli(&["gc", "--json"]))["reservations"], 0);
 }
 
 /// 맡은 시나리오 파일(J4, L1~L5와 결정 검증·다시 실행)이 `rs` 구동기에서 보류 단계 없이 끝까지 돈다.
