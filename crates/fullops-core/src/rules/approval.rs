@@ -1129,6 +1129,7 @@ mod tests {
             ("$env:TARGET = 'a' + 'b'", "TARGET=$TARGET ?"),
             ("$env:TARGET='v'+(git describe)", "TARGET=$TARGET ?"),
             ("$env:TARGET = 'v{0}'-f(git describe)", "TARGET=$TARGET ?"),
+            ("$env:TARGET='c++'", "TARGET=c++"),
             ("$env:TARGET += 'b'", "TARGET=$TARGET ?"),
             ("$env:TARGET = Get-Content x", "TARGET=$TARGET ?"),
             ("$env:TARGET=(Get-X)", "TARGET=$TARGET ?"),
