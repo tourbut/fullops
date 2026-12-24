@@ -292,15 +292,20 @@ pub(super) fn settle_subs(
     let now_left = || left(&fullops_store::read_state(repo).yes().unwrap_or_default());
     let orca = OrcaCli::new(repo.root.clone(), Duration::from_secs(15));
     // 상태를 먼저 묻는다: 메일을 먼저 보면 그 사이에 보고하고 끝난 것을 놓친다
+    let mut reported = Vec::new();
     let (ended, mut kept): (Vec<_>, Vec<_>) = now_left().into_iter().partition(|(id, _)| {
-        orca.worker_show(id)
-            .is_ok_and(|view| view.settled() || view.liveness == "exited")
+        let Ok(view) = orca.worker_show(id) else {
+            return false;
+        };
+        if view.state == "succeeded" {
+            reported.push(id.clone());
+        }
+        view.settled() || view.liveness == "exited"
     });
     let mut read = Vec::new();
     for run in ended.iter().map(|(_, run)| run).collect::<BTreeSet<_>>() {
-        // 안 읽은 메시지와, 기록 없이 읽음이 된 메시지
-        let (Ok(unread), Ok(mail)) = (orca.check(Some(run), CheckMode::Peek), orca.inbox(run))
-        else {
+        // `check`는 그 Run의 조율자(끊긴 worker)만 부를 수 있다. `inbox`는 누구나 읽고 안 읽은 것도 준다
+        let Ok(mut messages) = orca.inbox(run) else {
             continue;
         };
         let known = fullops_store::read_state(repo).yes().unwrap_or_default();
@@ -309,16 +314,15 @@ pub(super) fn settle_subs(
                 .iter()
                 .any(|(id, _)| Some(id) == m.dispatch_id.as_ref())
         };
-        let mut messages = unread.messages;
-        messages.extend(mail.into_iter().filter(ours));
-        messages.retain(|m| !known.messages.iter().any(|k| k.id == m.id));
+        messages.retain(|m| ours(m) && !known.messages.iter().any(|k| k.id == m.id));
         record(ctx, git, run, &messages, &mut Received::default())?;
         read.push(run);
     }
     let (closing, unread): (Vec<_>, Vec<_>) = now_left()
         .into_iter()
         .filter(|(id, _)| ended.iter().any(|(e, _)| e == id))
-        .partition(|(_, run)| read.contains(&run));
+        // 보고했다는데 그 보고를 찾지 못한 것도 남긴다
+        .partition(|(id, run)| read.contains(&run) && !reported.contains(id));
     kept.extend(unread);
     let ids = |list: Vec<(DispatchId, RunId)>| list.into_iter().map(|(id, _)| id).collect();
     let closing: Vec<DispatchId> = ids(closing);

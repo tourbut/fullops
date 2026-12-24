@@ -1589,6 +1589,7 @@ fn recover_settles_subs_that_are_no_longer_running() {
         ("ctx_live", "ready", "live"),
         ("ctx_unknown", "", ""),
         ("ctx_nomail", "ready", "exited"),
+        ("ctx_lostmail", "succeeded", "exited"),
         ("ctx_key", "ready", "exited"),
         ("ctx_tree", "ready", "exited"),
     ] {
@@ -1629,9 +1630,10 @@ fn recover_settles_subs_that_are_no_longer_running() {
         "반만 했다",
         None,
     );
-    sb.orca_mail("run_s", asked);
-    sb.orca_rule(json!({"when": ["check", "run_m"], "exit": 1, "stderr": "끊김"}));
-    sb.orca_rule(json!({"when": ["orchestration", "inbox"], "stdout": {"ok": true, "result": {"messages": [done]}}}));
+    // 실제 Orca처럼 조율자가 아닌 세션의 `check --run`은 거절한다
+    sb.orca_rule(json!({"when": ["check", "--run"], "exit": 1, "stderr": "consumer_fenced"}));
+    sb.orca_rule(json!({"when": ["inbox", "run_m"], "exit": 1, "stderr": "끊김"}));
+    sb.orca_rule(json!({"when": ["inbox", "run_s"], "stdout": {"ok": true, "result": {"messages": [done, asked]}}}));
 
     let run = sb.cli(&dev, &["task", "recover", "--role", "dev", "--key", "A-1"]);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
@@ -1659,6 +1661,7 @@ fn recover_settles_subs_that_are_no_longer_running() {
             ("ctx_live", None),
             ("ctx_unknown", None),
             ("ctx_nomail", None),
+            ("ctx_lostmail", None),
             ("ctx_key", None),
             ("ctx_tree", None),
         ]
