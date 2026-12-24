@@ -2189,6 +2189,7 @@ crates/
     config.rs  plan.rs  frontmatter.rs  shell.rs  patch.rs  layout.rs   # layout.rs: `.fullops/` 안의 경로
     running.rs                 # 백그라운드 명령이 끝이 있는 결과를 기다리는가(X-01·X-03)
     facts.rs  rules/{mod,call,decide,session,prompt,tool,stop,failure}.rs  derive.rs
+    shell/split.rs  lint_rules/docs.rs  flow/{spec,metrics}.rs   # 큰 파일에서 나눈 자식 모듈. 밖에서는 부모의 경로로 쓴다
     review.rs  lint_rules.rs  code_map.rs  memo.rs  wiki.rs
     flow.rs                    # check_dispatch·check_task_new·record_message·metrics·orca_effort(C)
     messages/{mod,hook,flow,merge,lint,install}.rs   # 묶음마다 자기 파일(18.2절). mod.rs는 공통 조립 함수와 parallel_brief(A)
@@ -2204,6 +2205,7 @@ crates/
                                # cli.rs: 종료 코드·--repo·--json·거절 출력·Ctx::caller(A). assets.rs: 내장 자산의 상수(아래)
     cmd/{mod,help,route,task,plan,dispatch,wait,done,merge,merge_jobs,hold,sync,review,decision,lint,doc,board,status,why,rules,
          lead,rsi,init,mode,models,upgrade,migrate,relocate,retire,install,doctor,env,gc}.rs
+    cmd/dispatch/{cli_facts,worktree}.rs  cmd/install/{runtime,skills}.rs  cmd/migrate/{undo,finalize}.rs  cmd/review/cleanup.rs   # 자식 모듈
     assets/                    # include_str!의 원본. assets/repo/는 .fullops/의 내장 템플릿이고 그 밖은 릴리스 노트다. deps.toml의 내장 사본은 파일을 따로 두지 않고 plugin/deps.toml을 include_str!로 읽는다(assets::DEPS_TOML)
   fullops-testkit/             # dev: 임시 레포 빌더, fake-orca, fake-host, fake-curl, 시나리오 실행기
 xtask/                         # dist, bump, verify-release, orca-catalog, bench, compare, baseline
