@@ -244,7 +244,7 @@ gh api -X DELETE "repos/tourbut/fullops/rulesets/$id"
 
 ## 7. 남는 길과 영향
 
-- 관리자 계정은 ruleset을 끄거나 deploy key를 더할 수 있다. 에이전트가 그 계정으로 일하는 한 원격만으로는 막지 못한다. 이 레포에 `[approval]`을 켤 때 `deploy = ["gh api -X rulesets", "gh api -X rulesets/*", "gh api --method rulesets", "gh api --method rulesets/*", "gh repo deploy-key add", "gh secret set"]`을 함께 적으면 T-21이 사람 승인을 요구한다(조회는 막지 않는다). 이 목록이 놓치는 것: 옵션을 뒤에 적은 꼴, `-XDELETE`와 `--method=DELETE`, `gh api …/keys`로 더한 키, environment의 브랜치 정책 바꾸기.
+- 관리자 계정은 ruleset을 끄거나 deploy key를 더할 수 있다. 에이전트가 그 계정으로 일하는 한 원격만으로는 막지 못한다. 그래서 이 레포의 `.fullops/fullops.toml`은 `[approval]`에 ruleset 바꾸기와 deploy key·비밀 값 더하기를 적어 T-21이 사람 승인을 요구하게 한다(조회는 막지 않는다). 이 목록이 놓치는 것: 메서드를 적지 않고 `--input`만 준 `gh api …/rulesets`, `gh api …/keys`로 더한 키, environment의 브랜치 정책 바꾸기.
 - PR은 자기 워크플로를 고칠 수 있어 `gate`를 늘 통과로 바꿀 수 있다. 리뷰와 병합 전 diff로 본다.
 - `fullops merge`는 기준 브랜치에 바로 push한다. 이 레포는 기준이 main인 병합을 PR로 하므로 지금은 걸리지 않는다. 기준이 main인 checkout에서 `fullops merge`를 쓰면 push가 거절되고 완료 보고는 통합 대기로 남는다.
 
