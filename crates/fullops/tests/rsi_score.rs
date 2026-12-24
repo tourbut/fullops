@@ -67,6 +67,10 @@ impl World {
     }
 
     fn cli(&self, session: &str, args: &[&str]) -> Run {
+        // 회차는 시작한 초로 가린다: 같은 초에 두 번 열지 않는다
+        if args.starts_with(&["rsi", "tick"]) {
+            next_second();
+        }
         let env = [("ORCA_AGENT_SESSION_ID", session)];
         self.sb.fullops(&self.lead, args, &env, b"")
     }
