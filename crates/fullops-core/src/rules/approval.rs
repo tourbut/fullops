@@ -1124,6 +1124,7 @@ mod tests {
             ("$env:TARGET = ''; (Get-X)", "TARGET="),
             ("$env:TARGET = & ./x.ps1", "TARGET=$TARGET ?"),
             ("$env:TARGET=& ./x.ps1", "TARGET=$TARGET ?"),
+            ("$env:TARGET+=''", "TARGET=$TARGET ?"),
             ("$env:Path += ';C:/x'; $env:TARGET = $null", "TARGET="),
             ("$env:TARGET = $true", "TARGET=True"),
         ] {

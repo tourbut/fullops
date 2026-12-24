@@ -194,9 +194,10 @@ fn power_env(
             Some((format!("{name}={value}"), !open))
         }
         (None, _)
-            if ["''", "\"\""]
-                .iter()
-                .any(|empty| command.contains(&format!("{}{empty}", tokens[0].text))) =>
+            if !sum
+                && ["''", "\"\""]
+                    .iter()
+                    .any(|empty| command.contains(&format!("{}{empty}", tokens[0].text))) =>
         {
             Some((format!("{name}="), true))
         }
