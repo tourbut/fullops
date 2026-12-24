@@ -1,6 +1,6 @@
 ---
 name: fullops-deliverables
-description: FullOps setup이 완료된 레포에서 기획·설계·구현·이행 산출물 13종을 작성하거나 개발 결과와 문서의 추적성을 검증할 때 사용한다.
+description: FullOps 레포에서 기획·설계·구현·이행 산출물 13종을 쓰거나 추적성을 검증할 때.
 ---
 
 # 개발 산출물

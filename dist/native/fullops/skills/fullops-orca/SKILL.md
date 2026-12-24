@@ -1,6 +1,6 @@
 ---
 name: fullops-orca
-description: FullOps setup이 완료된 레포에서 요청 라우팅·Orca worker 배정·bootstrap·dispatch·질문 전달·report·검토 및 병합을 운영할 때 사용한다.
+description: FullOps 레포에서 요청 분류, Orca worker 배정, 질문 전달과 사용자 결정, 검토와 병합을 할 때.
 ---
 
 # Orca 운영
@@ -25,7 +25,7 @@ fullops route <KEY> (--request-file <경로> | --request "<글>")
 2. 분류를 바꿀 때는 `--force --class <값> --role <역할> --reason "<근거>"`로 바꾼다. `unresolved`는 배정할 수 없다. `direct`는 파일 소유권·완료 기준·검증 명령이 요청만으로 분명하고 한 역할 안에서 끝나는 작업이다(버그 한 건, 문구·수치 변경, 기존 패턴을 따르는 기능, 에셋 교체). 설계 판단이 필요하거나 공유 계약(API·스키마·데이터 형식·씬 구조)을 바꾸거나 여러 역할에 걸치거나 요청이 모호하면 `design`이다. 지시서를 쓰다가 셋 중 하나라도 못 정하면 `design`으로 바꾼다. `routing = "split"`이면 확정된 제품 요구 안의 기술 작업은 기술 난도와 무관하게 담당 worker(`direct`)에, 제품 규칙·범위 변경만 제품 기획 역할(`product`)에 보낸다.
 3. 모델은 `fullops.toml`의 `[models].<역할>` 후보에서 고르고 `--agent --model --effort`를 셋 다 준다. 목록 밖이면 `--why "<근거>"`를 붙인다. 고르는 기준과 리뷰 모델은 [models.md](models.md)에 있다.
 4. 분류만 하고 턴을 끝내면 종료가 막힌다. 배정하거나, 지금 할 수 없으면 `PLANS.md`에 대기 행으로 적는다(`fullops plan add`).
-5. 지시서 작성은 `fullops-work`를 따른다. `design`·`product` 과제의 다른 역할 지시서는 설계 역할이 쓴다.
+5. 지시서 작성은 `fullops-work`의 `handover.md`를 따른다. `design`·`product` 과제의 다른 역할 지시서는 설계 역할이 쓴다.
 
 ## dispatch
 
@@ -51,7 +51,7 @@ fullops wait [--run <ID>] [--ack <메시지 ID>]... [--max-minutes <N>] [--no-wa
 - worker가 실행 중이면 턴을 끝낸다. Orca가 메일이 올 때 lead를 깨운다. 깨어나면 `fullops wait --run <R>`로 받는다. Orca가 깨우는 세션에서는 이 명령이 기다리지 않고 받은 것만 돌려준다.
 - Orca가 깨울 수 없는 세션(세션 핸들이 없는 세션)은 턴을 끝내기 전에 `fullops wait --run <R>`를 백그라운드로 한 번 걸어 둔다. 백그라운드 명령이 세션을 깨우지 않는 호스트는 포그라운드로 기다린다. 대기 없이 턴을 끝내면 종료가 막힌다(X-05).
 - 새 lead 세션은 `fullops wait --run <R>`로 이전 세션이 연 Run을 이어받는다. 열린 Run은 `fullops status`에 나온다.
-- lead 세션을 바꾸기 전에 `fullops lead handover [--promise "<외부에 약속한 것>"]…`로 인수인계 파일을 쓴다. 진행 중 과제와 담당, 리뷰, 병합 대기, 배포 대기, 사용자 결정 대기, 약속, 준비된 행, 열린 Run, 놀고 있는 역할이 들어간다. `--promise`를 주지 않으면 앞 파일의 약속을 잇는다. 새 세션의 `fullops status`가 그 파일 경로를 알려 준다.
+- lead 세션을 바꾸기 전에 외부에 약속한 것을 `.fullops/PLANS.md`에 적는다. 새 세션은 `fullops status`와 `fullops status --summary`로 진행 중 과제와 담당, 리뷰, 병합 대기, 결정, 열린 Run을 본다.
 - 반환값의 `actionable`이 처리할 메시지이고 `next`가 다음 할 일이다.
 - `ack_by`가 `merge`인 완료 보고는 `fullops merge <KEY>`가 처리 표시까지 한다. 그 밖(리뷰 보고, 실패 보고, 질문, escalation)은 처리한 뒤 `fullops wait --run <R> --ack <메시지 ID> --no-wait`로 표시한다. 표시하지 않은 메시지가 남으면 종료가 막힌다.
 
@@ -75,7 +75,7 @@ fullops merge <KEY> [--completion <메시지 ID>] [--accept-missing-lint "<사�
 2. 종료 코드 3은 사람 손이 필요하다는 뜻이다. 대규모 변경이면 리뷰 결정이 열린다(`fullops-review`). 충돌이면 기본 워크트리에서 해결한 뒤 `fullops merge <KEY> --continue`, 포기는 `--abort`다.
 3. 종료 코드 4(fetch·push 실패)는 다시 실행하면 남은 단계만 한다.
 4. 병합 뒤 lint가 실패하면 병합이 되돌려진다. 수정 배정(`fullops task reopen` 뒤 `fullops dispatch <KEY> --purpose fix`)이나 보류로 간다. 등록 명령이 이 PC에서 시작조차 못 한 것(`LINT-ENV`: 실행 파일 없음, 종료 127)은 코드 실패가 아니라 병합을 되돌리지 않는다. 환경을 고칠 때까지 `fullops hold`로 미루고 `fullops doctor`로 실행 파일을 확인한다.
-5. 지금 병합하지 않을 보고는 `fullops hold <KEY> --reason "<사유>" --owner "<담당>" --resume "<재개 조건>"`으로 보류한다. 재개는 `fullops resume <KEY>`다. 보류는 병합 완료가 아니다. 레포 정책으로 병합을 한동안 미뤄야 하면 `fullops hold --all --reason … --owner … --resume …`로 레포 전체를 보류하고, 풀 때 `fullops resume --all --merge`로 한꺼번에 백그라운드 병합한다. `fullops.toml`의 `[integration] auto_merge_on_accept = true`면 lead의 `fullops review check`가 수락 뒤 바로 백그라운드 병합을 띄운다(기본 꺼짐).
+5. 지금 병합하지 않을 보고는 `fullops hold <KEY> --reason "<사유>" --owner "<담당>" --resume "<재개 조건>"`으로 보류한다. 재개는 `fullops resume <KEY>`다. 보류는 병합 완료가 아니다. 보고 전의 worker에게 기다리라고 할 때도 같은 명령이다: 적어 두면 그 worker의 종료가 막히지 않는다. 풀 때 `resume`하고 이어 가라고 알린다. 레포 정책으로 병합을 한동안 미뤄야 하면 `fullops hold --all --reason … --owner … --resume …`로 레포 전체를 보류하고, 풀 때 `fullops resume --all --merge`로 한꺼번에 백그라운드 병합한다. `fullops.toml`의 `[integration] auto_merge_on_accept = true`면 lead의 `fullops review check`가 수락 뒤 바로 백그라운드 병합을 띄운다(기본 꺼짐).
 6. 예약된 워크트리 동기화는 `fullops sync [--role <역할>]`이고 lead 자신의 브랜치는 `fullops sync --self`다. 강제 reset과 삭제는 쓰지 않는다.
 7. 미통합 완료 보고를 두고 턴을 끝내면 종료가 막힌다. 병합하거나 보류한다.
 
