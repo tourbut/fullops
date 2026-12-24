@@ -10,5 +10,5 @@
 - 과제가 끝나면 `fullops done`이 출력한 본문으로 preamble의 `worker_done`을 한 번 보낸다.
 - 배정은 `fullops dispatch`, 완료 보고의 병합은 `fullops merge`로만 한다.
 - lead는 사용자에게 질문 카드로만 묻고 추천안을 1번에 `(추천)`으로 둔다. 답은 `fullops decision answer <ID>`로 적는다. 카드 도구가 없으면 묻기 전에 `fullops decision add`로 적는다.
-- 막히면 `fullops why`를 본다.
+- 막히면 `fullops why`.
 <!-- fullops:end -->
