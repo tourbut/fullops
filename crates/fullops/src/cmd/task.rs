@@ -473,7 +473,13 @@ fn recover(ctx: &Ctx, options: Options) -> Result<u8, CliError> {
             .map(|d| (d.id.clone(), d.run.clone()))
             .collect()
     };
-    for id in super::wait::settle_subs(ctx, &git, &left)? {
+    let (closed, kept) = super::wait::settle_subs(ctx, &git, &left)?;
+    for id in closed {
+        ctx.note(&format!(
+            "하위 배정 `{id}`은 보고 없이 끝나 닫았다. 맡긴 일이 끝났는지 확인한다."
+        ));
+    }
+    for id in kept {
         ctx.note(&format!(
             "하위 배정 `{id}`은 남겼다. 아직 돌고 있거나 Orca에 확인하지 못했다. 끝난 뒤 이 명령을 다시 실행한다."
         ));

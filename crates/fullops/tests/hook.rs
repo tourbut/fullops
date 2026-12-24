@@ -2910,6 +2910,12 @@ fn advised_commands_are_not_refused_for_the_seat() {
             "Write",
             json!({"file_path": inbox, "content": "# A-9\n"}),
         ));
+        if who != "lead" && !detach {
+            let new = [
+                "task", "new", "--key", "R-1", "--role", "dev", "--goal", "g",
+            ];
+            texts.push(h.sb.fullops(&dir, &new, &env, b"").stderr);
+        }
         // 배정을 받은 자리는 X-03, 역할이 있는 자리는 X-01로 막힌다
         texts.push(reason(&h.stop(who, "s", &env)).to_string());
         h.commit(who, "src/new.rs", "fn main() {}\n");

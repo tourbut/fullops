@@ -1580,17 +1580,34 @@ fn recover_settles_subs_that_are_no_longer_running() {
     let mut run = st["runs"][0].clone();
     (run["id"], run["owner"]) = (json!("run_s"), json!("dispatch:ctx_1"));
     st["runs"].as_array_mut().unwrap().push(run);
-    for (id, ended, liveness) in [
-        ("ctx_done", true, "exited"),
-        ("ctx_dead", false, "exited"),
-        ("ctx_live", false, "live"),
+    // (하위 배정, Orca의 state, liveness)
+    for (id, orca, liveness) in [
+        ("ctx_done", "succeeded", "exited"),
+        ("ctx_dead", "ready", "exited"),
+        ("ctx_failed", "failed", "live"),
+        ("ctx_asked", "ready", "exited"),
+        ("ctx_live", "ready", "live"),
+        ("ctx_unknown", "", ""),
+        ("ctx_nomail", "ready", "exited"),
+        ("ctx_key", "ready", "exited"),
+        ("ctx_tree", "ready", "exited"),
     ] {
         let mut sub = st["dispatches"][0].clone();
         (sub["id"], sub["run"]) = (json!(id), json!("run_s"));
         (sub["sub_of"], sub["task_id"]) = (json!("ctx_1"), json!(format!("task_{id}")));
+        match id {
+            "ctx_nomail" => sub["run"] = json!("run_m"),
+            "ctx_key" => sub["key"] = json!("B-1"),
+            "ctx_tree" => sub["worktree"] = json!(path_slashes(&sb.path("lead"))),
+            _ => {}
+        }
         st["dispatches"].as_array_mut().unwrap().push(sub);
-        let view = orca_shapes::worker("run_s", id, "t", "term_s", ended, liveness);
-        sb.orca_rule(json!({"when": ["worker-show", id], "stdout": {"ok": true, "result": view}}));
+        let mut view = orca_shapes::worker("run_s", id, "t", "term_s", false, liveness);
+        view["state"] = json!(orca);
+        sb.orca_rule(match orca {
+            "" => json!({"when": ["worker-show", id], "exit": 1, "stderr": "끊김"}),
+            _ => json!({"when": ["worker-show", id], "stdout": {"ok": true, "result": view}}),
+        });
     }
     let path = sb.path("lead").join(".git/fullops/state.json");
     std::fs::write(&path, st.to_string()).unwrap();
@@ -1603,26 +1620,59 @@ fn recover_settles_subs_that_are_no_longer_running() {
         "맡은 파일 끝",
         Some("succeeded"),
     );
+    let asked = orca_shapes::message(
+        "msg_q",
+        "escalation",
+        "ctx_asked",
+        "task_ctx_asked",
+        "막힘",
+        "반만 했다",
+        None,
+    );
+    sb.orca_mail("run_s", asked);
+    sb.orca_rule(json!({"when": ["check", "run_m"], "exit": 1, "stderr": "끊김"}));
     sb.orca_rule(json!({"when": ["orchestration", "inbox"], "stdout": {"ok": true, "result": {"messages": [done]}}}));
 
     let run = sb.cli(&dev, &["task", "recover", "--role", "dev", "--key", "A-1"]);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let told = |id: &str| run.stderr.contains(&format!("`{id}`"));
     assert!(
-        run.stderr.contains("`ctx_live`") && !run.stderr.contains("`ctx_dead`"),
+        told("ctx_live") && told("ctx_dead") && !told("ctx_done") && !told("ctx_key"),
         "{}",
         run.stderr
     );
     let st = state(sb);
-    let how: Vec<&Value> = (0..4)
-        .map(|i| &st["dispatches"][i]["settled"]["how"])
+    let how: Vec<(&str, Option<&str>)> = st["dispatches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| (d["id"].as_str().unwrap(), d["settled"]["how"].as_str()))
         .collect();
     assert_eq!(
         how,
-        [&json!("lost"), &json!("done"), &json!("lost"), &Value::Null]
+        [
+            ("ctx_1", Some("lost")),
+            ("ctx_done", Some("done")),
+            ("ctx_dead", Some("lost")),
+            ("ctx_failed", Some("lost")),
+            ("ctx_asked", Some("escalated")),
+            ("ctx_live", None),
+            ("ctx_unknown", None),
+            ("ctx_nomail", None),
+            ("ctx_key", None),
+            ("ctx_tree", None),
+        ]
     );
-    // 이어받은 배정이 읽을 보고는 처리 표시 없이 남고 Run도 열려 있다(R-11, X-05)
-    assert_eq!(st["messages"][0]["id"], "msg_s");
-    assert!(st["messages"][0]["acked_at"].is_null() && st["runs"][1]["closed_at"].is_null());
+    // 이어받은 배정이 읽을 메시지는 처리 표시 없이 남고 Run도 열려 있다(R-11, X-05)
+    let unread: std::collections::BTreeSet<&str> = st["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["acked_at"].is_null())
+        .map(|m| m["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(unread, ["msg_q", "msg_s"].into());
+    assert!(st["runs"][1]["closed_at"].is_null());
 }
 
 #[test]

@@ -280,29 +280,52 @@ fn record_missed(
     record(ctx, git, run, &missed, received)
 }
 
-/// 끊긴 부모가 남긴 하위 배정(`left`)을 정산한다. 보고했으면 기록해 이어받은 배정이 읽게 하고, 보고 없이 끝났으면 `lost`다.
-/// 도는 것과 Orca에 확인하지 못한 것은 남긴다: 닫으면 그 보고 없이 `fullops done`이 통과한다(R-11). 남긴 것을 돌려준다.
+/// 끊긴 부모가 남긴 하위 배정(`left`)을 정산하고 `(보고 없이 닫은 것, 남긴 것)`을 돌려준다.
+/// Orca가 끝났다고 하고 그 Run의 메일을 모두 기록한 뒤에만 닫는다: 이어받은 배정이 그 메시지를 읽어야 `fullops done`이 통과한다(R-11).
+/// 도는 것과 Orca에 확인하지 못한 것은 남긴다.
 pub(super) fn settle_subs(
     ctx: &Ctx,
     git: &GitCli,
     left: &dyn Fn(&State) -> Vec<(DispatchId, RunId)>,
-) -> Result<Vec<DispatchId>, CliError> {
+) -> Result<(Vec<DispatchId>, Vec<DispatchId>), CliError> {
     let repo = ctx.repo()?;
     let now_left = || left(&fullops_store::read_state(repo).yes().unwrap_or_default());
     let orca = OrcaCli::new(repo.root.clone(), Duration::from_secs(15));
-    let runs: BTreeSet<RunId> = now_left().into_iter().map(|(_, run)| run).collect();
-    for run in &runs {
-        record_missed(ctx, git, &orca, run, &mut Received::default())?;
+    // 상태를 먼저 묻는다: 메일을 먼저 보면 그 사이에 보고하고 끝난 것을 놓친다
+    let (ended, mut kept): (Vec<_>, Vec<_>) = now_left().into_iter().partition(|(id, _)| {
+        orca.worker_show(id)
+            .is_ok_and(|view| view.settled() || view.liveness == "exited")
+    });
+    let mut read = Vec::new();
+    for run in ended.iter().map(|(_, run)| run).collect::<BTreeSet<_>>() {
+        // 안 읽은 메시지와, 기록 없이 읽음이 된 메시지
+        let (Ok(unread), Ok(mail)) = (orca.check(Some(run), CheckMode::Peek), orca.inbox(run))
+        else {
+            continue;
+        };
+        let known = fullops_store::read_state(repo).yes().unwrap_or_default();
+        let ours = |m: &OrcaMessage| {
+            ended
+                .iter()
+                .any(|(id, _)| Some(id) == m.dispatch_id.as_ref())
+        };
+        let mut messages = unread.messages;
+        messages.extend(mail.into_iter().filter(ours));
+        messages.retain(|m| !known.messages.iter().any(|k| k.id == m.id));
+        record(ctx, git, run, &messages, &mut Received::default())?;
+        read.push(run);
     }
-    let (exited, kept): (Vec<_>, Vec<_>) =
-        now_left().into_iter().map(|(id, _)| id).partition(|id| {
-            orca.worker_show(id)
-                .is_ok_and(|view| !view.settled() && view.liveness == "exited")
-        });
-    if !exited.is_empty() {
+    let (closing, unread): (Vec<_>, Vec<_>) = now_left()
+        .into_iter()
+        .filter(|(id, _)| ended.iter().any(|(e, _)| e == id))
+        .partition(|(_, run)| read.contains(&run));
+    kept.extend(unread);
+    let ids = |list: Vec<(DispatchId, RunId)>| list.into_iter().map(|(id, _)| id).collect();
+    let closing: Vec<DispatchId> = ids(closing);
+    if !closing.is_empty() {
         ctx.update_state(None, |s| {
             for d in &mut s.dispatches {
-                if d.settled.is_none() && exited.contains(&d.id) {
+                if d.settled.is_none() && closing.contains(&d.id) {
                     d.settled = Some(Settled {
                         how: SettledHow::Lost,
                         outcome: None,
@@ -314,7 +337,7 @@ pub(super) fn settle_subs(
             }
         })?;
     }
-    Ok(kept)
+    Ok((closing, ids(kept)))
 }
 
 pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
