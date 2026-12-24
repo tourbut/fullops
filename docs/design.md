@@ -2191,7 +2191,7 @@ crates/
     facts.rs  rules/{mod,call,decide,session,prompt,tool,stop,failure}.rs  derive.rs
     lint_rules/docs.rs  flow/{spec,metrics}.rs   # 큰 파일에서 나눈 자식 모듈. 밖에서는 부모의 경로로 쓴다
     review.rs  lint_rules.rs  code_map.rs  memo.rs  wiki.rs
-    flow.rs                    # check_dispatch·check_task_new·record_message(C). metrics와 orca_effort·spec은 아래 자식 모듈
+    flow.rs                    # check_dispatch·check_task_new·record_message(C). metrics와 orca_effort·spec은 flow/ 아래 자식 모듈
     messages/{mod,hook,flow,merge,lint,install}.rs   # 묶음마다 자기 파일(18.2절). mod.rs는 공통 조립 함수와 parallel_brief(A)
     explore.rs                 # 기록에 남겨도 되는 경로와 글(8.14절)
     deps.rs                    # HOST_COMMANDS·install_plan·grok_hook_json(F가 맡는다). Deps 타입은 model.rs에 있고(A), 파일 읽기·TOML 해석·필드 검증은 fullops-store::load_deps가 한다(A)
