@@ -33,7 +33,7 @@
 
 | 안 | 바꿀 것 | 드는 품 | 판단 |
 |---|---|---|---|
-| A. 쓰기 deploy key | `release.yml` 스무 줄 안팎, `ci.yml` 스무 줄 안팎, 키와 environment 하나 | PR 하나, `dry_run` 한 번, 2단계 앞의 예행 한 번 | **추천**. 배포본을 main에 두는 지금 방식이 그대로다 |
+| A. 쓰기 deploy key | `release.yml` 마흔 줄 안팎(push를 다른 잡으로 뗀다), `ci.yml` 스무 줄 안팎, 키와 environment 하나 | PR 하나, `dry_run` 한 번, 2단계 앞의 예행 한 번 | **추천**. 배포본을 main에 두는 지금 방식이 그대로다 |
 | B. 전용 GitHub App | 앱을 만들어 설치하고 토큰을 받는 단계 | A에 앱 관리와 개인 키 보관이 더 든다 | 앱이 이미 있을 때만 |
 | C. 배포본도 PR로 | 릴리스를 PR 만들기와 병합 뒤 태그로 나눈다 | 워크플로를 둘로 쪼갠다. `GITHUB_TOKEN`이 만든 PR에서는 CI가 저절로 돌지 않아 결국 다른 토큰이 든다 | 접음 |
 | D. 배포본을 다른 브랜치나 태그에 | 마켓플레이스 카탈로그와 `npx github:` 설치 경로가 main을 읽지 않게 바꾼다 | 이미 설치한 사용자의 갱신 경로까지 바뀐다 | 접음 |
@@ -72,7 +72,7 @@
       RELEASE_DEPLOY_KEY: ${{ secrets.RELEASE_DEPLOY_KEY }}
 ```
 
-`.github/workflows/release.yml`:
+`.github/workflows/release.yml`. 키를 쓰는 push를 잡 하나로 뗀다. `dist` 잡은 npm 패키지와 받은 프로그램을 돌리므로 같은 러너에 키를 두지 않는다.
 
 ```yaml
 on:
@@ -80,30 +80,60 @@ on:
     inputs: # 지금 그대로
     secrets:
       RELEASE_DEPLOY_KEY:
-        required: true
+        required: false # 비었으면 push 단계가 멈춘다
 
-  dist:
-    # 키는 main에서 도는 실제 릴리스만 받는다. dry_run은 main 밖에서도 돌므로 키 없는 environment를 쓴다
-    environment: ${{ inputs.dry_run && 'release-dry-run' || 'release' }}
+  # dist 잡: 마지막 단계(`main 커밋과 태그와 GitHub Release`)를 떼고 만든 것을 넘긴다. tar가 실행 비트를 지킨다
+      - name: 배포본 묶기
+        if: ${{ !inputs.dry_run }}
+        run: tar cf "$RUNNER_TEMP/dist.tar" dist/native/fullops .claude-plugin/marketplace.json .agents/plugins/marketplace.json orca-catalog.json
+      - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.dry_run }}
+        with:
+          name: release-dist
+          path: ${{ runner.temp }}/dist.tar
+          if-no-files-found: error
+
+  push:
+    needs: dist
+    if: ${{ !inputs.dry_run }}
+    environment: release # main에서 도는 이 잡만 키를 받는다
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-dist
+          path: ${{ runner.temp }}
+      - run: rm -rf dist/native/fullops && tar xf "$RUNNER_TEMP/dist.tar"
+      - name: main 커밋과 태그와 GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY_KEY: ${{ secrets.RELEASE_DEPLOY_KEY }}
+        run: | # 지금의 글에서 아래만 바꾼다
 ```
 
-마지막 단계(`main 커밋과 태그와 GitHub Release`)는 env에 `DEPLOY_KEY: ${{ secrets.RELEASE_DEPLOY_KEY }}`를 더하고 push만 바꾼다. 키는 이 단계에서만 읽는다: 앞 단계는 npm 패키지와 받은 프로그램을 돌린다.
-
 ```bash
+# 맨 앞에 더한다
 [ -n "$DEPLOY_KEY" ] || { echo "RELEASE_DEPLOY_KEY가 비어 있다"; exit 1; }
 key="$RUNNER_TEMP/release_key"
+trap 'rm -f "$key"' EXIT
 (umask 077; printf '%s\n' "$DEPLOY_KEY" > "$key")
 gh api meta --jq '.ssh_keys[]|"github.com \(.)"' > "$RUNNER_TEMP/known_hosts"
 export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts"
-trap 'rm -f "$key"' EXIT
-# 커밋 메시지 끝에 [skip ci]를 붙인다
-git diff --cached --quiet || git commit -q -m "릴리스: fullops $VERSION 배포본과 카탈로그 [skip ci]"
+# 커밋과 push 줄을 바꾼다. [skip ci]는 제목이 아니라 본문에 둔다
+git diff --cached --quiet || git commit -q -m "릴리스: fullops $VERSION 배포본과 카탈로그" -m "[skip ci]"
 git push "git@github.com:$GITHUB_REPOSITORY.git" HEAD:main && break
 ```
 
 `[skip ci]`가 필요한 까닭: `GITHUB_TOKEN`의 push는 워크플로를 깨우지 않지만 deploy key의 push는 깨운다. 그 실행은 태그가 생기기 전에 "태그 없는 판"으로 읽어 릴리스를 한 번 더 부를 수 있다.
 
 ## 4. 적용
+
+순서: 4.1 → 4.2 → 4.3 → 3절의 PR 병합 → 4.4. 3절을 4.2보다 먼저 병합하면 깃허브가 브랜치 정책이 없는 `release` environment를 스스로 만들고, 키가 없어 다음 릴리스가 멈춘다. 4.2와 4.3은 같은 터미널에서 잇달아 하고 키 파일은 거기서 지운다. 4.4는 `$dir/rules.json`만 쓴다.
 
 ### 4.1 1단계: 지금 걸어도 되는 것
 
@@ -132,7 +162,7 @@ gh api -X POST repos/tourbut/fullops/environments/release/deployment-branch-poli
 gh secret set RELEASE_DEPLOY_KEY -R tourbut/fullops --env release < "$dir/key"
 ```
 
-4.3의 예행이 끝나면 `rm -rf "$dir"`로 지운다.
+키 파일은 4.3의 예행에 쓰고 곧바로 지운다.
 
 ### 4.3 예행: 같은 규칙을 버리는 브랜치에
 
@@ -166,6 +196,7 @@ GIT_SSH_COMMAND="ssh -i $dir/key -o IdentitiesOnly=yes" \
 
 gh api -X DELETE repos/tourbut/fullops/rulesets/<예행 ID>
 git push origin --delete ruleset-rehearsal
+rm -f "$dir/key" "$dir/key.pub"
 ```
 
 둘 가운데 하나라도 다르면 4.4로 가지 않는다.
@@ -177,6 +208,7 @@ git push origin --delete ruleset-rehearsal
 ```bash
 id=$(gh api repos/tourbut/fullops/rulesets --jq '.[]|select(.name=="main-protection").id')
 gh api -X PUT "repos/tourbut/fullops/rulesets/$id" --input "$dir/rules.json"
+rm -rf "$dir"
 ```
 
 이때 열려 있던 PR은 main을 한 번 합쳐야 `gate`가 생긴다.
@@ -190,7 +222,7 @@ gh api -X PUT "repos/tourbut/fullops/rulesets/$id" --input "$dir/rules.json"
 | 다른 브랜치는 그대로다 | `gh api repos/tourbut/fullops/rules/branches/dev --jq length` | `0` |
 | 직접 push 거절 | 4.3의 예행 | `GH013` |
 | PR 병합 통과 | 다음 보통 PR을 `gh pr merge` | `gate`가 통과하면 병합된다 |
-| 릴리스 push 통과 | 4.3의 deploy key push, 그리고 다음 릴리스의 `dist` 잡 | main 끝에 `릴리스: … [skip ci]` 커밋과 태그가 있다 |
+| 릴리스 push 통과 | 4.3의 deploy key push, 그리고 다음 릴리스의 `push` 잡 | main 끝에 `릴리스: …` 커밋과 태그가 있다. 그 커밋으로 CI가 다시 돌지 않는다 |
 
 릴리스 push는 다음 릴리스에서야 끝까지 확인된다. 그때 push가 거절되면 태그도 Release도 생기지 않는다(만드는 순서가 push 뒤다). 6절로 되돌리고 `gh workflow run release.yml -f version=<판>`으로 다시 돌린다.
 
@@ -198,17 +230,20 @@ gh api -X PUT "repos/tourbut/fullops/rulesets/$id" --input "$dir/rules.json"
 
 ```bash
 id=$(gh api repos/tourbut/fullops/rulesets --jq '.[]|select(.name=="main-protection").id')
-gh api -X PUT "repos/tourbut/fullops/rulesets/$id" -f enforcement=disabled   # 잠깐 끄기
-gh api -X DELETE "repos/tourbut/fullops/rulesets/$id"                        # 없애기
+# 잠깐 끄기. 다시 켤 때는 disabled를 active로 바꿔 부른다. 규칙을 빠뜨리지 않게 전체를 보낸다
+gh api "repos/tourbut/fullops/rulesets/$id" --jq '{name,target,enforcement:"disabled",bypass_actors,conditions,rules}' |
+  gh api -X PUT "repos/tourbut/fullops/rulesets/$id" --input - --jq .enforcement
+# 없애기
+gh api -X DELETE "repos/tourbut/fullops/rulesets/$id"
 ```
 
-키까지 거둘 때는 `gh repo deploy-key list -R tourbut/fullops`에서 ID를 보고 `gh repo deploy-key delete <ID>`, `gh secret delete RELEASE_DEPLOY_KEY --env release`를 한다. 3절의 워크플로는 남겨 두면 키가 없어 릴리스가 실패하므로 함께 되돌린다.
+키까지 거둘 때는 `gh repo deploy-key list -R tourbut/fullops`에서 ID를 보고 `gh repo deploy-key delete <ID> -R tourbut/fullops`, `gh secret delete RELEASE_DEPLOY_KEY -R tourbut/fullops --env release`를 한다. 3절의 워크플로는 남겨 두면 키가 없어 릴리스가 실패하므로 함께 되돌린다.
 
 급히 고칠 때도 PR과 `gate`를 거친다. 규칙을 끄는 것은 주인이 정한다.
 
 ## 7. 남는 길과 영향
 
-- 관리자 계정은 ruleset을 끄거나 deploy key를 더할 수 있다. 에이전트가 그 계정으로 일하는 한 원격만으로는 막지 못한다. 이 레포에 `[approval]`을 켤 때 `deploy = ["gh api -X rulesets", "gh api -X rulesets/*", "gh api --method rulesets", "gh api --method rulesets/*", "gh repo deploy-key add", "gh secret set"]`을 함께 적으면 T-21이 사람 승인을 요구한다(조회는 막지 않는다. 옵션을 뒤에 적은 꼴은 놓친다).
+- 관리자 계정은 ruleset을 끄거나 deploy key를 더할 수 있다. 에이전트가 그 계정으로 일하는 한 원격만으로는 막지 못한다. 이 레포에 `[approval]`을 켤 때 `deploy = ["gh api -X rulesets", "gh api -X rulesets/*", "gh api --method rulesets", "gh api --method rulesets/*", "gh repo deploy-key add", "gh secret set"]`을 함께 적으면 T-21이 사람 승인을 요구한다(조회는 막지 않는다). 이 목록이 놓치는 것: 옵션을 뒤에 적은 꼴, `-XDELETE`와 `--method=DELETE`, `gh api …/keys`로 더한 키, environment의 브랜치 정책 바꾸기.
 - PR은 자기 워크플로를 고칠 수 있어 `gate`를 늘 통과로 바꿀 수 있다. 리뷰와 병합 전 diff로 본다.
 - `fullops merge`는 기준 브랜치에 바로 push한다. 이 레포는 기준이 main인 병합을 PR로 하므로 지금은 걸리지 않는다. 기준이 main인 checkout에서 `fullops merge`를 쓰면 push가 거절되고 완료 보고는 통합 대기로 남는다.
 

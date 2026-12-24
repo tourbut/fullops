@@ -5,7 +5,7 @@
 use super::decision::{self, Ask};
 use super::hold::{
     ack, archive_done, fetch, is_record, known, landing, load_state, mark_landed, pick, refused,
-    task_key, value,
+    sweep_old, task_key, value,
 };
 use super::merge_jobs;
 use super::review::{self, Evidence};
@@ -757,6 +757,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             ack(state, now, |m| {
                 m.kind == "worker_done" && m.dispatch.as_ref().is_some_and(|d| ours.contains(d))
             });
+            sweep_old(repo, state, now);
             archive_done(repo, state);
         })?;
     } else {

@@ -16,7 +16,7 @@ content = "---\nname: caveman\ndescription: 짧게 말한다\n---\n# caveman\n\n
 [[step]]
 act = "session_starts"
 session = "has"
-expect = { verdict = "context", flow = "continues", escape = "군말 없이 답부터 말한다" }
+expect = { verdict = "context", flow = "continues", escape = "SKILL.md`를 읽는다)" }
 
 [[step]]
 act = "session_starts"

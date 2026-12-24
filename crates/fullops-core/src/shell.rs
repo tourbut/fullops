@@ -385,7 +385,12 @@ pub(crate) fn parse(command: &str, dialect: Dialect) -> Option<Line> {
                 i = j + 2;
                 continue;
             }
-            '<' if dialect == Dialect::Bash && at(i + 1) == Some('<') && at(i + 2) != Some('<') => {
+            // `<<<`의 둘째 글자부터가 here-doc으로 보이지 않게 앞 글자도 본다
+            '<' if dialect == Dialect::Bash
+                && at(i + 1) == Some('<')
+                && at(i + 2) != Some('<')
+                && (i == 0 || at(i - 1) != Some('<')) =>
+            {
                 flush!();
                 let mut j = i + 2;
                 let tabs = at(j) == Some('-');
@@ -412,7 +417,12 @@ pub(crate) fn parse(command: &str, dialect: Dialect) -> Option<Line> {
                 continue;
             }
             // 앞 낱말에 붙은 방향 바꾸기(`echo x>>log`)를 뗀다. `2>`, `>>`의 앞 글자는 그 일부다
-            '<' | '>' if current.as_ref().is_some_and(|t| !bare_arrow(&t.text)) => {
+            // 길이를 묶지 않으면 `>`가 수만 자 이어진 글이 hook의 기한을 넘긴다
+            '<' | '>'
+                if current
+                    .as_ref()
+                    .is_some_and(|t| t.text.len() > 16 || !bare_arrow(&t.text)) =>
+            {
                 flush!();
                 push!(c);
             }
@@ -468,7 +478,7 @@ pub(crate) fn var_name(text: &str) -> Option<&str> {
     ok.then_some(name)
 }
 
-fn is_name(text: &str) -> bool {
+pub(crate) fn is_name(text: &str) -> bool {
     text.chars()
         .next()
         .is_some_and(|c| c.is_alphabetic() || c == '_')

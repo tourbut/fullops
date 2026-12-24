@@ -1,4 +1,4 @@
-//! 과제별 상태판(이슈 #89). `status --summary`와 `lead handover`가 함께 쓴다. 읽기만 하고 git을 부르지 않는다.
+//! 과제별 상태판(이슈 #89). `status --summary`가 쓴다. 읽기만 하고 git을 부르지 않는다.
 
 use fullops_core::model::{
     Completion, Config, DecisionStatus, Plan, PlanStatus, RoleId, RoleKind, State, TaskKey,
