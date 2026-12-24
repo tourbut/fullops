@@ -1,7 +1,7 @@
 //! 배포·공개·삭제의 사람 승인(설계 7.5절 T-21, 8.10절). 레포가 `[approval]`에 적은 명령은 승인 결정이 있을 때만 돈다.
 //! 막는 꼴은 넓게(적은 낱말이 순서대로 나오면), 통과와 승인은 좁게(명령 전체가 맞아야) 견준다.
 
-use super::runs::{Read, Run, runs};
+use super::runs::{Read, Run, options, runs};
 use super::{Effect, Finding, call, hit_case};
 use crate::facts::Facts;
 use crate::model::{
@@ -448,7 +448,10 @@ fn render(run: &Run, dir: &str) -> (String, bool) {
     });
     parts.extend(env);
     open |= run.via.iter().any(|word| run.loose.contains(word));
-    parts.extend(run.via.iter().map(|word| quoted(word)));
+    parts.extend(run.via.iter().map(|word| match word.split_once('=') {
+        Some((name, _)) if name.starts_with("--") && secret(name) => format!("{name}=…"),
+        _ => quoted(word),
+    }));
     // 앞에 붙일 `ssh <호스트>`의 낱말 수
     let host = if run.remote { 2 } else { 0 };
     for (at, word) in run.words.iter().enumerate().skip(host) {
@@ -562,10 +565,19 @@ impl Policy {
             let dir = placed(&run);
             // `pnpm vercel --prod`와 `yarn vercel --prod`는 그 도구를 바로 부른다
             let tool = run.words.first().map(|w| command_name(w));
-            let direct = matches!(tool.as_deref(), Some("pnpm" | "yarn")).then(|| Run {
-                words: run.words[1..].to_vec(),
-                vars: run.vars.iter().filter_map(|at| at.checked_sub(1)).collect(),
-                ..run.clone()
+            let tool = tool.filter(|tool| ["pnpm", "yarn"].contains(&tool.as_str()));
+            let direct = tool.map(|tool| {
+                let words: Vec<&str> = run.words.iter().map(String::as_str).collect();
+                let skip = 1 + options(&tool, &words[1..]);
+                Run {
+                    words: run.words[skip..].to_vec(),
+                    vars: run
+                        .vars
+                        .iter()
+                        .filter_map(|at| at.checked_sub(skip))
+                        .collect(),
+                    ..run.clone()
+                }
             });
             let hit = |gate: &Run, known: bool, run: &Run| match known {
                 true => obvious(gate, run),
@@ -986,6 +998,46 @@ mod tests {
                 "publish: npm publish --dry-run false",
             ),
             ("nice -n 5 corepack pnpm publish", "publish: pnpm publish"),
+            // 안쪽 셸과 치환도 바깥의 환경 변수와 앞부분을 물려받는다
+            (
+                "npm exec --workspace=prod -c 'vercel --prod'",
+                "deploy: npm exec --workspace=prod vercel --prod",
+            ),
+            (
+                "uv run --env-file=prod.env bash -c 'scripts/deploy.sh'",
+                "deploy: uv run --env-file=prod.env scripts/deploy.sh",
+            ),
+            (
+                "export TARGET=prod; out=$(scripts/deploy.sh)",
+                "deploy: TARGET=prod scripts/deploy.sh",
+            ),
+            (
+                "TARGET=prod bash <<E\nmake up\nE",
+                "deploy: TARGET=prod make up",
+            ),
+            (
+                "npx --auth-token=abc vercel --prod",
+                "deploy: npx --auth-token=… vercel --prod",
+            ),
+            // pnpm의 옵션
+            (
+                "pnpm -r exec npm publish",
+                "publish: pnpm -r exec npm publish",
+            ),
+            (
+                "pnpm --filter a vercel --prod",
+                "deploy: pnpm --filter a vercel --prod",
+            ),
+            (
+                "yarn --cwd a vercel --prod",
+                "deploy: yarn --cwd a vercel --prod",
+            ),
+            // `<<<`의 다음 줄
+            (
+                "IFS=. read -r a b <<< \"$V\"\nnpm publish",
+                "publish: npm publish",
+            ),
+            ("bash <<< 'npm publish'", "publish: npm publish"),
             (
                 "yarn workspace a npm publish",
                 "publish: yarn workspace a npm publish",
@@ -1003,13 +1055,33 @@ mod tests {
                 .collect();
             assert_eq!(got, [want], "{command}");
         }
+        for (set, want) in [
+            ("$env:TARGET = 'prod'", "TARGET=prod"),
+            ("$Env:TARGET='prod'", "TARGET=prod"),
+            ("$env:TARGET= 'prod'", "TARGET=prod"),
+            ("cmd /c \"set TARGET=prod\"; $env:TARGET=$x", "TARGET=$x ?"),
+            ("$env:TARGET = 'a' + 'b'", "TARGET=$TARGET ?"),
+            ("$env:TARGET += 'b'", "TARGET=$TARGET ?"),
+            ("$env:TARGET = Get-Content x", "TARGET=$TARGET ?"),
+        ] {
+            let command = format!("{set}; & .\\scripts\\deploy.sh prod");
+            let (env, open) = want.split_at(want.find(" ?").unwrap_or(want.len()));
+            let want = format!("deploy: {env} scripts/deploy.sh prod{open}");
+            assert_eq!(keys(&command, PowerShell), [want], "{command}");
+        }
         assert_eq!(
             keys(
-                "$env:TARGET = 'prod'; & .\\scripts\\deploy.sh prod",
+                "cmd /c \"set TARGET=prod&& scripts\\deploy.sh\"",
                 PowerShell
             ),
-            ["deploy: TARGET=prod scripts/deploy.sh prod"]
+            ["deploy: TARGET=prod scripts/deploy.sh"]
         );
+        for command in [
+            "$ok = 'scripts/deploy.sh' -in $files",
+            "$p = 'scripts/deploy.sh' + '.bak'",
+        ] {
+            assert_eq!(keys(command, PowerShell), [] as [String; 0], "{command}");
+        }
         for command in [
             // 보기, dry-run, 도움말, 초안
             "gh release list -L 1",
@@ -1076,12 +1148,32 @@ mod tests {
             "cd packages/a && npm publish",
             "A=1 uv run --env-file=p.env python -u scripts/deploy.sh x",
             "npm exec --workspace=prod -- vercel --prod",
+            "npx --auth-token=abc vercel --prod",
+            "uv run --env-file=prod.env bash -c 'scripts/deploy.sh'",
         ] {
             let first = keys(command, Bash);
             let key = first[0].split_once(": ").unwrap().1;
             assert_eq!(keys(key, Bash), first, "{command}");
             assert_eq!(keys(key, PowerShell), first, "{command}");
         }
+    }
+
+    /// 여기서 늦으면 hook이 기한을 넘기고 모든 규칙이 꺼진다. 시간이 아니라 읽은 양으로 본다.
+    #[test]
+    fn repeated_scripts_are_read_up_to_a_limit() {
+        let mut read = 0;
+        let mut script = |_: &str, path: &str| {
+            read += usize::from(path == "big.sh");
+            (path == "big.sh").then(|| "echo x\n".repeat(10_000))
+        };
+        let command = "bash big.sh; ".repeat(50) + "npm publish";
+        let found = policy().gated(&command, Bash, &|dir| dir.into(), &mut script);
+        assert_eq!((found.len(), read), (1, 4));
+        let started = std::time::Instant::now();
+        let arrows = format!("npm publish\necho {}", ">".repeat(99_000));
+        let found = policy().gated(&arrows, Bash, &|dir| dir.into(), &mut |_, _| None);
+        assert_eq!(found.len(), 1);
+        assert!(started.elapsed().as_secs() < 2, "{:?}", started.elapsed());
     }
 
     #[test]
