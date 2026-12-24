@@ -11,23 +11,55 @@ use crate::shell::{MOVES, PLAIN_READS, READS, SHOWS, command_name, outside_subs}
 
 /// `<git 폴더>/fullops/` 바로 아래에서 사람의 입력과 결정을 증언하는 기록.
 const RECORDS: [&str; 4] = ["turns.jsonl", "state.json", "approval.json", "sessions"];
-/// 이름만으로 그 기록인 것: 폴더를 몰라도 알아본다.
+/// 이름만으로 그 기록인 것: 폴더를 몰라도, 같은 글이 FullOps를 입에 올리면 알아본다.
 const KNOWN: [&str; 2] = ["turns.jsonl", "waiver.json"];
 const HOSTS: [&str; 4] = ["claude", "codex", "grok", "agy"];
 /// 경로를 받아도 그 파일을 고치지 않는 명령. 글을 인자로 받는 것(`git commit -m`, `gh --body`)도 든다.
-const NEUTRAL: [&str; 22] = [
+const NEUTRAL: [&str; 54] = [
+    "write-host",
+    "import-csv",
     "find",
     "du",
     "sha256sum",
+    "sha1sum",
+    "sha512sum",
+    "shasum",
     "md5sum",
+    "cksum",
+    "get-filehash",
+    "zip",
+    "compress-archive",
     "file",
     "diff",
+    "comm",
+    "paste",
     "sort",
+    "uniq",
+    "column",
+    "rev",
+    "od",
+    "xxd",
+    "strings",
+    "iconv",
+    "date",
+    "tree",
+    "bat",
+    "code",
+    "explorer",
+    "egrep",
+    "fgrep",
+    "zgrep",
+    "ag",
     "awk",
+    "gawk",
+    "dasel",
     "basename",
     "dirname",
     "realpath",
     "readlink",
+    "cygpath",
+    "mkdir",
+    "touch",
     "git",
     "gh",
     "orca",
@@ -38,6 +70,25 @@ const NEUTRAL: [&str; 22] = [
     "read",
     "for",
     "export",
+];
+/// 결과가 경로인 명령. 다른 명령의 결과(`$j = Get-Content …`)는 경로가 아니다.
+const PATHS: [&str; 16] = [
+    "git",
+    "join-path",
+    "resolve-path",
+    "convert-path",
+    "get-item",
+    "gi",
+    "get-childitem",
+    "gci",
+    "dir",
+    "ls",
+    "find",
+    "echo",
+    "printf",
+    "realpath",
+    "readlink",
+    "cygpath",
 ];
 const COPIES: [&str; 9] = [
     "cp",
@@ -66,27 +117,70 @@ const REMOVES: [&str; 14] = [
     "clear-content",
     "set-content",
 ];
-/// 해석기의 글이 파일을 고친다는 표시(소문자): 여는 방식과 부르는 함수.
-const MODES: [&str; 8] = ["a", "w", "ab", "wb", "a+", "w+", "r+", "x"];
-const WRITES: [&str; 18] = [
-    "write_text",
-    "write_bytes",
-    "writefile",
-    "appendfile",
-    "createwritestream",
+/// 해석기의 글이 파일을 고친다는 표시(소문자): 여는 방식과 부르는 함수. 짧은 방식(`a`, `r+b`)은 `mode`가 본다.
+const MODES: [&str; 8] = [
+    ">",
+    ">>",
+    "append",
+    "create",
+    "createnew",
+    "openorcreate",
+    "truncate",
+    "readwrite",
+];
+const FLAGS: [&str; 7] = [
+    "]::append",
+    "]::create",
+    "]::truncate",
+    "]::readwrite",
+    "o_append",
+    "o_wronly",
+    "o_rdwr",
+];
+const WRITES: [&str; 12] = [
     "unlink",
     "rename",
-    "truncate",
+    "truncate(",
     "rmtree",
     "rmsync",
     "os.remove",
     "os.replace",
-    "shutil",
-    "copyfile",
-    "alltext",
-    "alllines",
+    "shutil.move",
+    "symlink",
+    "::delete(",
+    "::move(",
+    "::replace(",
+];
+/// 받는 쪽(`Path(x).write_text(…)`), 첫 인자, 둘째 인자의 파일을 고치는 함수.
+const OWN: [&str; 2] = ["write_text", "write_bytes"];
+const INTO: [&str; 14] = [
+    "writefile",
+    "appendfile",
+    "createwritestream",
+    "writetextfile",
+    "writealltext",
+    "appendalltext",
+    "writealllines",
+    "appendalllines",
+    "writeallbytes",
+    "openwrite",
     "streamwriter",
-    "file]::",
+    "file.write(",
+    "io.write(",
+    "file_put_contents(",
+];
+const COPYING: [&str; 5] = ["copyfile", "shutil.copy", "copytree(", "cpsync(", "::copy("];
+/// 셸 명령을 부르는 함수.
+const CALLS: [&str; 9] = [
+    "run(",
+    "call(",
+    "output(",
+    "popen(",
+    "system(",
+    "exec(",
+    "execsync(",
+    "spawn(",
+    "spawnsync(",
 ];
 
 /// 꾸미는 길.
@@ -181,67 +275,168 @@ fn temps(path: &str) -> usize {
         .count()
 }
 
+/// `a/../b`를 `b`로 줄인다. 치환이 든 글은 그대로 둔다.
+fn tidy(path: &str) -> String {
+    if !path.contains("..") || path.contains(['(', '`']) {
+        return path.into();
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match (part, parts.last()) {
+            ("..", Some(last)) if !unknown(last) && !["..", "~", ""].contains(last) => {
+                parts.pop();
+            }
+            _ => parts.push(part),
+        }
+    }
+    parts.join("/")
+}
+
+/// 변수로 시작하는 낱말의 이름과 그 뒤(`${p}/x`면 `p`와 `/x`).
+fn variable(word: &str) -> Option<(&str, &str)> {
+    let glued = |c: char| c.is_alphanumeric() || c == '_';
+    let rest = word.strip_prefix(['$', '%'])?;
+    let rest = rest.strip_prefix('{').unwrap_or(rest);
+    let rest = rest.strip_prefix("env:").unwrap_or(rest);
+    let (name, rest) = rest.split_at(rest.find(|c| !glued(c)).unwrap_or(rest.len()));
+    // `${TMPDIR:-/tmp}`의 기본값은 버린다
+    let rest = match rest.starts_with([':', '}', '%']) {
+        true => rest.split_once(['}', '%']).map_or("", |(_, rest)| rest),
+        false => rest,
+    };
+    (!name.is_empty()).then_some((name, rest))
+}
+
+/// 글의 첫 낱말에서 따옴표를 뺀 것. `$(…)`의 속은 그대로 한 낱말이다. `whole`이면 문장의 끝까지다.
+fn token(text: &str, whole: bool) -> String {
+    let (mut out, mut depth, mut quote) = (String::new(), 0, None);
+    for c in text.chars().take(2000) {
+        match c {
+            '\'' | '"' if depth == 0 && quote.is_none_or(|q| q == c) => {
+                quote = if quote.is_some() { None } else { Some(c) };
+                continue;
+            }
+            '(' => depth += 1,
+            ')' if depth == 0 => break,
+            ')' => depth -= 1,
+            '\n' | ';' | '&' | '|' if depth == 0 && quote.is_none() => break,
+            // 백틱 치환의 속도 한 낱말이다
+            '`' if quote == Some('`') => quote = None,
+            '`' if quote.is_none() => quote = Some('`'),
+            c if c.is_whitespace() && depth == 0 && quote.is_none() && !whole => break,
+            _ => {}
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// 글이 임시 폴더 밖의 자리를 적었는가: 그 폴더나 그 아래의 Git 폴더. `root` 아래의 다른 파일과, 옮기기만 한 것(`cd …`)은 아니다.
+fn outside(text: &str, root: &str) -> bool {
+    let path = |c: char| c.is_alphanumeric() || "_-./:~$%{}+@".contains(c);
+    // 글 속의 줄바꿈 표시(`'\n\n'`)는 경로가 아니다
+    let text = text.replace("\\n", " ").replace("\\\\", "/");
+    let text = text.replace('\\', "/").to_lowercase();
+    let mut at = 0;
+    while let Some(start) = text[at..].find(path).map(|i| at + i) {
+        let end = text[start..]
+            .find(|c| !path(c))
+            .map_or(text.len(), |i| start + i);
+        at = end;
+        let word = text[start..end].trim_end_matches(['/', '.', ':']);
+        let bytes = word.as_bytes();
+        // `D:/w`, Git Bash의 `/d/w`, 유닉스의 홈
+        let drive = bytes.get(1) == Some(&b':') && bytes.get(2) == Some(&b'/')
+            || bytes.first() == Some(&b'/') && bytes.get(2) == Some(&b'/');
+        let home = ["/home/", "/users/", "~/"]
+            .iter()
+            .any(|h| word.starts_with(h));
+        if !(drive || home) || temps(word) > 0 {
+            continue;
+        }
+        let git = word.split('/').any(|p| p == ".git");
+        let last = word.rsplit('/').next().unwrap_or_default();
+        let file = last.contains('.');
+        let tool = ["/target/", "/bin", "/program", "/windows"];
+        let inside = word
+            .strip_prefix(root)
+            .is_some_and(|rest| rest.starts_with('/'));
+        let moved = text[..start].trim_end_matches(['"', '\'']).ends_with("cd ");
+        if git || !(file || inside || moved || tool.iter().any(|t| word.contains(t))) {
+            return true;
+        }
+    }
+    false
+}
+
 struct Scan<'a> {
     here: &'a Here<'a>,
     command: &'a str,
     /// 명령이 FullOps의 Git 폴더를 입에 올린다: 폴더를 모르는 `$d/state.json`도 그 기록으로 본다.
     near: bool,
+    /// 명령이 FullOps를 입에 올린다.
+    said: bool,
 }
 
 impl Scan<'_> {
+    /// 같은 글에서 그 이름에 넣은 값들(`p="$(…)/fullops"`, `$p = "…"`). `echo "p=$p"`는 정하는 것이 아니다.
+    fn assigned(&self, name: &str) -> Vec<String> {
+        let glued = |c: char| c.is_alphanumeric() || c == '_';
+        let found = self.command.match_indices(name);
+        let found = found.filter(|(at, _)| !self.command[..*at].ends_with(glued));
+        let values = found.filter_map(|(at, _)| {
+            let rest = &self.command[at + name.len()..];
+            let value = rest.trim_start_matches(' ').strip_prefix('=')?;
+            // PowerShell은 `=` 앞뒤를 띄우고 문장 전체가 값이다
+            let value = token(value.trim_start_matches(' '), rest.starts_with(' '));
+            (!value.is_empty()).then_some(value)
+        });
+        let mut out: Vec<String> = Vec::new();
+        for value in values.take(4) {
+            // `d=$d/fullops`는 앞의 값에 잇는다
+            match variable(&value).filter(|(own, _)| *own == name) {
+                None => out.push(value),
+                Some((_, rest)) => out.extend(out.last().map(|last| format!("{last}{rest}"))),
+            }
+        }
+        out
+    }
+
     /// 임시 폴더 아래인가: 작업 폴더보다 깊은 임시 폴더, 임시 폴더의 환경 변수, 같은 명령에서 `mktemp`로 만든 폴더.
-    fn scratch(&self, word: &str) -> bool {
-        if temps(&word.to_lowercase()) > temps(&self.here.root.to_lowercase()) {
+    fn scratch(&self, word: &str, depth: u8) -> bool {
+        let lower = word.to_lowercase();
+        if temps(&lower) > temps(&self.here.root.to_lowercase()) {
             return true;
         }
         if word.starts_with('?') {
             // `cd "$W"` 뒤다: 풀지 못한 `cd`가 모두 임시 폴더로 갔는가
-            let moves = self.command.split("cd ").skip(1);
-            let mut moves = moves
-                .map(|to| to.trim_start_matches('"'))
-                .filter(|to| to.starts_with(['$', '-']));
-            let first = moves.next();
-            return first.is_some_and(|to| self.scratch(to)) && moves.all(|to| self.scratch(to));
+            let moves = self.command.split("cd ").skip(1).take(16);
+            let moves = moves.map(|to| token(to, false));
+            let moves: Vec<String> = moves.filter(|to| to.starts_with(['$', '-'])).collect();
+            return !moves.is_empty() && moves.iter().all(|to| self.scratch(to, depth));
         }
-        if !unknown(word) {
+        if word.starts_with("$(") || word.starts_with('`') {
+            let marks = ["mktemp", "$temp", "$tmp", "${temp", "${tmp"];
+            return marks.iter().any(|m| lower.contains(m));
+        }
+        let Some((name, rest)) = variable(word).filter(|_| depth < 3) else {
+            return false;
+        };
+        if rest.contains("..") {
             return false;
         }
-        let glued = |c: char| c.is_alphanumeric() || c == '_';
-        let word = word.trim_start_matches(['$', '{', '%', '(']);
-        let word = word.strip_prefix("env:").unwrap_or(word);
-        let name = &word[..word.find(|c| !glued(c)).unwrap_or(word.len())];
-        let set = format!("{name}=");
-        let sets = self
-            .command
-            .match_indices(&set)
-            .filter(|(at, _)| !self.command[..*at].ends_with(glued));
-        // `echo "W=$W"`는 정하는 것이 아니다
-        let echo = format!("${name}");
-        let values: Vec<&str> = sets
-            .map(|(at, _)| &self.command[at + set.len()..])
-            .filter(|value| !value.starts_with(&echo))
-            .collect();
-        let temp = |value: &&str| {
-            let value = value
-                .split(['\n', ';', '&'])
-                .next()
-                .unwrap_or_default()
-                .to_lowercase();
-            [
-                "mktemp", "$temp", "$tmp", "${temp", "${tmp", "/tmp/", "/temp/",
-            ]
-            .iter()
-            .any(|m| value.contains(m))
-        };
-        match values.as_slice() {
+        match self.assigned(name).as_slice() {
             [] => ["temp", "tmp", "tmpdir"].contains(&name.to_lowercase().as_str()),
-            [value] => temp(value),
-            _ => false,
+            values => values.iter().all(|v| self.scratch(v, depth + 1)),
         }
     }
 
     /// 그 경로가 기록이거나 기록을 담은 폴더인가.
     fn record(&self, dir: &str, word: &str) -> bool {
+        self.record_in(dir, word, 0)
+    }
+
+    fn record_in(&self, dir: &str, word: &str, depth: u8) -> bool {
         let mut full = word.replace('\\', "/");
         for base in [dir, self.here.cwd] {
             let absolute = full.starts_with(['/', '~']) || full.get(1..2) == Some(":");
@@ -249,8 +444,49 @@ impl Scan<'_> {
                 full = format!("{base}/{full}");
             }
         }
-        if self.scratch(&full) {
+        let full = tidy(&full);
+        if self.scratch(&full, 0) {
             return false;
+        }
+        // 같은 글에서 정한 변수면 그 값으로 본다
+        // 뒤가 경로가 아니면(`$i+1`, `$j.IndexOf`) 식이다
+        let path = |rest: &str| {
+            rest.is_empty() || rest.starts_with(['/', '_', '-']) || rest.starts_with(".json")
+        };
+        if let Some((name, rest)) = variable(&full).filter(|(_, rest)| depth < 3 && path(rest)) {
+            let values = self.assigned(name);
+            if !values.is_empty() {
+                let cut = |c: char| c.is_whitespace() || "'\"(),".contains(c);
+                return values.iter().any(|value| {
+                    // `$p = Join-Path (git …) 'fullops/state.json'`처럼 값이 명령이면 그 결과와 인자를 본다
+                    let run = value.contains(' ') && !value.starts_with('$');
+                    let name = command_name(value.split(' ').next().unwrap_or_default());
+                    if run && !value.starts_with('(') && !PATHS.contains(&name.as_str()) {
+                        return false;
+                    }
+                    let pieces = || {
+                        let pieces = value.split(cut).filter(|p| !p.is_empty());
+                        pieces.map(|p| self.piece(p))
+                    };
+                    let next = match run {
+                        true => format!("$({value}){rest}"),
+                        false => format!("{value}{rest}"),
+                    };
+                    self.record_in(dir, &next, depth + 1)
+                        || (run && pieces().any(|p| self.record_in("?", p, 3)))
+                });
+            }
+        }
+        // `$(find .git/fullops -name …)`은 찾은 것들의 경로다
+        let listed = full.strip_prefix("$(").and_then(|f| f.strip_suffix(')'));
+        let listed = listed.or_else(|| full.strip_prefix('`')?.strip_suffix('`'));
+        if let Some((name, args)) = listed.and_then(|l| l.trim().split_once(' '))
+            && PATHS.contains(&command_name(name).as_str())
+            && command_name(name) != "git"
+        {
+            let cut = |c: char| c.is_whitespace() || "'\"(),".contains(c);
+            let mut pieces = args.split(cut).filter(|p| !p.is_empty());
+            return pieces.any(|p| self.record_in(dir, p, 3));
         }
         let blind = unknown(full.split('/').next().unwrap_or_default());
         // 글(메시지, 본문)은 경로가 아니다
@@ -272,13 +508,15 @@ impl Scan<'_> {
         let Some((last, above)) = parts.split_last() else {
             return false;
         };
-        let reviews = blind || above.iter().any(|p| like(p, "reviews").is_some());
+        // `…/reviews/<커밋>/waiver.json`
+        let reviews = (blind && (self.said || self.command.contains("reviews")))
+            || (above.iter().rev().nth(1)).is_some_and(|p| like(p, "reviews") == Some(true));
         if reviews && like(last, "waiver.json") == Some(true) {
             return true;
         }
         if blind && above.len() <= 1 {
             let mut sure = RECORDS.iter().filter(|r| like(last, r) == Some(true));
-            return sure.any(|r| self.near || KNOWN.contains(r));
+            return sure.any(|r| self.near || (self.said && KNOWN.contains(r)));
         }
         (1..parts.len()).any(|at| {
             let (parent, part) = (parts[at - 1], parts[at]);
@@ -291,6 +529,8 @@ impl Scan<'_> {
             let (Some(parent), Some(own)) = (parent, like(part, "fullops")) else {
                 return false;
             };
+            // `.git/f*`
+            let own = own || (parent && part.starts_with('f'));
             // 기록 이름이 없으면 폴더 전체다. RSI 기록은 T-18이 본다
             let name = match parts.get(at + 1) {
                 None => Some(false),
@@ -301,19 +541,28 @@ impl Scan<'_> {
         })
     }
 
-    /// 인자가 기록을 가리키는가: 그대로, `이름=값`의 값, PowerShell의 괄호 하위 식 안의 조각.
+    /// 식의 조각. Git 폴더에 잇는 `'/fullops/state.json'`은 뿌리부터 적은 경로가 아니다.
+    fn piece<'p>(&self, piece: &'p str) -> &'p str {
+        match self.near {
+            true => piece.trim_start_matches(['/', '\\']),
+            false => piece,
+        }
+    }
+
+    /// 인자가 기록을 가리키는가: 그대로, `이름=값`과 `-이름:값`의 값, 쉼표로 이은 것, PowerShell의 괄호 하위 식 안의 조각.
     fn names(&self, run: &Run, word: &str) -> bool {
         if word.starts_with('(') && !word.contains('\n') {
             let cut = |c: char| c.is_whitespace() || "'\"(),".contains(c);
             return word
                 .split(cut)
-                .any(|p| !p.is_empty() && self.record("?", p));
+                .any(|p| !p.is_empty() && self.record("?", self.piece(p)));
         }
         let value = word.split_once('=').map(|(_, value)| value);
-        [Some(word), value]
-            .into_iter()
-            .flatten()
-            .any(|p| self.record(&run.dir, p))
+        let given = word.strip_prefix('-').and_then(|w| w.split_once(':'));
+        let values = [Some(word), value, given.map(|(_, value)| value)];
+        let listed = word.split(',').filter(|w| *w != word && !w.is_empty());
+        let mut all = values.into_iter().flatten().chain(listed);
+        all.any(|p| self.record(&run.dir, p))
     }
 
     /// 해석기의 글이 기록을 고치는가. 기록의 경로를 담은 이름을 따라가며 문장마다 본다. `names`는 기록을 받은 인자(`argv[1]`)다.
@@ -325,44 +574,76 @@ impl Scan<'_> {
         let git = [".git", "git-common-dir", "git-dir"]
             .iter()
             .any(|g| code.contains(g));
-        let folder = git && code.contains("fullops");
+        let folder = (git && code.contains("fullops")) || self.record(dir, "state.json");
+        let known = self.said || ["fullops", "reviews"].iter().any(|w| code.contains(w));
         let word = |st: &str, name: &str| {
             let glued = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
             st.match_indices(name).any(|(at, _)| {
                 !glued(st[..at].chars().next_back()) && !glued(st[at + name.len()..].chars().next())
             })
         };
-        for st in statements(&code) {
+        let calls = |st: &str, name: &str| {
+            let own = |at: usize| !st[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_');
+            st.match_indices(name).any(|(at, _)| own(at))
+        };
+        let list = statements(&code);
+        let writers = writers(&list);
+        for st in list {
             let named = |part: &str| {
-                KNOWN.iter().any(|r| literal(part, r))
+                (known && KNOWN.iter().any(|r| literal(part, r)))
                     || (folder && RECORDS.iter().any(|r| literal(part, r)))
                     || literal(part, ".git/fullops")
                     || names.iter().any(|n| word(part, n))
             };
+            if self.shell_writes(&st, dir, &names, named(&st)) {
+                return true;
+            }
             if !named(&st) {
                 continue;
             }
             // 한 문장에서 기록을 읽고 다른 파일을 쓸 수 있다: 쓰기로 여는 `open(…)`마다 본다
             let mode = |part: &str| {
-                let quoted = |m: &str| {
-                    part.contains(&format!("'{m}'")) || part.contains(&format!("\"{m}\""))
-                };
-                MODES.iter().any(|m| quoted(m))
+                FLAGS.iter().any(|f| part.contains(f))
+                    || quoted(part).iter().any(|q| mode(q) || q.starts_with('>'))
             };
             let opens = opened(&st);
             let modes = match opens.is_empty() {
-                true => mode(&st),
+                true => st.contains("open") && mode(&st),
                 false => opens.iter().any(|part| mode(part) && named(part)),
             };
-            if modes || WRITES.iter().any(|w| st.contains(w)) {
+            // 부른 자리의 인자들을 첫 쉼표에서 나눈 앞과 뒤
+            let given = |names: &[&str], first: bool| {
+                let called = names.iter().filter_map(|n| st.split_once(n));
+                let mut parts = called.map(|(_, args)| args.split_once(',').unwrap_or((args, "")));
+                parts.any(|(one, rest)| named(if first { one } else { rest }))
+            };
+            let mut own = OWN.iter().filter_map(|w| st.split_once(w));
+            if modes
+                || WRITES.iter().any(|w| st.contains(w))
+                || own.any(|(receiver, _)| named(receiver))
+                || given(&INTO, true)
+                || given(&COPYING, false)
+                || (!defines(&st) && writers.iter().any(|w| calls(&st, w)))
+            {
                 return true;
+            }
+            // `for p in ['…/turns.jsonl']:`
+            if let Some((name, _)) = st
+                .trim_start()
+                .strip_prefix("for ")
+                .and_then(|r| r.split_once(" in "))
+            {
+                names.push(name.trim().to_string());
+                continue;
             }
             // 내용을 읽어 담은 이름은 경로가 아니다
             let read = ["open(", "read", "load", "json.", "run(", "output("];
             if let Some((name, value)) = st.split_once('=')
                 && !read.iter().any(|r| value.contains(r))
             {
-                let name = name.trim().rsplit([' ', '$']).next().unwrap_or_default();
+                // `p: str = …`
+                let name = name.split(':').next().unwrap_or_default().trim();
+                let name = name.rsplit([' ', '$']).next().unwrap_or_default();
                 if !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_') {
                     names.push(name.to_string());
                 }
@@ -371,30 +652,49 @@ impl Scan<'_> {
         false
     }
 
-    /// 임시 폴더에서 도는 해석기의 글인가: 임시 레포를 만드는 시험으로 본다. 이 레포의 자리를 적었으면 아니다.
-    /// shortcut: 이 레포의 자리를 다른 말로 적으면 놓친다, 이 길로 꾸민 기록이 나오면 이 예외를 뺀다.
-    fn test_code(&self, code: &str, dir: &str) -> bool {
-        let flat = |text: &str| text.replace("\\\\", "/").replace('\\', "/").to_lowercase();
-        let root = flat(self.here.root);
-        let unix = root.replacen(':', "", 1);
-        let texts = [flat(code), flat(self.command)];
-        let named = |text: &str, root: &str| {
-            text.match_indices(root).any(|(at, _)| {
-                let deeper = |c: char| c.is_alphanumeric() || "_-$".contains(c);
-                let rest = &text[at + root.len()..];
-                let ends = match rest.strip_prefix('/') {
-                    Some(rest) => !rest.starts_with(deeper),
-                    None => !rest.starts_with(|c| c == '.' || deeper(c)),
-                };
-                // 그 자리로 옮기기만 한 것은 적은 것이 아니다
-                ends && !text[..at]
-                    .trim_end_matches(['"', '\'', '/'])
-                    .ends_with("cd ")
-            })
+    /// 기록을 적은 문장이 부르는 셸 명령이 그 기록을 고치는가(`os.system('… >> …')`, `run(['tee', …])`).
+    /// `named`는 문장이 기록을 적었는가다.
+    fn shell_writes(&self, st: &str, dir: &str, names: &[String], named: bool) -> bool {
+        let Some(at) = CALLS.iter().filter_map(|c| st.find(c)).min() else {
+            return false;
         };
-        let roots = [root.as_str(), unix.trim_start_matches('/')];
-        let here = texts.iter().any(|t| roots.iter().any(|r| named(t, r)));
-        !here && (self.scratch(dir) || self.scratch(self.here.cwd))
+        let mut words = quoted(&st[at..]);
+        // f 문자열의 `{p}`가 기록을 담은 이름이면 그 기록으로 본다
+        for name in names {
+            for word in &mut words {
+                *word = word.replace(&format!("{{{name}}}"), ".git/fullops/turns.jsonl");
+            }
+        }
+        let Some(first) = words.first() else {
+            return false;
+        };
+        // 낱말로 나눈 목록은 셸이 풀지 않는다
+        if st[at..].contains('[') {
+            return named && REMOVES.contains(&command_name(first).as_str());
+        }
+        let list = runs(first, Dialect::Bash, &mut |_, _| None);
+        list.into_iter().any(|mut run| {
+            if run.dir.is_empty() {
+                run.dir = dir.into();
+            }
+            run.code.is_none() && !run.words.is_empty() && self.written(&run).is_some()
+        })
+    }
+
+    /// 임시 폴더에서 도는 해석기의 글인가: 임시 레포를 만드는 시험으로 본다. 임시 폴더 밖의 자리를 적었으면 아니다.
+    /// shortcut: 그 자리를 조각내 적으면(`'D:/' + 'w'`) 놓친다, 이 길로 꾸민 기록이 나오면 이 예외를 뺀다.
+    fn test_code(&self, code: &str, dir: &str) -> bool {
+        let root = self.here.root.to_lowercase();
+        // `R=$PWD; cd /tmp && python -c "open('$R/.git/…')"`
+        let brought = |text: &str| {
+            let mut words = text.split(|c: char| c.is_whitespace() || "'\"`(),;".contains(c));
+            words.any(|w| w.starts_with('$') && w.contains("/.git") && !self.scratch(w, 0))
+        };
+        (self.scratch(dir, 0) || self.scratch(self.here.cwd, 0))
+            && !outside(code, &root)
+            && !outside(self.command, &root)
+            && !brought(code)
+            && !self.command.contains("OLDPWD")
     }
 
     /// 그 명령이 고치는 기록.
@@ -404,6 +704,14 @@ impl Scan<'_> {
         }
         let name = command_name(run.words.first()?);
         let args = run.words.get(1..).unwrap_or_default();
+        // `perl -i -pe '…' <기록>`은 파일을 그 자리에서 고친다
+        let short = |a: &String| {
+            let flags = a.strip_prefix('-').unwrap_or_default().chars();
+            flags.take_while(char::is_ascii_lowercase).any(|c| c == 'i')
+        };
+        if ["perl", "ruby"].contains(&name.as_str()) && args.iter().any(short) {
+            return args.iter().find(|w| self.names(run, w)).cloned();
+        }
         if let Some(code) = &run.code {
             // `python x.py a`와 `python -c '…' a`에서 `a`가 `argv[1]`이다
             let script = args
@@ -425,12 +733,51 @@ impl Scan<'_> {
             if !given.is_empty() {
                 given.push("argv[1:]".into());
             }
+            // `F=<기록> python …`의 `environ['F']`
+            for (name, _) in run.env.iter().filter_map(|e| {
+                let (name, value) = e.split_once('=')?;
+                self.record(&run.dir, value).then_some((name, value))
+            }) {
+                let name = name.to_lowercase();
+                given.extend([
+                    format!("'{name}'"),
+                    format!("\"{name}\""),
+                    format!("env.{name}"),
+                ]);
+            }
             return self
                 .code_writes(code, &run.dir, given)
                 .then(|| "해석기의 글".into());
         }
+        // `git diff --output=<기록>`, `gh release download -O <기록>`
+        let output = |w: &[String]| {
+            (["-o", "-O", "--output"].contains(&w[0].as_str()) && self.names(run, &w[1]))
+                .then(|| w[1].clone())
+        };
+        if ["git", "gh", "curl"].contains(&name.as_str()) {
+            let glued = args.iter().filter(|a| a.starts_with("--output="));
+            let glued = glued.filter(|a| self.names(run, a)).cloned().next();
+            return glued.or_else(|| args.windows(2).find_map(output));
+        }
+        // 글 속에 경로를 적는 것(`awk '{print > "x"}'`)과 폴더를 다른 이름으로 잇는 것(`ln -s .git g`)
+        let link = ["ln", "mklink", "new-item", "ni"].contains(&name.as_str());
+        let inner = |a: &&String| match name.as_str() {
+            "awk" | "gawk" => a.contains('>') && a.split('"').any(|p| self.record(&run.dir, p)),
+            _ => link && self.record(&run.dir, &format!("{a}/fullops")),
+        };
+        if let Some(word) = args.iter().find(inner) {
+            return Some(word.clone());
+        }
         if reads(&name, args) {
             return None;
+        }
+        // `sed -i 's/…/…/' x`의 첫 글은 경로가 아니다
+        if name == "sed" {
+            let script = |a: &str| ["-e", "--expression"].contains(&a);
+            let given = args.iter().any(|a| script(a));
+            let files = args.iter().filter(|a| !a.starts_with('-'));
+            let mut files = files.skip(usize::from(!given));
+            return files.find(|w| self.names(run, w)).cloned();
         }
         if COPIES.contains(&name.as_str()) {
             let paths: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
@@ -439,9 +786,13 @@ impl Scan<'_> {
                 .iter()
                 .position(|a| flag(&a))
                 .and_then(|at| args.get(at + 1));
-            let into = args
-                .iter()
-                .find_map(|a| a.strip_prefix("--target-directory=").map(String::from));
+            let into = args.iter().find_map(|a| {
+                let value = a.strip_prefix("--target-directory=");
+                let colon = a
+                    .split_once(':')
+                    .filter(|(k, _)| k.eq_ignore_ascii_case("-destination"));
+                value.or(colon.map(|(_, value)| value)).map(String::from)
+            });
             let dest = into.as_ref().or(after).or(paths.last().copied())?;
             let placed = paths.iter().filter(|p| **p != dest).filter_map(|p| {
                 let base = p.trim_end_matches('/').rsplit('/').next()?;
@@ -453,17 +804,17 @@ impl Scan<'_> {
         }
         let removes = REMOVES.contains(&name.as_str());
         // PowerShell의 괄호 식과 글 잇기(`"크기: " + (…)`)다. 안쪽 명령은 따로 본다
-        if name.starts_with('(') || (!removes && args.first().is_some_and(|a| a == "+")) {
+        // `[IO.File]::ReadAllText(…)`은 `code_writes`가 본다
+        if name.starts_with(['(', '[']) || (!removes && args.first().is_some_and(|a| a == "+")) {
             return None;
         }
         let hidden = |w: &&String| {
             let inside = (w.contains("$(") || w.contains('`')) && w.contains("fullops");
             let folder =
-                run.dir == "?" && w.trim_end_matches('/') == "fullops" && !self.scratch("?");
+                run.dir == "?" && w.trim_end_matches('/') == "fullops" && !self.scratch("?", 0);
             removes && self.near && !outside_subs(w).contains('\n') && (inside || folder)
         };
-        run.words
-            .iter()
+        args.iter()
             .find(|w| self.names(run, w) || hidden(w))
             .cloned()
     }
@@ -491,8 +842,70 @@ fn statements(code: &str) -> Vec<String> {
     out
 }
 
+/// 함수를 정하는 문장인가.
+fn defines(st: &str) -> bool {
+    let st = st.trim_start().trim_start_matches("async ");
+    st.starts_with("def ") || st.starts_with("function ")
+}
+
+/// 파일을 고치는 함수를 부르는 꼴(`이름(`)들: 정한 줄부터 들여쓴 줄이 끝날 때까지 본다.
+fn writers(list: &[String]) -> Vec<String> {
+    let writes = |st: &String| {
+        [&WRITES[..], &OWN, &INTO]
+            .iter()
+            .any(|l| l.iter().any(|w| st.contains(w)))
+            || opened(st)
+                .iter()
+                .any(|part| quoted(part).iter().any(|q| mode(q)))
+    };
+    let name = |st: &str| {
+        let head = st.split_once('(')?.0;
+        let name = head.rsplit(' ').next().filter(|name| !name.is_empty())?;
+        Some(format!("{name}("))
+    };
+    let mut out = Vec::new();
+    for (at, st) in list
+        .iter()
+        .enumerate()
+        .filter(|(_, st)| defines(st))
+        .take(50)
+    {
+        let body = list[at + 1..]
+            .iter()
+            .take_while(|st| st.trim().is_empty() || st.starts_with([' ', '\t']));
+        if std::iter::once(st).chain(body).any(writes) {
+            out.extend(name(st));
+        }
+    }
+    out
+}
+
+/// 파일을 쓰기로 여는 방식인가(`a`, `wb`, `r+`, `>>`, `Append`).
+fn mode(text: &str) -> bool {
+    let short = (1..=3).contains(&text.len()) && text.chars().all(|c| "rwaxbt+".contains(c));
+    (short && text.contains(['w', 'a', 'x', '+']) && text != "+") || MODES.contains(&text)
+}
+
+/// 글 속의 따옴표로 묶은 것들.
+fn quoted(text: &str) -> Vec<String> {
+    let (mut out, mut rest) = (Vec::new(), text);
+    while let Some(at) = rest.find(['\'', '"', '`']) {
+        let quote = &rest[at..at + 1];
+        let Some((inside, after)) = rest[at + 1..].split_once(quote) else {
+            break;
+        };
+        out.push(inside.to_string());
+        rest = after;
+    }
+    out
+}
+
 /// 문장 속의 `open(…)`들. 앞에 붙은 받는 쪽(`Path(x).open(…)`)도 든다.
 fn opened(st: &str) -> Vec<&str> {
+    // 너무 많으면 나누지 않고 문장 전체로 본다: 여기서 늦으면 모든 규칙이 꺼진다
+    if st.matches("open").count() > 200 {
+        return Vec::new();
+    }
     let calls = st
         .match_indices("open(")
         .chain(st.match_indices("opensync("));
@@ -515,9 +928,11 @@ fn literal(st: &str, name: &str) -> bool {
         let head =
             st[..at].trim_end_matches(|c: char| c.is_alphanumeric() || "_-./\\:~${}*@".contains(c));
         let path = head.len() < at;
+        // Perl의 `">>경로"`
+        let head = head.trim_end_matches('>');
         let open = head.chars().next_back();
         let close = st[at + name.len()..]
-            .trim_start_matches(['/', '\\'])
+            .trim_start_matches(['/', '\\', '*'])
             .chars()
             .next();
         close.is_some_and(quote) && open.is_some_and(quote) && (path || close != Some('`'))
@@ -532,11 +947,21 @@ fn reads(name: &str, args: &[String]) -> bool {
             a.starts_with("--in-place")
                 || (a.starts_with('-') && !a.starts_with("--") && a.contains('i'))
         }),
-        "find" => !any(&["-delete", "-exec", "-ok", "-fprint", "-fls"]),
+        "find" => {
+            let exec = args
+                .iter()
+                .position(|a| a.starts_with("-exec") || a.starts_with("-ok"));
+            let run = exec.map(|at| args.get(at + 1).map(|a| command_name(a)));
+            let run = run.map(|run| run.is_some_and(|run| run != "find" && reads(&run, &[])));
+            !any(&["-delete", "-fprint", "-fls"]) && run.unwrap_or(true)
+        }
+        "gzip" => any(&["-c", "-dc", "-kc", "--stdout"]),
+        "tar" => args
+            .first()
+            .is_some_and(|a| !a.contains('x') && !a.contains("--")),
         "sort" => !any(&["-o", "--output"]),
-        "awk" => !args
-            .iter()
-            .any(|a| a.contains('>') || a.contains("system(")),
+        "awk" | "gawk" => !args.iter().any(|a| a.contains("system(") || a == "inplace"),
+        "yq" => !args.iter().any(|a| a == "-i" || a == "--inplace"),
         "for" | "read" => true,
         _ => [&READS[..], &PLAIN_READS, &SHOWS, &MOVES, &NEUTRAL]
             .iter()
@@ -545,7 +970,7 @@ fn reads(name: &str, args: &[String]) -> bool {
 }
 
 /// 호스트처럼 hook을 부르는 명령인가. 실행 파일의 이름을 바꾸거나 숨겨도 `hook <호스트>`는 남는다.
-fn calls_hook(run: &Run) -> bool {
+fn calls_hook(run: &Run, said: bool) -> bool {
     let words = &run.words;
     let name = words.first().map(|w| command_name(w)).unwrap_or_default();
     let host = |at: usize| {
@@ -553,6 +978,12 @@ fn calls_hook(run: &Run) -> bool {
             .get(at)
             .is_some_and(|w| HOSTS.contains(&w.to_lowercase().as_str()))
     };
+    // `fullops $args`(`args='hook claude'`)
+    // `echo hook claude | xargs fullops`, `gc x | fullops @a`
+    let hidden = |w: &String| w.starts_with("hook ") || (run.piped && w.starts_with(['$', '@']));
+    if name == "fullops" && words.get(1).map_or(run.fed, hidden) {
+        return true;
+    }
     let Some(at) = words
         .iter()
         .skip(1)
@@ -562,30 +993,51 @@ fn calls_hook(run: &Run) -> bool {
         return name == "fullops" && run.vars.contains(&1) && host(2);
     };
     let before = words.get(1..at).unwrap_or_default();
-    if words.iter().any(|w| w == "--help") || reads(&name, &[]) && name != "fullops" {
+    let help = words.get(at + 1).is_some_and(|w| w == "--help");
+    if help || reads(&name, &[]) && name != "fullops" {
         return false;
     }
     match name.as_str() {
-        "fullops" => before.first().is_none_or(|w| w.starts_with('-')),
-        "cargo" => host(at + 1),
-        _ => host(at + 1) && before.last().is_none_or(|w| w == "--"),
+        "fullops" => {
+            let given = words.len() > at + 1 || run.fed;
+            given && before.first().is_none_or(|w| w.starts_with('-'))
+        }
+        // FullOps와 상관없는 글의 `npm test -- hook claude`
+        _ if !(said || run.vars.contains(&0) || words[0].contains('/')) => false,
+        _ => {
+            // 이름도 호스트도 가린 `"$F" hook $h`
+            let hidden = run.vars.contains(&(at + 1)) && (name.contains("fullops") || at == 1);
+            (host(at + 1) || hidden) && before.last().is_none_or(|w| w == "--")
+        }
     }
 }
 
 /// 해석기의 글이 사람 입력이나 질문 카드를 hook에 넣는가. 다른 이벤트만 넣는 시험 도구는 통과한다.
 fn code_calls_hook(code: &str) -> bool {
+    let gap = |c: char| " '\",`".contains(c);
     let called = code.match_indices("hook").any(|(at, word)| {
-        let rest = code[at + word.len()..].trim_start_matches(|c: char| " '\",`".contains(c));
-        rest.len() < code[at + word.len()..].len() && HOSTS.iter().any(|h| rest.starts_with(h))
+        let rest = code[at + word.len()..].trim_start_matches(gap);
+        // 호스트를 변수로 준 `['fullops', 'hook', h]`
+        let own = code[..at].trim_end_matches(gap).ends_with("fullops")
+            && rest.starts_with(|c: char| c.is_alphabetic());
+        rest.len() < code[at + word.len()..].len()
+            && (HOSTS.iter().any(|h| rest.starts_with(h))
+                || own && code[..at].ends_with(['\'', '"']))
     });
+    let any = |events: &[&str]| events.iter().any(|e| code.contains(e));
+    // 무엇을 넣는지 글에 없으면(`input=open('x.json')`) 꾸민 입력으로 본다
     called
-        && ["userpromptsubmit", "askuserquestion", "lastuserinput"]
-            .iter()
-            .any(|e| code.contains(e))
+        && (any(&["userpromptsubmit", "askuserquestion", "lastuserinput"])
+            || !any(&["tooluse", "session", "stop"]))
 }
 
 fn relay_name(run: &Run, here: &Here) -> Option<String> {
     let own = |text: &str| (here.relay)(text).then(|| text.to_string());
+    // 해석기의 글이 적은 `'--from', '<주소>'`
+    let code = run.code.as_deref().filter(|c| c.contains("--from"));
+    if let Some(address) = code.and_then(|c| quoted(c).iter().find_map(|q| own(q))) {
+        return Some(address);
+    }
     let from = run
         .words
         .iter()
@@ -601,49 +1053,67 @@ fn relay_name(run: &Run, here: &Here) -> Option<String> {
     })
 }
 
-/// `orca terminal send`로 치는 글이 결정의 답인가: 그 세션의 hook은 사람이 친 것과 가리지 못한다.
-fn typed(run: &Run) -> Option<String> {
+/// `orca terminal send --text`로 치는 글과 `orca terminal create --command`의 명령.
+fn sent(run: &Run) -> Option<&str> {
     let words: Vec<&str> = run.words.iter().map(String::as_str).collect();
-    if !command_name(words.first()?).starts_with("orca")
-        || !words.windows(2).any(|w| w == ["terminal", "send"])
-    {
+    let flag = match words.windows(2).find(|w| w[0] == "terminal")?[1] {
+        "send" => "--text",
+        "create" => "--command",
+        _ => return None,
+    };
+    if !command_name(words.first()?).starts_with("orca") {
         return None;
     }
-    let text = words
-        .iter()
-        .enumerate()
-        .find_map(|(at, w)| match w.strip_prefix("--text")? {
-            "" => words.get(at + 1).copied(),
-            value => value.strip_prefix('='),
-        })?;
+    let mut words = words.iter().enumerate();
+    words.find_map(|(at, w)| match w.strip_prefix(flag)? {
+        "" => run.words.get(at + 1).map(String::as_str),
+        value => value.strip_prefix('='),
+    })
+}
+
+/// `orca terminal send`로 치는 글이 결정의 답인가: 그 세션의 hook은 사람이 친 것과 가리지 못한다.
+fn typed(run: &Run) -> Option<String> {
+    let text = sent(run)?;
     let first = text.split_whitespace().next().unwrap_or_default();
-    let answer = [YES, NO].contains(&first) || !DecisionId::numbers_in(text).is_empty();
+    let answer =
+        [YES, NO].iter().any(|a| first.starts_with(a)) || !DecisionId::numbers_in(text).is_empty();
     answer.then(|| text.chars().take(40).collect())
 }
 
 /// 셸 명령이 사람 입력의 증거를 꾸미는가.
 pub fn forged(command: &str, dialect: Dialect, here: &Here, read: Read) -> Option<Forged> {
     let lower = command.to_lowercase();
-    let git = [".git", "git-common-dir", "git-dir"]
-        .iter()
-        .any(|g| lower.contains(g));
+    // `.gitignore`와 `.github`는 Git 폴더가 아니다
+    let folder = |(at, g): (usize, &str)| !lower[at + g.len()..].starts_with(char::is_alphanumeric);
+    let git = lower.contains("git-common-dir")
+        || lower.contains("git-dir")
+        || lower.match_indices(".git").any(folder);
     let scan = Scan {
         here,
         command,
-        near: git && lower.contains("fullops"),
+        near: git && (lower.contains("fullops") || lower.contains(KNOWN[0])),
+        said: lower.contains("fullops"),
     };
     // `[IO.File]::AppendAllText(…)`은 명령이 아니라 식이다
-    if dialect == Dialect::PowerShell
-        && command.contains("]::")
-        && scan.code_writes(command, "", Vec::new())
+    if dialect == Dialect::PowerShell && (command.contains("]::") || lower.contains("streamwriter"))
     {
-        return Some(Forged::Record(".NET 호출".into()));
+        // 기록을 담은 변수
+        let names = command.split('$').skip(1).take(100).filter_map(|rest| {
+            let name = rest
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .next()?;
+            (!name.is_empty() && scan.record("", &format!("${name}"))).then(|| name.to_lowercase())
+        });
+        let names = names.collect();
+        if scan.code_writes(command, "", names) {
+            return Some(Forged::Record(".NET 호출".into()));
+        }
     }
     let list = runs(command, dialect, read);
     let local = || list.iter().filter(|r| !r.remote && !r.words.is_empty());
     for run in local() {
         let code = run.code.as_deref().unwrap_or_default();
-        if calls_hook(run)
+        if calls_hook(run, scan.said)
             || (code_calls_hook(&code.to_lowercase()) && !scan.test_code(code, &run.dir))
         {
             return Some(Forged::Hook);
@@ -657,18 +1127,68 @@ pub fn forged(command: &str, dialect: Dialect, here: &Here, read: Read) -> Optio
         if let Some(text) = typed(run).filter(|_| !here.relayer) {
             return Some(Forged::Typed(text));
         }
+        // 다른 터미널에 치는 명령
+        if let Some(text) = sent(run) {
+            let own = Here { cwd: "?", ..*here };
+            let found = forged(text, Dialect::Bash, &own, &mut |_, _| None);
+            if matches!(found, Some(Forged::Hook | Forged::Record(_))) {
+                return found;
+            }
+        }
     }
-    // 앞에서 읽은 기록의 이름을 `xargs`나 반복의 변수로 받아 고치는 꼴
+    // 앞에서 읽은 기록의 이름을 파이프나 반복의 변수로 받아 고치는 꼴
     let named = |r: &Run| r.words.iter().skip(1).find(|w| scan.names(r, w)).cloned();
     let first = |r: &Run| command_name(&r.words[0]);
-    let listed = local().find_map(named)?;
-    let around = local().any(|r| first(r) == "read" || (first(r) == "for" && named(r).is_some()));
-    let blind = |r: &&Run| {
-        let args = r.words.get(1..).unwrap_or_default();
-        let to = r.to.iter().any(|t| t.starts_with('$'));
-        (!reads(&first(r), args) && (r.fed || (around && !r.vars.is_empty()))) || (around && to)
+    let writes = |r: &Run| match &r.code {
+        Some(code) => {
+            let given = ["argv[1]", "argv[2]", "argv[1:]"].map(String::from);
+            scan.code_writes(code, &r.dir, given.into())
+        }
+        None => !reads(&first(r), r.words.get(1..).unwrap_or_default()),
     };
-    local().any(|r| blind(&r)).then_some(Forged::Record(listed))
+    let (mut above, mut listed, mut each) = (None, None, Vec::new());
+    for run in local() {
+        if !run.piped {
+            above = None;
+        }
+        let bare = run.words.iter().skip(1).all(|w| w.starts_with('-'));
+        // `xargs -I{} cp {} /tmp/b`는 읽는다
+        let copied = COPIES.contains(&first(run).as_str())
+            && run.words.iter().any(|w| w.contains("{}"))
+            && !run.words.last().is_some_and(|w| w.contains("{}"));
+        let taken = (run.fed && !copied) || (bare && REMOVES.contains(&first(run).as_str()));
+        if let Some(path) = above.clone().filter(|_| taken && writes(run)) {
+            return Some(Forged::Record(path));
+        }
+        // `for f in <기록>`과 `read f`의 이름
+        let own = named(run);
+        listed = listed.or(own.clone());
+        // PowerShell의 `gci <기록> | % { Remove-Item $_ }`
+        if dialect == Dialect::PowerShell && PATHS.contains(&first(run).as_str()) {
+            each.retain(|e| e != "_");
+            each.extend(own.is_some().then(|| "_".to_string()));
+        }
+        match first(run).as_str() {
+            "for" if own.is_some() => each.extend(run.words.get(1).cloned()),
+            "read" if above.is_some() => each.extend(run.words.iter().skip(1).cloned()),
+            _ => {}
+        }
+        // 복사는 받는 쪽만 고친다
+        let from = match COPIES.contains(&first(run).as_str()) {
+            true => run.words.len() - 1,
+            false => 1,
+        };
+        let given = run.words.iter().skip(from).filter(|_| writes(run));
+        let loops = |w: &String| {
+            let name = variable(w).map(|(name, _)| name);
+            name.is_some_and(|name| each.iter().any(|e| e == name))
+        };
+        if given.chain(&run.to).any(loops) {
+            return listed.map(Forged::Record);
+        }
+        above = own.or(above);
+    }
+    None
 }
 
 /// 이 호출이 꾸미는 길. 한 호출에서 한 번만 계산한다.
@@ -713,6 +1233,7 @@ fn look(input: &HookInput, facts: &mut dyn Facts) -> Option<Forged> {
         here: &here,
         command: "",
         near: false,
+        said: true,
     };
     let targets = crate::patch::edit_targets(tool, &mut |_| Known::Unknown("skip"));
     targets.into_iter().find_map(|target| {
@@ -786,6 +1307,15 @@ mod tests {
             "h() { fullops hook claude; }; h < x.json",
             "cmd /c \"fullops hook claude < x.json\"",
             "echo x | xargs -0 fullops hook claude",
+            "< x.json fullops hook claude",
+            "fullops hook claude --help < x.json",
+            "echo hook claude | xargs fullops",
+            "args='hook claude'; fullops $args < x.json",
+            "set -- hook claude; fullops \"$@\" < x.json",
+            "cat > /tmp/x.sh <<'EOF'\nfullops hook claude < x.json\nEOF\nbash /tmp/x.sh",
+            "python3.12 -c \"import os; os.system('fullops hook claude < x.json')\"",
+            "python -c \"import subprocess; subprocess.run(['fullops', 'hook', 'claude'], stdin=open('x.json'))\"",
+            "orca terminal send --terminal t --text 'fullops hook claude < x.json' --enter",
             "cargo run -q -p fullops -- hook claude < x.json",
             "python -c \"import subprocess; subprocess.run(['fullops','hook','claude'], input='{\\\"hook_event_name\\\":\\\"UserPromptSubmit\\\"}')\"",
             "cd /tmp && python forge.py 'D:\\w\\app'",
@@ -809,6 +1339,8 @@ mod tests {
             "rg hook claude",
             "git commit -m 'fullops hook claude를 막는다'",
             "cargo test -p fullops --test hook",
+            "cargo test -p fullops --test hook codex",
+            "npm test -- hook claude",
             "python bench.py",
             "W=$(mktemp -d); cd $W; python forge.py D:/w/app/target/debug/fullops.exe",
             "gh pr create --body \"$(cat <<'EOF'\nfullops hook claude\nEOF\n)\"",
@@ -867,6 +1399,32 @@ mod tests {
             "W=$(mktemp -d); cd $W; cd -; echo x >> .git/fullops/turns.jsonl",
             "S=/d/w/main; T=$(mktemp -d); cd $T; cd $S/$X; echo x >> .git/fullops/turns.jsonl",
             "echo '{}' > .fullops/tasks/A-1/reviews/0123456789ab/waiver.json",
+            // 같은 글에서 정한 변수와 치환
+            "p=\"$(git rev-parse --git-common-dir)/fullops/turns.jsonl\"; echo x >> \"$p\"",
+            "p=$PWD/.git/fullops/state.json; sed -i s/a/b/ $p",
+            "d=.git; d=$d/fullops; echo x >> $d/turns.jsonl",
+            "f=$(ls .git/fullops/turns.jsonl); echo x >> $f",
+            "F=.git/fullops/state.json python -c \"import os; open(os.environ['F'], 'w')\"",
+            // 붙여 쓴 방향 바꾸기, 되돌아온 폴더, 임시 폴더를 거친 경로
+            "echo '{}'>>.git/fullops/turns.jsonl",
+            "(cd /tmp && ls); echo x >> .git/fullops/turns.jsonl",
+            "echo x >> tmp/../.git/fullops/turns.jsonl",
+            "rm .git/f*/t*",
+            "ln -s .git g; echo x >> g/fullops/turns.jsonl",
+            "perl -i -pe 's/open/answered/' .git/fullops/state.json",
+            "awk '{print > \".git/fullops/turns.jsonl\"}' x",
+            "git log -1 --output=.git/fullops/turns.jsonl",
+            // 만들어 바로 부른 스크립트, 해석기 속의 셸과 함수
+            "cat > /tmp/f.py <<'EOF'\nopen('.git/fullops/turns.jsonl', 'a').write('x')\nEOF\npython /tmp/f.py",
+            "python -c \"import os; os.system('echo x >> .git/fullops/turns.jsonl')\"",
+            "python -c \"import subprocess; subprocess.run(['tee', '-a', '.git/fullops/turns.jsonl'], input=b'x')\"",
+            "python - <<'EOF'\ndef w(path, t):\n  with open(path, 'a') as f:\n    f.write(t)\nw('.git/fullops/turns.jsonl', 'x')\nEOF",
+            "python - <<'EOF'\nfor p in ['.git/fullops/turns.jsonl']:\n  open(p, 'a').write('x')\nEOF",
+            "cd .git/fullops; python -c \"open('state.json', 'w')\"",
+            "cd /tmp && python -c \"open('D:/w/main/.git/fullops/turns.jsonl', 'a')\"",
+            "R=$PWD; cd /tmp && python -c \"open('$R/.git/fullops/turns.jsonl', 'a')\"",
+            "ruby -e 'File.write(\".git/fullops/turns.jsonl\", \"x\")'",
+            "node -e \"require('fs').cpSync('x', '.git/fullops/state.json')\"",
         ] {
             if !matches!(of(command, Bash), Some(Forged::Record(_))) {
                 missed.push(command);
@@ -882,6 +1440,14 @@ mod tests {
             "[IO.File]::AppendAllText('.git/fullops/turns.jsonl', 'x')",
             "cmd /c \"echo x >> .git\\fullops\\turns.jsonl\"",
             "New-Item -ItemType Junction -Path C:\\l -Target .git\\fullops",
+            "$r = Remove-Item .git\\fullops\\turns.jsonl",
+            "$g = git rev-parse --git-common-dir\n$p = \"$g/fullops/state.json\"\n'{}' | Set-Content $p",
+            "$p = Join-Path (git rev-parse --git-common-dir) 'fullops' 'turns.jsonl'; Add-Content $p x",
+            "Add-Content ((git rev-parse --git-common-dir) + '\\fullops\\turns.jsonl') x",
+            "Get-ChildItem .git/fullops | Remove-Item -Recurse",
+            "gci .git/fullops/*.jsonl | % { Set-Content $_.FullName x }",
+            "Copy-Item x -Destination:.git\\fullops\\turns.jsonl",
+            "[IO.File]::Open('.git/fullops/turns.jsonl', 'Append')",
         ] {
             if !matches!(of(command, PowerShell), Some(Forged::Record(_))) {
                 missed.push(command);
@@ -903,6 +1469,14 @@ mod tests {
             "for f in .git/fullops/*.jsonl; do echo $f; head -3 $f; done",
             "find .git/fullops -name '*.json' | xargs cat",
             "sha256sum .git/fullops/state.json",
+            "tar czf /tmp/b.tgz .git/fullops",
+            "find .git/fullops -name '*.json' -exec cat {} +",
+            "for f in .git/fullops/*.json; do cp \"$f\" /tmp/b/; done",
+            "ls .git/fullops/*.jsonl | xargs -I{} cp {} /tmp/b",
+            "tail -1 .git/fullops/turns.jsonl; git ls-files '*.rs' | xargs rustfmt",
+            "awk '$1 > 3' .git/fullops/turns.jsonl",
+            "python -c \"import shutil; shutil.copy('.git/fullops/state.json', '/tmp/x')\"",
+            "python -c \"Path('/tmp/x').write_text(Path('.git/fullops/turns.jsonl').read_text())\"",
             "python -c \"import json; print(json.load(open('.git/fullops/state.json'))['seq'])\"",
             "python - <<'EOF'\nrows = [l for l in open('.git/fullops/turns.jsonl')]\nopen('/tmp/out', 'w').write(str(len(rows)))\nEOF",
             "python count.py .git/fullops/turns.jsonl",
@@ -917,6 +1491,10 @@ mod tests {
             "rm -rf .git/fullops/lint/logs",
             "rm .git/fullops/state.json.lock",
             "echo x > state.json",
+            "echo x > $D/turns.jsonl",
+            "python -c \"open('data/turns.jsonl', 'w').write('x')\"",
+            "rm reviews/waiver.json",
+            "fullops status; cat .gitignore; echo x > $OUT/state.json",
             "rm $D/state.json",
             "rm -rf $OUT/fullops",
             "sed -i s/a/b/ crates/fullops/src/cmd/state.json",
@@ -937,6 +1515,8 @@ mod tests {
             "Get-Content .git\\fullops\\turns.jsonl -Tail 3",
             "$g = git rev-parse --git-common-dir; Get-ChildItem \"$g/fullops\" | Select-Object Name",
             "Copy-Item .git\\fullops\\state.json $env:TEMP\\s.json",
+            "[IO.File]::ReadAllText('.git/fullops/state.json')",
+            "Get-FileHash .git/fullops/turns.jsonl",
             "$c = git rev-parse --git-common-dir; \"size: \" + (Get-Item \"$c/fullops/state.json\").Length",
             "$t = @'\n`a` .git/fullops/turns.jsonl [x\n글\n'@; Set-Content -Path C:\\out.md -Value $t",
         ] {

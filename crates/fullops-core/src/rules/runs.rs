@@ -35,6 +35,8 @@ pub(crate) struct Run {
     pub code: Option<String>,
     /// `xargs`로 인자를 받는다: 무엇을 받는지는 앞 명령에 있다.
     pub fed: bool,
+    /// 앞 명령의 출력을 파이프로 받는다.
+    pub piped: bool,
 }
 
 /// 스크립트 파일을 읽는 함수. 인자는 (옮긴 폴더, 적힌 경로)다.
@@ -94,6 +96,8 @@ struct Walk<'a, 'b> {
     outer: Option<Rc<Run>>,
     /// 바깥 셸이 안쪽 셸(`A=1 bash -c '…'`)에 물려준 환경 변수와, 값을 아는가.
     env: Vec<(String, bool)>,
+    /// 같은 글이 만든 파일(`cat > x.py <<EOF`)과 그 내용. 뒤에서 부르면 이것이 돈다.
+    made: BTreeMap<String, String>,
     out: &'b mut Vec<Run>,
 }
 
@@ -105,10 +109,16 @@ pub(crate) fn runs(command: &str, dialect: Dialect, read: Read) -> Vec<Run> {
         prefix: Vec::new(),
         outer: None,
         env: Vec::new(),
+        made: BTreeMap::new(),
         out: &mut out,
     };
     walk.line(command, dialect, String::new(), 0);
     out
+}
+
+/// `python3.12`처럼 판을 붙여 부르는 것도 해석기다.
+fn interprets(bare: &str) -> bool {
+    INTERPRETERS.contains(&bare.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.'))
 }
 
 fn slashed(text: &str) -> String {
@@ -249,7 +259,7 @@ impl Walk<'_, '_> {
                 continue;
             };
             let bare = name.as_deref().map(command_name).unwrap_or_default();
-            if bare == "export" {
+            if bare == "export" || bare == "declare" {
                 // `export A=1`과, 앞에서 정한 것을 내보내는 `export A`
                 exported.extend(args.iter().filter_map(|t| match is_assignment(t) {
                     true => Some(expand(t, &vars)).map(|(text, open)| (text, !open)),
@@ -264,7 +274,7 @@ impl Walk<'_, '_> {
                 dir = match args {
                     [to] if !to.text.starts_with('-') => match expand(to, &vars) {
                         // `cd a`를 끝없이 이은 글이 hook의 기한을 넘기지 않게 한다
-                        (to, false) if dir.len() < 1000 => join(&dir, &to),
+                        (to, false) if dir.len() < 400 => join(&dir, &to),
                         _ => "?".into(),
                     },
                     _ => "?".into(),
@@ -294,6 +304,7 @@ impl Walk<'_, '_> {
                 loose: loose.map(|(text, _)| text.clone()).collect(),
                 env: env.into_iter().map(|(text, _)| text).collect(),
                 fed: tokens.iter().take(head).any(|t| t.text == "xargs"),
+                piped: line.piped.binary_search(&at).is_ok(),
                 ..Run::default()
             };
             let doc = || {
@@ -400,7 +411,7 @@ impl Walk<'_, '_> {
             None
         } else if shell {
             script_at(&args, matches!(bare.as_str(), "pwsh" | "powershell"))
-        } else if INTERPRETERS.contains(&bare.as_str()) {
+        } else if interprets(&bare) {
             program_at(&args)
         } else {
             None
@@ -449,31 +460,43 @@ impl Walk<'_, '_> {
         let dir = run.dir.clone();
         let script = (shell && start.is_some()) || ends(&[".sh", ".bash", ".ps1", ".cmd", ".bat"]);
         let nested = self.prefix.is_empty() && depth < DEPTH;
-        if INTERPRETERS.contains(&bare.as_str()) && nested {
+        // `bun -e`, `tsx -e`, `deno eval`과 `uv run -`도 글을 돌린다
+        if (interprets(&bare) || ["bun", "tsx", "deno", "-"].contains(&bare.as_str())) && nested {
             // `-c 글` 뒤의 인자는 글이 아니다
             let eval = |t: &Token| {
-                t.text.starts_with('-') && t.text.ends_with(['c', 'e', 'E', 'p'])
-                    || t.text == "--eval"
+                let short = t.text.starts_with('-') && !t.text.starts_with("--");
+                short && t.text.ends_with(['c', 'e', 'E', 'p']) || t.text == "--eval"
             };
             let own = args.iter().position(eval).map_or(args.len(), |at| at + 2);
             let inline = args.iter().take(own).filter(|_| start.is_none());
             let mut code: Vec<String> = inline.map(|t| expand(t, vars).0).collect();
             code.extend(doc());
             match (&input, fed()) {
-                _ if start == Some(0) => code.extend((self.read)(&dir, &file)),
-                (Some(path), _) => code.extend((self.read)(&dir, path)),
-                (_, Some((path, true))) => code.extend((self.read)(&dir, &path)),
+                _ if start == Some(0) => code.extend(self.load(&dir, &file)),
+                (Some(path), _) => code.extend(self.load(&dir, path)),
+                (_, Some((path, true))) => code.extend(self.load(&dir, &path)),
                 (_, Some((text, false))) => code.push(text),
                 _ => {}
             }
             run.code = Some(code.join("\n"));
         }
         let text = if script && nested {
-            (self.read)(&dir, &file)
+            self.load(&dir, &file)
         } else {
             None
         };
         self.out.push(run.clone());
+        let written = match bare.as_str() {
+            "cat" | "tee" => doc(),
+            "echo" | "printf" => Some(run.words[1..].join(" ").replace("\\n", "\n")),
+            _ => None,
+        };
+        if let Some(body) = written.filter(|_| nested) {
+            let tee = run.words[1..].iter().filter(|_| bare == "tee");
+            for path in run.to.iter().chain(tee) {
+                self.made.insert(join(&dir, path), body.clone());
+            }
+        }
         if let Some(text) = text {
             let before = self
                 .outer
@@ -494,7 +517,12 @@ impl Walk<'_, '_> {
     }
 
     fn file(&mut self, dir: &str, path: &str) -> Option<String> {
-        self.prefix.is_empty().then(|| (self.read)(dir, path))?
+        self.prefix.is_empty().then(|| self.load(dir, path))?
+    }
+
+    fn load(&mut self, dir: &str, path: &str) -> Option<String> {
+        let made = self.made.get(&join(dir, path)).cloned();
+        made.or_else(|| (self.read)(dir, path))
     }
 
     /// `ssh <호스트> <명령>`: 안쪽 명령마다 `ssh <호스트>`를 앞에 붙인다.
@@ -531,7 +559,7 @@ impl Walk<'_, '_> {
         // 원격 셸에 먹인 글(`ssh h 'bash -s' < deploy.sh`, `ssh h <<EOF`)
         let body = doc().or_else(|| {
             let path = input.as_deref()?;
-            before.is_empty().then(|| (self.read)(&run.dir, path))?
+            before.is_empty().then(|| self.load(&run.dir, path))?
         });
         if let Some(body) = body.filter(|_| depth < DEPTH) {
             self.line(&body, Dialect::Bash, String::new(), depth + 1);
@@ -560,7 +588,8 @@ fn options(args: &[Token]) -> usize {
         match t.text.as_str() {
             "--" => return at + 1,
             valued if VALUED.contains(&valued) => at += 2,
-            option if option.starts_with('-') => at += 1,
+            // `uv run -`의 `-`는 표준 입력이다
+            option if option.starts_with('-') && option != "-" => at += 1,
             _ if is_assignment(t) => at += 1,
             _ => break,
         }

@@ -69,6 +69,8 @@ pub(crate) struct Line {
     pub(crate) docs: Vec<(usize, String)>,
     /// 괄호로 묶은 명령들의 자리(첫 순번, 다음 순번). Bash의 괄호 안에서 옮긴 폴더는 밖에 남지 않는다.
     pub(crate) groups: Vec<(usize, usize)>,
+    /// 앞 명령의 출력을 파이프로 받는 명령의 자리.
+    pub(crate) piped: Vec<usize>,
 }
 
 /// 앞의 fd 번호를 뗀 글(`2>x`는 `>x`). 방향 바꾸기면 `<`나 `>`로 시작한다.
@@ -124,6 +126,7 @@ pub(crate) fn parse(command: &str, dialect: Dialect) -> Option<Line> {
     let mut heredocs: Vec<(usize, String, bool)> = Vec::new();
     let mut docs: Vec<(usize, String)> = Vec::new();
     let (mut opened, mut groups) = (Vec::new(), Vec::new());
+    let mut piped: Vec<usize> = Vec::new();
     let mut i = 0;
 
     macro_rules! flush {
@@ -197,6 +200,8 @@ pub(crate) fn parse(command: &str, dialect: Dialect) -> Option<Line> {
                 next_command!();
                 if at(i + 1) == Some('|') {
                     i += 1;
+                } else {
+                    piped.push(commands.len() - 1);
                 }
             }
             '&' => {
@@ -255,7 +260,8 @@ pub(crate) fn parse(command: &str, dialect: Dialect) -> Option<Line> {
                     groups.push((from, commands.len() - 1));
                 }
             }
-            '{' if current.is_none() => {
+            // `xargs -I{}`와 `find -exec … {}`의 `{}`는 낱말이다
+            '{' if current.is_none() && !(dialect == Dialect::Bash && at(i + 1) == Some('}')) => {
                 next_command!();
             }
             // `${이름}`과 `{a,b}`의 닫는 중괄호는 토큰의 일부다
@@ -437,6 +443,7 @@ pub(crate) fn parse(command: &str, dialect: Dialect) -> Option<Line> {
         subs,
         docs,
         groups,
+        piped,
     })
 }
 
@@ -761,7 +768,7 @@ fn recursive_remove(args: &[Token]) -> Option<Intent> {
 /// 명령 앞에 붙는 제어 키워드. 뒤따르는 것이 실제 명령이다.
 pub(crate) const KEYWORDS: [&str; 8] = ["then", "do", "else", "elif", "!", "if", "while", "until"];
 /// 앞붙이 명령과, 값을 따로 받는 그 짧은 옵션 글자. 옵션을 건너뛴 다음 토큰이 실제 명령이다.
-pub(crate) const PREFIXES: [(&str, &str); 12] = [
+pub(crate) const PREFIXES: [(&str, &str); 16] = [
     ("env", "uCS"),
     ("command", ""),
     ("exec", "a"),
@@ -774,6 +781,10 @@ pub(crate) const PREFIXES: [(&str, &str); 12] = [
     ("setsid", ""),
     ("winpty", ""),
     ("corepack", ""),
+    ("stdbuf", "ioe"),
+    ("busybox", ""),
+    ("coproc", ""),
+    ("rtk", ""),
 ];
 /// 셸 안의 셸과 명령 치환을 따라 들어가는 깊이.
 pub(crate) const DEPTH: u8 = 3;
@@ -1083,7 +1094,10 @@ pub(crate) fn inner(name: &str, args: &[Token], dialect: Dialect) -> Option<(Str
             script(args, any(&["-c", "-command"]), true).map(|s| (s, Dialect::PowerShell))
         }
         // cmd는 `\`가 경로 구분자라 PowerShell 방언으로 나눈다
-        "cmd" => script(args, any(&["/c", "/k"]), true).map(|s| (s, Dialect::PowerShell)),
+        // Git Bash에서는 `//c`로 적는다
+        "cmd" => {
+            script(args, any(&["/c", "/k", "//c", "//k"]), true).map(|s| (s, Dialect::PowerShell))
+        }
         "eval" => {
             let words: Vec<&str> = args.iter().map(|t| t.text.as_str()).collect();
             Some((words.join(" "), dialect))
