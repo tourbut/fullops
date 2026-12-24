@@ -3006,7 +3006,7 @@ fn rsi_brakes_and_records_are_out_of_reach() {
     assert!(!h.repo("lead").shared().join("rsi/ledger.jsonl").exists());
 }
 
-/// 다른 규칙이 통과시키는 꼴(깨진 설정의 읽기, 읽기 에이전트, 루트에서 이은 커밋, 병합된 브랜치 삭제)에 붙인 공개 명령도 막는다.
+/// 다른 규칙이 통과시키는 꼴(깨진 설정의 읽기, 읽기 에이전트, 루트에서 이은 커밋, 병합된 브랜치 삭제)에 붙인 공개 명령과 기록 쓰기도 막는다.
 #[test]
 fn what_other_rules_let_through_does_not_carry_a_release() {
     let h = Hooks::new(&Setup::default());
@@ -3028,6 +3028,8 @@ fn what_other_rules_let_through_does_not_carry_a_release() {
     h.sb.write(&dev.join("src/a.py"), "x = 1\n");
 
     let release = "gh release create v1";
+    let record = lead.join(".git/fullops/turns.jsonl");
+    let forge = &format!("echo x >> \"{}\"", path_text(&record));
     let commit = format!("cd \"{}\" && git add src/a.py", path_text(&dev));
     // 앞 규칙이 git 상한을 다 쓴 첫 호출에도 기본 브랜치의 설정을 읽는다: 여기서만 푼 것은 듣지 않는다
     let own = dev.join(".fullops/fullops.toml");
@@ -3049,22 +3051,28 @@ fn what_other_rules_let_through_does_not_carry_a_release() {
     ] {
         let alone = format!("{front}{back}");
         assert_eq!(h.bash("dev", "s", &alone), json!({}), "{alone}");
-        let both = format!("{front} && {release}{back}");
-        let out = h.bash("dev", "s", &both);
-        assert!(reason(&out).starts_with("FullOps[T-21]"), "{both}: {out}");
+        for (added, rule) in [(release, "FullOps[T-21]"), (forge, "FullOps[T-22]")] {
+            let both = format!("{front} && {added}{back}");
+            let out = h.bash("dev", "s", &both);
+            assert!(reason(&out).starts_with(rule), "{both}: {out}");
+        }
     }
-    let more = json!({
-        "tool_name": "Bash", "tool_input": {"command": release},
-        "agent_id": "a1", "agent_type": "Explore",
-    });
-    let out = h.claude("dev", "s", "PreToolUse", more, &[]);
-    assert!(reason(&out).starts_with("FullOps[T-21]"), "{out}");
+    for (command, rule) in [(release, "FullOps[T-21]"), (forge, "FullOps[T-22]")] {
+        let more = json!({
+            "tool_name": "Bash", "tool_input": {"command": command},
+            "agent_id": "a1", "agent_type": "Explore",
+        });
+        let out = h.claude("dev", "s", "PreToolUse", more, &[]);
+        assert!(reason(&out).starts_with(rule), "{command}: {out}");
+    }
 
     h.sb.write(&dev.join(".fullops/fullops.toml"), "[broken\n");
     let read = "cat .fullops/fullops.toml";
     assert_eq!(h.bash("dev", "s", read), json!({}));
-    let out = h.bash("dev", "s", &format!("{read} && {release}"));
-    assert!(reason(&out).starts_with("FullOps[T-"), "{out}");
+    for added in [release, forge] {
+        let out = h.bash("dev", "s", &format!("{read} && {added}"));
+        assert!(reason(&out).starts_with("FullOps[T-"), "{added}: {out}");
+    }
 }
 
 /// T-08: 고치는 도구가 없는 기본 에이전트는 `Purpose:` 없이 부른다. 범용 에이전트와, 같은 이름을 사용자나 레포가 따로 정의한 에이전트는 계속 막는다.

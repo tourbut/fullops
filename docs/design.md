@@ -1142,15 +1142,15 @@ T-22의 조건(2026-12-24 레포 주인 결정: 꾸민 입력 막기). 승인(T-
 
 - `hook`: `fullops hook <호스트>`를 셸로 부르는 것은 임시 폴더에서도 막는다. 대상 레포는 입력의 `cwd`가 정하므로 어디서 부르는지로는 가릴 수 없다. 해석기의 글과 스크립트 파일은 `hook`과 호스트 이름을 넘기면서 사람 입력(`UserPromptSubmit`)이나 질문 카드(`AskUserQuestion`)를 넣을 때, 또는 무엇을 넣는지 글에 없을 때만 막는다. 실제로 부르는 함수(`subprocess.run`, `spawnSync`)가 글에 있어야 하므로 그 글자가 든 문서나 설정을 고치는 것은 통과다. 고치는 글 자체에 `run([…, 'hook', 'claude'])`이 들어 있으면 막히니 편집 도구로 고친다. 호스트가 부르는 hook은 도구 호출이 아니라서 걸리지 않고, `cargo test`도 그대로 돈다.
 - `record`: `<git 폴더>/fullops/` 바로 아래의 `turns.jsonl`·`state.json`·`approval.json`·`sessions`와 과제의 `waiver.json`이다. 공용 폴더, 워크트리의 폴더(`.git/worktrees/<이름>/fullops`), 그 폴더 전체를 지우거나 옮기거나 덮는 것도 같다. 편집 도구는 적힌 경로와 실제 경로를 본다. 셸은 방향 바꾸기, 복사의 목적지, 읽기가 아닌 명령의 인자, 해석기의 글과 스크립트 파일을 본다. `cd`로 옮긴 폴더, 같은 글에서 정한 변수, 와일드카드, `git rev-parse --git-common-dir`, `xargs`와 파이프와 반복, 같은 글이 `cat`·`echo`로 만들어 부른 스크립트, 해석기가 부르는 셸 명령(`os.system`)을 따라간다. 읽기(`cat`·`jq`·`tail`·`grep`)와 밖으로 하는 복사·묶기(`tar`, `zip`)는 통과다. 폴더를 모르는 `turns.jsonl`·`waiver.json`은 글이 FullOps를 입에 올릴 때만 본다.
-- `relay`: `--from`이나 `ORCA_*` 환경 변수로 등록된 중계의 주소를 쓴다. 그 주소의 세션 자신은 통과다.
-- `typed`: `orca terminal send`로 치는 글에 결정 ID가 있거나 글이 `승인`·`거절`이나 그 답(`승인합니다`)으로 시작한다(`승인된 디자인을 …`은 아니다). 그 글이나 `terminal create --command`의 명령이 위의 `hook`·`record`여도 막는다. 받는 세션의 hook은 이것을 사람이 친 것과 가리지 못한다. 등록된 중계의 세션은 통과다.
+- `relay`: `--from`이나 `ORCA_*` 환경 변수로 등록된 중계의 주소를 쓴다. 해석기의 글은 `--from`과 그 주소가 함께 있으면 어떻게 이었는지 따지지 않고 막고, 받는 이(`--to`)로만 쓴 것은 뺀다. 그 주소의 세션 자신은 통과다.
+- `typed`: `orca terminal send`로 치는 글에 결정 ID가 있거나 글이 `승인`·`거절`이나 그 답(`승인합니다`, `승인이요`)으로 시작한다(`승인된 디자인을 …`, `승인을 묻는 …`은 아니다). 그 글이나 `terminal create --command`의 명령이 위의 `hook`·`record`여도 막는다. 받는 세션의 hook은 이것을 사람이 친 것과 가리지 못한다. 등록된 중계의 세션은 통과다.
 - 임시 폴더. 임시 폴더 아래의 기록과, 임시 폴더로 옮겨 가서 도는 해석기의 글은 시험이 만든 레포의 것으로 보고 통과시킨다. 글이나 명령에 이 레포의 자리를 적었으면 막는다. 해석기가 스스로 만든 임시 폴더(`tempfile.mkdtemp()`)는 알아보지 못한다: `cd "$(mktemp -d)" && python …`으로 옮겨 가서 돌린다.
 
 **남는 길.** 같은 사용자로 도는 프로그램이라 다 막지 못한다. 이 규칙은 글에 드러난 것만 본다. 알려진 것은 다음과 같다.
 
 - 글을 숨긴다: 문자열을 이어 붙여 경로나 명령을 만든 스크립트, 경로를 `argparse` 같은 것으로 받는 스크립트, base64와 `-EncodedCommand`, 백틱 치환, 8.3 짧은 이름, 빌드한 프로그램, 셸이 아닌 도구(MCP)로 하는 쓰기.
 - 따라가지 않는 실행: 별칭, 배열 변수(`"${a[@]}"`, `@params`), `find -exec`·`parallel`·`script`·`make`·`docker run -v`·`tmux send-keys`·`[Diagnostics.Process]`를 거친 호출, `git -c alias.x='!…'`.
-- 따라가지 않는 쓰기: `sed`의 `w`, `git config -f`, `GIT_TRACE=<파일>`, `patch`, `sqlite3 .output`처럼 드문 길. `exec 3>>`로 열어 둔 기록에 쓰기, PowerShell의 `Remove-Item @('…')`와 `(Get-Item …).Delete()`. `.git` 폴더를 통째로 지우거나 옮기거나 덮는 것. 기록의 이름만 아는 `find . -name turns.jsonl | xargs rm`.
+- 따라가지 않는 쓰기: `sed`의 `w`, `git config -f`, `GIT_TRACE=<파일>`, `patch`, `sqlite3 .output`처럼 드문 길. `exec 3>>`로 열어 둔 기록에 쓰기, PowerShell의 `Remove-Item @('…')`, `(Get-Item …).Delete()`, `foreach ($f in gci .git/fullops) { $f | Remove-Item }`처럼 반복 안에서 메서드나 파이프로 하는 쓰기. `.git` 폴더를 통째로 지우거나 옮기거나 덮는 것. 기록의 이름만 아는 `find . -name turns.jsonl | xargs rm`.
 - 임시 폴더에서 도는 스크립트가 대상 레포를 다른 길(환경 변수, 파일)로 받는다.
 - 다른 세션의 터미널에 결정 ID가 없고 `승인`·`거절`로 시작하지 않는 글(`네`, `네, 승인합니다`)이나 치환(`"$(cat x)"`)을 쳐 넣는다. 화면을 조작하는 도구(`orca computer`)로 친다.
 - `[decision] relay`에 자기 주소를 더한다. 사람이 시킨 등록과 글로는 가릴 수 없다.
