@@ -806,7 +806,7 @@ fn outside_subs(text: &str) -> String {
 }
 
 /// 이 명령이 RSI 기록 폴더를 건드릴 수 있는가. 공백이 든 인자(커밋 메시지 같은 글)는 해석기의 스크립트일 때만 본다.
-fn touches_rsi(name: &str, tokens: &[Token]) -> bool {
+fn touches_rsi(name: &str, tokens: &[Token], vars: &BTreeMap<String, Option<String>>) -> bool {
     let script = INTERPRETERS.contains(&name);
     let named = tokens.iter().any(|t| {
         let text = outside_subs(&t.text);
@@ -819,7 +819,11 @@ fn touches_rsi(name: &str, tokens: &[Token]) -> bool {
         .iter()
         .any(|t| rsi_record(&outside_subs(t)))
         // `for`가 도는 목록은 읽기다. 도는 동안의 쓰기는 옮겨 간 뒤처럼 본다(`classify`)
-        || (named && name != "for" && !reads(name, tokens) && !copies_out(tokens))
+        // (앞붙이 명령을 단 `time for`는 도는 줄로 알아보지 못하므로 봐주지 않는다)
+        || (named
+            && !(name == "for" && head_name(tokens).as_deref() == Some("for"))
+            && !reads(name, tokens)
+            && !copies_out(tokens, vars))
 }
 
 /// 출력 방향 바꾸기의 대상(`>x`·`> x`·`1>>x`). 오류 출력만 버리거나 합치는 꼴은 뺀다.
@@ -840,7 +844,7 @@ fn redirect_targets(tokens: &[Token]) -> Vec<String> {
 }
 
 /// `cp <기록 폴더의 파일>… <밖>`: 밖으로 뜬 사본은 읽기다. 대상이 어디인지 모르면(변수, 치환, 모르는 옵션) 쓰기로 본다.
-fn copies_out(tokens: &[Token]) -> bool {
+fn copies_out(tokens: &[Token], vars: &BTreeMap<String, Option<String>>) -> bool {
     let quiet = ["2>/dev/null", "2>&1", "2>$null"];
     let mut args = tokens
         .iter()
@@ -853,18 +857,21 @@ fn copies_out(tokens: &[Token]) -> bool {
     let [_, .., dest] = paths.as_slice() else {
         return false;
     };
-    let temp = ["$TEMP/", "$TMP/", "$TMPDIR/"];
-    let known = temp
+    // 같은 명령에서 다시 대입한 이름은 임시 폴더라고 믿지 않는다
+    let known = ["TEMP", "TMP", "TMPDIR"]
         .iter()
-        .find_map(|t| dest.text.strip_prefix(t))
+        .filter(|name| !vars.contains_key(**name))
+        .find_map(|name| dest.text.strip_prefix(&format!("${name}/")))
         .unwrap_or(&dest.text);
     flags
         .iter()
-        .all(|f| ["-p", "-a", "-f", "-r", "-R", "-v"].contains(&f.text.as_str()))
+        .all(|f| ["-p", "-f", "-v"].contains(&f.text.as_str()))
         && !tokens
             .iter()
             .any(|t| t.text.contains(['>', '<']) && !quiet.contains(&t.text.as_str()))
-        && !known.contains(['$', '`', '*', '%'])
+        && !known.contains(['$', '`', '*', '%', '('])
+        // 기록 폴더의 부모에서 상대 경로로 들어가는 꼴(`cd .git/fullops; cp … rsi/x`)
+        && !known.split(['/', '\\']).any(|part| part.eq_ignore_ascii_case("rsi"))
         && !known.contains("..")
         && !rsi_record(&dest.text)
 }
@@ -894,7 +901,9 @@ fn writes_after_move(tokens: &[Token]) -> bool {
     let redirects = tokens
         .iter()
         .any(|t| t.text.contains('>') && !quiet.contains(&t.text.as_str()));
-    let runs_more = tokens.iter().any(|t| t.text.contains(['`', '(']) && t.var);
+    let runs_more = tokens
+        .iter()
+        .any(|t| (t.text.contains(['`', '(']) && t.var) || t.text.contains("@{"));
     match head_name(tokens) {
         // 키워드나 대입뿐이다
         None => redirects || runs_more,
@@ -936,7 +945,7 @@ fn command(tokens: &[Token], scope: Scope, out: &mut Vec<Intent>) {
             break (name, args);
         }
     };
-    if touches_rsi(&name, tokens) {
+    if touches_rsi(&name, tokens, scope.vars) {
         out.push(Intent::RsiRecord);
     }
     let any = |flags: &'static [&'static str]| {
@@ -1031,16 +1040,26 @@ fn classify(line: &str, dialect: Dialect, orca_names: &[String], depth: u8) -> V
     };
     let mut out = Vec::new();
     // RSI 기록 폴더로 옮겨 가거나 그 목록을 도는(`for`) 뒤에는 상대 경로와 변수의 쓰기도 그 자리를 향한다
-    let mut moved = false;
+    let (mut moved, mut around) = (false, false);
     for tokens in &commands {
         command(tokens, scope, &mut out);
         if moved && writes_after_move(tokens) {
+            out.push(Intent::RsiRecord);
+        }
+        // 도는 변수를 받은 치환(`cat "$(rm $f)"`)은 어느 파일을 고치는지 모른다
+        if around
+            && !subs.is_empty()
+            && tokens
+                .iter()
+                .any(|t| t.text.contains("$(") || t.text.contains('`'))
+        {
             out.push(Intent::RsiRecord);
         }
         if head_name(tokens).is_some_and(|n| n == "for" || MOVES.contains(&n.as_str()))
             && tokens.iter().any(|t| rsi_record(&outside_subs(&t.text)))
         {
             moved = true;
+            around |= head_name(tokens).as_deref() == Some("for");
         }
     }
     if depth < DEPTH {
@@ -1544,6 +1563,11 @@ mod tests {
             "cp .git/fullops/rsi/a .git/fullops/rsi/ledger.jsonl > /tmp/o",
             "cp -t .git/fullops/rsi /tmp/a /tmp/b",
             "cp .git/fullops/rsi/ledger.jsonl $d/x",
+            "time for f in .git/fullops/rsi/records/*; do rm $f; done",
+            "cp -r /tmp/b/.git/fullops/rsi .git/fullops",
+            "TEMP=.git/fullops/rsi; cp .git/fullops/rsi/a $TEMP/ledger.jsonl",
+            "cp /b/.git/fullops/rsi/ledger.jsonl rsi/ledger.jsonl",
+            "for f in .git/fullops/rsi/records/*; do cat \"$(rm $f)\"; done",
             "cp -l .git/fullops/rsi/ledger.jsonl /tmp/x",
             "cd .git/fullops/rsi && cp /tmp/x ledger.jsonl",
             "cd .git/fullops/rsi && python -c \"print(1)\"",

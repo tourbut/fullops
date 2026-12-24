@@ -1154,7 +1154,18 @@ fn direct_dev_blocks_until_lint_pass() {
             "asked_at": 1, "origin": "user", "sha": null, "expires_at": expires}]}));
         reason(&h.stop("lead", "s", &[])).to_string()
     };
+    // 턴 기록이 없으면 확인하지 못한 것이다
+    assert!(decision("A-1", Value::Null).starts_with("FullOps[X-01]: "));
+    let turn = |at: i64| {
+        let line = json!({"at": at, "kind": "human", "sid": "s"});
+        h.sb.write(&h.repo("lead").turns_path(), &format!("{line}\n"));
+    };
+    turn(0);
     assert_eq!(decision("A-1", Value::Null), "");
+    // 물은 뒤 사람이 말했으면 답이 왔을 수 있다: 결정을 닫지 않고 멈추면 다시 막는다
+    turn(5);
+    assert!(decision("A-1", Value::Null).starts_with("FullOps[X-01]: "));
+    turn(0);
     assert!(decision("B-2", Value::Null).starts_with("FullOps[X-01]: "));
     assert!(decision("A-1", json!(2)).starts_with("FullOps[X-01]: "));
     h.set_state(json!({"v": 1}));

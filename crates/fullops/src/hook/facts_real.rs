@@ -473,6 +473,23 @@ impl Facts for RealFacts {
         self.live.insert(id.to_string(), answer.clone());
         answer
     }
+    fn orca_running(&mut self, id: &DispatchId) -> Known<bool> {
+        // 이벤트당 한 번의 상한 밖이다: X-01이 막기 직전에 한 번만 묻는다. X-06의 조회를 쓰지 않는다
+        let view = OrcaCli::new(self.repo.root.clone(), Duration::from_secs(2)).worker_show(id);
+        match view {
+            Ok(view) => Known::Yes(!view.settled() && view.liveness == "live"),
+            Err(_) => Known::Unknown("orca"),
+        }
+    }
+    fn human_since(&mut self, at: i64) -> Known<bool> {
+        use fullops_core::model::TurnKind;
+        let turns = know!(fullops_store::read_turns(&self.repo));
+        if turns.is_empty() {
+            return Known::Unknown("turns");
+        }
+        let human = |k: &TurnKind| matches!(k, TurnKind::Human | TurnKind::HumanRelay);
+        Known::Yes(turns.iter().any(|t| human(&t.kind) && t.at > at))
+    }
     fn waiter_alive(&mut self, run: &RunId) -> Known<bool> {
         let waiter = know!(fullops_store::read_json::<Waiter>(
             &self.repo.waiter_path(run)

@@ -102,18 +102,14 @@ pub(super) fn x01(input: &HookInput, facts: &mut dyn Facts) -> Finding {
 /// X-01: 이 과제가 다른 사람이나 세션의 답을 기다린다는 기록이 있는가. 확인하지 못하면 아니다.
 fn waiting_for_others(facts: &mut dyn Facts, actor: &Actor) -> bool {
     if let Some(id) = &actor.dispatch {
-        let recorded = facts.state().yes().map(|s| {
-            let settled = s.dispatch(id).is_some_and(|d| d.settled.is_some());
-            (s.asking(id), settled)
-        });
-        return match recorded {
-            Some((true, _)) => true,
-            Some((_, true)) => false,
-            _ => {
-                facts.orca_settled(id) == Known::Yes(false)
-                    && facts.orca_question_open(id) == Known::Yes(true)
-            }
-        };
+        // 처리 표시가 안 된 질문은 답이 왔어도 남는다: 답이 없는지는 Orca에 묻는다
+        let settled = facts
+            .state()
+            .yes()
+            .is_some_and(|s| s.dispatch(id).is_some_and(|d| d.settled.is_some()));
+        return !settled
+            && facts.orca_settled(id) == Known::Yes(false)
+            && facts.orca_question_open(id) == Known::Yes(true);
     }
     // dev 직접 작업: 주 담당 인박스의 과제에 묶인 것만 본다
     let role = facts.config().ok().and_then(|c| c.primary_role.clone());
@@ -125,22 +121,28 @@ fn waiting_for_others(facts: &mut dyn Facts, actor: &Actor) -> bool {
     let Some(state) = facts.state().yes() else {
         return false;
     };
-    // 만료된 결정은 답을 받을 수 없다: 기다릴 것이 없다
-    let asked = state.decisions.iter().any(|d| {
-        d.status == DecisionStatus::Open
-            && d.key.as_ref() == Some(&inbox.key)
-            && d.expires_at.is_none_or(|at| now <= at)
-    });
-    let sent: Vec<DispatchId> = state
+    // 만료된 결정은 답을 받을 수 없다. 카드의 답은 도구가 바로 돌려주므로 턴 끝에는 기다릴 것이 없다
+    let asked = state
+        .decisions
+        .iter()
+        .filter(|d| {
+            d.status == DecisionStatus::Open
+                && d.key.as_ref() == Some(&inbox.key)
+                && d.expires_at.is_none_or(|at| now <= at)
+                && !d.extra.contains_key("card")
+        })
+        .map(|d| d.asked_at)
+        .max();
+    // 묻는 일은 한 번뿐이라 가장 새 배정만 본다
+    let sent = state
         .dispatches
         .iter()
         .filter(|d| d.key == inbox.key && d.settled.is_none() && !d.is_reservation())
-        .map(|d| d.id.clone())
-        .collect();
-    asked
-        || sent
-            .iter()
-            .any(|id| facts.orca_live(id) == Known::Yes(true))
+        .max_by_key(|d| d.started_at)
+        .map(|d| d.id.clone());
+    // 물은 뒤 사람이 말했으면 답이 왔을 수 있다: 결정을 닫을 때까지 기다림으로 치지 않는다
+    asked.is_some_and(|at| facts.human_since(at) == Known::Yes(false))
+        || sent.is_some_and(|id| facts.orca_running(&id) == Known::Yes(true))
 }
 
 /// X-03. 하위 작업 남음이면 Orca 조회 없이 걸리지 않는다: 탈출구인 `fullops done`을 R-11이 거절한다.

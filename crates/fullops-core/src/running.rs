@@ -114,10 +114,31 @@ fn finite(script: &str) -> bool {
         "format",
         "fmt",
     ];
-    known.contains(&script.split([':', '-']).next().unwrap_or(""))
-        && !script.contains("watch")
-        && !script.contains("serve")
-        && !script.contains("dev")
+    // 뒤에 붙은 말이 화면이나 서버를 띄운다는 뜻이면 끝나지 않는다
+    let stays = [
+        "watch", "watchall", "serve", "server", "dev", "ui", "start", "open", "debug", "headed",
+    ];
+    let mut parts = script.split([':', '-']);
+    parts.next().is_some_and(|first| known.contains(&first))
+        && !parts.any(|part| stays.contains(&part.to_lowercase().as_str()))
+}
+
+/// 패키지 관리자의 하위 명령부터. 값을 받는지 모르는 옵션이 앞에 있으면 `None`이다.
+fn after_flags<'a>(mut args: &'a [Token], valued: &[&str], plain: &[&str]) -> Option<&'a [Token]> {
+    while let Some((first, rest)) = args.split_first() {
+        let flag = first.text.as_str();
+        if !flag.starts_with('-') {
+            break;
+        }
+        args = if valued.contains(&flag) {
+            rest.get(1..)?
+        } else if plain.contains(&flag) || flag.contains('=') {
+            rest
+        } else {
+            return None;
+        };
+    }
+    Some(args)
 }
 
 enum Kind {
@@ -144,9 +165,39 @@ fn kind(name: &str, args: &[Token]) -> Kind {
         "gh" => matches!((first, second), ("pr", "checks") | ("run", "watch")),
         _ if watching => return Kind::Unknown,
         "cargo" => ["test", "build", "check", "clippy", "nextest", "fmt"].contains(&first),
-        "go" => ["test", "build", "vet"].contains(&first),
+        // 퍼징은 시간을 정하지 않으면 끝나지 않는다
+        "go" => {
+            ["test", "build", "vet"].contains(&first)
+                && !args
+                    .iter()
+                    .any(|t| t.text.trim_start_matches('-').starts_with("fuzz"))
+        }
         "npm" | "pnpm" | "yarn" | "bun" => {
-            finite(first) || (first == "run" && finite(second)) || first == "ci"
+            let valued = [
+                "--prefix",
+                "--filter",
+                "-F",
+                "-C",
+                "--cwd",
+                "--dir",
+                "-w",
+                "--workspace",
+            ];
+            let plain = ["-s", "--silent", "--if-present", "-r", "--workspaces"];
+            let Some(rest) = after_flags(args, &valued, &plain) else {
+                return Kind::Unknown;
+            };
+            let rest = match rest.split_first() {
+                Some((run, more)) if run.text == "run" => {
+                    match after_flags(more, &valued, &plain) {
+                        Some(more) => more,
+                        None => return Kind::Unknown,
+                    }
+                }
+                Some((ci, _)) if ci.text == "ci" => return Kind::Result,
+                _ => rest,
+            };
+            rest.first().is_some_and(|name| finite(&name.text))
         }
         "npx" => return kind(first, args.get(1..).unwrap_or_default()),
         "make" => !words.is_empty() && words.iter().all(|w| finite(w)),
@@ -160,8 +211,22 @@ fn kind(name: &str, args: &[Token]) -> Kind {
             .and_then(|at| args.get(at + 1))
             .is_some_and(|m| ["pytest", "unittest"].contains(&m.text.as_str())),
         "docker" => {
-            (!words.contains(&"up") && words.contains(&"build"))
-                || (words.contains(&"up") && has("-d"))
+            let valued = [
+                "-p",
+                "-f",
+                "--project-name",
+                "--file",
+                "--profile",
+                "--env-file",
+            ];
+            let compose = match args.split_first() {
+                Some((c, rest)) if c.text == "compose" => after_flags(rest, &valued, &[]),
+                _ => None,
+            };
+            let sub = compose
+                .and_then(|rest| rest.first())
+                .map(|t| t.text.as_str());
+            first == "build" || sub == Some("build") || (sub == Some("up") && has("-d"))
         }
         _ => false,
     };
@@ -173,6 +238,12 @@ fn kind(name: &str, args: &[Token]) -> Kind {
                     && t.text.contains(['f', 'F'])
         }),
         "get-content" => args.iter().any(|t| t.text.eq_ignore_ascii_case("-wait")),
+        // `sleep infinity`
+        "sleep" => !args.iter().all(|t| {
+            t.text
+                .starts_with(|c: char| c.is_ascii_digit() || matches!(c, '$' | '.' | '>'))
+                || t.text.starts_with("2>")
+        }),
         _ => false,
     };
     match (result, SMALL.contains(&name) && !follows) {
@@ -203,8 +274,9 @@ fn look(text: &str, dialect: Dialect, depth: u8) -> Option<bool> {
         }
         (all.len() == 1).then(|| all.remove(0))
     };
-    let (mut result, mut looping, mut sleeping, mut probing, mut endless, mut leaves) =
-        (false, false, false, false, false, false);
+    let (mut result, mut looping, mut sleeping, mut probing) = (false, false, false, false);
+    // 끝을 모르는 반복, 지금 반복의 몸 안인가, 몸 안의 나가는 길
+    let (mut endless, mut inside, mut leaves) = (false, false, false);
     for tokens in &commands {
         let mut rest = tokens.as_slice();
         let mut last = "";
@@ -213,13 +285,29 @@ fn look(text: &str, dialect: Dialect, depth: u8) -> Option<bool> {
                 rest = args;
                 continue;
             }
-            // PowerShell 대입: `$이름 = 값`의 값은 이미 나뉜 글이다
+            // PowerShell 대입: 오른쪽이 한 낱말이면 값이고, 여럿이면 그 결과를 담는 명령이다
             if args.first().is_some_and(|t| t.text == "=") {
-                break;
+                rest = args
+                    .get(1..)
+                    .filter(|value| value.len() > 1)
+                    .unwrap_or_default();
+                continue;
             }
-            // `( … ) > 파일`의 방향 바꾸기, PowerShell에서 글만 찍는 줄(`"exit $LASTEXITCODE"`)
-            if first.text.starts_with('>')
-                || (dialect == Dialect::PowerShell && args.is_empty() && first.text.contains(' '))
+            // 앞에 온 방향 바꾸기(`> 파일`, `>파일 명령`)
+            if first
+                .text
+                .trim_start_matches(|c: char| c.is_ascii_digit())
+                .starts_with('>')
+            {
+                let bare = first.text.ends_with('>');
+                rest = args.get(usize::from(bare)..).unwrap_or_default();
+                continue;
+            }
+            // PowerShell에서 글만 찍는 줄(`"exit $LASTEXITCODE"`). 경로면 실행일 수 있다
+            if dialect == Dialect::PowerShell
+                && args.is_empty()
+                && first.text.contains(' ')
+                && !first.text.contains(['/', '\\'])
             {
                 break;
             }
@@ -233,6 +321,7 @@ fn look(text: &str, dialect: Dialect, depth: u8) -> Option<bool> {
             }
             if let Some(word) = KEYWORDS.iter().find(|k| **k == name) {
                 looping |= matches!(*word, "while" | "until");
+                inside |= *word == "do";
                 last = word;
                 rest = args;
                 continue;
@@ -258,13 +347,14 @@ fn look(text: &str, dialect: Dialect, depth: u8) -> Option<bool> {
                 break;
             }
             // 끝나지 않는 조건: `while true`, `until false`
-            endless |= matches!(
-                (last, name.as_str()),
-                ("while", "true" | ":" | "1") | ("until", "false")
-            );
+            // 끝날 수 있는 조건은 바뀌는 것을 재는 확인뿐이다. `while sleep 30`, `for ((;;))`은 끝을 모른다
+            let settles = PROBES.contains(&name.as_str()) && name != "git";
+            endless |= matches!(last, "while" | "until") && !settles;
+            endless |= name == "for" && args.get(1).is_none_or(|t| t.text != "in");
+            inside &= name != "done";
             looping |= name == "for";
             probing |= PROBES.contains(&name.as_str());
-            leaves |= matches!(name.as_str(), "break" | "exit");
+            leaves |= inside && matches!(name.as_str(), "break" | "exit");
             sleeping |= matches!(name.as_str(), "sleep" | "start-sleep");
             match kind(&name, args) {
                 Kind::Result => result = true,
@@ -316,6 +406,7 @@ mod tests {
             "while true; do s=$(gh run view 1 --json status); echo $s | grep -q completed && break; sleep 30; done",
             "docker compose -p x build web",
             "for i in $(seq 1 90); do s=$(gh run view 1 --json status); case \"$s\" in completed*) break;; esac; sleep 30; done; echo \"$s\"",
+            "npm --prefix web run test:unit",
             "(npm run check; npm test) > out.log 2>&1; echo EXIT=$? >> out.log",
             "$env:PATH = \"C:\\x;$env:PATH\"; fullops lint *> C:\\t\\l.log; \"exit $LASTEXITCODE\"",
         ] {
@@ -341,6 +432,19 @@ mod tests {
             "$(cat cmd) test",
             "npm test $(node server.js)",
             "npm test && a long thing… [+200 chars]",
+            "while sleep 30; do git status -s; done",
+            "for ((;;)); do git fetch; sleep 60; done",
+            "while true; do cargo test; sleep 60; done; exit 0",
+            "npm test; sleep infinity",
+            "npm --prefix test run dev",
+            "pnpm --filter e2e dev",
+            "npm --loglevel test run dev",
+            "npm run test:ui",
+            "docker compose logs -f build",
+            "go test -fuzz=FuzzX ./...",
+            "npm test; & \"C:\\Program Files\\app\\server.exe\"",
+            "$log = npm run dev; npm test",
+            ">dev.log npm run dev; npm test",
         ] {
             assert!(!awaits_result(command), "{command}");
         }

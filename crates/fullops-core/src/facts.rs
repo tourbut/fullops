@@ -50,6 +50,14 @@ pub trait Facts {
     fn orca_live(&mut self, _id: &DispatchId) -> Known<bool> {
         Known::Unknown("orca_cap")
     }
+    /// X-01: Orca가 그 worker를 살아 있다(`live`)고 확인했다. 생존을 확인하지 못한 worker는 아니다.
+    fn orca_running(&mut self, _id: &DispatchId) -> Known<bool> {
+        Known::Unknown("orca_cap")
+    }
+    /// X-01: 그 시각 뒤에 사람의 입력(중계 포함)이 있었는가. 턴 기록이 없으면 `Unknown`.
+    fn human_since(&mut self, _at: i64) -> Known<bool> {
+        Known::Unknown("turns")
+    }
     /// X-03: 그 배정이 Orca `ask`로 올린 질문이 답 없이 열려 있다. 확인하지 못하면 `Unknown`.
     fn orca_question_open(&mut self, _id: &DispatchId) -> Known<bool> {
         Known::Unknown("orca_cap")
