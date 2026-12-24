@@ -3,7 +3,7 @@
 use super::session::role_text;
 use super::{Effect, Finding, call, hit};
 use crate::facts::Facts;
-use crate::model::{BoundBy, DispatchId, HookInput, Known, Mode, TurnKind};
+use crate::model::{BoundBy, DispatchId, HookInput, Known, Mode, Turn, TurnKind};
 
 /// Orca가 터미널 세션에 넣는 알림: `You have <N> orchestration message(s). Run …`
 const ORCA_WAKE: (&str, &str) = ("You have", "orchestration message");
@@ -110,7 +110,8 @@ pub(super) fn p02(input: &HookInput, facts: &mut dyn Facts) -> Finding {
     }
     let config = facts.config().ok();
     let relayed = |from: &str| config.is_some_and(|c| c.relays(from));
-    call::effect(Effect::RecordTurn(turn_kind(prompt, &relayed)));
+    let kind = turn_kind(prompt, &relayed);
+    call::effect(Effect::RecordTurn(kind, Turn::ids_in(prompt)));
     hit("", Vec::new())
 }
 

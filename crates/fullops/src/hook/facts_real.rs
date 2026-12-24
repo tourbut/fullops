@@ -13,6 +13,7 @@ use fullops_core::model::{
     TaskKey, Waiter, WorkOutcome, caps_of, path_text,
 };
 use fullops_core::rules::NO_SESSION;
+use fullops_core::rules::approval::Policy;
 use fullops_ext::{Git, GitCli, Orca, OrcaCli};
 use fullops_store::Repo;
 use std::collections::{BTreeMap, BTreeSet};
@@ -179,14 +180,7 @@ impl RealFacts {
 
     /// 브랜치 ref의 SHA를 파일에서 읽는다(느슨한 ref, 없으면 packed-refs). git 프로세스를 띄우지 않는다.
     pub fn ref_sha(&self, name: &str) -> Option<Sha> {
-        let read = |file: &str| std::fs::read_to_string(self.repo.common_dir.join(file)).ok();
-        let loose = read(name).and_then(|text| Sha::new(text.trim()).ok());
-        loose.or_else(|| {
-            read("packed-refs")?.lines().find_map(|line| {
-                let (sha, packed) = line.split_once(' ')?;
-                (packed == name).then(|| Sha::new(sha).ok()).flatten()
-            })
-        })
+        crate::approval::ref_sha(&self.repo, name)
     }
 
     fn lint_excludes(&self) -> globset::GlobSet {
@@ -264,6 +258,13 @@ impl Facts for RealFacts {
             .get_or_insert_with(|| fullops_store::load_config(&self.repo))
             .as_ref()
             .map_err(Clone::clone)
+    }
+    fn approval(&mut self) -> Option<Policy> {
+        let config = self.config().ok()?.clone();
+        let repo = self.repo.clone();
+        crate::approval::policy(&repo, &config, |sha| {
+            self.git(|g| crate::approval::show(g, sha))
+        })
     }
     fn policy_error(&mut self) -> Option<PolicyError> {
         let _ = self.session();

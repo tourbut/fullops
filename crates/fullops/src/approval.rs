@@ -1,0 +1,149 @@
+//! T-21의 설정 읽기(hook과 `fullops decision`이 함께 쓴다)와 `doctor`·`upgrade`의 안내. 판정은 `fullops_core::rules::approval`에 있다.
+
+use fullops_core::layout;
+use fullops_core::model::{Config, Known, Sha};
+use fullops_core::rules::approval::Policy;
+use fullops_ext::{Git, GitCli};
+use fullops_store::Repo;
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+/// 기본 브랜치 끝 커밋의 `[approval]`. 끝 커밋이 그대로면 git을 부르지 않는다(`<git-common-dir>/fullops/approval.json`).
+#[derive(Serialize, Deserialize)]
+struct Cached {
+    sha: Sha,
+    policy: Option<Policy>,
+}
+
+/// 브랜치 ref의 SHA를 파일에서 읽는다(느슨한 ref, 없으면 packed-refs). git 프로세스를 띄우지 않는다.
+pub fn ref_sha(repo: &Repo, name: &str) -> Option<Sha> {
+    let read = |file: &str| std::fs::read_to_string(repo.common_dir.join(file)).ok();
+    let loose = read(name).and_then(|text| Sha::new(text.trim()).ok());
+    loose.or_else(|| {
+        read("packed-refs")?.lines().find_map(|line| {
+            let (sha, packed) = line.split_once(' ')?;
+            (packed == name).then(|| Sha::new(sha).ok()).flatten()
+        })
+    })
+}
+
+/// 작업 트리와 기본 브랜치의 `[approval]`을 합친 것. 기본 브랜치를 읽지 못하면 마지막으로 읽은 것을 쓴다.
+pub fn policy(
+    repo: &Repo,
+    config: &Config,
+    show: impl FnOnce(&Sha) -> Known<Option<String>>,
+) -> Option<Policy> {
+    let path = repo.shared().join("approval.json");
+    let cached = fullops_store::read_json::<Cached>(&path).yes().flatten();
+    let tip = ref_sha(repo, &config.base_ref());
+    let base = match (cached, tip) {
+        (Some(cached), Some(tip)) if cached.sha == tip => cached.policy,
+        (cached, Some(tip)) => match show(&tip) {
+            Known::Yes(text) => {
+                let policy = text
+                    .and_then(|t| fullops_store::parse_config(&t).ok())
+                    .and_then(|c| c.approval);
+                let now = Cached { sha: tip, policy };
+                let _ = fullops_store::write_json(&path, &now);
+                now.policy
+            }
+            Known::Unknown(_) => cached.and_then(|c| c.policy),
+        },
+        (cached, None) => cached.and_then(|c| c.policy),
+    };
+    Policy::with_base(config.approval.clone(), base)
+}
+
+/// 그 커밋의 `fullops.toml` 글.
+pub fn show(git: &GitCli, sha: &Sha) -> Known<Option<String>> {
+    git.show_blobs(&[(sha.to_string(), layout::config_toml().to_string())])
+        .map(|found| {
+            let bytes = found.into_iter().next().flatten()?;
+            String::from_utf8(bytes).ok()
+        })
+}
+
+/// `[approval]`에 적을 만한 것: 손으로 돌리는 워크플로, 패키지 스크립트, 배포 스크립트의 이름에서 찾는다.
+fn candidates(root: &Path) -> Vec<String> {
+    let names = |dir: &str| -> Vec<String> {
+        let entries = std::fs::read_dir(root.join(dir)).into_iter().flatten();
+        entries
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect()
+    };
+    let outward = |name: &str| {
+        let name = name.to_lowercase();
+        let word = |w: &&str| ["deploy", "release", "publish", "rollback"].contains(w);
+        name.split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|w| word(&w))
+    };
+    let mut out: Vec<String> = Vec::new();
+    for file in names(".github/workflows").iter().filter(|n| outward(n)) {
+        let text = std::fs::read_to_string(root.join(".github/workflows").join(file));
+        if text.is_ok_and(|t| t.contains("workflow_dispatch")) {
+            out.push(format!("gh workflow run {file}"));
+        }
+    }
+    let package = std::fs::read_to_string(root.join("package.json")).unwrap_or_default();
+    let package: serde_json::Value = serde_json::from_str(&package).unwrap_or_default();
+    let scripts = package["scripts"].as_object().into_iter().flatten();
+    out.extend(
+        scripts
+            .filter(|(name, _)| outward(name))
+            .map(|(name, _)| format!("npm run {name}")),
+    );
+    for dir in ["scripts", "deploy", "ops", "bin"] {
+        let mut found = names(dir);
+        found.retain(|n| outward(n) && [".sh", ".ps1", ".py"].iter().any(|ext| n.ends_with(ext)));
+        out.extend(found.iter().map(|n| format!("{dir}/{n}")));
+    }
+    out.sort();
+    out
+}
+
+/// `[approval]`이 없는 레포에 무엇을 적을지 알린다. 있으면 `None`이다.
+pub fn hint(root: &Path, config: Option<&Policy>) -> Option<String> {
+    if config.is_some() {
+        return None;
+    }
+    let mut found = candidates(root);
+    let more = found.len().saturating_sub(5);
+    found.truncate(5);
+    let seen = if found.is_empty() {
+        String::new()
+    } else {
+        let more = if more > 0 {
+            format!(" 밖 {more}개")
+        } else {
+            String::new()
+        };
+        format!(" 이 레포에서 살펴볼 것: `{}`{more}.", found.join("`, `"))
+    };
+    Some(format!(
+        "`fullops.toml`에 `[approval]`이 없어 운영 배포·외부 공개·데이터 삭제를 사람 승인 없이도 막지 않는다. 절을 두면 `gh release create`나 `npm publish`처럼 뻔한 것은 적지 않아도 막고, 이 레포의 명령은 `deploy = [\"ssh <운영 서버> <배포 스크립트>\"]`, `publish = [...]`, `delete = [...]`에 적는다.{seen}"
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn hint_names_what_to_list() {
+        let root = std::env::temp_dir().join(format!("fullops-approval-{}", std::process::id()));
+        let flows = root.join(".github/workflows");
+        std::fs::create_dir_all(&flows).unwrap();
+        std::fs::create_dir_all(root.join("scripts")).unwrap();
+        std::fs::write(flows.join("release.yml"), "on:\n  workflow_dispatch:\n").unwrap();
+        // 손으로 돌리지 않는 워크플로와 상관없는 이름은 들지 않는다
+        std::fs::write(flows.join("deploy-docs.yml"), "on: push\n").unwrap();
+        std::fs::write(root.join("scripts/deploy.sh"), "").unwrap();
+        std::fs::write(root.join("scripts/redeployed.sh"), "").unwrap();
+        let package = r#"{"scripts": {"test": "x", "deploy:prod": "y"}}"#;
+        std::fs::write(root.join("package.json"), package).unwrap();
+        let hint = super::hint(&root, None).unwrap();
+        let want = "`gh workflow run release.yml`, `npm run deploy:prod`, `scripts/deploy.sh`.";
+        assert!(hint.ends_with(want), "{hint}");
+        assert_eq!(super::hint(&root, Some(&Default::default())), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

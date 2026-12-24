@@ -4,6 +4,7 @@ use crate::model::{
     Baseline, CodeDef, Config, Mode, ModeTuple, ModelCandidate, Parallel, REVIEWER_SLOT,
     ReviewPolicy, Role, RoleId, RoleKind, Routing, TestLevel, WaitConfig, host_of_agent,
 };
+use crate::rules::approval::Policy;
 pub use crate::wiki::WikiConfig;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -93,6 +94,8 @@ pub struct RawConfig {
     pub rsi: RsiConfig,
     #[serde(default, skip_serializing_if = "WikiConfig::is_off")]
     pub wiki: WikiConfig,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<Policy>,
 }
 
 /// `[rsi] autonomy`: RSI 과제를 고르고 배정하고 버리는 판단을 누가 하는가(설계 8.16절 "과제 선택 권한").
@@ -299,6 +302,11 @@ pub fn validate(raw: RawConfig) -> Result<Config, PolicyError> {
             raw.schema
         )));
     }
+    if let Some(text) = raw.approval.as_ref().and_then(Policy::broken) {
+        return Err(invalid(format!(
+            "[approval]의 `{text}`를 명령 하나로 읽지 못했습니다."
+        )));
+    }
     let mut branches = BTreeSet::new();
     for (id, role) in &raw.roles {
         if !valid_branch(&role.branch) {
@@ -421,6 +429,7 @@ pub fn validate(raw: RawConfig) -> Result<Config, PolicyError> {
         auto_merge_on_accept: raw.integration.auto_merge_on_accept,
         rsi: raw.rsi,
         wiki: raw.wiki,
+        approval: raw.approval,
         roles: raw.roles,
         review: raw.review,
         code: raw.code,

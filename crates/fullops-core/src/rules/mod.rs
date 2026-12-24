@@ -2,10 +2,12 @@
 //! `check`는 이벤트별 파일에, 평가 순서와 판정 조립은 `decide.rs`에, 한 호출의 문맥은 `call.rs`에 있다.
 //! 표(`RULES`)의 ID·이벤트·대상·강도·탈출구는 동결돼 있고 설계 7.5절의 표와 시험으로 대조한다.
 
+pub mod approval;
 mod call;
 mod decide;
 mod failure;
 mod prompt;
+mod runs;
 mod session;
 mod stop;
 mod tool;
@@ -17,8 +19,8 @@ pub use session::start_skill;
 use crate::facts::Facts;
 use crate::messages::MsgId;
 use crate::model::{
-    Actor, BoundBy, Card, DispatchId, EventKind, HookInput, MessageId, RoleKind, RuleTrace, RunId,
-    Seat, TaskKey, TurnKind, Verdict,
+    Actor, BoundBy, Card, DecisionId, DispatchId, EventKind, HookInput, MessageId, RoleKind,
+    RuleTrace, RunId, Seat, TaskKey, TurnKind, Verdict,
 };
 
 /// 규칙의 강도. `Warn`은 없다: `Warn`을 결과로 내는 규칙이 없고, 한 번 막은 뒤의 통과와 능력이 없는 호스트의 S-00·S-01이
@@ -213,6 +215,9 @@ pub static RULES: &[Rule] = &[
     rule!("T-20", PreToolUse, worker, Deny, tool::t20,
         [("", "멈추고 preamble의 Orca `ask`로 lead에게 무엇을 왜 지우거나 덮어쓰려는지 묻는다. 내 변경만 되돌리려면 `git revert`나 새 커밋, 브랜치 정리는 lead의 `fullops merge`에 맡긴다")],
         "없음"),
+    rule!("T-21", PreToolUse, all, Deny, approval::t21,
+        [("", "`fullops decision add --approve '<위 명령>'`로 결정을 열고 그 ID로 사람에게 묻는다(worker는 preamble의 `ask`로 lead에게 맡긴다). 사람이 채팅에 직접 답하거나 등록된 중계로 답하면 `fullops decision answer <ID> --answer 승인`으로 적고 같은 명령을 다시 실행한다. dry-run과 상태 보기는 막지 않는다. 헛막았으면 `fullops.toml`의 `[approval] pass`에 적는다")],
+        "없음"),
     rule!("X-00", Stop, all, BlockOnce, stop::x00, [("", "설정을 고치거나 새 세션")],
         "미설정 레포 빈 판정, fail-open, 정책 오류 차단"),
     // dev 직접 작업이면 check가 Finding::Hit.always로 BlockAlways로 올린다(설계 7.5절 표)
@@ -263,7 +268,7 @@ pub enum Effect {
     /// 이 Stop에 돌고 있는 결과 대기 명령의 작업 ID들. 처음 본 시각을 세션 파일에 적는다.
     SeeWaits(Vec<String>),
     AppendRouted(TaskKey),
-    RecordTurn(TurnKind),
+    RecordTurn(TurnKind, Vec<DecisionId>),
     StampCurrent,
     MarkLanded(Vec<MessageId>),
     MarkSettled(DispatchId),
@@ -281,6 +286,8 @@ pub enum Effect {
     },
     /// 프롬프트 이벤트가 없는 호스트의 `prompt_fp`(설계 7.5절). 값은 사용자 입력의 sha256 앞 16자다.
     SetPromptFp(String),
+    /// T-21: 한 번 쓰는 승인을 쓴 것으로 적는다. 적지 못하면 그 호출을 막는다.
+    UseApproval(DecisionId),
     /// T-16: 질문 카드의 질문마다 열린 결정으로 적는다. 키는 질문 글에서 알아낸 과제 키다.
     RecordCards(Vec<(Card, Option<TaskKey>)>),
 }

@@ -6,6 +6,7 @@ use crate::model::{
     Mode, Plan, RoleId, Route, RunId, Seat, Session, Sha, SkillText, SnapshotState, State, TaskKey,
     TurnKind, same_path,
 };
+use crate::rules::approval::Policy;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -16,6 +17,10 @@ pub trait Facts {
     fn host(&self) -> HostId;
     fn caps(&self) -> Caps;
     fn config(&mut self) -> Result<&Config, PolicyError>;
+    /// T-21: 승인이 있어야 도는 명령. 작업 트리와 기본 브랜치의 `[approval]`을 합친 것이다.
+    fn approval(&mut self) -> Option<Policy> {
+        self.config().ok().and_then(|c| c.approval.clone())
+    }
     /// 설정 오류 또는 세션 중 모드 변경.
     fn policy_error(&mut self) -> Option<PolicyError>;
     fn actor(&mut self) -> Known<Actor>;
@@ -217,6 +222,7 @@ mod tests {
             auto_merge_on_accept: false,
             rsi: Default::default(),
             wiki: Default::default(),
+            approval: None,
             roles: [RoleKind::Worker, RoleKind::Design, RoleKind::Coordinator]
                 .map(|kind| (RoleId::new(kind.as_str()).unwrap(), role(kind)))
                 .into(),

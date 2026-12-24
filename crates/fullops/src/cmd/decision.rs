@@ -3,16 +3,14 @@
 use super::hold::{commit, load_state, refused, task_key, value};
 use crate::cli::{CliError, Ctx, EXIT_OK};
 use fullops_core::model::{
-    Config, Decision, DecisionId, DecisionStatus, OrcaMessage, Origin, SessionId, Sha, State,
-    TaskKey, Turn, TurnKind,
+    Config, Decision, DecisionId, DecisionStatus, Dialect, OrcaMessage, Origin, SessionId, Sha,
+    State, TaskKey, Turn, TurnKind,
 };
+use fullops_core::rules::approval::{Act, Approval, Gated, NO, STANDING_DAYS, TTL, YES, place};
 use fullops_ext::GitCli;
 use fullops_store::Repo;
 use lexopt::prelude::*;
 use serde_json::json;
-
-/// SHA에 고정된 결정이 열려 있는 시간(초).
-const TTL: i64 = 24 * 60 * 60;
 
 /// 새 결정의 내용. `merge`의 M-04와 hook의 T-16(질문 카드)도 이것으로 연다.
 #[derive(Default)]
@@ -26,26 +24,14 @@ pub(crate) struct Ask {
     pub origin: Option<Origin>,
     pub allow: Vec<String>,
     pub repository: Option<String>,
+    /// 배포·공개·삭제의 승인을 묻는 결정(T-21).
+    pub approval: Option<Approval>,
 }
 
-/// 글에 적힌 결정 번호(`D` + 숫자 3~4자리, 앞뒤가 ASCII 영숫자가 아닌 것)의 최댓값. 없으면 0.
+/// 글에 적힌 결정 번호의 최댓값. 없으면 0.
 fn highest_decision(text: &str) -> u32 {
-    let bytes = text.as_bytes();
-    let mut highest = 0;
-    for (at, _) in text.match_indices('D') {
-        let start = at + 1;
-        let digits = bytes[start..]
-            .iter()
-            .take_while(|b| b.is_ascii_digit())
-            .count();
-        let end = start + digits;
-        let glued = |b: Option<&u8>| b.is_some_and(u8::is_ascii_alphanumeric);
-        let before = at.checked_sub(1).and_then(|i| bytes.get(i));
-        if (3..=4).contains(&digits) && !glued(before) && !glued(bytes.get(end)) {
-            highest = highest.max(text[start..end].parse().unwrap_or(0));
-        }
-    }
-    highest
+    let numbers = DecisionId::numbers_in(text);
+    numbers.into_iter().max().unwrap_or(0)
 }
 
 /// 글이 결정 ID(`D060`)를 낱말로 적었는가. 앞뒤가 ASCII 영숫자면 다른 낱말이다.
@@ -69,7 +55,9 @@ pub(crate) fn open(state: &mut State, ask: Ask, now: i64, floor: u32) -> Decisio
     let number = state.next_decision.max(floor);
     let id = DecisionId::from_number(number);
     state.next_decision = number + 1;
-    state.decisions.push(Decision {
+    // SHA에 고정된 결정과 한 번 쓰는 승인은 하루 안에 답을 받는다
+    let once = ask.approval.as_ref().is_some_and(|a| a.days.is_none());
+    let mut decision = Decision {
         id: id.clone(),
         status: DecisionStatus::Open,
         key: ask.key,
@@ -78,7 +66,7 @@ pub(crate) fn open(state: &mut State, ask: Ask, now: i64, floor: u32) -> Decisio
         blocks: ask.blocks,
         asked_at: now,
         origin: ask.origin.unwrap_or(Origin::User),
-        expires_at: ask.sha.as_ref().map(|_| now + TTL),
+        expires_at: (once || ask.sha.is_some()).then_some(now + TTL),
         sha: ask.sha,
         risks: ask.risks,
         allow: ask.allow,
@@ -89,7 +77,11 @@ pub(crate) fn open(state: &mut State, ask: Ask, now: i64, floor: u32) -> Decisio
         repository: ask.repository,
         drop_reason: None,
         extra: Default::default(),
-    });
+    };
+    if let Some(approval) = &ask.approval {
+        decision.set_approval(approval);
+    }
+    state.decisions.push(decision);
     id
 }
 
@@ -98,10 +90,15 @@ pub(crate) fn open(state: &mut State, ask: Ask, now: i64, floor: u32) -> Decisio
 pub(crate) fn note_relay(repo: &Repo, config: &Config, sid: &SessionId, messages: &[OrcaMessage]) {
     let relayed = |m: &OrcaMessage| m.from.as_deref().is_some_and(|f| config.relays(f));
     if messages.iter().any(relayed) {
+        // 발신자가 다른 메시지의 ID는 섞지 않는다
+        let texts = messages.iter().filter(|m| relayed(m));
+        let texts = texts.flat_map(|m| [m.subject.as_deref(), m.body.as_deref()]);
+        let text: Vec<&str> = texts.flatten().collect();
         let turn = Turn {
             at: fullops_store::now(),
             sid: sid.clone(),
             kind: TurnKind::HumanRelay,
+            ids: Turn::ids_in(&text.join("\n")),
         };
         let _ = fullops_store::append_turn(repo, &turn);
     }
@@ -115,14 +112,20 @@ pub(super) fn expired(decision: &Decision, now: i64) -> bool {
 /// 에이전트가 사람 결정을 스스로 답하지 못하게 한다. `None`은 턴 기록이 없는 환경(hook이 돌지 않는다)이라 가릴 수 없다는 뜻이다.
 /// 중계 턴(`human-relay`)은 SHA 없는 결정에만 센다: Orca 발신자 주소는 부르는 쪽이 정하는 값이라(`--from`,
 /// `ORCA_AGENT_SESSION_ID`) 다른 에이전트가 꾸밀 수 있다. 리뷰 면제(SHA 고정 결정)는 lead 터미널의 사람 입력만 받는다(H22).
+/// 배포·공개·삭제의 승인은 커밋에 묶였어도 중계를 센다(주인 결정 2026-12-24). 대신 결정 ID를 적은 입력은 그 결정에만 센다:
+/// 한마디로 함께 물은 다른 일까지 승인되지 않게 한다.
 fn human_turn(ctx: &Ctx, decision: &Decision) -> Result<Option<bool>, CliError> {
     let turns = fullops_store::read_turns(ctx.repo()?)
         .yes()
         .unwrap_or_default();
-    let relay_ok = decision.sha.is_none();
+    let relay_ok = decision.sha.is_none() || decision.approval().is_some();
+    let other = |t: &Turn| {
+        decision.approval().is_some() && !t.ids.is_empty() && !t.ids.contains(&decision.id)
+    };
     let after = |t: &Turn| {
         (t.kind == TurnKind::Human || (relay_ok && t.kind == TurnKind::HumanRelay))
             && t.at > decision.asked_at
+            && !other(t)
     };
     Ok((!turns.is_empty()).then(|| turns.iter().any(after)))
 }
@@ -157,8 +160,32 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     }
 }
 
+/// `--approve`의 명령에서 승인받을 일을 읽는다. hook(T-21)이 막는 글과 같은 글이 되어야 승인이 맞는다.
+fn wanted(ctx: &Ctx, command: &str) -> Result<Gated, CliError> {
+    let repo = ctx.repo()?;
+    let git = GitCli::cli(repo.root.clone());
+    let config = ctx.config()?;
+    let policy = crate::approval::policy(repo, config, |sha| crate::approval::show(&git, sha));
+    let Some(policy) = policy else {
+        return Err(refused("DC-05", "off", &[]));
+    };
+    let at = |dir: &str| place(&ctx.start, &repo.root, dir);
+    // 거절문은 두 셸에 다 맞는 글을 준다. 경로는 이미 `/`다
+    let mut found = policy.gated(command, Dialect::Bash, &at, &mut |dir, path| {
+        let path = ctx.start.join(dir).join(path);
+        fullops_store::read_text(&path).yes().flatten()
+    });
+    match (found.pop(), found.is_empty()) {
+        (Some(only), true) if !only.open => Ok(only),
+        (Some(only), true) => Err(refused("DC-05", "open", &[&only.key])),
+        (Some(_), false) => Err(refused("DC-05", "many", &[])),
+        (None, _) => Err(refused("DC-05", "free", &[command])),
+    }
+}
+
 fn add(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let mut ask = Ask::default();
+    let (mut approve, mut standing, mut days) = (None, false, None);
     while let Some(arg) = args.next()? {
         match arg {
             Long("question") => ask.question = value(&mut args)?,
@@ -170,19 +197,72 @@ fn add(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             Long("origin") => ask.origin = Some(origin(&value(&mut args)?)?),
             Long("allow") => ask.allow.push(value(&mut args)?),
             Long("repository") => ask.repository = Some(value(&mut args)?),
+            Long("approve") => approve = Some(value(&mut args)?),
+            Long("standing") => standing = true,
+            Long("days") => days = Some(args.value()?.parse::<u32>()?),
             other => return Err(other.unexpected().into()),
         }
+    }
+    let limit = days.unwrap_or(STANDING_DAYS);
+    if (approve.is_none() && standing)
+        || (!standing && days.is_some())
+        || !(1..=365).contains(&limit)
+    {
+        return Err(CliError::Usage(
+            "`--standing`은 `--approve`와, `--days <1~365>`는 `--standing`과 함께 씁니다.".into(),
+        ));
+    }
+    if let Some(command) = approve {
+        let gated = wanted(ctx, &command)?;
+        // 판도 커밋도 밝히지 않는 배포·공개는 지금 커밋에 묶는다
+        if !standing && gated.act != Act::Delete && ask.sha.is_none() && !gated.names_version() {
+            ask.sha = Some(sha(ctx, "HEAD")?);
+        }
+        if ask.question.trim().is_empty() {
+            let pin = ask.sha.as_ref().map(|s| format!(" (커밋 {})", s.short(7)));
+            ask.question = format!(
+                "{} 승인: `{}`{}{}",
+                gated.act.label(),
+                gated.key,
+                pin.unwrap_or_default(),
+                if standing {
+                    format!(", 앞으로 {limit}일 동안 묻지 않음")
+                } else {
+                    String::new()
+                }
+            );
+        }
+        if ask.options.is_empty() {
+            ask.options = vec![YES.into(), NO.into()];
+        }
+        ask.approval = Some(Approval {
+            act: gated.act,
+            command: gated.key,
+            days: standing.then_some(limit),
+            used_at: None,
+            used_by: None,
+        });
     }
     if ask.question.trim().is_empty() {
         return Err(CliError::Usage("--question이 필요합니다.".into()));
     }
     let now = fullops_store::now();
-    let expires = ask.sha.as_ref().map(|_| now + TTL);
     let floor = floor(ctx.repo()?);
-    let id = ctx.update_state(None, |state| open(state, ask, now, floor))?;
+    let (question, approves) = (ask.question.clone(), ask.approval.is_some());
+    let (id, expires) = ctx.update_state(None, |state| {
+        let id = open(state, ask, now, floor);
+        (id, state.decisions.last().and_then(|d| d.expires_at))
+    })?;
+    let text = if approves {
+        format!(
+            "결정 {id}를 열었습니다. 사람에게 묻습니다: {id} {question}. 사람이 채팅에 직접 답하거나 등록된 중계로 답하면 `fullops decision answer {id} --answer {YES}`(거절이면 `{NO}`)"
+        )
+    } else {
+        format!("결정 {id}를 열었습니다. 답은 `fullops decision answer {id} --answer \"<답>\"`")
+    };
     ctx.print(
-        &format!("결정 {id}를 열었습니다. 답은 `fullops decision answer {id} --answer \"<답>\"`"),
-        json!({ "id": id, "expires_at": expires }),
+        &text,
+        json!({ "id": id, "question": question, "expires_at": expires }),
     );
     Ok(EXIT_OK)
 }
@@ -201,7 +281,7 @@ fn close(ctx: &Ctx, mut args: lexopt::Parser, drop: bool) -> Result<u8, CliError
             other => return Err(other.unexpected().into()),
         }
     }
-    let (Some(id), Some(text)) = (id, text.filter(|t| !t.trim().is_empty())) else {
+    let (Some(id), Some(mut text)) = (id, text.filter(|t| !t.trim().is_empty())) else {
         return Err(CliError::Usage(if drop {
             "사용법: fullops decision drop <ID> --reason \"<사유>\"".into()
         } else {
@@ -223,12 +303,24 @@ fn close(ctx: &Ctx, mut args: lexopt::Parser, drop: bool) -> Result<u8, CliError
         );
         Ok(EXIT_OK)
     };
-    if decision.status != DecisionStatus::Open {
+    let approval = decision.approval();
+    // 상시 승인을 거두는 것은 답한 뒤에도 받는다
+    let revoke = drop
+        && decision.status == DecisionStatus::Answered
+        && approval.as_ref().is_some_and(|a| a.days.is_some());
+    if decision.status != DecisionStatus::Open && !revoke {
         return already(decision);
+    }
+    if approval.is_some() && !drop {
+        // 카드에서 고른 label은 `(추천)`이 붙어 있을 수 있다
+        text = text.trim().trim_end_matches("(추천)").trim().to_string();
+        if text != YES && text != NO {
+            return Err(refused("DC-05", "answer", &[&id, &text]));
+        }
     }
     let mut verified = false;
     if !drop {
-        if let Some(fixed) = &decision.sha
+        if let Some(fixed) = decision.sha.as_ref().filter(|_| approval.is_none())
             && given.as_ref() != Some(fixed)
         {
             return Err(refused("DC-01", "", &[&id, fixed.as_str()]));
@@ -246,8 +338,17 @@ fn close(ctx: &Ctx, mut args: lexopt::Parser, drop: bool) -> Result<u8, CliError
         }
         // 질문 카드로 물은 결정(T-16이 `card`를 적는다)은 카드의 답이 사람 턴으로 잡히지 않아도 받는다.
         // SHA를 고정한 결정(리뷰 면제)은 카드를 띄웠다는 것만으로 받지 않는다(R1-5)
-        let card = decision.sha.is_none() && decision.extra.get("card") == Some(&json!(true));
+        // 배포·공개·삭제의 승인도 같다. 거절은 사람의 답인지 보지 않는다
+        let card = decision.sha.is_none()
+            && approval.is_none()
+            && decision.extra.get("card") == Some(&json!(true));
         match human_turn(ctx, decision)? {
+            Some(true) => verified = true,
+            _ if approval.is_some() && text == NO => {}
+            found if approval.is_some() => {
+                let case = if found.is_none() { "approval_blind" } else { "approval" };
+                return Err(refused("DC-04", case, &[&id]));
+            }
             // `--via bot`도 예외가 아니다: 봇은 사람의 답을 옮기는 통로이지 답하는 쪽이 아니다
             Some(false) if !card => {
                 let relay = ctx.config()?.relay.join(", ");
@@ -255,7 +356,6 @@ fn close(ctx: &Ctx, mut args: lexopt::Parser, drop: bool) -> Result<u8, CliError
                 return Err(refused("DC-04", case, &[&id, &relay]));
             }
             Some(false) => {}
-            Some(true) => verified = true,
             None => ctx.note(
                 "사람 턴 기록이 없어(hook이 돌지 않는 환경) 사람의 답인지 확인하지 못했습니다. 기록에 `human_turn: false`로 남깁니다.",
             ),
@@ -264,7 +364,7 @@ fn close(ctx: &Ctx, mut args: lexopt::Parser, drop: bool) -> Result<u8, CliError
     // 잠금 안에서 다시 본다: 그 사이 다른 쪽이 먼저 닫았으면 덮어쓰지 않는다
     let closed = ctx.update_state(None, |state| {
         let decision = state.decisions.iter_mut().find(|d| d.id.as_str() == id)?;
-        if decision.status == DecisionStatus::Open {
+        if decision.status == DecisionStatus::Open || revoke {
             decision.closed_at = Some(now);
             if drop {
                 decision.status = DecisionStatus::Dropped;
@@ -275,6 +375,10 @@ fn close(ctx: &Ctx, mut args: lexopt::Parser, drop: bool) -> Result<u8, CliError
                 decision.decided_by = by.clone();
                 decision.via = Some(via.unwrap_or(Origin::User));
                 decision.extra.insert("human_turn".into(), verified.into());
+                if let Some(approval) = &approval {
+                    let days = approval.days.map(|d| i64::from(d) * TTL);
+                    decision.expires_at = Some(now + days.unwrap_or(TTL));
+                }
             }
             return None;
         }

@@ -3,6 +3,7 @@
 //! hook은 이벤트당 프로세스 하나이고 `decide`는 한 스레드에서 한 번 돈다.
 
 use super::Effect;
+use super::approval::Gated;
 use super::decide::{INBOX, TASKS};
 use super::tool::CONFIG;
 use crate::facts::Facts;
@@ -40,6 +41,8 @@ pub(super) struct Call {
     pub intents: Vec<Intent>,
     targets: Option<Vec<Target>>,
     paths: Option<Vec<String>>,
+    /// 승인을 받아야 하는 명령들(T-21).
+    pub gated: Option<Vec<Gated>>,
     /// 실제 경로로 푼 레포 루트.
     real_root: Option<PathBuf>,
     pub effects: Vec<Effect>,

@@ -163,6 +163,22 @@ impl DecisionId {
     pub fn from_number(n: u32) -> Self {
         Self(format!("D{n:03}"))
     }
+
+    /// 글에 적힌 결정 번호. `D` + 숫자 3~4자리이고 앞뒤가 ASCII 영숫자가 아니다.
+    pub fn numbers_in(text: &str) -> Vec<u32> {
+        let bytes = text.as_bytes();
+        let glued = |b: Option<&u8>| b.is_some_and(u8::is_ascii_alphanumeric);
+        let number = |(at, _): (usize, &str)| {
+            let start = at + 1;
+            let digits = bytes[start..].iter().take_while(|b| b.is_ascii_digit());
+            let end = start + digits.count();
+            let before = at.checked_sub(1).and_then(|i| bytes.get(i));
+            let alone =
+                (3..=4).contains(&(end - start)) && !glued(before) && !glued(bytes.get(end));
+            text[start..end].parse().ok().filter(|_| alone)
+        };
+        text.match_indices('D').filter_map(number).collect()
+    }
 }
 
 words!(Mode { Coor = "coor", Dev = "dev" });
@@ -307,6 +323,8 @@ pub struct Config {
     pub rsi: crate::config::RsiConfig,
     /// `[wiki]`. 기본은 꺼짐이다.
     pub wiki: crate::config::WikiConfig,
+    /// `[approval]`. 없으면 T-21이 꺼져 있다.
+    pub approval: Option<crate::rules::approval::Policy>,
     pub roles: BTreeMap<RoleId, Role>,
     pub review: ReviewPolicy,
     pub code: CodeDef,

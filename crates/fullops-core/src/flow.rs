@@ -933,6 +933,7 @@ mod tests {
             at: 5,
             sid: crate::model::SessionId::new("s").unwrap(),
             kind: TurnKind::Human,
+            ids: Vec::new(),
         }];
         let m = metrics(&turns, &state, &[]);
         assert_eq!(m.done_tasks, 1);
@@ -946,6 +947,7 @@ mod tests {
             at,
             sid: crate::model::SessionId::new("s").unwrap(),
             kind,
+            ids: Vec::new(),
         };
         // A-1: 10에 배정, 20에 보고. B-2: 30에 배정(사람 턴 없이 이어짐). C-3: 50에 배정(40에 사람 턴)
         let archive = [

@@ -505,6 +505,20 @@ fn repo_rows(report: &mut Report, ctx: &Ctx) {
                 Vec::new()
             };
             report.item("병렬 방침", format!("parallel = \"{parallel}\""), hint);
+            let detail = config.approval.as_ref().map(|p| {
+                format!(
+                    "뻔한 것과 deploy {}개, publish {}개, delete {}개",
+                    p.deploy.len(),
+                    p.publish.len(),
+                    p.delete.len()
+                )
+            });
+            let hint = crate::approval::hint(&repo.root, config.approval.as_ref());
+            report.item(
+                "배포·공개·삭제의 승인",
+                detail.unwrap_or_else(|| "꺼짐".into()),
+                hint.into_iter().collect(),
+            );
         }
         Err(CliError::Policy(e)) => notes.push(format!("fullops.toml: {e}")),
         Err(_) => notes.push("fullops.toml을 읽지 못했다.".to_string()),

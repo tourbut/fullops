@@ -1,0 +1,525 @@
+//! 셸 명령 글에서 실제로 도는 명령들을 뽑는다. 승인 규칙(T-21)이 레포가 적은 명령 꼴과 견준다.
+//! 앞붙이 명령, 셸 안의 셸, `ssh`로 넘긴 명령, 셸에 먹인 here-doc, 바로 부른 셸 스크립트의 속까지 본다.
+//! 다른 언어의 스크립트, 별칭, `docker exec` 안쪽은 보지 않는다. 명령 해석은 보안 경계가 아니다(설계 7.4절).
+
+use crate::model::Dialect;
+use crate::shell::{
+    DEPTH, INTERPRETERS, MOVES, Token, actual, after_options, assignments, command_name, inner,
+    is_assignment, parse, resolve, var_name,
+};
+use std::collections::BTreeMap;
+
+/// 실제로 도는 명령 하나.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Run {
+    /// 그 명령 앞에서 `cd`로 옮긴 폴더. 옮기지 않았으면 빈 글, 어디인지 모르면 `?`다.
+    pub dir: String,
+    /// 그 명령에 준 환경 변수(`NAME=값`).
+    pub env: Vec<String>,
+    /// 명령과 인자. 경로 구분자는 `/`다. 셸이나 해석기로 부른 스크립트는 스크립트 경로부터다.
+    pub words: Vec<String>,
+    /// `ssh`로 넘긴 명령이다. `words`는 `ssh <호스트>`부터이고 `dir`은 그쪽의 폴더다.
+    pub remote: bool,
+    /// `words`에서 풀지 못한 변수나 치환이 든 자리.
+    pub vars: Vec<usize>,
+    /// 스크립트 파일 속의 명령이면 그 스크립트를 부른 명령이다. 승인은 부른 명령에 받는다.
+    pub outer: Option<Box<Run>>,
+}
+
+/// 스크립트 파일을 읽는 함수. 인자는 (옮긴 폴더, 적힌 경로)다.
+pub(crate) type Read<'a> = &'a mut dyn FnMut(&str, &str) -> Option<String>;
+
+const SHELLS: [&str; 7] = ["bash", "sh", "zsh", "dash", "ksh", "pwsh", "powershell"];
+/// 다른 명령을 대신 부르는 도구와 그 하위 명령(빈 글이면 하위 명령이 없다).
+const RUNNERS: [(&str, &str); 11] = [
+    ("npx", ""),
+    ("bunx", ""),
+    ("pnpx", ""),
+    ("uvx", ""),
+    ("npm", "exec"),
+    ("pnpm", "exec"),
+    ("pnpm", "dlx"),
+    ("yarn", "dlx"),
+    ("uv", "run"),
+    ("poetry", "run"),
+    ("pipx", "run"),
+];
+/// 값을 따로 받는 `ssh`의 짧은 옵션.
+const SSH_VALUED: &str = "bcDEeFIiJLlmOopQRSWw";
+
+struct Walk<'a, 'b> {
+    read: Read<'a>,
+    /// `ssh <호스트>` 안쪽이면 그 두 낱말이다. 안쪽에서는 이 PC의 파일을 읽지 않는다.
+    prefix: Vec<String>,
+    outer: Option<Run>,
+    out: &'b mut Vec<Run>,
+}
+
+/// 명령 글에서 도는 명령들. 글을 나누지 못하면(따옴표가 닫히지 않음) 빈 목록이다.
+pub(crate) fn runs(command: &str, dialect: Dialect, read: Read) -> Vec<Run> {
+    let mut out = Vec::new();
+    let mut walk = Walk {
+        read,
+        prefix: Vec::new(),
+        outer: None,
+        out: &mut out,
+    };
+    walk.line(command, dialect, String::new(), 0);
+    out
+}
+
+fn slashed(text: &str) -> String {
+    text.replace('\\', "/")
+}
+
+/// 앞에 `./`가 없는 경로.
+fn plain(text: &str) -> String {
+    let text = slashed(text);
+    text.strip_prefix("./").unwrap_or(&text).to_string()
+}
+
+fn join(dir: &str, next: &str) -> String {
+    let next = plain(next);
+    let absolute = next.starts_with(['/', '~']) || next.get(1..2) == Some(":");
+    if absolute || dir.is_empty() {
+        next
+    } else {
+        format!("{dir}/{next}")
+    }
+}
+
+/// 토큰 속의 `$이름`·`${이름}`을 아는 값으로 바꾼 글과, 모르는 것이 남았는가.
+fn expand(token: &Token, vars: &BTreeMap<String, Option<String>>) -> (String, bool) {
+    if !token.var {
+        return (token.text.clone(), false);
+    }
+    if let Some(value) = resolve(token, vars) {
+        return (value, false);
+    }
+    let (mut out, mut rest, mut open) = (String::new(), token.text.as_str(), false);
+    while let Some(at) = rest.find('$') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let end = if rest.starts_with("${") {
+            rest.find('}').map_or(rest.len(), |i| i + 1)
+        } else {
+            let word = |c: char| c.is_alphanumeric() || c == '_';
+            rest[1..].find(|c| !word(c)).map_or(rest.len(), |i| i + 1)
+        };
+        let (name, tail) = rest.split_at(end.max(1));
+        match var_name(name).and_then(|n| vars.get(n)).cloned().flatten() {
+            Some(value) => out.push_str(&value),
+            None => {
+                out.push_str(name);
+                open = true;
+            }
+        }
+        rest = tail;
+    }
+    out.push_str(rest);
+    (out, open || out_has_backtick(&token.text))
+}
+
+fn out_has_backtick(text: &str) -> bool {
+    text.contains('`')
+}
+
+/// 방향 바꾸기를 뺀 인자와, 표준 입력으로 받은 파일(`< x.sh`).
+fn redirects(args: &[Token]) -> (Vec<&Token>, Option<String>) {
+    let (mut kept, mut input) = (Vec::new(), None);
+    let mut args = args.iter();
+    while let Some(t) = args.next() {
+        let body = t
+            .text
+            .trim_start_matches(|c: char| c.is_ascii_digit() || "&*".contains(c));
+        // 따옴표로 묶은 글 속의 `<`는 방향 바꾸기가 아니다
+        if !body.starts_with(['<', '>']) || t.text.contains(char::is_whitespace) {
+            kept.push(t);
+            continue;
+        }
+        let target = body.trim_start_matches(['<', '>', '&']);
+        let target = match target {
+            "" if !body.ends_with('&') => args.next().map(|n| n.text.clone()),
+            _ => Some(target.to_string()),
+        };
+        if body.starts_with('<') && !body.starts_with("<<") {
+            input = target;
+        }
+    }
+    (kept, input)
+}
+
+impl Walk<'_, '_> {
+    fn line(&mut self, command: &str, dialect: Dialect, mut dir: String, depth: u8) {
+        let Some(line) = parse(command, dialect) else {
+            return;
+        };
+        let vars = assignments(&line.commands);
+        let mut exported: Vec<String> = Vec::new();
+        for (at, tokens) in line.commands.iter().enumerate() {
+            // PowerShell: `$env:NAME = 값`
+            if let [name, eq, value] = tokens.as_slice()
+                && eq.text == "="
+                && let Some(name) = name.text.strip_prefix("$env:")
+            {
+                exported.push(format!("{name}={}", value.text));
+                continue;
+            }
+            let Some((name, args)) = actual(tokens, &vars) else {
+                continue;
+            };
+            let bare = name.as_deref().map(command_name).unwrap_or_default();
+            if bare == "export" {
+                exported.extend(
+                    args.iter()
+                        .filter(|t| is_assignment(t))
+                        .map(|t| t.text.clone()),
+                );
+                continue;
+            }
+            if MOVES.contains(&bare.as_str()) {
+                dir = match args {
+                    [to] if !to.text.starts_with('-') => match expand(to, &vars) {
+                        (to, false) => join(&dir, &to),
+                        _ => "?".into(),
+                    },
+                    _ => "?".into(),
+                };
+                continue;
+            }
+            if bare == "popd" || bare == "pop-location" {
+                dir = "?".into();
+                continue;
+            }
+            if let Some((text, inside)) = inner(&bare, args, dialect) {
+                if depth < DEPTH {
+                    self.line(&text, inside, dir.clone(), depth + 1);
+                }
+                continue;
+            }
+            let head = tokens.len() - args.len();
+            let mut run = Run {
+                dir: dir.clone(),
+                env: exported.clone(),
+                ..Run::default()
+            };
+            let given = tokens.iter().take(head).filter(|t| is_assignment(t));
+            run.env.extend(given.map(|t| t.text.clone()));
+            let doc = || {
+                let mine = line.docs.iter().find(|(owner, _)| *owner == at);
+                mine.map(|(_, body)| body.clone())
+            };
+            // `echo '…' | bash`, `cat x.sh | bash`: 앞 명령이 셸에 먹이는 글
+            let fed = || {
+                let before = line.commands.get(at.checked_sub(1)?)?;
+                let (name, args) = actual(before, &vars)?;
+                let words: Vec<&str> = args.iter().map(|t| t.text.as_str()).collect();
+                match command_name(&name?).as_str() {
+                    "echo" | "printf" | "write-output" => Some((words.join(" "), false)),
+                    "cat" | "get-content" | "type" => {
+                        let doc = line.docs.iter().find(|(owner, _)| *owner + 1 == at);
+                        match doc {
+                            Some((_, body)) => Some((body.clone(), false)),
+                            None => Some((words.first()?.to_string(), true)),
+                        }
+                    }
+                    _ => None,
+                }
+            };
+            self.command(name, args, &vars, run, &doc, &fed, depth);
+        }
+        if depth < DEPTH {
+            for sub in &line.subs {
+                self.line(sub, dialect, dir.clone(), depth + 1);
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn command(
+        &mut self,
+        name: Option<String>,
+        args: &[Token],
+        vars: &BTreeMap<String, Option<String>>,
+        mut run: Run,
+        doc: &dyn Fn() -> Option<String>,
+        fed: &dyn Fn() -> Option<(String, bool)>,
+        depth: u8,
+    ) {
+        let bare = name.as_deref().map(command_name).unwrap_or_default();
+        let (args, input) = redirects(args);
+        let args: Vec<Token> = args.into_iter().cloned().collect();
+        if bare == "ssh" {
+            return self.remote(&args, vars, run, input, doc, depth);
+        }
+        let shell = SHELLS.contains(&bare.as_str()) || matches!(bare.as_str(), "source" | ".");
+        // 실제로 도는 것이 시작하는 자리: 셸·해석기는 스크립트부터, 대신 부르는 도구는 부른 도구부터다
+        let start = if shell {
+            script_at(&args)
+        } else if INTERPRETERS.contains(&bare.as_str()) {
+            match args.first().map(|t| t.text.as_str()) {
+                Some("-m") => (args.len() > 1).then_some(1),
+                Some(first) if !first.starts_with('-') => Some(0),
+                _ => None,
+            }
+        } else {
+            RUNNERS
+                .iter()
+                .find(|(tool, sub)| {
+                    *tool == bare
+                        && (sub.is_empty() || args.first().is_some_and(|t| t.text == *sub))
+                })
+                .map(|(_, sub)| usize::from(!sub.is_empty()))
+                .and_then(|skip| {
+                    let rest = after_options(args.get(skip..)?, "p");
+                    (!rest.is_empty()).then(|| args.len() - rest.len())
+                })
+        };
+        if start.is_none() {
+            match name {
+                Some(name) => run.words.push(plain(&name)),
+                None => {
+                    run.vars.push(0);
+                    run.words.push("$?".into());
+                }
+            }
+        }
+        for token in args.iter().skip(start.unwrap_or(0)) {
+            let (text, open) = expand(token, vars);
+            if open {
+                run.vars.push(run.words.len());
+            }
+            run.words.push(if run.words.is_empty() {
+                plain(&text)
+            } else {
+                slashed(&text)
+            });
+        }
+        run.remote = !self.prefix.is_empty();
+        run.words.splice(0..0, self.prefix.iter().cloned());
+        run.vars.iter_mut().for_each(|at| *at += self.prefix.len());
+        run.outer = self.outer.clone().map(Box::new);
+
+        // 셸이 돌릴 글: 스크립트 파일, here-doc, 표준 입력, 앞 명령이 넘긴 글
+        let file = run
+            .words
+            .get(self.prefix.len())
+            .cloned()
+            .unwrap_or_default();
+        let ends = |list: &[&str]| list.iter().any(|ext| file.to_lowercase().ends_with(ext));
+        let windows = ends(&[".ps1", ".cmd", ".bat"]) || bare == "pwsh" || bare == "powershell";
+        let dialect = if windows {
+            Dialect::PowerShell
+        } else {
+            Dialect::Bash
+        };
+        let dir = run.dir.clone();
+        let script = (shell && start.is_some()) || ends(&[".sh", ".bash", ".ps1", ".cmd", ".bat"]);
+        let nested = self.prefix.is_empty() && depth < DEPTH;
+        let text = if script && nested {
+            (self.read)(&dir, &file)
+        } else {
+            None
+        };
+        self.out.push(run.clone());
+        if let Some(text) = text {
+            let before = self
+                .outer
+                .replace(*run.outer.clone().unwrap_or(Box::new(run)));
+            self.line(&text, dialect, dir, depth + 1);
+            self.outer = before;
+        } else if shell && start.is_none() && depth < DEPTH {
+            let text = doc().or_else(|| match (input, fed()) {
+                (Some(path), _) => self.file(&dir, &path),
+                (_, Some((path, true))) => self.file(&dir, &path),
+                (_, Some((text, false))) => Some(text),
+                _ => None,
+            });
+            if let Some(text) = text {
+                self.line(&text, dialect, dir, depth + 1);
+            }
+        }
+    }
+
+    fn file(&mut self, dir: &str, path: &str) -> Option<String> {
+        self.prefix.is_empty().then(|| (self.read)(dir, path))?
+    }
+
+    /// `ssh <호스트> <명령>`: 안쪽 명령마다 `ssh <호스트>`를 앞에 붙인다.
+    fn remote(
+        &mut self,
+        args: &[Token],
+        vars: &BTreeMap<String, Option<String>>,
+        mut run: Run,
+        input: Option<String>,
+        doc: &dyn Fn() -> Option<String>,
+        depth: u8,
+    ) {
+        let rest = after_options(args, SSH_VALUED);
+        let Some((host, rest)) = rest.split_first() else {
+            return;
+        };
+        let (host, open) = expand(host, vars);
+        let host = host.rsplit('@').next().unwrap_or(&host).to_string();
+        let text: Vec<String> = rest.iter().map(|t| expand(t, vars).0).collect();
+        let text = text.join(" ");
+        let before = self.prefix.clone();
+        self.prefix.extend(["ssh".to_string(), host]);
+        let first = self.out.len();
+        if text.is_empty() {
+            self.out.push(Run {
+                remote: true,
+                words: self.prefix.clone(),
+                ..Run::default()
+            });
+        }
+        if depth < DEPTH && !text.is_empty() {
+            self.line(&text, Dialect::Bash, String::new(), depth + 1);
+        }
+        // 원격 셸에 먹인 글(`ssh h 'bash -s' < deploy.sh`, `ssh h <<EOF`)
+        let body = doc().or_else(|| {
+            let path = input.as_deref()?;
+            before.is_empty().then(|| (self.read)(&run.dir, path))?
+        });
+        if let Some(body) = body.filter(|_| depth < DEPTH) {
+            self.line(&body, Dialect::Bash, String::new(), depth + 1);
+        }
+        if let Some(path) = input {
+            // 먹인 파일의 이름으로도 견준다
+            run.remote = true;
+            run.words = self.prefix.clone();
+            run.words.push(plain(&path));
+            run.dir = String::new();
+            self.out.push(run);
+        }
+        if open {
+            for run in self.out.iter_mut().skip(first) {
+                run.vars.push(1);
+            }
+        }
+        self.prefix = before;
+    }
+}
+
+/// 셸 인자에서 스크립트 파일의 자리. `-s`면 표준 입력이라 없다.
+fn script_at(args: &[Token]) -> Option<usize> {
+    let mut at = 0;
+    while let Some(t) = args.get(at) {
+        let lower = t.text.to_lowercase();
+        match lower.as_str() {
+            "-s" => return None,
+            "-file" | "-f" => return (at + 1 < args.len()).then_some(at + 1),
+            "-executionpolicy" | "-ep" | "-o" => at += 2,
+            _ if lower.starts_with('-') => at += 1,
+            _ => return Some(at),
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Dialect::{Bash, PowerShell};
+
+    fn of(command: &str, dialect: Dialect) -> Vec<String> {
+        let mut read = |_: &str, path: &str| {
+            (path == "scripts/ship.sh").then(|| "set -e\ngh release create \"$1\"\n".to_string())
+        };
+        runs(command, dialect, &mut read)
+            .iter()
+            .map(|r| {
+                let open = if r.vars.is_empty() { "" } else { " (열림)" };
+                let outer = r
+                    .outer
+                    .as_ref()
+                    .map(|o| format!("{} > ", o.words.join(" ")));
+                let dir = (!r.dir.is_empty()).then(|| format!("{}: ", r.dir));
+                format!(
+                    "{}{}{}{open}",
+                    dir.unwrap_or_default(),
+                    outer.unwrap_or_default(),
+                    r.words.join(" ")
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn finds_the_commands_that_really_run() {
+        for (command, want) in [
+            ("npm publish", vec!["npm publish"]),
+            (
+                "cd packages/a && npm publish",
+                vec!["packages/a: npm publish"],
+            ),
+            ("V=v1; gh release create $V", vec!["gh release create v1"]),
+            (
+                "gh release create \"v$V\"",
+                vec!["gh release create v$V (열림)"],
+            ),
+            ("bash -lc 'npm publish'", vec!["npm publish"]),
+            (
+                "env A=1 npx vercel --prod > log 2>&1",
+                vec!["vercel --prod"],
+            ),
+            ("python -m twine upload dist/x", vec!["twine upload dist/x"]),
+            (
+                "bash ./scripts/ship.sh v1",
+                vec![
+                    "scripts/ship.sh v1",
+                    "scripts/ship.sh v1 > set -e",
+                    "scripts/ship.sh v1 > gh release create $1 (열림)",
+                ],
+            ),
+            (
+                "ssh -i key root@prod 'cd /srv && bash deploy.sh up; docker ps'",
+                vec!["/srv: ssh prod deploy.sh up", "/srv: ssh prod docker ps"],
+            ),
+            (
+                "ssh prod <<'EOF'\nmake up\nEOF",
+                vec!["ssh prod", "ssh prod make up"],
+            ),
+            (
+                "ssh prod bash -s < up.sh",
+                vec!["ssh prod bash -s", "ssh prod up.sh"],
+            ),
+            (
+                "bash <<'EOF'\nnpm publish\nEOF",
+                vec!["bash", "npm publish"],
+            ),
+            (
+                "cat <<'EOF' | bash\nnpm publish\nEOF",
+                vec!["cat", "bash", "npm publish"],
+            ),
+            (
+                "echo 'npm publish' | sh",
+                vec!["echo npm publish", "sh", "npm publish"],
+            ),
+            // 글은 돌지 않는다
+            ("cat > x.sh <<'EOF'\nnpm publish\nEOF", vec!["cat"]),
+            (
+                "git commit -m \"$(cat <<'EOF'\nnpm publish\nEOF\n)\"",
+                vec![
+                    "git commit -m $(cat <<'EOF'\nnpm publish\nEOF\n) (열림)",
+                    "cat",
+                ],
+            ),
+        ] {
+            assert_eq!(of(command, Bash), want, "{command}");
+        }
+        for (command, want) in [
+            (
+                "$v = 'v1'; gh release create $v",
+                vec!["gh release create v1"],
+            ),
+            (
+                r"powershell -ExecutionPolicy Bypass -File .\ops\up.ps1 prod",
+                vec!["ops/up.ps1 prod"],
+            ),
+            ("cmd /c npm publish *> out.txt", vec!["npm publish"]),
+        ] {
+            assert_eq!(of(command, PowerShell), want, "{command}");
+        }
+    }
+}

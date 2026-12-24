@@ -58,12 +58,15 @@ fn sweep(repo: &fullops_store::Repo, state: &mut State, now: i64) -> [usize; 8] 
 
     let tasks = archive_done(repo, state).len();
 
-    // 닫힌 지 30일 지난 결정은 archive.jsonl에 줄로 남긴다
+    // 닫힌 지(기한이 있으면 그 기한이) 30일 지난 결정은 archive.jsonl에 줄로 남긴다. 상시 승인은 기한까지 state에 있어야 듣는다
     let old: Vec<DecisionId> = state
         .decisions
         .iter()
         .filter(|d| d.status != DecisionStatus::Open)
-        .filter(|d| d.closed_at.is_some_and(|at| now - at > 30 * DAY))
+        .filter(|d| {
+            let last = d.closed_at.max(d.expires_at);
+            last.is_some_and(|at| now - at > 30 * DAY)
+        })
         .filter(|d| {
             let line = ArchiveLine::Decision {
                 decision: (*d).clone(),

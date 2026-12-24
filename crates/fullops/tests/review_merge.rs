@@ -3,10 +3,10 @@
 //! `fullops_store::update_state`로 적어 준비한다. C의 명령으로 시작하는 전체 흐름은 `scenarios/`의 파일에 있다.
 
 use fullops_core::model::{
-    Completion, Dispatch, DispatchId, DispatchReason, Followup, LintPass, LintResult, Message,
-    MessageId, ModelTuple, Purpose, Reported, RoleId, Run, RunId, RunOwner, SessionId, SessionMode,
-    Settled, SettledHow, Sha, ShaSource, SnapshotState, State, TaskKey, TestLevel, WorkOutcome,
-    path_text,
+    Completion, DecisionId, DecisionStatus, Dispatch, DispatchId, DispatchReason, Followup,
+    LintPass, LintResult, Message, MessageId, ModelTuple, Purpose, Reported, RoleId, Run, RunId,
+    RunOwner, SessionId, SessionMode, Settled, SettledHow, Sha, ShaSource, SnapshotState, State,
+    TaskKey, TestLevel, WorkOutcome, path_text,
 };
 use fullops_store::{CLI_WAIT, Repo};
 use fullops_testkit::{Sandbox, Setup, orca_shapes, run_scenario, scenario};
@@ -1505,6 +1505,12 @@ fn gc_sweeps_closed_records() {
             state.dispatches.push(reservation);
         }
         state.decisions[0].closed_at = Some(now - 31 * 86_400);
+        // 기한이 남은 상시 승인은 닫힌 지 오래돼도 남는다
+        let mut standing = state.decisions[0].clone();
+        standing.id = DecisionId::from_number(3);
+        standing.status = DecisionStatus::Answered;
+        standing.expires_at = Some(now + 86_400);
+        state.decisions.push(standing);
         state.snapshots[0].state = SnapshotState::Missing;
     });
 
@@ -1534,7 +1540,8 @@ fn gc_sweeps_closed_records() {
             .iter()
             .any(|r| r.id.as_str() == "run_sub" && r.closed_at.is_some())
     );
-    assert_eq!((state.decisions.len(), state.snapshots.len()), (1, 0));
+    let kept: Vec<&str> = state.decisions.iter().map(|d| d.id.as_str()).collect();
+    assert_eq!((kept, state.snapshots.len()), (vec!["D002", "D003"], 0));
     assert_eq!(w.archive()[0]["decision"]["id"], "D001");
     // 열린 것은 그대로다
     assert_eq!(

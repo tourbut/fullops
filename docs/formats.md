@@ -59,6 +59,7 @@
 | | `status.json` | `status_path()` |
 | | `archive.jsonl` | `archive_path()` |
 | | `turns.jsonl` | `turns_path()` |
+| | `approval.json`(기본 브랜치 끝 커밋의 `[approval]`. `{"sha","policy"}`이고 끝이 바뀌면 다시 쓴다) | (`fullops::approval`) |
 | | `waiters/<run>.json` | `waiter_path(run)` |
 | | `py-backup/`(Python판 상태 폴더의 사본. 전환할 때마다 새로 뜬다. 되돌리기 기록 `migrate.json`: `{"v":2,"at","changes":[{"path","before","after_sha"}]}`. `before`는 전환 전 글 전문이고 없던 파일은 null, `after_sha`는 전환이 쓴 글의 sha256이다. v 1의 `blocks`·`gitignore_added`·`removed_inboxes`·`delegation_replaced`는 쓰지 않는다. 설계 13.2·13.3절) | (묶음 F의 `migrate`) |
 | | `requests/<KEY>.md`(비밀값 무늬가 있는 `route --request` 글. 커밋되지 않는다) | `route` |
@@ -94,6 +95,9 @@
 | `[git] remote` | 글 | 선택 | 없으면 로컬 전용이다. 원격 이름의 꼴만 받는다(영문·숫자로 시작, 영문·숫자·`._-/`, `..`·`//`·끝 `/` 금지. URL·경로·빈 문자열은 오류). 쓸 때는 이 레포에 등록된 원격이어야 한다(설계 9.1절) |
 | `[git] push_role_branch` | bool | 선택 | 기본 `false`. 참이면 `done`이 역할 브랜치를 원격에 올린다(R-07. 2.4.0) |
 | `[decision] relay` | 글 목록 | 선택 | 사람의 답을 중계하는 Orca 발신자 주소. 그 메시지가 `human-relay` 턴이 된다(P-02. 2.4.0) |
+| `[approval]` | 표 | 선택 | 사람의 승인이 있어야 도는 명령(설계 7.5절 T-21). 절이 없으면 꺼져 있다. 비어 있어도 뻔한 것은 막는다 |
+| `[approval] deploy`·`publish`·`delete` | 글 목록 | 선택 | 막을 명령 꼴. 줄마다 셸 명령 하나로 읽혀야 한다 |
+| `[approval] pass` | 글 목록 | 선택 | 위에 걸려도 통과시킬 명령 전체(`*`는 낱말 안, `**`는 남은 낱말 전부). 기본 브랜치에도 있어야 듣는다 |
 | `[roles.<RoleId>] branch` | 글 | 필수 | 역할마다 고유하다 |
 | `[roles.<RoleId>] kind` | `"worker"` \| `"design"` \| `"tester"` \| `"coordinator"` | 필수 | `design`·`coordinator`·`tester`는 각각 최대 1개 |
 | `[roles.<RoleId>] about` | 글 | 선택 | 분류 질문에 쓰는 설명 |
@@ -407,7 +411,8 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 | `sha` | `Sha` \| null | 있으면 답도 같은 SHA를 내야 한다 |
 | `risks` | 글 목록 | `--risk` |
 | `allow` | 글 목록 | 있으면 답하는 사람이 이 안에 있어야 한다 |
-| `expires_at` | 시각 \| null | `sha`가 있으면 `asked_at + 24시간` |
+| `expires_at` | 시각 \| null | `sha`가 있거나 한 번 쓰는 승인이면 `asked_at + 24시간`. 승인은 답할 때 답한 때부터 24시간(상시 승인은 그 기한)으로 다시 적는다 |
+| `approval` | 객체. 없으면 필드가 없다 | 배포·공개·삭제의 승인(설계 8.10절). `act`(`deploy` \| `publish` \| `delete`), `command`(승인할 명령), `days`(상시 승인의 기한), `used_at`·`used_by`(쓴 때와 세션). `days`와 `used_*`는 있을 때만 쓴다 |
 | `answer` | 글 \| null | |
 | `decided_by` | 글 \| null | `--by` |
 | `via` | `user` \| `bot` \| null | |
@@ -430,13 +435,13 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 
 ### 4.3 `turns.jsonl`
 
-`{"at": 시각, "sid": SessionId, "kind": 글}` 한 줄. 타입은 `Turn`이다. `O_APPEND`로 `write` 한 번에 쓰고 잠그지 않는다. 줄은 200바이트 이하다.
+`{"at": 시각, "sid": SessionId, "kind": 글, "ids"?: DecisionId 목록}` 한 줄. `ids`는 그 입력에 적힌 결정 ID(앞의 여덟)이고 없으면 쓰지 않는다. 본문은 쓰지 않는다. 타입은 `Turn`이다. `O_APPEND`로 `write` 한 번에 쓰고 잠그지 않는다. 줄은 200바이트 이하다.
 
 | `kind` | `TurnKind` | 뜻 | 쓰는 주체 |
 |---|---|---|---|
 | `human` | `Human` | 사람 입력. 사람 턴으로 세는 것은 이것뿐이다 | P-02 |
 | `machine:orca-message` | `OrcaMessage` | Orca가 세션에 넣은 알림 | P-02 |
-| `human-relay` | `HumanRelay` | `[decision].relay` 발신자의 Orca 메시지(사람의 답을 옮긴 것). SHA 없는 결정의 DC-04가 사람 턴으로 센다 | P-02, T-11, `wait` |
+| `human-relay` | `HumanRelay` | `[decision].relay` 발신자의 Orca 메시지(사람의 답을 옮긴 것). SHA 없는 결정과 배포·공개·삭제의 승인의 DC-04가 사람 턴으로 센다 | P-02, T-11, `wait` |
 | `machine:task-notification` | `TaskNotification` | 호스트의 백그라운드 작업 알림 | P-02 |
 | `machine:loop` | `Loop` | `/loop`·자동화가 다시 넣은 RSI 회차 프롬프트. 사람 턴이 아니다 | P-02 |
 | `subagent` | `Subagent` | 호스트 서브에이전트 도구 호출 하나 | T-13(lead가 아닌 세션도 쓴다) |

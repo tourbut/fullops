@@ -99,7 +99,8 @@ fn every_rule_has_a_hit_scenario() {
     let by_rsi = ["T-17", "T-18"];
     // 실제 삭제를 부르지 않도록 `destructive_cleanup_is_refused`가 직접 본다
     // 실제 강제 push·reset을 부르지 않도록 `risky_git_is_refused_to_workers`가 직접 본다
-    let by_shell = ["T-19", "T-20"];
+    // 실제 배포·공개를 부르지 않도록 `outward_commands_need_a_human_approval`이 직접 본다
+    let by_shell = ["T-19", "T-20", "T-21"];
     for rule in fullops_core::rules::RULES {
         assert!(
             expected.iter().any(|id| id == rule.id)
@@ -2539,6 +2540,218 @@ fn a_worker_may_delete_its_own_merged_branch() {
     ] {
         refused(command);
     }
+}
+
+/// 승인 결정을 열고 ID를 돌려준다.
+fn approve(h: &Hooks, id: &str, command: &str, more: &[&str]) {
+    let args = [&["decision", "add", "--approve", command][..], more].concat();
+    let run = h.sb.cli(&h.sb.path("lead"), &args);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(
+        run.stdout.starts_with(&format!("결정 {id}를 열었습니다")),
+        "{}",
+        run.stdout
+    );
+}
+
+/// 다음에 넣는 사람 입력이 앞서 연 결정보다 나중이 되게 한다(기록은 초 단위다).
+fn later() {
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+}
+
+fn answer(h: &Hooks, id: &str, text: &str) -> (Option<i32>, String) {
+    let run = h.sb.cli(
+        &h.sb.path("lead"),
+        &["decision", "answer", id, "--answer", text],
+    );
+    (run.code, run.stderr)
+}
+
+const APPROVAL: &str = "
+[approval]
+deploy = [\"scripts/deploy.sh\"]
+publish = [\"gh workflow run release.yml\"]
+";
+
+/// T-21: `[approval]`이 있는 레포의 배포·공개·삭제 명령은 그 일에 대한 사람의 승인이 있을 때 한 번 돈다.
+#[test]
+fn outward_commands_need_a_human_approval() {
+    let h = Hooks::new(&Setup::default());
+    let lead = h.sb.path("lead");
+    let config = lead.join(".fullops/fullops.toml");
+    let plain = std::fs::read_to_string(&config).unwrap();
+    let release = "gh release create v1.2.0 --notes 'a b'";
+    let start = json!({"source": "startup"});
+    h.claude("lead", "s", "SessionStart", start, &[]);
+    // 절이 없는 레포는 지금처럼 통과하고, 승인을 물을 일도 없다
+    assert_eq!(h.bash("lead", "s", release), json!({}));
+    let off = h.sb.cli(&lead, &["decision", "add", "--approve", release]);
+    assert!(
+        off.code == Some(2) && off.stderr.contains("FullOps[DC-05]"),
+        "{}",
+        off.stderr
+    );
+
+    let relay = "\n[decision]\nrelay = [\"orca_session_id:kooeo\"]\n";
+    h.sb.write(&config, &format!("{plain}{relay}{APPROVAL}"));
+    h.commit("lead", "scripts/deploy.sh", "echo up\n");
+    h.sb.git_ok(&lead, &["push", "-q", "origin", "main"]);
+    let refused = |who: &str, sid: &str, command: &str, part: &str| {
+        let out = h.bash(who, sid, command);
+        let ok = reason(&out).starts_with("FullOps[T-21]") && reason(&out).contains(part);
+        assert!(ok, "{command}: {out}");
+    };
+    assert_eq!(
+        reason(&h.bash("lead", "s", release)),
+        "FullOps[T-21]: `gh release create v1.2.0 --notes …`: 외부 공개에는 사람의 승인이 있어야 한다. 사람의 승인 기록이 없다. 다음: `fullops decision add --approve '<위 명령>'`로 결정을 열고 그 ID로 사람에게 묻는다(worker는 preamble의 `ask`로 lead에게 맡긴다). 사람이 채팅에 직접 답하거나 등록된 중계로 답하면 `fullops decision answer <ID> --answer 승인`으로 적고 같은 명령을 다시 실행한다. dry-run과 상태 보기는 막지 않는다. 헛막았으면 `fullops.toml`의 `[approval] pass`에 적는다"
+    );
+    refused(
+        "lead",
+        "s",
+        "cd scripts && bash deploy.sh prod",
+        "운영 배포",
+    );
+    refused("lead", "s", "gh release create \"v$V\"", "값을 그대로 적어");
+    for command in [
+        "gh release view v1.2.0",
+        "gh release create v1.2.0 --draft",
+        "bash scripts/deploy.sh prod --dry-run",
+        "cat scripts/deploy.sh",
+        "docker compose up -d --build",
+    ] {
+        assert_eq!(h.bash("lead", "s", command), json!({}), "{command}");
+    }
+
+    // 답할 수 있는 것은 `승인`과 `거절`뿐이고, 승인은 물은 뒤의 사람 입력이 있어야 한다
+    approve(&h, "D001", release, &[]);
+    approve(&h, "D002", "scripts/deploy.sh prod", &[]);
+    let asked = h.state().decisions;
+    assert_eq!(asked[0].sha, None, "판을 밝힌 명령은 커밋에 묶지 않는다");
+    assert_eq!(
+        asked[1].sha.as_ref().map(|s| s.as_str()),
+        Some(h.head("lead").as_str())
+    );
+    refused("lead", "s", release, "D001가 아직 사람의 답을 기다린다");
+    let (code, err) = answer(&h, "D001", "예");
+    assert!(code == Some(2) && err.contains("FullOps[DC-05]"), "{err}");
+    let (code, err) = answer(&h, "D001", "승인");
+    assert!(code == Some(2) && err.contains("FullOps[DC-04]"), "{err}");
+    later();
+    // 등록된 중계의 답은 인정한다. 적힌 결정에만 센다
+    let chat =
+        "──── From: ORCA_SESSION_ID:KOOEO (orca_session_id:kooeo) (question) ────\nD001 승인";
+    h.prompt("lead", "s", chat);
+    let (code, err) = answer(&h, "D002", "승인");
+    assert!(code == Some(2) && err.contains("FullOps[DC-04]"), "{err}");
+    let (code, err) = answer(&h, "D001", "승인 (추천)");
+    assert_eq!(code, Some(0), "{err}");
+
+    // 다른 판, 다른 갈래에는 듣지 않는다. 쓴 뒤에는 다른 세션이 쓰지 못하고, 같은 세션은 다시 부를 수 있다
+    refused(
+        "lead",
+        "s",
+        "gh release create v1.3.0 --notes x",
+        "승인 기록이 없다",
+    );
+    refused("lead", "s", "scripts/deploy.sh prod", "D002");
+    assert_eq!(h.bash("dev", "w", release), json!({}));
+    refused("lead", "s", release, "이미 썼다");
+    assert_eq!(h.bash("dev", "w", release), json!({}));
+    let used = h.state().decisions[0].approval().unwrap();
+    assert_eq!(used.used_by.unwrap().as_str(), "w");
+
+    // 커밋에 묶인 승인도 중계로 닫히고, 커밋이 바뀌면 듣지 않는다
+    h.prompt("lead", "s", &chat.replace("D001 승인", "배포도 승인"));
+    assert_eq!(answer(&h, "D002", "승인").0, Some(0));
+    h.commit("lead", "src/new.py", "x = 1\n");
+    refused("lead", "s", "scripts/deploy.sh prod", "커밋");
+
+    // 그 갈래를 멈춘 열린 결정이 있으면 승인이 있어도 막는다
+    let hold = [
+        "decision",
+        "add",
+        "--question",
+        "지금 내도 되나?",
+        "--blocks",
+        "publish",
+    ];
+    assert_eq!(h.sb.cli(&lead, &hold).code, Some(0));
+    refused("dev", "w", release, "열린 결정 D003");
+}
+
+/// 상시 승인은 적힌 꼴이 전부 맞는 명령을 기한 동안 묻지 않게 한다. `drop`으로 거둔다.
+#[test]
+fn a_standing_approval_covers_its_pattern_until_dropped() {
+    let h = Hooks::new(&Setup::default());
+    let lead = h.sb.path("lead");
+    let config = lead.join(".fullops/fullops.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    h.sb.write(&config, &format!("{text}{APPROVAL}"));
+    let pattern = "gh workflow run release.yml -f version=*";
+    approve(&h, "D001", pattern, &["--standing", "--days", "30"]);
+    later();
+    h.prompt("lead", "s", "릴리스는 앞으로 묻지 말고 진행해");
+    assert_eq!(answer(&h, "D001", "승인").0, Some(0));
+    let d = h.state().decisions[0].clone();
+    assert_eq!(d.expires_at, d.closed_at.map(|at| at + 30 * 24 * 60 * 60));
+    let run = |sid: &str, version: &str| {
+        h.bash(
+            "lead",
+            sid,
+            &format!("gh workflow run release.yml -f version={version}"),
+        )
+    };
+    for (sid, version) in [("s", "2.1.0"), ("other", "2.2.0")] {
+        assert_eq!(run(sid, version), json!({}));
+    }
+    // 꼴 밖의 인자와 다른 명령은 여전히 묻는다
+    for command in [
+        "gh workflow run release.yml -f version=2.1.0 --ref dev",
+        "gh release create v2.1.0",
+    ] {
+        assert!(
+            reason(&h.bash("lead", "s", command)).starts_with("FullOps[T-21]"),
+            "{command}"
+        );
+    }
+    let drop = ["decision", "drop", "D001", "--reason", "다시 매번 묻는다"];
+    assert_eq!(h.sb.cli(&lead, &drop).code, Some(0));
+    assert!(reason(&run("s", "2.3.0")).starts_with("FullOps[T-21]"));
+}
+
+/// 막는 설정을 작업 트리에서 지우거나 늦춰도, 기본 브랜치에 들어가기 전에는 듣지 않는다. 기록이 깨져도 막는다.
+#[test]
+fn the_approval_gate_cannot_be_loosened_in_place() {
+    let h = Hooks::new(&Setup::default());
+    let lead = h.sb.path("lead");
+    let config = lead.join(".fullops/fullops.toml");
+    let plain = std::fs::read_to_string(&config).unwrap();
+    let gated = format!("{plain}{APPROVAL}");
+    h.commit("lead", ".fullops/fullops.toml", &gated);
+    h.sb.git_ok(&lead, &["push", "-q", "origin", "main"]);
+    let blocked = |who: &str| {
+        let out = h.bash(who, "s", "bash scripts/deploy.sh prod");
+        reason(&out).starts_with("FullOps[T-21]")
+    };
+    assert!(blocked("lead"));
+    // 역할 브랜치에는 아직 이 절이 없지만 기본 브랜치의 것이 듣는다
+    assert!(blocked("dev"));
+    h.sb.write(&config, &plain);
+    assert!(blocked("lead"));
+    h.sb.write(
+        &config,
+        &format!("{gated}pass = [\"scripts/deploy.sh **\"]\n"),
+    );
+    assert!(blocked("lead"));
+    h.sb.git_ok(&lead, &["commit", "-qam", "통과를 늘린다"]);
+    h.sb.git_ok(&lead, &["push", "-q", "origin", "main"]);
+    assert!(!blocked("lead"));
+    h.sb.write(&h.repo("lead").shared().join("state.json"), "{");
+    let out = h.bash("lead", "s", "gh release create v1");
+    assert!(
+        reason(&out).contains("승인 기록(`state.json`)을 읽지 못했다"),
+        "{out}"
+    );
 }
 
 /// 2.7.0: 세션은 RSI 브레이크를 풀지 못하고(T-17) 레저와 교훈 파일을 직접 고치지 못한다(T-18). 사람의 터미널이 아니면 CLI도 `resume`을 받지 않는다.

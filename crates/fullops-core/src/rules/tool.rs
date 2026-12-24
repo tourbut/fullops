@@ -470,7 +470,7 @@ pub(super) fn t13(input: &HookInput, _facts: &mut dyn Facts) -> Finding {
         Some(ToolKind::Workflow) => TurnKind::Workflow,
         _ => return Finding::None,
     };
-    call::effect(Effect::RecordTurn(kind));
+    call::effect(Effect::RecordTurn(kind, Vec::new()));
     hit("", Vec::new())
 }
 

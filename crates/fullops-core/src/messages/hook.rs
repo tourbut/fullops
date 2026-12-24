@@ -74,6 +74,7 @@ pub fn reason(id: &str, args: &[String]) -> Option<String> {
             "{}: worker는 되돌리기 어려운 git 명령(강제 push, `reset --hard`, 강제 브랜치 삭제)을 부르지 않는다.",
             a(0)
         ),
+        "T-21" => format!("`{}`: {}에는 사람의 승인이 있어야 한다. {}.", a(0), a(1), a(2)),
         "X-00" => format!("정책 오류: {}", a(0)),
         "X-01" => format!(
             "lint 통과 기록이 덮지 못하는 변경이 있다(시작점 {}): {}.",
