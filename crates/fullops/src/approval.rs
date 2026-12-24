@@ -27,7 +27,7 @@ pub fn ref_sha(repo: &Repo, name: &str) -> Option<Sha> {
     })
 }
 
-/// 작업 트리와 기본 브랜치의 `[approval]`을 합친 것. 기본 브랜치를 읽지 못하면 마지막으로 읽은 것을 쓴다.
+/// 작업 트리와 기본 브랜치의 `[approval]`을 합친 것. 기본 브랜치를 읽지 못하면 마지막으로 읽은 것을 쓰고, 그것도 없으면 `pass`를 듣지 않는다.
 pub fn policy(
     repo: &Repo,
     config: &Config,
@@ -36,22 +36,33 @@ pub fn policy(
     let path = repo.shared().join("approval.json");
     let cached = fullops_store::read_json::<Cached>(&path).yes().flatten();
     let tip = ref_sha(repo, &config.base_ref());
+    let mut own = config.approval.clone();
     let base = match (cached, tip) {
         (Some(cached), Some(tip)) if cached.sha == tip => cached.policy,
-        (cached, Some(tip)) => match show(&tip) {
-            Known::Yes(text) => {
-                let policy = text
-                    .and_then(|t| fullops_store::parse_config(&t).ok())
-                    .and_then(|c| c.approval);
-                let now = Cached { sha: tip, policy };
-                let _ = fullops_store::write_json(&path, &now);
-                now.policy
+        (cached, Some(tip)) => {
+            let read = match show(&tip) {
+                Known::Yes(Some(text)) => {
+                    fullops_store::parse_config(&text).ok().map(|c| c.approval)
+                }
+                Known::Yes(None) => Some(None),
+                Known::Unknown(_) => None,
+            };
+            match (read, cached) {
+                (Some(policy), _) => {
+                    let now = Cached { sha: tip, policy };
+                    let _ = fullops_store::write_json(&path, &now);
+                    now.policy
+                }
+                (None, Some(cached)) => cached.policy,
+                (None, None) => {
+                    own.iter_mut().for_each(|p| p.pass.clear());
+                    None
+                }
             }
-            Known::Unknown(_) => cached.and_then(|c| c.policy),
-        },
+        }
         (cached, None) => cached.and_then(|c| c.policy),
     };
-    Policy::with_base(config.approval.clone(), base)
+    Policy::with_base(own, base)
 }
 
 /// 그 커밋의 `fullops.toml` 글.

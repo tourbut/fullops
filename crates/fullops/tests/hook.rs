@@ -2848,14 +2848,19 @@ fn the_approval_gate_cannot_be_loosened_in_place() {
     assert!(blocked("dev"));
     h.sb.write(&config, &plain);
     assert!(blocked("lead"));
-    h.sb.write(
-        &config,
-        &format!("{gated}pass = [\"scripts/deploy.sh **\"]\n"),
-    );
+    let loose = format!("{gated}pass = [\"scripts/deploy.sh **\"]\n");
+    h.sb.write(&config, &loose);
     assert!(blocked("lead"));
     h.sb.git_ok(&lead, &["commit", "-qam", "통과를 늘린다"]);
     h.sb.git_ok(&lead, &["push", "-q", "origin", "main"]);
     assert!(!blocked("lead"));
+    // 기본 브랜치의 것을 읽지 못하면 마지막으로 읽은 것을 쓰고, 그것도 없으면 푼 것을 듣지 않는다
+    h.commit("lead", ".fullops/fullops.toml", "[broken\n");
+    h.sb.git_ok(&lead, &["push", "-q", "origin", "main"]);
+    h.sb.write(&config, &loose);
+    assert!(!blocked("lead"));
+    std::fs::remove_file(h.repo("lead").shared().join("approval.json")).unwrap();
+    assert!(blocked("lead"));
     h.sb.write(&h.repo("lead").shared().join("state.json"), "{");
     let out = h.bash("lead", "s", "gh release create v1");
     assert!(

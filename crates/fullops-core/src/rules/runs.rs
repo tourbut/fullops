@@ -183,8 +183,13 @@ fn power_env(
         .iter()
         .chain((!value.is_empty()).then_some(&given));
     let sum = head.ends_with('+') || tokens[at].text == "+=";
-    // `'v'+(git describe)`은 괄호에서 끊겨 연산자로 끝나는 값이 남는다
-    let cut = |t: &Token| t.text.ends_with('+') || t.text.ends_with("-f");
+    // `'v'+(git describe)`은 괄호에서 끊겨 연산자로 끝나는 값이 남는다. 닫는 따옴표가 뒤따르는 `'c++'`은 값이다
+    let cut = |t: &Token| {
+        (t.text.ends_with('+') || t.text.ends_with("-f"))
+            && !["'", "\""]
+                .iter()
+                .any(|q| command.contains(&format!("{}{q}", t.text)))
+    };
     match (values.next(), values.next()) {
         (Some(value), None) if !sum && !cut(value) => {
             let (value, open) = match value.text.to_lowercase().as_str() {
