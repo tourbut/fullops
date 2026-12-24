@@ -126,6 +126,10 @@ const PROTECTED: &[&str] = &[
     "crates/fullops/src/hook/**",
     "crates/fullops/src/cmd/decision.rs",
     "crates/fullops/src/approval.rs",
+    // 사람 턴의 기록을 읽고 쓰는 코드, 리뷰 면제의 사람 확인, hook 등록 파일을 만드는 코드
+    "crates/fullops-store/src/turns.rs",
+    "crates/fullops/src/cmd/review.rs",
+    "xtask/src/dist.rs",
     "plugin/skills/fullops-rsi/**",
     // 점수의 잣대와 옛 점수
     score::RUBRIC,

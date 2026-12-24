@@ -588,6 +588,9 @@ fn violations_cover_scope_tests_leak_and_complexity() {
         "crates/fullops/src/hook/facts_real.rs",
         "crates/fullops/src/cmd/decision.rs",
         "crates/fullops/src/approval.rs",
+        "crates/fullops-store/src/turns.rs",
+        "crates/fullops/src/cmd/review.rs",
+        "xtask/src/dist.rs",
     ] {
         let (found, _) = violations(&[('M', path.into())], "", &keys);
         assert!(found[0].contains("보호 경로"), "{path}: {found:?}");
