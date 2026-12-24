@@ -10,7 +10,7 @@ const SKILL_BODY: usize = 3000;
 /// `context_at_start`가 거짓인 호스트(grok)에서 S-01이 사용자에게 내는 한 줄.
 pub const NO_CONTEXT_AT_START: &str = "이 호스트는 세션 시작 안내를 모델에게 전하지 못한다. 에이전트가 `fullops status`를 먼저 실행하게 한다(`AGENTS.md`의 FullOps 블록이 그렇게 지시한다)";
 
-const SKILL_HEAD: &str = "설치된 caveman 스킬을 이 새 세션에 full 강도로 적용한다. 사용자가 강도를 바꾸거나 끄라고 하면 따른다. 안전과 소통에 관한 상위 지시가 우선한다.";
+const SKILL_HEAD: &str = "설치된 caveman 스킬을 이 새 세션에 full 강도로 적용한다. 사용자가 바꾸거나 끄라고 하면 따른다. 안전과 소통에 관한 상위 지시가 우선한다.";
 
 fn arg(args: &[String], i: usize) -> &str {
     args.get(i).map_or("", String::as_str)
@@ -230,8 +230,6 @@ pub fn test_level(level: TestLevel) -> String {
     format!("테스트 레벨 {scope} {TEST_COMMON}")
 }
 
-pub const INBOX_RULE: &str = "인박스 규칙: 현재 과제는 역할 인박스(`.fullops/inbox/to_<역할>.md`) 하나다. 다음 과제는 `PLANS.md`에 대기로 둔다. 끝나면 `fullops done`을 실행한다.";
-pub const LINT_GATE: &str = "lint 게이트: 코드를 바꾸면 커밋하고 `fullops lint --from <기준>`을 통과시킨다. 통과 기록이 없으면 종료가 한 번 막힌다(dev 직접 작업은 계속 막힌다).";
 pub const LEAD_MERGE: &str =
     "완료 보고마다 `fullops merge <KEY>`로 리뷰 판정·병합·push·동기화를 바로 처리한다.";
 pub const LEAD_WAIT: &str = "대기: worker가 실행 중이면 턴을 끝낸다. Orca가 메일이 올 때 깨운다. 깨어나면 `fullops wait --run <R>`(또는 Orca 알림의 `orca orchestration check --run <R>`)로 받는다. Orca가 깨우는 세션에서는 이 명령이 기다리지 않고 받은 것만 돌려준다. Orca가 깨울 수 없는 세션은 턴을 끝내기 전에 이 명령을 백그라운드로 한 번 걸어 둔다(백그라운드 명령이 세션을 깨우지 않는 호스트는 포그라운드로 기다린다).";

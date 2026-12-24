@@ -1,6 +1,6 @@
 ---
 name: setup-fullops
-description: 사용자가 현재 레포에 FullOps 하네스 setup 또는 초기화를 요청할 때 사용한다. 플러그인 설치만으로 실행하지 않는다.
+description: 사용자가 이 레포에 FullOps setup이나 초기화를 요청할 때만 쓴다.
 ---
 
 # 레포별 setup
