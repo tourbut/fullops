@@ -59,6 +59,7 @@
 | | `status.json` | `status_path()` |
 | | `archive.jsonl` | `archive_path()` |
 | | `turns.jsonl` | `turns_path()` |
+| | `approval.json`(기본 브랜치 끝 커밋의 `[approval]`. `{"sha","policy"}`이고 끝이 바뀌면 다시 쓴다) | (`fullops::approval`) |
 | | `waiters/<run>.json` | `waiter_path(run)` |
 | | `py-backup/`(Python판 상태 폴더의 사본. 전환할 때마다 새로 뜬다. 되돌리기 기록 `migrate.json`: `{"v":2,"at","changes":[{"path","before","after_sha"}]}`. `before`는 전환 전 글 전문이고 없던 파일은 null, `after_sha`는 전환이 쓴 글의 sha256이다. v 1의 `blocks`·`gitignore_added`·`removed_inboxes`·`delegation_replaced`는 쓰지 않는다. 설계 13.2·13.3절) | (묶음 F의 `migrate`) |
 | | `requests/<KEY>.md`(비밀값 무늬가 있는 `route --request` 글. 커밋되지 않는다) | `route` |
@@ -94,6 +95,9 @@
 | `[git] remote` | 글 | 선택 | 없으면 로컬 전용이다. 원격 이름의 꼴만 받는다(영문·숫자로 시작, 영문·숫자·`._-/`, `..`·`//`·끝 `/` 금지. URL·경로·빈 문자열은 오류). 쓸 때는 이 레포에 등록된 원격이어야 한다(설계 9.1절) |
 | `[git] push_role_branch` | bool | 선택 | 기본 `false`. 참이면 `done`이 역할 브랜치를 원격에 올린다(R-07. 2.4.0) |
 | `[decision] relay` | 글 목록 | 선택 | 사람의 답을 중계하는 Orca 발신자 주소. 그 메시지가 `human-relay` 턴이 된다(P-02. 2.4.0) |
+| `[approval]` | 표 | 선택 | 사람의 승인이 있어야 도는 명령(설계 7.5절 T-21). 절이 없으면 꺼져 있다. 비어 있어도 뻔한 것은 막는다 |
+| `[approval] deploy`·`publish`·`delete` | 글 목록 | 선택 | 막을 명령 꼴. 줄마다 셸 명령 하나로 읽혀야 한다 |
+| `[approval] pass` | 글 목록 | 선택 | 위에 걸려도 통과시킬 명령 전체(`*`는 낱말 안, `**`는 남은 낱말 전부). 기본 브랜치에도 있어야 듣는다 |
 | `[roles.<RoleId>] branch` | 글 | 필수 | 역할마다 고유하다 |
 | `[roles.<RoleId>] kind` | `"worker"` \| `"design"` \| `"tester"` \| `"coordinator"` | 필수 | `design`·`coordinator`·`tester`는 각각 최대 1개 |
 | `[roles.<RoleId>] about` | 글 | 선택 | 분류 질문에 쓰는 설명 |
@@ -408,7 +412,8 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 | `sha` | `Sha` \| null | 있으면 답도 같은 SHA를 내야 한다 |
 | `risks` | 글 목록 | `--risk` |
 | `allow` | 글 목록 | 있으면 답하는 사람이 이 안에 있어야 한다 |
-| `expires_at` | 시각 \| null | `sha`가 있으면 `asked_at + 24시간` |
+| `expires_at` | 시각 \| null | `sha`가 있거나 한 번 쓰는 승인이면 `asked_at + 24시간`. 승인은 답할 때 답한 때부터 24시간(상시 승인은 그 기한)으로 다시 적는다 |
+| `approval` | 객체. 없으면 필드가 없다 | 배포·공개·삭제의 승인(설계 8.10절). `acts`(`deploy` \| `publish` \| `delete`의 목록), `command`(승인할 명령), `days`(상시 승인의 기한), `used_at`·`used_by`(쓴 때와 세션). `days`와 `used_*`는 있을 때만 쓴다 |
 | `answer` | 글 \| null | |
 | `decided_by` | 글 \| null | `--by` |
 | `via` | `user` \| `bot` \| null | |
@@ -431,13 +436,13 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 
 ### 4.3 `turns.jsonl`
 
-`{"at": 시각, "sid": SessionId, "kind": 글}` 한 줄. 타입은 `Turn`이다. `O_APPEND`로 `write` 한 번에 쓰고 잠그지 않는다. 줄은 200바이트 이하다.
+`{"at": 시각, "sid": SessionId, "kind": 글, "ids"?: DecisionId 목록}` 한 줄. `ids`는 그 입력에 적힌 결정 ID(앞의 여덟)이고 없으면 쓰지 않는다. 본문은 쓰지 않는다. 타입은 `Turn`이다. `O_APPEND`로 `write` 한 번에 쓰고 잠그지 않는다. 줄은 200바이트 이하다.
 
 | `kind` | `TurnKind` | 뜻 | 쓰는 주체 |
 |---|---|---|---|
 | `human` | `Human` | 사람 입력. 사람 턴으로 세는 것은 이것뿐이다 | P-02 |
 | `machine:orca-message` | `OrcaMessage` | Orca가 세션에 넣은 알림 | P-02 |
-| `human-relay` | `HumanRelay` | `[decision].relay` 발신자의 Orca 메시지(사람의 답을 옮긴 것). SHA 없는 결정의 DC-04가 사람 턴으로 센다 | P-02, T-11, `wait` |
+| `human-relay` | `HumanRelay` | `[decision].relay` 발신자의 Orca 메시지(사람의 답을 옮긴 것). SHA 없는 결정의 DC-04가 사람 턴으로 센다. 배포·공개·삭제의 승인은 그 결정 ID를 적은 것만 센다 | P-02, T-11, `wait` |
 | `machine:task-notification` | `TaskNotification` | 호스트의 백그라운드 작업 알림 | P-02 |
 | `machine:loop` | `Loop` | `/loop`·자동화가 다시 넣은 RSI 회차 프롬프트. 사람 턴이 아니다 | P-02 |
 | `subagent` | `Subagent` | 호스트 서브에이전트 도구 호출 하나 | T-13(lead가 아닌 세션도 쓴다) |
@@ -701,7 +706,7 @@ pub fn host_for(arg: &str) -> Option<Box<dyn Host>>;   // 인자만 본다
 | Stop | X-00 ~ X-07 |
 | StopFailure | F-01 |
 
-CLI의 거절 ID(`Refusal.rule`)는 hook 규칙 ID와 겹치지 않는다: `route`는 RT-01~RT-05, `task`는 H-01~H-04, `dispatch`는 D-01~D-13, `done`은 R-01~R-11, `merge`와 통합 명령은 M-01~M-13, 탐색의 J-01~J-04는 `context`·`find`와 함께 뗐다(J-03과 J-10~J-17, `dispatch`의 D-12, `done`의 R-10, `review`의 RV-10은 2.1.0에서 패킷과 함께 뗐고 번호를 다시 쓰지 않는다), `review`는 RV-00~RV-09(RV-01~RV-09는 `review check`의 실패 항목 번호, RV-00은 그 밖의 거절), `resume`·`completion set-sha`는 HD-01·HD-02, `decision`은 DC-00~DC-04이다(DC-04는 결정을 연 뒤의 사람 턴이 없다). `sync`가 반영하지 못한 역할은 M-11, `hold`의 대상 없음은 M-02로 낸다. 번호 없이 단계 이름을 쓰는 거절도 있다: `publish`·`sync`(`dispatch` 3·4단계), `wait`(열린 Run이 여럿), `LINT`(`lint`의 더러운 작업 트리), `install`(마켓플레이스 출처 충돌), `migrate`(전제 위반), 검증 뒤 수정에서 더한 `reopen`(병합 전 `task reopen`이 기록을 덮어쓰게 되는 경우)과 `init`(Python판 레포의 `init`). `wait`는 남의 Run을 `--run`으로 준 경우에도 쓴다. CLI의 거절 ID는 `fullops rules`의 표에 나오지 않는다(그 표는 hook 규칙 34개다). 정본은 설계 8절의 명령별 절이다.
+CLI의 거절 ID(`Refusal.rule`)는 hook 규칙 ID와 겹치지 않는다: `route`는 RT-01~RT-05, `task`는 H-01~H-04, `dispatch`는 D-01~D-13, `done`은 R-01~R-11, `merge`와 통합 명령은 M-01~M-13, 탐색의 J-01~J-04는 `context`·`find`와 함께 뗐다(J-03과 J-10~J-17, `dispatch`의 D-12, `done`의 R-10, `review`의 RV-10은 2.1.0에서 패킷과 함께 뗐고 번호를 다시 쓰지 않는다), `review`는 RV-00~RV-09(RV-01~RV-09는 `review check`의 실패 항목 번호, RV-00은 그 밖의 거절), `resume`·`completion set-sha`는 HD-01·HD-02, `decision`은 DC-00~DC-05이다(DC-04는 결정을 연 뒤의 사람 턴이 없다. DC-05는 배포·공개·삭제의 승인으로 받을 수 없는 명령이나 답이다). `sync`가 반영하지 못한 역할은 M-11, `hold`의 대상 없음은 M-02로 낸다. 번호 없이 단계 이름을 쓰는 거절도 있다: `publish`·`sync`(`dispatch` 3·4단계), `wait`(열린 Run이 여럿), `LINT`(`lint`의 더러운 작업 트리), `install`(마켓플레이스 출처 충돌), `migrate`(전제 위반), 검증 뒤 수정에서 더한 `reopen`(병합 전 `task reopen`이 기록을 덮어쓰게 되는 경우)과 `init`(Python판 레포의 `init`). `wait`는 남의 Run을 `--run`으로 준 경우에도 쓴다. CLI의 거절 ID는 `fullops rules`의 표에 나오지 않는다(그 표는 hook 규칙 34개다). 정본은 설계 8절의 명령별 절이다.
 
 검증 뒤 수정에서 바뀐 CLI 꼴(설계 8절): `fullops hold --completion <메시지 ID> --reason … --owner … --resume …`는 KEY 없이 받는다(키 없는 보고. `merge`·`resume`은 KEY가 필요하다). `fullops merge --json`의 성공 출력에 `ungated`(불. 병합 기록 커밋 없이 이미 통합 기준 ref에 들어가 리뷰·lint를 판정하지 못한 SHA)가 있다. `task new`·`task reopen`의 다음 명령 안내는 `fullops dispatch <KEY> --role <R>`(reopen이면 `--purpose fix`)다.
 

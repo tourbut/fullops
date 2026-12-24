@@ -144,6 +144,36 @@ pub fn before_output(
     }
 }
 
+/// T-21이 쓴 한 번짜리 승인을 적는다. 하나라도 적지 못하면 거짓이고, 부르는 쪽이 그 호출을 막는다:
+/// 적지 않고 통과시키면 승인 하나로 여러 번 돈다.
+pub fn use_approvals(
+    facts: &RealFacts,
+    effects: &[Effect],
+    errors: &mut Vec<&'static str>,
+) -> bool {
+    let ids: Vec<&DecisionId> = effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::UseApproval(id) => Some(id),
+            _ => None,
+        })
+        .collect();
+    if ids.is_empty() {
+        return true;
+    }
+    let now = facts.now();
+    let used = fullops_store::update_state(&facts.repo, HOOK_WAIT, None, |state| {
+        ids.iter().all(|id| {
+            let found = state.decisions.iter_mut().find(|d| d.id == **id);
+            found.is_some_and(|d| d.use_approval(&facts.sid, now))
+        })
+    });
+    used.unwrap_or_else(|e| {
+        errors.push(kind(&e));
+        false
+    })
+}
+
 /// `state.json`에 쓸 것. 바깥 호출을 끝낸 뒤 잠금 안에서 한 번에 적용한다.
 enum Write {
     Bound(DispatchId),
@@ -347,11 +377,12 @@ pub fn after_output(facts: &mut RealFacts, effects: &[Effect], errors: &mut Vec<
                     writes.push(Write::Bound(id.clone()));
                 }
             }
-            Effect::RecordTurn(kind) => {
+            Effect::RecordTurn(kind, ids) => {
                 let turn = Turn {
                     at: now,
                     sid: facts.sid.clone(),
                     kind: *kind,
+                    ids: ids.clone(),
                 };
                 // T-14와 DC-04가 이 줄로 판정한다. 빠졌으면 추적에 남긴다
                 if fullops_store::append_turn(&facts.repo, &turn).is_err() {

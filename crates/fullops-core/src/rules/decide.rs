@@ -109,6 +109,9 @@ fn candidate(input: &HookInput, facts: &mut dyn Facts) -> bool {
     if facts.policy_error().is_some() {
         return true;
     }
+    if !super::approval::found(input, facts).is_empty() {
+        return true;
+    }
     // 설계 역할의 편집. 설계 역할이 없는 레포에서는 좌석을 보지 않는다(state.json을 읽지 않는다)
     !paths.is_empty()
         && facts.config().is_ok_and(|c| c.design_role().is_some())

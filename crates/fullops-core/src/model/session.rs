@@ -1,6 +1,8 @@
 //! 작업 트리별 Git 디렉터리의 파일 형식(설계 6.3절)과 `turns.jsonl`(6.2.2절).
 
-use super::{DispatchId, EventKind, Extra, HostId, ModeTuple, SessionId, Sha, TaskKey, words};
+use super::{
+    DecisionId, DispatchId, EventKind, Extra, HostId, ModeTuple, SessionId, Sha, TaskKey, words,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -120,6 +122,22 @@ pub struct Turn {
     pub at: i64,
     pub sid: SessionId,
     pub kind: TurnKind,
+    /// 그 입력에 적힌 결정 ID(앞의 여덟). 있으면 배포·공개·삭제의 승인은 여기 적힌 결정에만 센다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ids: Vec<DecisionId>,
+}
+
+impl Turn {
+    pub fn ids_in(text: &str) -> Vec<DecisionId> {
+        let mut ids: Vec<_> = DecisionId::numbers_in(text)
+            .into_iter()
+            .map(DecisionId::from_number)
+            .collect();
+        ids.dedup();
+        // 한 줄은 200바이트 이하로 둔다(formats.md 4.3절)
+        ids.truncate(8);
+        ids
+    }
 }
 
 /// `waiters/<run>.json`. `fullops wait`가 30초마다 `heartbeat`를 갱신한다.

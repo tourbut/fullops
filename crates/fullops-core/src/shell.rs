@@ -57,6 +57,62 @@ fn closing(chars: &[char], from: usize, dialect: Dialect) -> Option<usize> {
 /// 둘째 값은 큰따옴표 안의 명령 치환(`$(…)`, Bash의 백틱) 본문이다: 따옴표 안에서도 실행된다.
 /// 괄호, 명령을 여닫는 중괄호, 따옴표 밖의 백틱은 명령 구분자로 본다(서브셸·묶음·치환의 안쪽이 명령으로 나뉜다).
 pub(crate) fn split(command: &str, dialect: Dialect) -> Option<(Vec<Vec<Token>>, Vec<String>)> {
+    let line = parse(command, dialect)?;
+    let subs = line.subs.into_iter().map(|(_, sub)| sub).collect();
+    Some((line.commands, subs))
+}
+
+/// 나눈 명령 글.
+pub(crate) struct Line {
+    pub(crate) commands: Vec<Vec<Token>>,
+    /// 명령 치환이 든 명령의 자리와 치환의 본문.
+    pub(crate) subs: Vec<(usize, String)>,
+    /// here-doc 본문과 그것을 받는 명령의 자리(`commands`의 순번).
+    pub(crate) docs: Vec<(usize, String)>,
+    /// 괄호로 묶은 명령들의 자리(첫 순번, 다음 순번). Bash의 괄호 안에서 옮긴 폴더는 밖에 남지 않는다.
+    pub(crate) groups: Vec<(usize, usize)>,
+}
+
+/// 앞의 fd 번호를 뗀 글(`2>x`는 `>x`). 방향 바꾸기면 `<`나 `>`로 시작한다.
+pub(crate) fn arrow(text: &str) -> &str {
+    text.trim_start_matches(|c: char| c.is_ascii_digit() || "&*".contains(c))
+}
+
+/// 대상 없이 방향 바꾸기의 머리(`>`, `2>`, `&>>`, `<`)뿐인 글인가.
+fn bare_arrow(text: &str) -> bool {
+    arrow(text).chars().all(|c| matches!(c, '<' | '>'))
+}
+
+/// 명령 앞에 적은 방향 바꾸기(`< x.json tool`, `2>/dev/null tool`)를 뒤로 옮긴다. 셸에서는 같은 뜻이고, 첫 낱말이 명령 이름이 된다.
+fn arrows_last(tokens: &mut Vec<Token>) {
+    if !tokens
+        .first()
+        .is_some_and(|t| arrow(&t.text).starts_with(['<', '>']) || is_assignment(t))
+    {
+        return;
+    }
+    let mut rest = std::mem::take(tokens).into_iter().peekable();
+    let mut moved = Vec::new();
+    while let Some(token) =
+        rest.next_if(|t| arrow(&t.text).starts_with(['<', '>']) || is_assignment(t))
+    {
+        if is_assignment(&token) {
+            tokens.push(token);
+            continue;
+        }
+        let target = if bare_arrow(&token.text) {
+            rest.next()
+        } else {
+            None
+        };
+        moved.push(token);
+        moved.extend(target);
+    }
+    tokens.extend(rest);
+    tokens.append(&mut moved);
+}
+
+pub(crate) fn parse(command: &str, dialect: Dialect) -> Option<Line> {
     let escape = match dialect {
         Dialect::Bash => '\\',
         Dialect::PowerShell => '`',
@@ -65,9 +121,11 @@ pub(crate) fn split(command: &str, dialect: Dialect) -> Option<(Vec<Vec<Token>>,
     let at = |i: usize| chars.get(i).copied();
     let mut commands: Vec<Vec<Token>> = vec![Vec::new()];
     let mut current: Option<Token> = None;
-    let mut subs: Vec<String> = Vec::new();
+    let mut subs: Vec<(usize, String)> = Vec::new();
     // 이 줄이 끝난 뒤 건너뛸 here-doc의 끝 표식(`<<-`면 앞 탭을 봐준다)
-    let mut heredocs: Vec<(String, bool)> = Vec::new();
+    let mut heredocs: Vec<(usize, String, bool)> = Vec::new();
+    let mut docs: Vec<(usize, String)> = Vec::new();
+    let (mut opened, mut groups) = (Vec::new(), Vec::new());
     let mut i = 0;
 
     macro_rules! flush {
@@ -99,13 +157,20 @@ pub(crate) fn split(command: &str, dialect: Dialect) -> Option<(Vec<Vec<Token>>,
         };
     }
 
+    macro_rules! sub {
+        ($from:expr, $end:expr) => {
+            subs.push((commands.len() - 1, chars.get($from..$end)?.iter().collect()))
+        };
+    }
+
     while let Some(c) = at(i) {
         match c {
             '\n' => {
                 next_command!();
                 i += 1;
                 // here-doc 본문은 한 덩어리의 데이터다: 끝 표식 줄까지 건너뛴다
-                for (word, tabs) in heredocs.drain(..) {
+                for (owner, word, tabs) in heredocs.drain(..) {
+                    let mut body = String::new();
                     loop {
                         let end = (i..chars.len())
                             .find(|j| chars[*j] == '\n')
@@ -119,10 +184,16 @@ pub(crate) fn split(command: &str, dialect: Dialect) -> Option<(Vec<Vec<Token>>,
                         };
                         let last = end >= chars.len();
                         i = (end + 1).min(chars.len());
-                        if line == word || last {
+                        if line == word {
+                            break;
+                        }
+                        body.push_str(line);
+                        body.push('\n');
+                        if last {
                             break;
                         }
                     }
+                    docs.push((owner, body));
                 }
                 continue;
             }
@@ -140,8 +211,12 @@ pub(crate) fn split(command: &str, dialect: Dialect) -> Option<(Vec<Vec<Token>>,
                 if at(i + 1) == Some('&') {
                     next_command!();
                     i += 1;
-                } else if at(i + 1) == Some('>') || (i > 0 && at(i - 1) == Some('>')) {
-                    // fd 복제(`2>&1`, `>&2`, `&>`)의 `&`는 구분자가 아니다
+                } else if at(i + 1) == Some('>') {
+                    // `&>`의 `&`는 구분자가 아니다
+                    flush!();
+                    push!(c);
+                } else if i > 0 && at(i - 1) == Some('>') {
+                    // fd 복제(`2>&1`, `>&2`)도 같다
                     push!(c);
                 } else if current.is_none() && commands.last().is_some_and(|c| c.is_empty()) {
                     // PowerShell의 호출 연산자
@@ -153,7 +228,7 @@ pub(crate) fn split(command: &str, dialect: Dialect) -> Option<(Vec<Vec<Token>>,
             // `d=$(…)/fullops/rsi`의 뒷부분이 명령 이름으로 떨어지지 않고, `> $(…)/x`의 대상이 그대로 남는다
             '(' if current.as_ref().is_some_and(|t| t.text.ends_with('$')) => {
                 let end = closing(&chars, i + 1, dialect)?;
-                subs.push(chars.get(i + 1..end)?.iter().collect());
+                sub!(i + 1, end);
                 let token = current.as_mut()?;
                 token.var = true;
                 token.text.extend(chars.get(i..=end)?);
@@ -166,7 +241,7 @@ pub(crate) fn split(command: &str, dialect: Dialect) -> Option<(Vec<Vec<Token>>,
                 && commands.last().is_some_and(|c| !c.is_empty()) =>
             {
                 let end = closing(&chars, i + 1, dialect)?;
-                subs.push(chars.get(i + 1..end)?.iter().collect());
+                sub!(i + 1, end);
                 current = Some(Token {
                     text: chars.get(i..=end)?.iter().collect(),
                     var: true,
@@ -182,6 +257,11 @@ pub(crate) fn split(command: &str, dialect: Dialect) -> Option<(Vec<Vec<Token>>,
                 }
                 current = current.filter(|t| !t.text.is_empty());
                 next_command!();
+                if c == '(' {
+                    opened.push(commands.len() - 1);
+                } else if let Some(from) = opened.pop() {
+                    groups.push((from, commands.len() - 1));
+                }
             }
             '{' if current.is_none() => {
                 next_command!();
@@ -200,12 +280,32 @@ pub(crate) fn split(command: &str, dialect: Dialect) -> Option<(Vec<Vec<Token>>,
                 continue;
             }
             '\'' => {
+                // `$'it\'s'`는 안에서 `\`로 벗어난다
+                let ansi = dialect == Dialect::Bash
+                    && current.as_ref().is_some_and(|t| t.text.ends_with('$'))
+                    && i > 0
+                    && at(i - 1) == Some('$')
+                    && !(i > 1 && at(i - 2) == Some('\\'));
+                if ansi && let Some(token) = &mut current {
+                    token.text.pop();
+                    token.var = token.text.contains('$');
+                }
                 let token = current.get_or_insert(Token {
                     text: String::new(),
                     var: false,
                 });
                 i += 1;
                 loop {
+                    if ansi && at(i) == Some('\\') {
+                        token.text.push(match at(i + 1)? {
+                            'n' => '\n',
+                            't' => '\t',
+                            'r' => '\r',
+                            other => other,
+                        });
+                        i += 2;
+                        continue;
+                    }
                     match at(i)? {
                         '\'' if dialect == Dialect::PowerShell && at(i + 1) == Some('\'') => {
                             token.text.push('\'');
@@ -236,14 +336,14 @@ pub(crate) fn split(command: &str, dialect: Dialect) -> Option<(Vec<Vec<Token>>,
                         }
                         '$' if at(i + 1) == Some('(') => {
                             let end = closing(&chars, i + 2, dialect)?;
-                            subs.push(chars.get(i + 2..end)?.iter().collect());
+                            sub!(i + 2, end);
                             token.var = true;
                             token.text.extend(chars.get(i..=end)?);
                             i = end;
                         }
                         '`' if dialect == Dialect::Bash => {
                             let end = (i + 1..chars.len()).find(|j| at(*j) == Some('`'))?;
-                            subs.push(chars.get(i + 1..end)?.iter().collect());
+                            sub!(i + 1, end);
                             token.var = true;
                             token.text.extend(chars.get(i..=end)?);
                             i = end;
@@ -287,7 +387,12 @@ pub(crate) fn split(command: &str, dialect: Dialect) -> Option<(Vec<Vec<Token>>,
                 i = j + 2;
                 continue;
             }
-            '<' if dialect == Dialect::Bash && at(i + 1) == Some('<') && at(i + 2) != Some('<') => {
+            // `<<<`의 둘째 글자부터가 here-doc으로 보이지 않게 앞 글자도 본다
+            '<' if dialect == Dialect::Bash
+                && at(i + 1) == Some('<')
+                && at(i + 2) != Some('<')
+                && (i == 0 || at(i - 1) != Some('<')) =>
+            {
                 flush!();
                 let mut j = i + 2;
                 let tabs = at(j) == Some('-');
@@ -308,10 +413,20 @@ pub(crate) fn split(command: &str, dialect: Dialect) -> Option<(Vec<Vec<Token>>,
                     j += 1;
                 }
                 if !word.is_empty() {
-                    heredocs.push((word, tabs));
+                    heredocs.push((commands.len() - 1, word, tabs));
                 }
                 i = j;
                 continue;
+            }
+            // 앞 낱말에 붙은 방향 바꾸기(`echo x>>log`)를 뗀다. `2>`, `>>`의 앞 글자는 그 일부다
+            // 길이를 묶지 않으면 `>`가 수만 자 이어진 글이 hook의 기한을 넘긴다
+            '<' | '>'
+                if current
+                    .as_ref()
+                    .is_some_and(|t| t.text.len() > 16 || !bare_arrow(&t.text)) =>
+            {
+                flush!();
+                push!(c);
             }
             e if e == escape => {
                 i += 1;
@@ -332,8 +447,15 @@ pub(crate) fn split(command: &str, dialect: Dialect) -> Option<(Vec<Vec<Token>>,
         i += 1;
     }
     flush!();
+    // 빈 명령은 끝에만 남는다: `subs`와 `docs`의 순번은 그대로다
     commands.retain(|c| !c.is_empty());
-    Some((commands, subs))
+    commands.iter_mut().for_each(arrows_last);
+    Some(Line {
+        commands,
+        subs,
+        docs,
+        groups,
+    })
 }
 
 /// 명령 이름: 마지막 경로 부분에서 `.exe`·`.cmd`·`.bat`·`.ps1`을 떼고 소문자로 바꾼 것.
@@ -357,7 +479,7 @@ pub(crate) fn var_name(text: &str) -> Option<&str> {
     ok.then_some(name)
 }
 
-fn is_name(text: &str) -> bool {
+pub(crate) fn is_name(text: &str) -> bool {
     text.chars()
         .next()
         .is_some_and(|c| c.is_alphabetic() || c == '_')
@@ -365,7 +487,7 @@ fn is_name(text: &str) -> bool {
 }
 
 /// 같은 명령 문자열 안의 리터럴 대입. 두 번 대입된 이름은 `None`이다(단일 대입만 푼다).
-fn assignments(commands: &[Vec<Token>]) -> BTreeMap<String, Option<String>> {
+pub(crate) fn assignments(commands: &[Vec<Token>]) -> BTreeMap<String, Option<String>> {
     let mut found: BTreeMap<String, Option<String>> = BTreeMap::new();
     let mut put = |name: &str, value: &Token| {
         let value = (!value.var).then(|| value.text.clone());
@@ -401,7 +523,7 @@ fn assignments(commands: &[Vec<Token>]) -> BTreeMap<String, Option<String>> {
     found
 }
 
-fn resolve(token: &Token, vars: &BTreeMap<String, Option<String>>) -> Option<String> {
+pub(crate) fn resolve(token: &Token, vars: &BTreeMap<String, Option<String>>) -> Option<String> {
     if !token.var {
         return Some(token.text.clone());
     }
@@ -657,7 +779,7 @@ fn recursive_remove(args: &[Token]) -> Option<Intent> {
 /// 명령 앞에 붙는 제어 키워드. 뒤따르는 것이 실제 명령이다.
 pub(crate) const KEYWORDS: [&str; 8] = ["then", "do", "else", "elif", "!", "if", "while", "until"];
 /// 앞붙이 명령과, 값을 따로 받는 그 짧은 옵션 글자. 옵션을 건너뛴 다음 토큰이 실제 명령이다.
-pub(crate) const PREFIXES: [(&str, &str); 8] = [
+pub(crate) const PREFIXES: [(&str, &str); 12] = [
     ("env", "uCS"),
     ("command", ""),
     ("exec", "a"),
@@ -666,9 +788,13 @@ pub(crate) const PREFIXES: [(&str, &str); 8] = [
     ("sudo", "ughpCDRTU"),
     ("xargs", "nILPsdEa"),
     ("timeout", "ks"),
+    ("nice", "n"),
+    ("setsid", ""),
+    ("winpty", ""),
+    ("corepack", ""),
 ];
 /// 셸 안의 셸과 명령 치환을 따라 들어가는 깊이.
-const DEPTH: u8 = 3;
+pub(crate) const DEPTH: u8 = 3;
 
 pub(crate) fn is_assignment(token: &Token) -> bool {
     token.text.split_once('=').is_some_and(|(n, _)| is_name(n))
@@ -759,7 +885,8 @@ const SHOWS: [&str; 16] = [
     "convertfrom-json",
 ];
 /// 스크립트를 인자로 받는 해석기. 공백이 든 인자도 경로를 품을 수 있다.
-const INTERPRETERS: [&str; 7] = ["python", "python3", "py", "node", "perl", "ruby", "php"];
+pub(crate) const INTERPRETERS: [&str; 7] =
+    ["python", "python3", "py", "node", "perl", "ruby", "php"];
 
 /// RSI 기록 폴더(`<git-common-dir>/fullops/rsi`)나 그 아래를 가리키는 글인가. 경로 구분자와 대소문자는 가리지 않는다.
 /// `fullops/rsi` 바로 앞 마디가 Git 디렉터리(`.git`, `*.git`)이거나 풀지 못한 자리(`$(…)`, `$VAR`, `%VAR%`, 없음)일 때만이다.
@@ -922,24 +1049,24 @@ pub(crate) fn writes_after_move(tokens: &[Token]) -> bool {
     }
 }
 
-/// 명령 하나를 Intent로 옮긴다. 완벽한 셸 해석이 아니다: 놓치는 꼴은 통과한다.
-fn command(tokens: &[Token], scope: Scope, out: &mut Vec<Intent>) {
+/// 앞의 `NAME=value` 대입, 제어 키워드, 앞붙이 명령을 뗀 실제 명령의 이름(적힌 경로 그대로)과 인자.
+/// 이름을 풀지 못하면(변수, 치환) 이름이 `None`이다. 대입뿐이면 바깥이 `None`이다.
+pub(crate) fn actual<'a>(
+    tokens: &'a [Token],
+    vars: &BTreeMap<String, Option<String>>,
+) -> Option<(Option<String>, &'a [Token])> {
     let mut rest = tokens;
-    // 앞의 `NAME=value` 대입, 제어 키워드, 앞붙이 명령을 떼고 실제 명령을 찾는다
-    let (name, args) = loop {
-        let Some((first, args)) = rest.split_first() else {
-            return;
-        };
+    loop {
+        let (first, args) = rest.split_first()?;
         if is_assignment(first) {
             rest = args;
             continue;
         }
         if args.first().is_some_and(|t| t.text == "=") {
-            return;
+            return None;
         }
-        let Some(first) = resolve(first, scope.vars) else {
-            out.push(Intent::Unparsed);
-            return;
+        let Some(first) = resolve(first, vars) else {
+            return Some((None, args));
         };
         let name = command_name(&first);
         if KEYWORDS.contains(&name.as_str()) {
@@ -951,12 +1078,13 @@ fn command(tokens: &[Token], scope: Scope, out: &mut Vec<Intent>) {
                 rest = rest.get(1..).unwrap_or_default();
             }
         } else {
-            break (name, args);
+            return Some((Some(first), args));
         }
-    };
-    if touches_rsi(&name, tokens, scope.vars) {
-        out.push(Intent::RsiRecord);
     }
+}
+
+/// 셸 안의 셸(`bash -c`, `pwsh -Command`, `cmd /c`, `eval`, `iex`)이 돌리는 글과 그 방언.
+pub(crate) fn inner(name: &str, args: &[Token], dialect: Dialect) -> Option<(String, Dialect)> {
     let any = |flags: &'static [&'static str]| {
         move |text: &str| flags.iter().any(|f| text.eq_ignore_ascii_case(f))
     };
@@ -965,7 +1093,7 @@ fn command(tokens: &[Token], scope: Scope, out: &mut Vec<Intent>) {
         text.strip_prefix('-')
             .is_some_and(|f| f.ends_with('c') && f.chars().all(|c| c.is_ascii_lowercase()))
     };
-    let inner = match name.as_str() {
+    match name {
         "bash" | "sh" | "zsh" | "dash" | "ksh" => {
             script(args, dash_c, false).map(|s| (s, Dialect::Bash))
         }
@@ -976,15 +1104,29 @@ fn command(tokens: &[Token], scope: Scope, out: &mut Vec<Intent>) {
         "cmd" => script(args, any(&["/c", "/k"]), true).map(|s| (s, Dialect::PowerShell)),
         "eval" => {
             let words: Vec<&str> = args.iter().map(|t| t.text.as_str()).collect();
-            Some((words.join(" "), scope.dialect))
+            Some((words.join(" "), dialect))
         }
         "invoke-expression" | "iex" => args
             .iter()
             .find(|t| !t.text.starts_with('-'))
             .map(|t| (t.text.clone(), Dialect::PowerShell)),
         _ => None,
+    }
+}
+
+/// 명령 하나를 Intent로 옮긴다. 완벽한 셸 해석이 아니다: 놓치는 꼴은 통과한다.
+fn command(tokens: &[Token], scope: Scope, out: &mut Vec<Intent>) {
+    let Some((name, args)) = actual(tokens, scope.vars) else {
+        return;
     };
-    if let Some((text, dialect)) = inner {
+    let Some(name) = name.map(|n| command_name(&n)) else {
+        out.push(Intent::Unparsed);
+        return;
+    };
+    if touches_rsi(&name, tokens, scope.vars) {
+        out.push(Intent::RsiRecord);
+    }
+    if let Some((text, dialect)) = inner(&name, args, scope.dialect) {
         if scope.depth < DEPTH {
             out.extend(classify(&text, dialect, scope.orca_names, scope.depth + 1));
         } else {

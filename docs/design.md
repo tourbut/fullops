@@ -232,6 +232,12 @@ push_role_branch = false      # 참이면 `done`이 역할 브랜치를 원격�
 [decision]                    # 생략 가능(2.4.0)
 relay = ["orca_session_id:<조율자 세션 ID>"]   # 사람의 답을 중계하는 Orca 발신자 주소. P-02·T-11·`wait`의 `human-relay` 턴, T-14, DC-04
 
+[approval]                    # 생략 가능. 사람의 승인이 있어야 도는 명령(7.5절 T-21). 절이 없으면 이 규칙은 꺼져 있다
+deploy = ["ssh prod.example.com bash deploy-*.sh"]   # 운영 배포. 적은 낱말이 순서대로 나오는 명령이 걸린다. `*`는 낱말 안이고 `/`를 넘지 않는다
+publish = ["gh workflow run release.yml"]        # 외부 공개. `gh release create`, `npm publish`처럼 뻔한 것은 적지 않아도 걸린다
+delete = ["psql 'drop database'"]                # 데이터 삭제. 공백이 든 글은 따옴표로 묶고, 공백이 든 인자 속에서 찾는다
+pass = ["bash scripts/deploy.sh staging **"]     # 위에 걸려도 통과시킬 명령 전체. `**`는 남은 낱말 전부다
+
 [integration]                 # 생략 가능(이슈 #89)
 auto_merge_on_accept = false  # 참이면 lead의 `review check`가 수락 기록을 쓴 뒤 그 과제를 백그라운드로 병합한다. `hold --all`이 걸려 있으면 병합하지 않고 같은 사유로 보류한다
 
@@ -281,11 +287,13 @@ reviewer = [
 ]
 ```
 
-필수 키: `schema`, `applied_version`, `mode`, `routing`, `test_level`, `parallel`, `[git].base`, 역할마다 `branch`와 `kind`. 조건부 필수: dev 모드의 `primary_role`·`primary_branch`, `routing = "split"`의 `tech_plan_role`. 그 밖(`[git].remote`, `[git].push_role_branch`, `[decision]`, `about`, `[review]`, `[code]`, `[wait]`, `[models]`)은 생략할 수 있고 생략하면 위에 적은 기본값이다. `[roles]`가 없으면 역할 0개다.
+필수 키: `schema`, `applied_version`, `mode`, `routing`, `test_level`, `parallel`, `[git].base`, 역할마다 `branch`와 `kind`. 조건부 필수: dev 모드의 `primary_role`·`primary_branch`, `routing = "split"`의 `tech_plan_role`. 그 밖(`[git].remote`, `[git].push_role_branch`, `[decision]`, `[approval]`, `about`, `[review]`, `[code]`, `[wait]`, `[models]`)은 생략할 수 있고 생략하면 위에 적은 기본값이다. `[roles]`가 없으면 역할 0개다.
 
 검증 규칙: `schema == 2`, 역할 브랜치 중복 없음, `kind = "design"`·`"coordinator"`·`"tester"`는 각각 최대 1개, dev 모드의 `primary_role`이 등록 역할임, split의 `tech_plan_role`이 등록 역할이고 design 역할과 다름, `[git].remote`는 원격 이름의 꼴(영문·숫자로 시작하고 영문·숫자·`._-/`만, `..`·`//`·끝 `/` 금지. URL·경로·`ext::`는 받지 않는다), `[git].base`·`primary_branch`·역할 `branch`는 `git check-ref-format --branch`가 받는 꼴이고 `-`로 시작하지 않음(검증 보고 R2-1. 커밋된 값이 git 옵션이나 경로로 읽히지 않게 한다), `[models]`의 키는 등록 역할이거나 `reviewer`이고 후보마다 `agent`가 Orca 에이전트 ID(`claude`·`codex`·`grok`·`antigravity`)이며 `model`·`effort`가 비지 않음(2.2.0). 오류 종류는 둘이다. `config_unreadable`: TOML로 읽히지 않는다, 필수 키가 없다, enum 값이 모르는 값이다, 역할 ID가 `RoleId` 문법에 맞지 않는다. `config_invalid`: 위 검증 규칙을 어긴다. 둘 다 정책 오류다(7.8절). 모르는 키는 무시한다.
 
-읽는 시점은 두 가지다.
+`[approval]`의 줄은 셸 명령 하나로 읽혀야 한다. 아니면 `config_invalid`다(말없이 버리면 막는 줄 알고 배포한다).
+
+읽는 시점은 두 가지다. `[approval]`만 둘 다 본다(7.5절 T-21).
 
 - 신원에 쓰는 값(`mode`, `primary_*`, `roles`, `routing`, `test_level`, `parallel`, `git`)과 `[models]`는 작업 트리의 파일에서 읽는다.
 - 검사 기준에 쓰는 값(`[review]`, `[code]`, lint 명령 선택에 쓰는 `test_level`, `config/lint.json` 전체)은 merge-base 커밋의 blob에서 읽는다. 그 커밋에 `fullops.toml`이 없으면 내장 기본값을 쓴다. 쓰는 곳은 `lint`, `review need`, Stop의 X-01, `merge`다. 그 커밋에 `fullops.toml`이 있는데 읽히지 않거나 검증을 어기면 없는 것과 같게 내장 기본값을 쓰고, `lint`·`review need`·`merge`는 출력에 "기준 시점 설정을 읽지 못해 기본값을 썼다" 한 줄을 낸다(hook은 알리지 않는다). 이 선택은 두 함수가 한다(A가 완성본을 둔다). `fullops-store::baseline(toml_text: Option<&str>) -> Baseline`이 blob의 글을 `parse_config`로 해석해 `fullops-core::config::baseline(parsed: Option<Result<Config, PolicyError>>) -> Baseline { review, code, test_level, fell_back: bool }`에 넘긴다. 고르는 규칙은 core 쪽에, TOML 해석은 store 쪽에 있다(`fullops-core`는 `toml` 크레이트를 쓰지 않는다. 10.1절). 다른 묶음은 store의 것을 부른다. 글이 없으면(`None`) 내장 기본값(`[review]`·`[code]`의 기본값과 `test_level = "lite"`)과 `fell_back = false`이고, 읽히지 않거나 검증을 어기면 같은 내장 기본값과 `fell_back = true`다.
@@ -483,7 +491,7 @@ parallel: on
 
 #### 6.2.2 `turns.jsonl`
 
-`{"at":1794500000,"sid":"<SessionId>","kind":"human"}` 한 줄. 기계 알림으로 분류한 입력은 `"kind":"machine:orca-message"` 또는 `"machine:task-notification"`으로 남겨 오분류를 나중에 확인할 수 있게 한다. 병렬 사용을 세는 줄은 `"kind":"subagent"`(호스트 서브에이전트 도구 호출 하나)와 `"kind":"workflow"`(Workflow 도구 호출 하나)이고 T-13이 쓴다(lead가 아닌 세션도 쓴다). 사람 턴으로 세는 것은 `human`뿐이다. 줄은 200바이트 이하이고 `O_APPEND`로 `write` 한 번에 쓴다. 잠그지 않는다.
+`{"at":1794500000,"sid":"<SessionId>","kind":"human"}` 한 줄. 기계 알림으로 분류한 입력은 `"kind":"machine:orca-message"` 또는 `"machine:task-notification"`으로 남겨 오분류를 나중에 확인할 수 있게 한다. 병렬 사용을 세는 줄은 `"kind":"subagent"`(호스트 서브에이전트 도구 호출 하나)와 `"kind":"workflow"`(Workflow 도구 호출 하나)이고 T-13이 쓴다(lead가 아닌 세션도 쓴다). 사람 턴으로 세는 것은 `human`뿐이다. 입력에 결정 ID가 적혀 있으면 `"ids":["D012"]`로 함께 남긴다(앞의 여덟. 8.10절의 승인이 읽는다). 줄은 200바이트 이하이고 `O_APPEND`로 `write` 한 번에 쓴다. 잠그지 않는다.
 
 #### 6.2.3 `status.json` (Orca 패널과 봇이 읽는 요약)
 
@@ -710,7 +718,7 @@ for f in sorted(glob.glob(sys.argv[1] + '/fullops/usage/*.jsonl')):  # 인자: g
 - `waiters/<run>.json`: Run이 닫히면 지운다.
 - 하위 배정의 뒷정리: 부모 dispatch가 돌아오지 않는 것이 확실하면(기록이 없거나, `done`으로 정산됐거나, 그 배정 뒤에 받은 보고가 통합됐다) `settled`가 없는 하위 dispatch는 `merge`가 `settled = { how: "lost" }`로 닫고, 그 부모가 소유한 Run(`owner == "dispatch:<부모 ID>"`)을 닫는다. `escalated`·`lost`로 정산된 부모는 이어서 일하거나 다시 배정되므로 남긴다. Run을 연 지, 그리고 그 Run의 하위 배정이 모두 시작한 지 24시간이 지난 것만 닫는다: 방금 끝난 부모의 하위 worker가 아직 워크트리에 쓰고 있을 수 있다.
 - 결과를 모르는 배정의 예약 기록은 지우지 않는다. 지우면 다시 보낼 때 요청 ID가 바뀌어 worker가 둘 뜰 수 있다.
-- 통합된 과제의 dispatch·completion·처리한 메시지와 닫힌 결정(30일 경과)은 `merge`가 `archive.jsonl`로 옮긴다. 닫힌 snapshot은 M-04가 구현자 세션을 확인하는 근거라 지우지 않는다. 닫힌 Run과 완료 보고 없이 끝난 dispatch도 남는다(다른 판정에 걸리지 않는다). 결정은 `archive.jsonl`에 `{"decision":{…}}` 줄로 남긴다.
+- 통합된 과제의 dispatch·completion·처리한 메시지와 닫힌 결정(닫힌 때와 기한 가운데 늦은 쪽에서 30일 경과)은 `merge`가 `archive.jsonl`로 옮긴다. 기한이 남은 상시 승인이 있는 동안 승인 결정의 거절은 옮기지 않는다: 먼저 치우면 거절한 명령이 그 상시 승인으로 돈다(8.10절). 닫힌 snapshot은 M-04가 구현자 세션을 확인하는 근거라 지우지 않는다. 닫힌 Run과 완료 보고 없이 끝난 dispatch도 남는다(다른 판정에 걸리지 않는다). 결정은 `archive.jsonl`에 `{"decision":{…}}` 줄로 남긴다.
 - `turns.jsonl`·`archive.jsonl`은 지우지 않는다.
 - `usage/`: 날 파일이 60개 이상이면 새 날 파일을 만들 때 오래된 것부터 지운다. 하루 파일은 1MB에서 멈춘다. `merge`의 자동 정리·snapshot 정리·세션 정리는 건드리지 않는다(6.2.4절).
 
@@ -1074,6 +1082,7 @@ P-02의 분류. 프롬프트의 앞 공백과 줄바꿈을 뗀 글을 P라 한�
 | T-18 | 전체 | 편집 도구의 대상이나, 읽기 전용이 아닌 셸 명령이 가리킨 경로가 RSI 기록 폴더(`…/fullops/rsi`) 아래다(아래) | Deny | 통과 | `fullops rsi add\|set\|lesson\|dream\|pause`로 적는다. 읽기는 `fullops rsi observe`, 스크립트로 셀 때는 `fullops rsi export <파일>`의 출력을 파이프로 넘긴다 |
 | T-19 | 전체 | 셸 명령이 범위 없는 파괴적 정리(`docker`·`podman`의 `volume prune`·`system prune`·`image prune -a`에 `--filter`가 없다)이거나, 재귀 삭제(`rm -r`·`Remove-Item -Recurse`)나 `git clean`의 대상이 작업 폴더 밖이다(아래) | Deny | 통과 | 이 작업이 만든 대상만 이름이나 `--filter label=<프로젝트>`로 지정해 지운다. 지울 경로는 작업 폴더 안에서 적는다. 범위 밖 정리가 꼭 필요하면 사람에게 맡긴다 |
 | T-20 | worker | 셸 명령이 강제 push(`--force`·`-f`·`--force-with-lease`·`+<ref>`), `git reset --hard`, 강제 브랜치 삭제(`branch -D`, `--delete --force`)다. 이 워크트리의 HEAD 기록에 그 브랜치에서 한 커밋이 있고 tip이 통합 기준 ref의 조상이거나, 갈라진 뒤 바꾼 내용이 기준 ref의 커밋 하나와 똑같은(squash 병합. 줄 번호는 견주지 않고, 그 커밋에 브랜치를 합쳐도 바뀌는 것이 없는지 `merge-tree`로 한 번 더 본다) 브랜치의 삭제는 뺀다. 기준·역할 브랜치, 이름이나 앞 조각을 모르는 명령, 다른 위험한 git과 함께 부른 삭제는 그대로 걸린다. git 상한(2.2절) 때문에 조상인지는 한 번에 하나만 확인하고, squash는 상한 밖에서 모두 합쳐 1.5초까지 찾는다 | Deny | 통과 | 멈추고 preamble의 Orca `ask`로 lead에게 무엇을 왜 지우거나 덮어쓰려는지 묻는다. 내 변경만 되돌리려면 `git revert`나 새 커밋, 브랜치 정리는 lead의 `fullops merge`에 맡긴다 |
+| T-21 | 전체 | 레포에 `[approval]`(6.1.1절)이 있고, 셸 명령이 거기 적힌 꼴이나 뻔한 배포·공개·삭제 명령이며, 그 일에 대한 사람의 승인 기록(8.10절)이 없다. 그 갈래를 `blocks`에 적은 열린 결정이 있어도 걸린다(아래) | Deny | 통과. 승인을 받아야 하는 명령으로 읽힌 뒤에는 승인 기록을 읽지 못해도 막는다 | `fullops decision add --approve '<거절문의 명령>'`로 결정을 열고 그 ID로 사람에게 묻는다. 답을 `fullops decision answer <ID> --answer 승인`으로 적고 같은 명령을 다시 실행한다. 헛막았으면 `[approval] pass`에 적는다 |
 
 T-05의 조건:
 
@@ -1117,6 +1126,16 @@ RSI 기록과 브레이크(T-17·T-18. 2.7.0. 8.16절). 가변 하네스가 자�
 - T-16의 재사용(2.4.0): 질문 글이 달라도 열린 결정 하나의 ID(`D060`. 앞뒤가 영숫자가 아닌 낱말)를 적었으면 그 결정을 다시 쓴다. `merge`(M-04)가 연 결정을 lead가 글을 바꿔 카드로 다시 물어 결정이 둘씩 생기던 것을 막는다. 열린 결정의 ID를 둘 이상 적으면 새로 연다.
 - T-14: dispatch를 받은 세션에는 답할 사람이 없어 카드가 worker를 멈춘다. Orca의 preamble도 질문 카드를 쓰지 말라고 한다. worker의 질문은 preamble의 `ask`로 lead에게 간다. dispatch 없이 역할 워크트리에서 사람이 연 세션과 좌석 `Other`·`Reviewer`의 카드에는 규칙이 없다(통과, 기록 없음).
 - T-00은 질문 카드를 막지 않는다. 정책 오류에서도 사용자에게 물을 수 있어야 한다.
+
+T-21의 조건(2026-12-24 레포 주인 결정: 운영 배포·외부 공개·데이터 삭제는 승인 없이 막는다):
+
+- 켜기. `[approval]` 절이 있는 레포에서만 돈다. 절이 비어 있어도 뻔한 것은 막는다: `gh release create`(초안 제외)·`gh release edit --draft=false`·`gh repo create --public`·`gh repo edit --visibility public`, `npm`·`pnpm`·`yarn`·`bun`·`cargo`·`uv`·`poetry`·`vsce`의 `publish`, `twine upload`, `gem push`, `dotnet nuget push`, `vercel --prod`, `netlify deploy --prod`, `gh repo delete`, `gh release delete`, `npm unpublish`(목록은 `rules/approval.rs`의 `OBVIOUS`). 뻔한 것은 하위 명령이 제자리에 있을 때만 건다: `cargo test publish`와 `vercel build --prod`는 걸리지 않는다. 절이 없는 레포는 전과 같고 `doctor`와 `upgrade`가 무엇을 적을지 알린다(10.6절).
+- 설정은 작업 트리와 기본 브랜치 끝 커밋(`base_ref`)의 것을 합친다. 막는 꼴은 어느 쪽에 있어도 막고 `pass`는 둘 다에 있어야 듣는다. 그래서 막는 꼴을 지우거나 통과를 늘린 변경은 기본 브랜치에 들어간 뒤에 듣는다. 기본 브랜치의 것은 `<git-common-dir>/fullops/approval.json`에 끝 커밋 SHA와 함께 두고, 끝이 바뀐 첫 호출에서만 git을 한 번 부른다. 이 한 번은 이벤트의 git 상한 밖이다(앞 규칙이 상한을 다 쓴 호출에서도 읽어야 한다). 1초까지, 훅이 시작한 뒤로는 2.5초까지만 기다린다. 읽지 못하면(시간을 넘김, 해석하지 못하는 toml) 마지막으로 읽은 것을 쓰고, 그것도 없으면 작업 트리의 `pass`를 듣지 않는다. 막지 못하는 것: 작업 트리의 `fullops.toml`을 지우거나 `[git] base`를 절이 없는 다른 브랜치로 바꾸는 것, 기본 브랜치의 그 파일이 이 PC에 없거나(부분 클론) UTF-8이 아닌 것.
+- 명령 읽기(`rules/runs.rs`). 앞붙이 명령(`env`, `sudo`, `nice` 등), `bash -c`·`pwsh -Command`·`cmd /c`, `ssh <호스트> '…'`, 셸에 먹인 here-doc·`<<<`와 `echo … | bash`, `npx`·`uv run`·`python -m`의 속, 바로 부른 셸 스크립트 파일의 속까지 본다. 스크립트 속에서 걸리면 승인은 그 스크립트를 부른 명령에 받는다. 스크립트 하나가 공개도 하고 삭제도 하면 두 갈래를 다 적은 승인 하나를 받는다. 대신 부르는 도구와 해석기는 떼고 견주되, 값이 있는 옵션(`uv run --env-file=prod.env`)이 있으면 승인 글에 남긴다: 설정이 다르면 다른 일이다. 바깥에서 정한 환경 변수(`export`, PowerShell의 `$env:NAME=…`, cmd의 `set`)와 그 앞부분은 안쪽 셸·스크립트의 명령에도 붙는다. 치환에는 그 자리까지 정한 환경 변수와 폴더가 붙고, `ssh`로 넘긴 명령에는 붙지 않는다(이 PC의 환경 변수는 건너가지 않는다). 스크립트는 한 호출에서 모두 256KB까지 읽고, 없는 파일도 4KB로 센다. 비밀 값 자리(`NPM_TOKEN=`, `--otp`, 주소 속의 비밀번호)는 승인 글에 `…`로 적는다. 주소의 계정은 대상을 가르므로 남기되, `http`·`https`는 그 자리가 토큰일 수 있어 함께 줄인다(계정만 다른 `http` 주소는 같은 승인이 된다). `ssh`로 부르는 것은 꼴에도 호스트와 안쪽 명령을 적는다(`ssh prod psql 'drop database'`). 글에 적힌 명령(`echo`, `git commit -m`, 파일에 쓰는 here-doc)은 도는 것이 아니다.
+- 견주기. 막는 꼴은 넓게(명령이 맞고 나머지 낱말이 순서대로 나온다. 경로는 뒤쪽 마디만 적어도 맞는다), `pass`와 승인은 좁게(명령 전체) 견준다. `--dry-run`, `--help`, `-WhatIf`, `dry_run=true`, `bash -n`, `make -n`, `ansible-playbook --check`, 초안 릴리스는 걸리지 않는다. `DRY_RUN=1`은 레포가 적은 꼴에만 듣는다(`npm publish`는 이 변수를 보지 않는다).
+- 값을 모르는 변수나 치환(`$V`, `$(…)`, PowerShell 인자의 `(Get-Content x)`)이 명령, 인자, 환경 변수에 남으면 무엇에 대한 일인지 정할 수 없어 승인이 있어도 막고 값을 그대로 적게 한다.
+- 승인을 쓴 것은 판정을 내기 전에 `state.json`의 잠금 안에서 적는다. 적지 못하면 막는다. 같은 세션은 10분 동안 같은 명령을 다시 부를 수 있다(실패한 명령의 재시도, 두 번 등록된 hook).
+- 보지 못하는 것: 셸이 아닌 도구(MCP, 브라우저), 셸 스크립트가 아닌 스크립트(`python deploy.py`, `node`, `make`의 레시피)의 속, 확장자 없이 경로로 부른 스크립트의 속, 같은 호출에서 만들어 부른 스크립트, `gh api`·`curl`로 한 공개, PowerShell에서 인자 없이 부르고 결과를 담는 스크립트(`$r = ./deploy.ps1`은 경로 글과 가를 수 없다), 별칭과 `docker exec`의 안쪽, 파이프로 `psql`·`ssh`에 먹인 글, 앞 명령이 바꾼 상태(`source .env.prod`, `declare -x`, `Set-Item env:NAME`)와 `env -C`로 옮긴 폴더, 목록에 없는 명령, `--dry-run`을 받고도 실제로 하는 스크립트. 레포가 그 명령 자체를 `[approval]`에 적으면 막는다. hook이 돌지 않거나 기한을 넘기면 통과다(2.1절).
 
 #### Stop (차단)
 
@@ -1738,6 +1757,7 @@ fullops review prune
 ```
 fullops decision add --question "<질문>" [--key <KEY>] [--option <선택지>]... [--blocks <과제 키 또는 메시지 ID>]...
         [--sha <SHA>] [--risk "<사유>"]... [--origin user|bot] [--allow <사람>]... [--repository <owner/repo>]
+fullops decision add --approve "<명령>" [--standing [--days <일>]] [--sha <SHA>]
 fullops decision answer <ID> --answer "<답>" [--by <사람>] [--via user|bot] [--sha <SHA>]
 fullops decision drop <ID> --reason "<사유>"
 fullops decision list [--open]
@@ -1747,12 +1767,22 @@ fullops decision list [--open]
 - `sha`가 있으면 `expires_at = asked_at + 24시간`이다.
 - `answer`는 다음을 모두 지켜야 받는다. 어기면 기록을 바꾸지 않고 종료 코드 2다. (1) `sha`가 있으면 `--sha`가 같다. (2) `expires_at`이 지나지 않았다. (3) `allow`가 있으면 `--by`가 그 안에 있다.
 - 이미 닫힌 결정에 온 답은 덮어쓰지 않는다. `{"already":true,"answer":…}`를 내고 종료 코드 0이다.
-- 열린 결정은 `blocks`에 적힌 과제만 멈춘다. 이것을 강제하는 hook 규칙은 없다. lead의 S-01 안내와 `status`에 나오고, `merge`의 M-04가 리뷰 결정을 본다.
+- 열린 결정은 `blocks`에 적힌 과제만 멈춘다. 이것을 강제하는 hook 규칙은 배포·공개·삭제의 갈래(T-21)뿐이다. lead의 S-01 안내와 `status`에 나오고, `merge`의 M-04가 리뷰 결정을 본다.
 - 봇(orca-helm) 경로(사람의 답을 옮기는 통로다. `--via bot`도 아래 사람 턴 확인을 받는다): 진입점이 봇인 과제(`routes`의 `origin = "bot"`)의 결정은 `--origin bot`으로 열고, 봇은 `fullops decision list --open --json`과 `status.json`으로 읽고 `decision answer --via bot`으로 닫는다. 어느 쪽에서 먼저 답해도 같은 기록을 닫는다.
+
+**배포·공개·삭제의 승인**(7.5절 T-21).
+
+- `decision add --approve "<명령>"`은 T-21이 막은 명령의 승인을 묻는 결정을 연다. 명령은 거절문에 나온 글을 그대로 쓴다. 갈래와 견줄 글은 hook과 같은 함수가 정하고 `extra.approval`(`{acts, command}`)에 적는다. 글은 레포 루트 기준으로 읽고, 스크립트는 부른 워크트리의 것을 읽는다: 막힌 워크트리에서 연다. 승인이 필요 없는 명령, 값을 모르는 변수가 남은 명령, 둘 이상을 한 번에 적은 것은 `DC-05`로 거절한다. 질문 글과 선택지(`승인`, `거절`)는 주지 않으면 채운다.
+- 한 번 쓰는 승인이 기본이다. 물은 때부터 24시간 안에 답해야 하고, 답한 때부터 24시간 안에 한 번 쓴다(`used_at`·`used_by`). 판이나 커밋을 스스로 밝히지 않는 배포·공개는 지금 HEAD에 묶고(`sha`), HEAD가 바뀌면 듣지 않는다. 묶지 않은 배포·공개는 질문에 그렇다고 적는다. HEAD는 결정을 연 워크트리의 것이라 `cd`로 다른 레포에 가서 도는 명령의 커밋은 보지 못한다. `v1.2.0`, `1.5`, 7자 이상의 해시를 판이나 커밋으로 읽는다.
+- 상시 승인: `--standing [--days <1~365>]`(기본 90일). 명령 전체를 적고 `*`(낱말 안)와 `**`(남은 낱말 전부)를 쓸 수 있다. 예: `fullops decision add --approve 'gh workflow run release.yml **' --standing`은 릴리스 워크플로를 90일 동안 묻지 않게 한다. 운영 배포처럼 매번 물을 것은 상시 승인을 두지 않으면 된다. `decision drop <ID>`가 답한 뒤에도 거둔다. 아직 쓰지 않은 한 번짜리 승인도 같다. 거절은 거두지 못한다.
+- 답은 `승인`이나 `거절`이다(`DC-05`). 승인은 결정을 연 뒤의 사람 턴이 있어야 닫힌다: lead 세션의 직접 입력이나 등록된 중계다. 커밋에 묶인 승인도 중계를 받는다(리뷰 면제와 보호 경로 면제는 전처럼 직접 입력만이다). 질문 카드를 띄운 것만으로는 닫히지 않고, 턴 기록이 없는 레포에서도 닫히지 않는다(`DC-04`). 중계 답은 그 결정 ID를 적은 것만 센다: 조율자는 다른 일로도 메시지를 보낸다. 직접 입력은 다른 결정의 ID만 적은 것이 아니면 센다. 거절은 사람 턴이 없어도 적는다.
+- 여러 결정이 같은 명령에 맞으면 나중 것이 이긴다. 답을 기다리는 결정이나 거절이 나중에 있으면 앞선 승인이 있어도 막는다.
+- `--blocks deploy`(`publish`, `delete`)로 연 결정은 닫힐 때까지 그 갈래의 명령을 승인과 상관없이 멈춘다.
+- 한계: 턴 기록은 사람이 물은 뒤에 입력했다는 것까지만 보인다. 그 입력이 승인이라는 뜻이었는지는 답을 적는 lead가 읽는다.
 
 **구현 묶음이 정한 것**(2026-11-14. 건별 근거는 `docs/design-changes.md` 7절).
 
-- 거절 ID(종료 코드 2. 기록은 바뀌지 않는다): `DC-00`은 없는 결정 ID, `DC-01`은 `--sha`가 결정의 `sha`와 다름, `DC-02`는 만료, `DC-03`은 `--by`가 `allow` 밖, `DC-04`는 사람 턴이 없다(아래). 문구는 `messages/merge.rs`에 있다.
+- 거절 ID(종료 코드 2. 기록은 바뀌지 않는다): `DC-00`은 없는 결정 ID, `DC-01`은 `--sha`가 결정의 `sha`와 다름, `DC-02`는 만료, `DC-03`은 `--by`가 `allow` 밖, `DC-04`는 사람 턴이 없다(아래), `DC-05`는 배포·공개·삭제의 승인으로 받을 수 없는 명령이나 답이다. 문구는 `messages/merge.rs`에 있다.
 
 **질문 카드**(2.2.2. 레포 주인 결정).
 
@@ -2719,6 +2749,7 @@ Claude Code 등록을 exec form으로 고른 이유는 셋이다. (1) Git Bash�
 - 2.1.0: `init`은 새 트리(6.1절)를 만든다. 빈 폴더 `inbox/`·`tasks/`·`guide/roles/`와 `docs/` 아래 폴더에 `.gitkeep`을 둔다. 레포 루트가 사용자 홈이면 `FullOps[init]`(종료 코드 2)로 거절한다(레포 폴더가 `~/.fullops/`와 겹친다). 옛 자리 레포에서는 `FullOps[layout]`로 거절된다(13.6절).
 - 관리 블록 찾기는 `init::block_span` 하나를 `init`·`migrate`·`upgrade`·`doctor`가 쓴다. 시작·끝 표식이 각각 하나이고 순서가 맞을 때만 자리를 돌려준다. 아니면 `init`은 그 문서를 고치지 않고 결과에 알린다(종료 코드 0, JSON `broken`. 사람이 쓴 글을 지우지 않는다). `migrate`는 전제 위반으로 거절한다. `upgrade`의 managed-block 검사는 '블록이 한 쌍으로 있다'이고 깨진 블록을 통과로 보지 않는다. delegation-rule 검사는 front matter가 찍힌 1.24.0 글도 1.24.0 글로 본다(13.2절의 `is_stock_1_24`).
 - `doctor`의 실행본 행이 `install.json`의 `pinned`를 알린다(10.3절).
+- `doctor`의 `배포·공개·삭제의 승인` 행은 `[approval]`이 켜져 있는지 보이고, 절이 없으면 무엇을 적을지 알린다. 손으로 돌리는 워크플로(`workflow_dispatch`), `package.json`의 스크립트, `scripts`·`deploy`·`ops`·`bin` 폴더의 스크립트에서 이름에 `deploy`·`release`·`publish`·`rollback`이 든 것을 다섯 개까지 보기로 든다. `upgrade`도 같은 글을 끝에 붙인다. 필수 적용이 아니라 알림이고 종료 코드에 들지 않는다.
 
 **구현 묶음이 정한 것**(2026-11-14. 건별 근거는 `docs/design-changes.md` 7절).
 
@@ -3609,7 +3640,7 @@ Python 플러그인 제거는 2주 문제없이 쓴 뒤 따로 승인받는다.
 | 완성본으로 두는 것 | `GitCli`의 메서드 전부, `OrcaCli`의 메서드 전부, `proc::run`(기본 구현), `caps_of`·`host_of_agent`, `parallel_brief`·`spec_command`, `baseline`(store의 글을 받는 함수와 core의 고르는 함수), `resolve_actor`(`sub` 포함), `State::sub_open`, `orca_wakes`·`ack_by`, `fixed_bin`, `load_deps`·`parse_deps`, `parse_packet`·`parse_packet_outcomes`, `skill_roots`(agy 포함), `path_text`·`same_path`, `stage_of`·`ready`, `fullops::assets`의 네 상수와 네 파일(10.1절), 네 호스트 어댑터의 `pass` |
 | 저장 | `fullops-store`의 `discover`, `load_config`, `read_state`·`update_state(repo, wait, derived, f)`(잠금·원자 교체·6.2.3절의 `status.json`), 세션 읽기·쓰기(모르는 필드 보존, `prompt_fp`), `read_plan(repo, template)`, `read_packet`·`read_packet_outcomes`, `load_deps(plugin_root, builtin)`(`deps.toml`의 TOML 해석과 10.7절 필드 규칙 검증. `fullops-core`는 `toml` 크레이트를 쓰지 않는다), 10.2절에 적은 그 밖의 함수 |
 | 파서 | `frontmatter`(6.1.3절의 1.24.0 문법과 쓰는 규칙), `plan`(6.1.2절), `config` 검증과 `baseline`. `deps.toml`의 파서는 위 저장 행의 `fullops-store::load_deps`다 |
-| 규칙 표 골격 | `RULES`에 모든 ID(S-00~S-06, P-00~P-03, T-00~T-20, X-00~X-07, F-01)·이벤트·강도·`escapes`·`origin`을 넣고 `check`는 `Finding::None`. `fullops rules` |
+| 규칙 표 골격 | `RULES`에 모든 ID(S-00~S-06, P-00~P-03, T-00~T-21, X-00~X-07, F-01)·이벤트·강도·`escapes`·`origin`을 넣고 `check`는 `Finding::None`. `fullops rules` |
 | 문구 골격 | `messages/mod.rs`(공통 조립 함수와 `parallel_brief`)와 묶음별 파일 여섯(`hook`·`flow`·`merge`·`lint`·`explore`·`install`. 빈 골격) |
 | 시험 도구 | `fullops-testkit`: 임시 레포·원격·워크트리·임시 홈 빌더, `fake-orca`(각본 파일 규약. 소비형과 `--peek`의 차이, `--retry-request`를 흉내 낸다), `fake-host`, `fake-curl`, `ScriptJudge`, 시나리오 파일 형식(12.1절. `pending` 포함), `rs` 구동기의 동사 목록. `Setup.host`의 네 호스트마다 `scenarios/fixtures/host/`의 입력 모양과 등록 인자로 hook을 부르고 출력 글을 `verdict` 어휘로 옮긴다. `Setup.parallel` |
 | CLI 규약 | 8.1절: 종료 코드, 출력 자리, `--json`의 네 형태, 거절 출력, 호출자 판정 함수, 인자 없는 실행의 종료 코드 0, 활성 표식·정책 오류의 예외 목록 |

@@ -530,6 +530,14 @@ fn handle(args: &HookArgs, started: Instant) -> Result<(), &'static str> {
         }
         other => other,
     };
+    let verdict = if effects::use_approvals(&facts, &effects, &mut errors) {
+        verdict
+    } else {
+        Verdict::Deny {
+            rule: "T-21",
+            reason: "승인을 쓴 것으로 적지 못했다(다른 명령이 기록을 쓰고 있거나 방금 다른 곳에서 썼다). 잠시 뒤 같은 명령을 다시 실행한다.".into(),
+        }
+    };
     emit(&args.host.encode(input.event, &verdict));
     effects::after_output(&mut facts, &effects, &mut errors);
     let err = errors.first().copied();

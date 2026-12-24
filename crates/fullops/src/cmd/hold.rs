@@ -9,6 +9,7 @@ use fullops_core::model::{
     Dispatch, DispatchId, Hold, Known, Landing, Message, MessageId, Run, RunId, RunOwner, Settled,
     SettledHow, Sha, ShaSource, State, TaskKey, WorkOutcome,
 };
+use fullops_core::rules::approval::NO;
 use fullops_ext::{Git, GitCli};
 use fullops_store::Repo;
 use lexopt::prelude::*;
@@ -223,10 +224,17 @@ pub(super) fn sweep_old(repo: &Repo, state: &mut State, now: i64) {
         run.closed_at = Some(now);
     }
 
-    // 닫힌 지 30일 지난 결정은 archive.jsonl에 줄로 남긴다. 쓰지 못하면 그대로 둔다
+    // 닫힌 지(기한이 있으면 그 기한이) 30일 지난 결정은 archive.jsonl에 줄로 남긴다. 쓰지 못하면 그대로 둔다.
+    // 상시 승인은 기한까지 state에 있어야 듣는다. 그동안은 거절도 남긴다: 먼저 치우면 거절한 명령이 상시 승인으로 돈다
+    let standing = state.decisions.iter().any(|d| {
+        d.approval().is_some_and(|a| a.days.is_some()) && d.expires_at.is_none_or(|at| now <= at)
+    });
     state.decisions.retain(|d| {
-        let old =
-            d.status != DecisionStatus::Open && d.closed_at.is_some_and(|at| now - at > 30 * DAY);
+        let last = d.closed_at.max(d.expires_at);
+        let refused = d.answer.as_deref() == Some(NO) && d.approval().is_some();
+        let old = d.status != DecisionStatus::Open
+            && last.is_some_and(|at| now - at > 30 * DAY)
+            && !(standing && refused);
         let line = || ArchiveLine::Decision {
             decision: d.clone(),
         };
