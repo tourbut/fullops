@@ -128,7 +128,7 @@ paths = ["crates/fullops/src/cmd/doc.rs", "crates/fullops-core/src/frontmatter.r
 name = "배정"
 kind = "feature"
 summary = "fullops dispatch: 인박스 과제를 Orca worker에 배정"
-paths = ["crates/fullops/src/cmd/dispatch.rs", "crates/fullops/src/cmd/route.rs", "crates/fullops-core/src/explore.rs", "crates/fullops/src/cmd/wait.rs", "crates/fullops-core/src/flow.rs", "plugin/skills/fullops-orca/**", "plugin/skills/fullops-work/**"]
+paths = ["crates/fullops/src/cmd/dispatch.rs", "crates/fullops/src/cmd/dispatch/**", "crates/fullops/src/cmd/route.rs", "crates/fullops-core/src/explore.rs", "crates/fullops/src/cmd/wait.rs", "crates/fullops-core/src/flow.rs", "crates/fullops-core/src/flow/**", "plugin/skills/fullops-orca/**", "plugin/skills/fullops-work/**"]
 uses = ["ext"]
 services = ["Orca"]
 
@@ -144,13 +144,13 @@ services = ["git"]
 name = "리뷰"
 kind = "feature"
 summary = "fullops review: 필요 판정, snapshot, 기록 검사"
-paths = ["crates/fullops/src/cmd/review.rs", "crates/fullops-core/src/review.rs", "plugin/skills/fullops-review/**"]
+paths = ["crates/fullops/src/cmd/review.rs", "crates/fullops/src/cmd/review/**", "crates/fullops-core/src/review.rs", "plugin/skills/fullops-review/**"]
 
 [[part]]
 name = "lint"
 kind = "feature"
 summary = "fullops lint: 정적 규칙과 등록 명령, 통과 기록"
-paths = ["crates/fullops/src/cmd/lint.rs", "crates/fullops/src/cmd/rules.rs", "crates/fullops-core/src/lint_rules.rs", "crates/fullops-core/src/messages/lint.rs"]
+paths = ["crates/fullops/src/cmd/lint.rs", "crates/fullops/src/cmd/rules.rs", "crates/fullops-core/src/lint_rules.rs", "crates/fullops-core/src/lint_rules/**", "crates/fullops-core/src/messages/lint.rs"]
 
 [[part]]
 name = "지도"
@@ -169,7 +169,7 @@ uses = ["배정", "병합"]
 name = "설치·갱신"
 kind = "feature"
 summary = "install, upgrade, migrate, 의존 목록(deps.toml)"
-paths = ["crates/fullops/src/cmd/install.rs", "crates/fullops/src/cmd/upgrade.rs", "crates/fullops/src/cmd/migrate.rs", "crates/fullops/src/cmd/init.rs", "crates/fullops-core/src/deps.rs", "plugin/deps.toml", "plugin/skills/setup-fullops/**", "plugin/skills/update-fullops/**"]
+paths = ["crates/fullops/src/cmd/install.rs", "crates/fullops/src/cmd/install/**", "crates/fullops/src/cmd/upgrade.rs", "crates/fullops/src/cmd/migrate.rs", "crates/fullops/src/cmd/migrate/**", "crates/fullops/src/cmd/init.rs", "crates/fullops-core/src/deps.rs", "plugin/deps.toml", "plugin/skills/setup-fullops/**", "plugin/skills/update-fullops/**"]
 services = ["npm", "Claude Code", "Codex", "grok", "agy"]
 
 [[part]]

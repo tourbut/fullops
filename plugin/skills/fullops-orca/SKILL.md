@@ -1,6 +1,6 @@
 ---
 name: fullops-orca
-description: FullOps setup이 완료된 레포에서 요청 라우팅·Orca worker 배정·bootstrap·dispatch·질문 전달·report·검토 및 병합을 운영할 때 사용한다.
+description: FullOps 레포에서 요청 분류, Orca worker 배정, 질문 전달과 사용자 결정, 검토와 병합을 할 때.
 ---
 
 # Orca 운영
@@ -25,7 +25,7 @@ fullops route <KEY> (--request-file <경로> | --request "<글>")
 2. 분류를 바꿀 때는 `--force --class <값> --role <역할> --reason "<근거>"`로 바꾼다. `unresolved`는 배정할 수 없다. `direct`는 파일 소유권·완료 기준·검증 명령이 요청만으로 분명하고 한 역할 안에서 끝나는 작업이다(버그 한 건, 문구·수치 변경, 기존 패턴을 따르는 기능, 에셋 교체). 설계 판단이 필요하거나 공유 계약(API·스키마·데이터 형식·씬 구조)을 바꾸거나 여러 역할에 걸치거나 요청이 모호하면 `design`이다. 지시서를 쓰다가 셋 중 하나라도 못 정하면 `design`으로 바꾼다. `routing = "split"`이면 확정된 제품 요구 안의 기술 작업은 기술 난도와 무관하게 담당 worker(`direct`)에, 제품 규칙·범위 변경만 제품 기획 역할(`product`)에 보낸다.
 3. 모델은 `fullops.toml`의 `[models].<역할>` 후보에서 고르고 `--agent --model --effort`를 셋 다 준다. 목록 밖이면 `--why "<근거>"`를 붙인다. 고르는 기준과 리뷰 모델은 [models.md](models.md)에 있다.
 4. 분류만 하고 턴을 끝내면 종료가 막힌다. 배정하거나, 지금 할 수 없으면 `PLANS.md`에 대기 행으로 적는다(`fullops plan add`).
-5. 지시서 작성은 `fullops-work`를 따른다. `design`·`product` 과제의 다른 역할 지시서는 설계 역할이 쓴다.
+5. 지시서 작성은 `fullops-work`의 `handover.md`를 따른다. `design`·`product` 과제의 다른 역할 지시서는 설계 역할이 쓴다.
 
 ## dispatch
 

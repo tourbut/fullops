@@ -1,6 +1,6 @@
 ---
 name: update-fullops
-description: 사용자가 FullOps 업데이트 또는 활성 레포에서 update 수행을 요청하면 설치 버전 이후의 릴리스 내용을 확인하고 해당 레포에 필요한 변경을 적용한다.
+description: 사용자가 FullOps 업데이트나 레포 적용을 요청할 때.
 ---
 
 # 릴리스 업데이트와 레포 적용

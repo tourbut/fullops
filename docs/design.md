@@ -752,7 +752,7 @@ for f in sorted(glob.glob(sys.argv[1] + '/fullops/usage/*.jsonl')):  # 인자: g
 | 이벤트 | 내부 기한 | 등록 타임아웃 | git 호출 상한 | Orca 호출 상한 |
 |---|---|---|---|---|
 | SessionStart | 4초 | 10초 | 3 | 0 |
-| UserPromptSubmit | 1.5초 | 5초 | 0 | 0 |
+| UserPromptSubmit | 4초 | 5초 | 0 | 0 |
 | PreToolUse | 4초 | 8초 | 1 | 1 (T-11만, 2.5초) |
 | Stop | 12초 | 20초 | 6 + 통합 대기 건수 × 2 | 1 (X-01·X-03, 3초. 같은 배정의 답은 다시 쓴다). 두 규칙이 막기 직전에만 하나 더(열린 질문, dev 직접 작업은 배정의 생존, 2초) |
 | StopFailure | 8초 | 15초 | 0 | 1 (6초) |
@@ -1015,7 +1015,7 @@ S-06의 계산(프로세스 0개, 파일 읽기 최대 2회):
 
 - 찾는 자리는 순서대로 `~/.agents/skills/caveman/SKILL.md`, 그다음 `skill_roots(facts.host())`(10.2절. 9.5절 표의 "사용자 스킬 폴더" 행과 같은 목록)의 폴더마다 `caveman/SKILL.md`다. 같은 폴더는 한 번만 본다. 그래서 `claude`는 `~/.agents/skills` → `$CLAUDE_CONFIG_DIR`(없으면 `~/.claude`)의 `skills`, `codex`는 `~/.agents/skills` → `$CODEX_HOME`(없으면 `~/.codex`)의 `skills`, `grok`은 `~/.agents/skills` → `$GROK_HOME`(없으면 `~/.grok`)의 `skills` 순이고(grok은 S-06을 내지 않으므로 쓰이지 않는다), `agy`는 `~/.agents/skills` → `~/.gemini/config/skills` → `~/.gemini/antigravity-cli/skills` → `~/.gemini/skills` 순이다. 먼저 있는 파일 하나를 쓴다. 호스트의 스킬 폴더 목록은 `skill_roots` 한 곳에만 정의한다. `claude`의 `skill_roots`에 없는 `~/.agents/skills`를 S-06이 먼저 보는 이유: S-06은 호스트가 스킬을 읽어 들이는 자리를 확인하는 것이 아니라 붙일 본문을 가져오는 것이고, 1.24.0의 `caveman_start`가 호스트와 무관하게 `~/.agents`를 먼저 봤다. 설치 확인(`install --check`)은 `skill_roots`만 본다.
 - 본문은 파일이 `---` 줄로 시작하면 둘째 `---` 줄 뒤부터, 아니면 전부다. 256KB를 넘는 파일은 없는 것으로 본다.
-- 붙이는 글: 고정 머리말 "설치된 caveman 스킬을 이 새 세션에 full 강도로 적용한다. 사용자가 강도를 바꾸거나 끄라고 하면 따른다. 안전과 소통에 관한 상위 지시가 우선한다." 뒤에 본문의 앞 3,000자를 붙인다. 본문이 3,000자를 넘으면 잘린 자리에 "(나머지는 `<파일 경로>`를 읽는다)"를 붙인다. 7.7절의 분량 한도에 걸리면 본문 없이 머리말과 파일 경로만 낸다.
+- 붙이는 글: 고정 머리말 "설치된 caveman 스킬을 이 새 세션에 full 강도로 적용한다. 사용자가 바꾸거나 끄라고 하면 따른다. 안전과 소통에 관한 상위 지시가 우선한다." 뒤에 본문의 앞 3,000자를 붙인다. 본문이 3,000자를 넘으면 잘린 자리에 "(나머지는 `<파일 경로>`를 읽는다)"를 붙인다. 7.7절의 분량 한도에 걸리면 본문 없이 머리말과 파일 경로만 낸다.
 - 스킬 이름 `caveman`은 코드의 상수다. 의존 목록(`deps.toml`)이 이 스킬을 설치하지만 S-06은 그 파일을 읽지 않는다. 이유: SessionStart에서 읽는 파일 수를 늘리지 않고, 주입 문구가 이 스킬에만 맞는 글이다.
 - 1.24.0은 스킬이 없을 때 "의존성을 설치하라"는 경고를 냈다. 새 판은 조용히 지나가고 빠진 스킬은 `doctor`가 알린다(DF-12).
 
@@ -1025,7 +1025,7 @@ S-06의 계산(프로세스 0개, 파일 읽기 최대 2회):
 |---|---|---|---|
 | P-00 | 전부 | 항상 | 효과: 세션의 `turn += 1`, `last_seen` 갱신 |
 | P-01 | 전부 | 프롬프트에 `--dispatch-id` 뒤 공백 또는 `=`와 `[A-Za-z0-9_.:-]+`가 있고 그 값이 세션의 dispatch와 다르다 | 효과: 세션에 dispatch를 묶고(`bound_by = "preamble"`, `--task-id` 값이 있으면 함께) `blocks`를 비운다. `state.json`에 같은 ID의 dispatch가 있으면 `bound_session`을 쓴다. dev 모드이고 `context_at_prompt`가 참이면 `Context`로 역할 안내(S-01의 역할 부분)를 준다 |
-| P-02 | lead | P-01의 패턴이 없다 | 효과: `turns.jsonl`에 한 줄. 분류는 아래 표. 실패는 무시한다 |
+| P-02 | lead | P-01의 패턴이 없다 | 효과: `turns.jsonl`에 한 줄. 분류는 아래 표. 실패해도 판정은 그대로이고 추적에 `io`를 남긴다 |
 | P-03 | 전부 | 정책 오류 | `Context`(세션당 한 번): 정책 오류 사유와 복구 방법. `Warn`이 아닌 이유: `systemMessage`는 모델에게 가지 않는다. `context_at_prompt`가 거짓이면 내지 않는다(T-00과 X-00이 같은 사유를 전한다) |
 
 P-02의 분류. 프롬프트의 앞 공백과 줄바꿈을 뗀 글을 P라 한다. 위에서부터 먼저 맞는 것을 쓴다.
@@ -1065,7 +1065,7 @@ P-02의 분류. 프롬프트의 앞 공백과 줄바꿈을 뗀 글을 P라 한�
 | T-10 | 전부 | 편집이 차수 이름의 새 과제 폴더 아래 `qa/`에 쓴다(아래) | Deny | 통과 | 기존 `tasks/<KEY>/qa/report.md`에 절을 덧붙인다. 재작업은 `fullops task reopen` |
 | T-11 | lead | `OrcaCheck { peek: false }` | 효과: Orca `orchestration check [--run R] --peek`(2.5초)를 불러 8.6절과 같은 방법으로 completion과 메시지를 기록한다. 판정은 통과 | 통과 | - |
 | T-12 | 전부 | Intent에 `Fullops`가 있다 | 효과: `current.json` 쓰기. 판정은 통과 | 통과 | - |
-| T-13 | 전부 | 도구가 `SubAgent` 또는 `Workflow`이고 T-00·T-08에 걸리지 않았다 | 효과: `turns.jsonl`에 `{"at","sid","kind":"subagent"}`(`Workflow`면 `"kind":"workflow"`) 한 줄(6.7절의 병렬 사용 지표). 실패는 무시한다. 판정은 통과 | 통과 | - |
+| T-13 | 전부 | 도구가 `SubAgent` 또는 `Workflow`이고 T-00·T-08에 걸리지 않았다 | 효과: `turns.jsonl`에 `{"at","sid","kind":"subagent"}`(`Workflow`면 `"kind":"workflow"`) 한 줄(6.7절의 병렬 사용 지표). 실패해도 판정은 그대로이고 추적에 `io`를 남긴다. 판정은 통과 | 통과 | - |
 | T-14 | dispatch가 묶인 세션, lead | 도구가 질문 카드(`Ask`)다. lead는 `[decision].relay`가 있고 이 세션의 마지막 입력 턴(`turns.jsonl`. 하위 에이전트 턴 제외)이 `human`이 아닐 때만(경우 `relay`) | Deny | 통과 | preamble의 `ask`로 lead에게 묻는다. 되돌릴 수 있는 선택은 묻지 않고 추천안으로 진행해 완료 보고에 적는다. `relay`: `fullops decision add --question … --option "<1안 (추천)>" --option …`로 적고 결정 ID와 함께 중계에 보낸다 |
 | T-15 | lead | 질문 카드의 질문 가운데 1번 선택지의 label에 `(추천)`도 `(Recommended)`도 없는 것이 있다(아래) | Deny | 통과(카드의 모양을 읽지 못했다) | 추천하는 선택지를 1번에 두고 그 label에 `(추천)`을 붙여 다시 묻는다 |
 | T-16 | lead | 질문 카드이고 T-15에 걸리지 않았다 | 효과: 질문마다 `state.json`에 열린 결정을 적는다(아래). `status.json`이 함께 바뀐다. 판정은 통과 | 통과 | - |
@@ -1190,9 +1190,8 @@ F-01의 `<오류 글>`은 `HookInput.error`(종류 이름)와 `HookInput.error_d
 | 받는 쪽 | 내용 |
 |---|---|
 | 전부 | 역할 안내 5종 가운데 하나(dev 주 담당, coordinator, 설계 역할 또는 split의 제품 기획자, tester, worker). 담는 항목은 아래 "역할 안내의 항목" 표다. 좌석 `Other`·`Reviewer`는 한 줄(이 체크아웃에는 역할 규칙이 적용되지 않는다 / 읽기 전용 리뷰 사본이다). `Other`의 줄은 보고 방법도 적는다: 배정이 묶였으면 preamble의 `worker_done`, 아직 모르면 배정을 받은 경우와 받지 않은 경우를 함께 |
-| 전부 | 테스트 레벨의 범위 한 문단(1.24.0 `TEST_BRIEF`의 레벨별 글)과 모든 레벨에 붙는 문장(보안·데이터 손실 방지와 프로젝트 필수 검사는 유지, 통과하면 인계하고 새 변경·실패가 있을 때만 재검증, 같은 과제의 재검증은 기존 `report.md`에 덧붙이고 커밋하는 캡처는 보고서가 링크하는 것만). 병렬 방침 문구(`parallel_brief(parallel, 이 호스트, Session)`. 8.15절). 인박스 규칙 한 문단(현재 과제는 인박스 하나, 다음 과제는 `PLANS.md` 대기, 끝나면 `fullops done`) |
+| 전부 | 테스트 레벨의 범위 한 문단(1.24.0 `TEST_BRIEF`의 레벨별 글)과 모든 레벨에 붙는 문장(보안·데이터 손실 방지와 프로젝트 필수 검사는 유지, 통과하면 인계하고 새 변경·실패가 있을 때만 재검증, 같은 과제의 재검증은 기존 `report.md`에 덧붙이고 커밋하는 캡처는 보고서가 링크하는 것만). 병렬 방침 문구(`parallel_brief(parallel, 이 호스트, Session)`. 8.15절). 인박스 규칙과 lint 게이트는 관리 블록(10.6절)이 말하므로 여기서 되풀이하지 않는다 |
 | 하위 worker(`sub`) | worker 안내 뒤에 한 문장: "하위 worker다. 커밋·lint·`fullops done`은 부모가 한다. 맡은 범위를 끝내면 preamble의 `worker_done`을 보낸다" |
-| 전부 | lint 게이트: 코드를 바꾸면 커밋하고 `fullops lint --from <기준>`을 통과시킨다. 통과 기록이 없으면 종료가 한 번 막힌다(dev 직접 작업은 계속 막힌다) |
 | 전부 | 현재 인박스가 있으면 그 경로와 과제 키 |
 | lead | 완료 보고마다 `fullops merge`로 리뷰 판정·병합·push·동기화를 바로 처리한다 |
 | lead | 대기: worker가 실행 중이면 턴을 끝낸다. Orca가 메일이 올 때 깨운다. 깨어나면 `fullops wait --run <R>`(또는 Orca 알림의 `orca orchestration check --run <R>`)로 받는다. Orca가 깨우는 세션에서는 이 명령이 기다리지 않고 받은 것만 돌려준다. Orca가 깨울 수 없는 세션은 턴을 끝내기 전에 이 명령을 백그라운드로 한 번 걸어 둔다(백그라운드 명령이 세션을 깨우지 않는 호스트는 포그라운드로 기다린다, 8.6절) |
@@ -2204,8 +2203,9 @@ crates/
     config.rs  plan.rs  frontmatter.rs  shell.rs  patch.rs  layout.rs   # layout.rs: `.fullops/` 안의 경로
     running.rs                 # 백그라운드 명령이 끝이 있는 결과를 기다리는가(X-01·X-03)
     facts.rs  rules/{mod,call,decide,session,prompt,tool,stop,failure}.rs  derive.rs
+    lint_rules/docs.rs  flow/{spec,metrics}.rs   # 큰 파일에서 나눈 자식 모듈. 밖에서는 부모의 경로로 쓴다
     review.rs  lint_rules.rs  code_map.rs  memo.rs  wiki.rs
-    flow.rs                    # check_dispatch·check_task_new·record_message·metrics·orca_effort(C)
+    flow.rs                    # check_dispatch·check_task_new·record_message(C). metrics와 orca_effort·spec은 flow/ 아래 자식 모듈
     messages/{mod,hook,flow,merge,lint,install}.rs   # 묶음마다 자기 파일(18.2절). mod.rs는 공통 조립 함수와 parallel_brief(A)
     explore.rs                 # 기록에 남겨도 되는 경로와 글(8.14절)
     deps.rs                    # HOST_COMMANDS·install_plan·grok_hook_json(F가 맡는다). Deps 타입은 model.rs에 있고(A), 파일 읽기·TOML 해석·필드 검증은 fullops-store::load_deps가 한다(A)
@@ -2220,6 +2220,7 @@ crates/
     cmd/{mod,help,route,task,plan,dispatch,wait,done,merge,merge_jobs,hold,sync,review,decision,lint,doc,board,status,why,rules,
          lead,rsi,init,mode,models,upgrade,migrate,relocate,retire,install,doctor,env,gc}.rs
     cmd/rsi/{ledger,brake,signals,scope,track,dream,view,tasks,record,landing,score}.rs, cmd/rsi/score/{rubric,weigh}.rs
+    cmd/dispatch/{cli_facts,worktree}.rs  cmd/install/{runtime,skills}.rs  cmd/migrate/{undo,finalize}.rs  cmd/review/cleanup.rs   # 자식 모듈
     assets/                    # include_str!의 원본. assets/repo/는 .fullops/의 내장 템플릿이고 그 밖은 릴리스 노트다. deps.toml의 내장 사본은 파일을 따로 두지 않고 plugin/deps.toml을 include_str!로 읽는다(assets::DEPS_TOML)
   fullops-testkit/             # dev: 임시 레포 빌더, fake-orca, fake-host, fake-curl, 시나리오 실행기
 xtask/                         # dist, bump, verify-release, orca-catalog, bench, compare, baseline
@@ -2483,7 +2484,7 @@ pub fn run_step(step: &Step, timeout: Duration) -> ProcResult;
 | `assets::{PLANS_MD, HANDOVER_TEMPLATE, LINT_JSON, DELIVERABLES_README}` | `fullops::assets` | A(10.1절) | B, C, D, E, J | 임시가 아니라 완성본 |
 | `metrics` | `fullops-core::flow` | C | C(`status`), E(`merge`의 M-13) | 모든 값이 0인 `Metrics` |
 
-`sync`와 M-11은 둘 다 E의 파일이다(`cmd/sync.rs`의 `sync_role`을 `cmd/merge.rs`가 부른다). `dispatch` 4단계의 대상 워크트리 동기화는 C의 `cmd/dispatch.rs` 안에 따로 있고 E의 함수를 부르지 않는다(대상 하나, `sync_pending` 기록과 종료 코드가 다르다).
+`sync`와 M-11은 둘 다 E의 파일이다(`cmd/sync.rs`의 `sync_role`을 `cmd/merge.rs`가 부른다). `dispatch` 4단계의 대상 워크트리 동기화는 C의 `cmd/dispatch/worktree.rs`(`sync_target`)에 따로 있고 E의 함수를 부르지 않는다(대상 하나, `sync_pending` 기록과 종료 코드가 다르다).
 
 표에서 구현이 A인 것 가운데 주인이 다른 파일에 든 것이 있다: `derive.rs`(B)의 `stage_of`·`ready`, `hosts.rs`(F)의 `skill_roots`, `assets.rs`(F)의 네 상수, `proc.rs`(D)의 `run`. 이것들과 이 절의 모든 시그니처는 파일의 주인이 누구든 동결돼 있다. 파일의 주인은 그 옆에 자기 코드를 더하고, 이 함수·상수·타입의 시그니처나 동작을 바꿔야 하면 A 담당에게 요청한다(18.2절 규칙 1).
 
@@ -2686,7 +2687,7 @@ Claude Code 등록을 exec form으로 고른 이유는 셋이다. (1) Git Bash�
 
 ### 10.6 `init`, `mode`, `upgrade`, `doctor`
 
-- `fullops init --roles a,b [--kind <역할>=<kind>]... [--mode coor|dev --primary-role R] [--remote origin --base main | --local-only] [--test-level L] [--parallel off|read|on|ultra] [--dry-run]`: 없는 파일만 만든다(템플릿은 바이너리에 내장). `fullops.toml`을 쓴다. `AGENTS.md`·`CLAUDE.md`·`GEMINI.md`에 표식으로 감싼 관리 블록을 넣는다(없는 파일은 만든다). 세 블록은 같은 글이고 S-01의 "전부" 항목(역할 판별법, 인박스 규칙, lint 게이트, `fullops done`)과 "세션을 시작하면 `fullops status`를 먼저 실행한다. 역할, 현재 인박스, 병렬 방침, lead의 할 일이 거기 나온다"를 담는다. SessionStart 안내가 모델에게 닿지 않는 grok(`AGENTS.md`를 읽는다)과 hook이 돌지 않는 세션(agy의 IDE·데스크톱 앱은 `GEMINI.md`·`AGENTS.md`를 읽는다)이 이 블록으로 규칙을 받는다. 원격 역할 브랜치 `fullops/<역할>`이 없으면 만든다(있는 브랜치는 옮기지 않는다). 심볼릭 링크 대상은 거부한다. 커밋하지 않는다. 다시 실행하면 이어서 한다. 새 레포의 기본값은 `test_level = "lite"`, `parallel = "read"`이다.
+- `fullops init --roles a,b [--kind <역할>=<kind>]... [--mode coor|dev --primary-role R] [--remote origin --base main | --local-only] [--test-level L] [--parallel off|read|on|ultra] [--dry-run]`: 없는 파일만 만든다(템플릿은 바이너리에 내장). `fullops.toml`을 쓴다. `AGENTS.md`·`CLAUDE.md`·`GEMINI.md`에 표식으로 감싼 관리 블록을 넣는다(없는 파일은 만든다). 세 블록은 같은 글이고 `fullops status`부터 실행하라는 말, 역할 판별법, 인박스 규칙, lint 게이트, `fullops done`과 `worker_done`, 배정과 완료 보고 병합의 명령, 질문 카드 규칙, `fullops why`를 담는다. 인박스 규칙과 lint 게이트는 S-01이 되풀이하지 않는다. SessionStart 안내가 모델에게 닿지 않는 grok(`AGENTS.md`를 읽는다)과 hook이 돌지 않는 세션(agy의 IDE·데스크톱 앱은 `GEMINI.md`·`AGENTS.md`를 읽는다)이 이 블록으로 규칙을 받는다. 원격 역할 브랜치 `fullops/<역할>`이 없으면 만든다(있는 브랜치는 옮기지 않는다). 심볼릭 링크 대상은 거부한다. 커밋하지 않는다. 다시 실행하면 이어서 한다. 새 레포의 기본값은 `test_level = "lite"`, `parallel = "read"`이다.
 - `fullops mode dev --primary-role R`: `fullops.toml`의 `mode`·`primary_role`·`primary_branch`를 원자 교체로 바꾼다. 떠 있는 세션은 정책 오류가 되어 새 세션이 필요하다. dev → coor는 지원하지 않는다(1.24.0과 같다).
 - `fullops upgrade [--verify]`: `applied_version` 이후의 내장 릴리스 노트를 내고, 코드에 든 필수 적용 검사 목록(`RequiredApply { since, id, check, hint }`)을 돌린다. 전부 통과하면 `applied_version`을 올린다. 낮추지 않는다.
 - `fullops doctor [--json]`: 네트워크 없이 본다. 활성 레포가 아니어도 설치 항목은 본다.

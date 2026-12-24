@@ -191,6 +191,6 @@ export FULLOPS_PY_BASELINE="<py-baseline 사본의 루트>"
 읽을 것:
 - 목표가 있는 입력은 모두 목표 안이다. `inactive`도 p95 2.2ms로 목표 15ms 안이다. Windows에서 목표를 넘은 것은 그 PC의 프로세스 바닥값(20~22ms) 때문이었다는 4.1절의 판단과 맞다.
 - 판정, git 수, Orca 수, 쓰기 수는 4.1절(Windows)과 모두 같다. 경로가 같고 시간만 다르다.
-- hook 내부 기한(SessionStart·PreToolUse 4,000ms, UserPromptSubmit 1,500ms, Stop 12,000ms)과 견주면 가장 느린 Stop(`stop_lead_pending10`, 최대 258ms)도 기한의 2% 남짓이다.
+- hook 내부 기한(SessionStart·PreToolUse·UserPromptSubmit 4,000ms, Stop 12,000ms)과 견주면 가장 느린 Stop(`stop_lead_pending10`, 최대 258ms)도 기한의 2% 남짓이다.
 - 기한 때문에 흔들리는지: `hook` 시험 묶음을 5회, `bundle_f`의 `n2_`를 3회 돌렸다. 한가할 때와 `cargo build --release`를 다른 target 폴더에서 처음부터 반복해 돌리는 부하 속에서 모두 통과했다(부하 때 `hook` 묶음 24~33초, 한가할 때 16~19초). GitHub Windows 러너에서 번갈아 실패한 `turns_are_counted_without_bodies`와 `owned_scenarios_pass`도 이 Mac에서는 실패하지 않았다.
 - 같은 때 이 Mac의 툴체인은 release 빌드의 디버그 정보 제거(`strip`)에서 `rust-objcopy`가 `libLLVM.dylib`를 찾지 못한다는 경고를 냈다. 빌드는 끝나고 실행본은 그대로 돈다. 측정값에는 영향이 없다고 본다. 오래된 rustup(1.27.0)으로 툴체인을 올린 이 Mac의 사정이다.

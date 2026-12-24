@@ -1,6 +1,6 @@
 ---
 name: fullops-test
-description: FullOps setup이 완료된 레포에서 구현된 동작을 검증하거나 테스트 코드·시나리오를 작성·실행하고 검증 증거를 남길 때 사용한다.
+description: FullOps 레포에서 동작을 검증하거나 테스트 코드·시나리오·검증 증거를 만들 때.
 ---
 
 # 동작 검증
