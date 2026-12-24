@@ -7,6 +7,8 @@ use super::*;
 /// `release` 줄은 과제를 병합한 뒤 낸 릴리스다: `metrics`의 `version`(판)·`tag`, 사람 승인 없이 냈으면 `autonomy`.
 /// `record` 줄은 회차 기록을 쓴 표시다: `note`(파일 이름), `metrics`의 `cycle`(그 회차 줄의 `t`).
 /// `grant` 줄은 사람이 터미널에서 적은 과제 선택 권한 승인이다: `status`(`agent`), `metrics`의 `base`(기본 브랜치)·`sha`(그때의 끝 커밋).
+/// `rubric` 줄은 기준표다: `status`(`draft`·`approved`), `metrics`의 `sha`·`text`, 승인이면 `decision`·`decided_by`.
+/// `score` 줄은 측정이다: `status`(`draft`·`official`), `metrics`(`score::Scored`). `add` 줄의 `metrics.aims`는 과제의 점수 가설이다.
 /// `lesson` 줄은 `id`(L-n), `title`(교훈 글), `evidence`, `status`(`active`·`archived`·`retired`)를 쓴다.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct Line {
@@ -44,6 +46,9 @@ pub(super) struct Line {
     /// 과제 선택 권한이 켜진 채 사람 승인 없이 내린 판단(넘기기·버리기)의 줄에 `agent`를 적는다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) autonomy: Option<String>,
+    /// 줄을 적은 세션. 점수를 잰 세션과 과제를 고친 세션을 가른다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) by: Option<String>,
     /// 해시 사슬: 바로 앞 줄(파일에 적힌 글 그대로)의 `link`. 첫 줄은 `GENESIS`. 2.6.0이 쓴 줄에는 없다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) prev: Option<String>,
@@ -133,12 +138,15 @@ pub(super) struct Ledger {
     pub(super) recorded: BTreeSet<i64>,
     /// 마지막 회차를 연 세션(`cycle` 줄의 `note`). 옛 줄과 세션 핸들 없는 실행은 없다.
     pub(super) cycle_owner: Option<String>,
+    /// 기준표와 점수.
+    pub(super) scores: score::Scores,
 }
 
 impl Ledger {
     pub(super) fn fold(lines: &[Line]) -> Ledger {
         let mut l = Ledger::default();
         for line in lines {
+            l.scores.fold(line);
             match line.ev.as_str() {
                 "cycle" => {
                     l.cycles.push(line.t);
@@ -452,6 +460,7 @@ pub(super) fn append(repo: &Repo, line: &Line) -> Result<(), CliError> {
     let prev = tip(&std::fs::read_to_string(&path).unwrap_or_default());
     let line = Line {
         prev: Some(prev),
+        by: line.by.clone().or_else(crate::cli::session_handle),
         ..line.clone()
     };
     fullops_store::append_line(&path, &line)?;

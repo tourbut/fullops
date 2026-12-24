@@ -132,6 +132,11 @@ pub(super) fn add(
             None,
         )));
     }
+    // 업스트림 제안은 이 레포의 점수를 올리지 않는다
+    let aims = match kind == UPSTREAM {
+        true => None,
+        false => score::aims(ctx, &ledger, opt(opts, "metric"))?,
+    };
     if let Some(old) = signal.and_then(|sg| {
         ledger
             .items
@@ -161,6 +166,7 @@ pub(super) fn add(
         &Line {
             t: now,
             ev: "add".into(),
+            metrics: aims,
             id: Some(id.clone()),
             kind: Some(kind.into()),
             component: Some(component.into()),
@@ -208,7 +214,7 @@ pub(super) fn handoff_body(item: &Item, granted: Option<&Grant>, release: Option
     body.extend([
         String::new(),
         format!("과제 키는 {id}를 그대로 씁니다. fullops-orca 흐름대로 `fullops route {id} --request \"<위 내용>\"` → `fullops task new` → `fullops dispatch {id}` → 리뷰 → `fullops merge {id}`로 진행합니다. 지금 배정하지 못하면 `fullops plan add {id}`로 대기 행에 둡니다."),
-        format!("병합 전에 `fullops rsi check {id}`를 실행합니다. 종료 코드 2(보호 경로·기존 시험 변경, 누출, 지침 줄 순증)면 수정 배정하거나 결정 카드로 올립니다. `fullops merge {id}`도 같은 검사를 하고 위반이면 병합하지 않습니다. 사람이 승인했으면 `fullops rsi check {id} --decision <결정 ID>`로 면제를 적습니다."),
+        format!("`fullops merge {id}`가 범위 검사를 하고 위반(보호 경로·기존 시험 변경, 누출, 지침 줄 순증)이면 병합하지 않습니다. 따로 검사를 부르지 않아도 됩니다. 위반이면 수정 배정하거나 결정 카드로 올립니다. 사람이 승인했으면 `fullops rsi check {id} --decision <결정 ID>`로 면제를 적습니다."),
         "완료 보고에 이 변경이 안전한 근거 사실 하나와 그것을 시험·실행으로 증명했는지(증명함/못 함)를 적습니다.".into(),
         "규칙: 이 과제 하나만 바꿉니다. 기존 시험·lint 통과와 위 완료 조건이 채택 조건입니다. 시험은 바꾼 부분만 표적으로 돌리고, 새 시험은 더하기만 합니다. 특정 시험·정답·과제 키·이슈 번호에 맞춘 규칙이나 분기는 기각합니다. 새 LLM 리뷰·통합 시험·상시 eval을 더하지 않습니다. 지침·규칙 문서는 늘린 만큼 정리합니다.".into(),
         format!("사람 승인: 운영 배포, {deletion}기본 동작 변경, {public}, 시험·CI·권한·승인 게이트·`[rsi]` 설정 변경은 `fullops decision add --key {id} --sha <완료 보고 SHA> --question \"…\"`로 결정 카드를 열고 멈춥니다."),
@@ -224,7 +230,7 @@ pub(super) fn handoff_body(item: &Item, granted: Option<&Grant>, release: Option
     }
     if let Some(grant) = granted {
         body.push(format!(
-            "과제 선택 권한: 주인이 RSI 과제를 고르고 배정하고 버리는 판단을 에이전트에게 맡겼습니다(`[rsi] autonomy = \"agent\"`, 사람 승인 유닉스 초 {}). 이 과제를 등록·배정할지 사용자에게 묻지 않고 판단합니다(`fullops rsi observe`의 `autonomy`로 확인합니다). `PLANS.md` 행의 원천에는 RSI 레저 {id}를 적습니다. 받지 않기로 하면 `fullops rsi set {id} --status dropped --note \"<왜>\"`로 닫습니다. 위 '사람 승인' 항목과 범위 검사는 그대로입니다.",
+            "과제 선택 권한: 주인이 RSI 과제를 고르고 배정하고 버리는 판단을 에이전트에게 맡겼습니다(`[rsi] autonomy = \"agent\"`, 사람 승인 유닉스 초 {}). 이 과제를 등록·배정할지 사용자에게 묻지 않고 판단합니다. `PLANS.md` 행의 원천에는 RSI 레저 {id}를 적습니다. 받지 않기로 하면 `fullops rsi set {id} --status dropped --note \"<왜>\"`로 닫습니다. 위 '사람 승인' 항목과 범위 검사는 그대로입니다.",
             grant.t
         ));
         body.push(format!(
@@ -239,10 +245,41 @@ pub(super) fn handoff_body(item: &Item, granted: Option<&Grant>, release: Option
         });
     }
     body.push(
-        "결과는 RSI 세션이 `fullops rsi tick`으로 state.json에서 읽습니다. 따로 알리지 않아도 됩니다. 등록하기 전에 `fullops rsi land`를 한 번 실행해 쌓인 RSI 회차 기록을 커밋합니다(없으면 아무 일도 하지 않습니다)."
+        "결과는 RSI 세션이 `fullops rsi tick`으로 state.json에서 읽습니다. 따로 알리지 않아도 됩니다. 쌓인 RSI 회차 기록은 `fullops route`가 커밋합니다."
             .into(),
     );
     body.join("\n")
+}
+
+/// lead에게 Orca 메시지를 보낸다. 못 보냈으면 그 까닭의 첫 줄이다.
+pub(super) fn tell(
+    repo: &Repo,
+    to: &str,
+    kind: &str,
+    subject: &str,
+    body: &str,
+) -> Result<(), String> {
+    let orca = fullops_ext::orca_program();
+    let argv = [
+        orca.as_str(),
+        "orchestration",
+        "send",
+        "--to",
+        to,
+        "--type",
+        kind,
+        "--subject",
+        subject,
+        "--body",
+        body,
+    ]
+    .map(str::to_string);
+    let out = fullops_ext::run(&argv, &repo.root, Duration::from_secs(60), &[], None);
+    if out.ok() {
+        return Ok(());
+    }
+    let why = out.stderr_text();
+    Err(why.lines().next().unwrap_or("orca 응답 없음").to_string())
 }
 
 pub(super) fn handoff_cmd(
@@ -285,6 +322,13 @@ pub(super) fn handoff_cmd(
     match gate(cfg, &ledger, now) {
         Err(stop) if stop.0 != "daily_cycles" => return halt(ctx, stop),
         _ => {}
+    }
+    // 점수로 멈췄으면 점수 밖의 급한 과제만 넘긴다
+    if !ledger.scores.urgent(&id)
+        && let Some(s) = score::standing(repo, ctx.config()?, &ledger)
+        && let Some(stop @ ("target" | "flat", ..)) = score::stop(&s, &ledger, cfg)
+    {
+        return halt(ctx, stop);
     }
     if ledger.started_since(today(now)) >= cfg.tasks_per_day() {
         return halt(
@@ -345,7 +389,10 @@ pub(super) fn handoff_cmd(
     if granted.is_some() && why.is_none() {
         return Err(CliError::Usage(NEEDS_WHY.into()));
     }
-    let body = handoff_body(&item, granted, cfg.release.as_deref());
+    let mut body = handoff_body(&item, granted, cfg.release.as_deref());
+    if let Some(aim) = score::aim_line(&ledger, &id) {
+        body.push_str(&format!("\n{aim}"));
+    }
     let mut sent_to = None;
     if !myself {
         let Some(to) = opt(opts, "to")
@@ -354,30 +401,18 @@ pub(super) fn handoff_cmd(
         else {
             return halt(ctx, ("no_lead", NO_LEAD.into(), None));
         };
-        let argv: Vec<String> = [
-            fullops_ext::orca_program().as_str(),
-            "orchestration",
-            "send",
-            "--to",
+        tell(
+            repo,
             &to,
-            "--type",
             "handoff",
-            "--subject",
             &format!("RSI {id}: {}", item.title),
-            "--body",
             &body,
-        ]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-        let out = fullops_ext::run(&argv, &repo.root, Duration::from_secs(60), &[], None);
-        if !out.ok() {
-            let why = out.stderr_text();
-            return Err(CliError::External(format!(
-                "lead에게 넘기지 못했습니다(레저는 그대로입니다): {}",
-                why.lines().next().unwrap_or("orca 응답 없음")
-            )));
-        }
+        )
+        .map_err(|why| {
+            CliError::External(format!(
+                "lead에게 넘기지 못했습니다(레저는 그대로입니다): {why}"
+            ))
+        })?;
         sent_to = Some(to);
     }
     append(

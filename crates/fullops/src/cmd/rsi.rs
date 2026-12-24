@@ -30,6 +30,7 @@ mod landing;
 mod ledger;
 mod record;
 mod scope;
+mod score;
 mod signals;
 mod tasks;
 mod track;
@@ -39,6 +40,7 @@ use brake::*;
 use dream::*;
 use landing::*;
 use ledger::*;
+pub(super) use record::land_waiting;
 use record::*;
 use scope::*;
 pub(super) use scope::{agent_task, merge_gate, stand_in};
@@ -121,6 +123,9 @@ const PROTECTED: &[&str] = &[
     "crates/fullops/src/usage.rs",
     "crates/fullops/src/cmd/merge.rs",
     "plugin/skills/fullops-rsi/**",
+    // 점수의 잣대와 옛 점수
+    score::RUBRIC,
+    score::SEEDS,
 ];
 /// 시험. 새로 더하는 것은 되고, 있는 것을 고치거나 지우면 안 된다.
 const TESTS: &[&str] = &[
@@ -251,6 +256,9 @@ fn run_verb(
             Long("version") => "version",
             Long("tag") => "tag",
             Long("sha") => "sha",
+            Long("metric") => "metric",
+            Long("score") => "score",
+            Long("rubric") => "rubric",
             Long("self") => {
                 myself = true;
                 continue;
@@ -291,7 +299,7 @@ fn run_verb(
     };
     // 회차의 마지막 명령에 서술 셋을 함께 주면 기록까지 한 번에 끝낸다. 명령을 돌리기 전에 셋이 다 있는지 본다
     let closes = matches!(verb.as_deref(), Some("add" | "handoff" | "set" | "lesson"))
-        && ["summary", "next", "end"]
+        && ["summary", "next", "end", "score", "rubric"]
             .iter()
             .any(|k| opts.contains_key(k));
     if closes {
@@ -300,6 +308,10 @@ fn run_verb(
     let done = match verb.as_deref() {
         Some("gate") => gate_cmd(ctx, now),
         Some("tick") => observe_cmd(ctx, now, true, all, dream),
+        Some("observe") if lesson.as_deref() == Some(score::RUBRIC_ID) => score::show_rubric(ctx),
+        Some("check") if lesson.as_deref() == Some(score::RUBRIC_ID) => {
+            score::rubric_cmd(ctx, now, opt(&opts, "decision"))
+        }
         Some("observe") if lesson.is_some() => item_cmd(ctx, id()?),
         Some("observe") => observe_cmd(ctx, now, false, all, false),
         Some("add") if hand => add_and_handoff(ctx, now, &opts, myself),

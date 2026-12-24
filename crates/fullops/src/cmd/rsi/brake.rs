@@ -79,6 +79,9 @@ pub(super) fn tighter(committed: Option<RsiConfig>, tree: &RsiConfig) -> RsiConf
             .max_consecutive_failures
             .min(tree.max_consecutive_failures),
         dream_every_cycles: c.dream_every_cycles,
+        // 목표를 작업 트리에서 낮춰 닿은 것으로 만들거나, 재는 간격을 늘려 미루지 못한다
+        target_score: c.target_score,
+        score_every_days: c.score_every_days,
         // 커밋된 주소가 먼저다(작업 트리 편집으로 넘길 곳을 바꾸지 못한다)
         lead: c.lead.or_else(|| tree.lead.clone()),
         autonomy: match (c.autonomy, tree.autonomy) {
@@ -327,6 +330,15 @@ pub(super) fn gate_cmd(ctx: &Ctx, now: i64) -> Result<u8, CliError> {
     if let Ok((_, view)) = outlook(ctx, now, false, false)?
         && view["next"] == "stop"
     {
+        // 점수로 멈춘 것이면 그 까닭을 낸다(target·flat·waiting)
+        if let Some(why) = view["score"]["stop"]["why"].as_str() {
+            let code = match view["score"]["stop"]["code"].as_str() {
+                Some("target") => "target",
+                Some("flat") => "flat",
+                _ => "waiting",
+            };
+            return halt(ctx, (code, why.into(), None));
+        }
         let why = "판정할 과제·드리밍·넘길 후보가 없습니다(tick의 next가 stop).".to_string();
         return halt(ctx, ("idle", why, None));
     }

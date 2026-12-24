@@ -96,15 +96,15 @@ fullops doc stamp --path <경로> [--owner <담당>] [--summary \"<요약>\"] [-
         "rsi",
         "fullops rsi gate
 fullops rsi tick [--dream] [--all]   # --dream: 드리밍 차례면 `rsi dream`까지 이어 한다
-fullops rsi observe [<ID>] [--all]
-fullops rsi add --kind <improve|feature|prune|upstream> --title \"<제목>\" --hypothesis \"<가설>\" --done-when \"<완료 조건>\" [--signal <신호>] [--component <구성요소>] [--handoff [--to <주소> | --self] [--why \"<고른 근거>\"]] [--summary … --next … --end …]
+fullops rsi observe [<ID|rubric>] [--all]
+fullops rsi add --kind <improve|feature|prune|upstream> --title \"<제목>\" --hypothesis \"<가설>\" --done-when \"<완료 조건>\" [--signal <신호>] [--component <구성요소>] [--metric \"<지표>:<목표 단계>|none:<결함|보안|손실|지시> <까닭>\"] [--handoff [--to <주소> | --self] [--why \"<고른 근거>\"]] [--summary … --next … --end …]
 fullops rsi handoff <ID> [--to <주소> | --self] [--why \"<고른 근거>\"] [--summary … --next … --end …]
-fullops rsi check <ID> [--decision <결정 ID>]
+fullops rsi check <ID|rubric> [--decision <결정 ID>]   # rubric: 기준표의 검사와 사람 승인
 fullops rsi set <ID> --status <adopted|no_effect|regressed|rejected|refuted|dropped|reverted> [--note \"<왜>\"] [--evidence \"<명령과 결과>\"] [--supersede] [--summary … --next … --end …]
 fullops rsi set <ID> --note \"<메모>\" [--summary … --next … --end …]
 fullops rsi land [<ID> --sha <병합 커밋>]
 fullops rsi release <ID> --version <판> --tag <태그>
-fullops rsi record --summary \"<이번 회차에 한 일>\" --next \"<다음 회차에 볼 것>\" --end \"<끝난 이유>\"
+fullops rsi record --summary \"<이번 회차에 한 일>\" --next \"<다음 회차에 볼 것>\" --end \"<끝난 이유>\" [--score <측정 JSON>] [--rubric <기준표 초안>]
     (add·handoff·set·lesson에 이 셋을 모두 함께 주면 그 명령이 성공한 뒤 기록까지 한다)
 fullops rsi dream
 fullops rsi lesson [<L-ID>] [--text \"<한 줄, 200자까지>\"] [--evidence <ID,ID>] [--status <active|retired>] [--note \"<왜>\"] [--summary … --next … --end …]

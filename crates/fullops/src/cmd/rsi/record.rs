@@ -169,6 +169,14 @@ pub(super) fn record_cmd(
             ),
         );
     }
+    // 점수와 기준표 초안은 기록보다 먼저 받는다. 맞지 않으면 기록도 쓰지 않아 고쳐서 다시 부를 수 있다
+    let mut scored = Vec::new();
+    if let Some(path) = opt(opts, "rubric") {
+        scored.push(score::submit_rubric(repo, now, path)?);
+    }
+    if let Some(path) = opt(opts, "score") {
+        scored.push(score::submit(ctx, &v, cfg, now, path)?);
+    }
     let granted = autonomy_now(ctx, cfg, &v.ledger)?;
     let gate = match gate(cfg, &v.ledger, now) {
         Ok(()) => "go",
@@ -226,6 +234,13 @@ pub(super) fn record_cmd(
     if !map.is_empty() {
         observed.push(format!("- {}", map.join("\n- ")));
     }
+    let told: Vec<String> = match scored.is_empty() {
+        true => score::standing_line(&v, cfg).into_iter().collect(),
+        false => scored.iter().map(|r| r.text.clone()).collect(),
+    };
+    if !told.is_empty() {
+        observed.push(format!("\n### 점수\n\n{}", told.join("\n")));
+    }
     let text = render_record(&[
         ("이름", name.clone()),
         ("날짜", super::super::task::date_of(cycle)),
@@ -267,6 +282,14 @@ pub(super) fn record_cmd(
             },
         )?;
     }
+    // 점수로 새로 멈추면 lead에게 한 번 알린다(자동화는 다음 사전 검사에서 말없이 멈춘다)
+    let stopped = scored.iter().find_map(|r| r.stop.clone());
+    if let Some((code, why, _)) = &stopped
+        && let Some(to) = lead_address(&v.state, cfg)
+        && let Err(e) = tell(repo, &to, "status", &format!("RSI 멈춤[{code}]"), why)
+    {
+        ctx.note(&format!("lead에게 멈춤을 알리지 못했습니다: {e}"));
+    }
     // lead 세션에서 돈 회차(`handoff --self`)는 바로 커밋한다
     let landed = match ctx.caller().is_ok_and(|c| c.actor.is_lead()) {
         true => land(repo)?,
@@ -280,8 +303,14 @@ pub(super) fn record_cmd(
                 waiting(repo).len()
             ),
             _ => format!("회차 기록을 `{path}`에 커밋했습니다(push하지 않았습니다)."),
-        } + &map.iter().map(|l| format!("\n{l}")).collect::<String>()),
-        json!({ "map": map, "record": name, "cycle": n, "path": path, "landed": landed > 0, "waiting": waiting(repo).len() }),
+        } + &map.iter().map(|l| format!("\n{l}")).collect::<String>()
+            + &told.iter().map(|l| format!("\n{l}")).collect::<String>()
+            + &match &stopped {
+                Some((code, why, _)) => format!("\nRSI 멈춤[{code}]: {why}"),
+                None => String::new(),
+            }
+            + &format!("\n다음 회차: {gate}")),
+        json!({ "gate": gate, "score": scored.iter().map(|r| &r.value).collect::<Vec<_>>(), "stop": stopped.as_ref().map(|s| s.0), "map": map, "record": name, "cycle": n, "path": path, "landed": landed > 0, "waiting": waiting(repo).len() }),
     );
     Ok(EXIT_OK)
 }
@@ -291,7 +320,9 @@ pub(super) fn record_cmd(
 pub(super) fn land(repo: &Repo) -> Result<usize, CliError> {
     let _lock = lock(repo)?;
     let names = waiting(repo);
-    if names.is_empty() {
+    // 사람이 승인한 기준표도 함께 넣는다
+    let rubric = score::rubric_to_land(repo);
+    if names.is_empty() && rubric.is_none() {
         return Ok(0);
     }
     std::fs::create_dir_all(repo.root.join(CYCLES))?;
@@ -301,22 +332,46 @@ pub(super) fn land(repo: &Repo) -> Result<usize, CliError> {
             repo.root.join(CYCLES).join(name),
         )?;
     }
-    let paths: Vec<String> = names.iter().map(|n| format!("{CYCLES}/{n}")).collect();
+    let mut paths: Vec<String> = names.iter().map(|n| format!("{CYCLES}/{n}")).collect();
+    let mut what = format!("fullops: RSI 회차 기록 {}건", names.len());
+    if let Some(text) = &rubric {
+        std::fs::write(repo.root.join(score::RUBRIC), text)?;
+        paths.push(score::RUBRIC.into());
+        what.push_str(", 승인된 기준표");
+    }
     GitCli::cli(repo.root.clone())
-        .commit_only(&paths, &format!("fullops: RSI 회차 기록 {}건", names.len()))
+        .commit_only(&paths, &what)
         .map_err(|e| CliError::External(format!("회차 기록 커밋을 만들지 못했다: {e}")))?;
     for name in &names {
         let _ = std::fs::remove_file(waiting_dir(repo).join(name));
     }
-    Ok(names.len())
+    Ok(paths.len())
+}
+
+fn on_branch(repo: &Repo) -> bool {
+    let head = fullops_store::head(repo);
+    matches!(head, Ok(fullops_core::model::HeadRef::Branch(_)))
+}
+
+/// lead(나 권한이 켜진 대행)가 RSI 과제를 `route`할 때 기다리는 회차 기록을 함께 커밋한다. 못 해도 `route`는 막지 않는다.
+pub(in crate::cmd) fn land_waiting(ctx: &Ctx, key: &str) {
+    let Ok(repo) = ctx.repo() else { return };
+    if read_ledger(repo).item(key).is_none() || !on_branch(repo) {
+        return;
+    }
+    match land(repo) {
+        Ok(0) => {}
+        Ok(n) => ctx.note(&format!("쌓인 RSI 회차 기록 {n}건을 커밋했습니다.")),
+        Err(e) => ctx.note(&format!(
+            "RSI 회차 기록을 커밋하지 못했습니다: {}",
+            e.message()
+        )),
+    }
 }
 
 pub(super) fn land_cmd(ctx: &Ctx) -> Result<u8, CliError> {
     // 분리된 HEAD에 커밋하면 기록이 어느 브랜치에도 남지 않는다: 자동승인 모드의 대행도 브랜치 위에서만 한다
-    let on_branch = matches!(
-        fullops_store::head(ctx.repo()?)?,
-        fullops_core::model::HeadRef::Branch(_)
-    );
+    let on_branch = on_branch(ctx.repo()?);
     if !ctx.caller()?.actor.is_lead() && !(on_branch && stand_in(ctx, None, "rsi land")?) {
         return halt(
             ctx,

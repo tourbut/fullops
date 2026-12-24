@@ -161,6 +161,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     if !caller.actor.is_lead() && !super::rsi::stand_in(ctx, Some(raw_key.as_str()), "route")? {
         return refuse("RT-01", &[], "lead 세션에서 실행한다");
     }
+    super::rsi::land_waiting(ctx, raw_key.as_str());
     let Ok(key) = TaskKey::new(raw_key.as_str()) else {
         return refuse(
             "RT-02",

@@ -189,6 +189,8 @@ pub(super) fn outlook(
         && cfg.dream_every_cycles > 0
         && since_dream >= cfg.dream_every_cycles
         && work_count(&work, &overflow) > 0;
+    let score = score::outlook(ctx, &v, cfg, now);
+    let dream_due = dream_due && score.stop.is_none();
     let proposed: Vec<&Item> = v
         .ledger
         .items
@@ -212,16 +214,24 @@ pub(super) fn outlook(
         && reachable
         && started_today < cfg.tasks_per_day()
         && in_flight < cfg.max_in_flight
-        && (!candidates.is_empty() || !proposed.is_empty());
-    let next = match (judge.is_empty(), dream_due, can_propose) {
-        (false, _, _) => "judge",
-        (true, true, _) => "dream",
-        (true, false, true) => "propose",
-        (true, false, false) => "stop",
+        && match &score.stop {
+            // 목표에 닿았거나 오르지 않아 멈춰도 점수 밖의 급한 과제는 넘긴다
+            Some(("target" | "flat", ..)) => proposed.iter().any(|i| v.ledger.scores.urgent(&i.id)),
+            _ => !candidates.is_empty() || !proposed.is_empty() || score.work,
+        };
+    // 잴 때가 됐으면(`measure`·`confirm`) 과제를 고르기 전에 잰다
+    let todo = score.todo.filter(|_| gated.is_ok());
+    let next = match (judge.is_empty(), todo, dream_due, can_propose) {
+        (false, ..) => "judge",
+        (true, Some(todo), ..) => todo,
+        (true, None, true, _) => "dream",
+        (true, None, false, true) => "propose",
+        (true, None, false, false) => "stop",
     };
     // 판정 뒤 같은 회차에서 이어 할 일. 다시 `tick`하면 새 회차가 열리므로 여기서 알린다
-    let then = match (next, can_propose) {
-        ("judge", true) => "propose",
+    let then = match (next, todo, can_propose) {
+        ("judge", Some(todo), _) => todo,
+        ("judge", None, true) => "propose",
         _ => "stop",
     };
     // 교훈: 드리밍이 다듬은 색인(위 LESSON_MAX줄)과, 아직 교훈에 들지 않은 반증·악화·무효 가설.
@@ -282,6 +292,7 @@ pub(super) fn outlook(
             "과제 선택 권한: agent(사람 승인 유닉스 초 {at}). 고르고 배정하고 버리는 판단을 사람에게 묻지 않습니다. 근거는 `handoff --why`와 `set --note`로 레저에 남깁니다."
         ));
     }
+    out.extend(score.lines.iter().cloned());
     for t in &tracks {
         let verdict = t.judge.as_ref().map(|j| format!(", 판정 {}", j.verdict));
         let bad = t.check.as_ref().map_or(0, Check::blocking);
@@ -317,6 +328,7 @@ pub(super) fn outlook(
             held(i.signal.as_deref(), &v.signals, now)
         ));
         out.push(told(&i.hypothesis, &i.done_when, i.note.as_deref()));
+        out.extend(score::aim_line(&v.ledger, &i.id).map(|a| format!("  {a}")));
     }
     for i in &upstream {
         out.push(format!(
@@ -376,6 +388,7 @@ pub(super) fn outlook(
             "now": now, "go": gated.is_ok(), "next": next, "then": then, "lead": lead, "budget": budget,
             "level": { "n": cfg.level(), "kinds": cfg.kinds(), "web": cfg.web_research(), "guide": cfg.level_guide() },
             "autonomy": if granted.is_ok() { "agent" } else { "off" },
+            "score": score.value,
             "in_flight": tracks, "judge": judge, "proposed": proposed, "upstream": upstream,
             "candidates": candidates, "lessons": lessons, "gains": v.ledger.gains(),
             "dream": { "due": dream_due, "cycles_since": since_dream, "work": work_count(&work, &overflow) },
