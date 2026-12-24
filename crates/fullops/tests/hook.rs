@@ -979,6 +979,158 @@ fn x06_waits_for_an_open_review_or_decision_on_the_task() {
     );
 }
 
+/// X-06: 보고 뒤에 같은 역할로 보낸 재작업이 살아 있거나, 백그라운드 `fullops merge`가 push 전 lint를 도는 중이면 막지 않는다.
+#[test]
+fn x06_waits_for_rework_and_for_its_own_merge() {
+    let h = Hooks::new(&Setup::default());
+    let (dev, lead) = (h.sb.path("dev"), h.sb.path("lead"));
+    let sha = h.commit("dev", "src/a.py", "print(1)\n");
+    let done = json!({"how": "done", "outcome": "succeeded", "message": "msg_1", "at": 20});
+    let set = |rework: Value| {
+        h.set_state(json!({"v": 1,
+            "runs": [run_of("run_1", "lead", None)],
+            "dispatches": [
+                dispatch("ctx_1", "run_1", "term_1", &dev, json!({"settled": done})),
+                dispatch("ctx_2", "run_1", "term_2", &dev, rework),
+            ],
+            "completions": [{"id": "msg_1", "dispatch": "ctx_1", "key": "A-1", "role": "dev", "branch": "fullops/dev",
+                "sha": sha, "sha_source": "done", "outcome": "succeeded", "received_at": 20}]}));
+    };
+    let show = |liveness: &str| {
+        h.sb.orca_rule(json!({"when": ["worker-show", "ctx_2"], "times": 1,
+            "stdout": {"ok": true, "result": orca_shapes::worker("run_1", "ctx_2", "task", "term_2", false, liveness)}}));
+    };
+    let x06 = |out: &Value| reason(out).contains("X-06");
+    set(json!({"purpose": "fix", "started_at": 30}));
+    show("live");
+    assert!(!x06(&h.stop("lead", "r1", &[])), "재작업 중");
+    show("exited");
+    assert!(x06(&h.stop("lead", "r2", &[])), "죽은 재작업");
+    for (sid, other) in [
+        ("r3", json!({"purpose": "fix", "started_at": 15})),
+        (
+            "r4",
+            json!({"purpose": "build", "started_at": 30, "role": "art"}),
+        ),
+        (
+            "r5",
+            json!({"purpose": "build", "started_at": 30, "key": "B-1"}),
+        ),
+    ] {
+        set(other);
+        show("live");
+        assert!(
+            x06(&h.stop("lead", sid, &[])),
+            "{sid}: 이 보고를 고치는 배정이 아니다"
+        );
+    }
+
+    // 로컬 기준 브랜치까지 병합했고 push가 남았다
+    set(json!({"purpose": "review", "settled": done}));
+    h.sb.git_ok(&lead, &["merge", "-q", "--no-edit", &sha]);
+    let stop = |sid: &str, command: &str| {
+        let task = json!([{"id": "b1", "type": "shell", "status": "running", "command": command}]);
+        let more = json!({"background_tasks": task});
+        x06(&h.claude("lead", sid, "Stop", more, &[]))
+    };
+    let merge = "fullops merge A-1 2>&1 | tail -5";
+    assert!(stop("m1", merge), "lint가 돌지 않는다");
+    let lock = h.repo("lead").lint_dir().join("lock");
+    std::fs::create_dir_all(lock.parent().unwrap()).unwrap();
+    let held = fullops_store::lock::acquire(&lock, std::time::Duration::from_secs(1)).unwrap();
+    assert!(!stop("m2", merge), "병합 lint 중");
+    assert!(stop("m3", "npm run dev"), "기다릴 명령이 없다");
+    drop(held);
+}
+
+/// X-07: 사람의 답을 기다리는 과제와 앞 과제의 리뷰를 기다리는 과제는 이어 갈 일로 치지 않는다. 말뿐인 기다림은 막는다.
+#[test]
+fn x07_waits_only_for_recorded_reasons() {
+    let h = Hooks::new(&Setup::default());
+    let (dev, lead) = (h.sb.path("dev"), h.sb.path("lead"));
+    let sha = h.commit("dev", "src/a.py", "print(1)\n");
+    let plan = |status: &str| {
+        h.sb.write(
+            &lead.join(".fullops/PLANS.md"),
+            &format!("# 현재 작업\n\n| 과제 키 | 목표 | 담당 | 상태 | 지시서·원천 링크 |\n|---|---|---|---|---|\n| B-1 | 목표 | dev | {status} | 사용자 지시 |\n"),
+        );
+    };
+    plan("대기");
+    h.prompt("lead", "human", "이어서 해 줘");
+    let stop = |sid: &str| {
+        let more = json!({"last_assistant_message": "답을 기다립니다"});
+        reason(&h.claude("lead", sid, "Stop", more, &[])).to_string()
+    };
+    let decision = |more: Value| {
+        // 사람의 마지막 말보다 뒤에 물었다
+        let mut d = json!({"id": "D001", "key": "B-1", "question": "어느 쪽?", "origin": "user",
+            "asked_at": 4_000_000_000_i64, "status": "open"});
+        d.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        h.set_state(json!({"v": 1, "decisions": [d]}));
+    };
+    h.set_state(json!({"v": 1}));
+    assert!(stop("said").contains("X-07"), "말뿐인 기다림");
+    decision(json!({}));
+    assert!(!stop("open").contains("X-07"), "열린 결정");
+    for (sid, more) in [
+        ("closed", json!({"status": "answered"})),
+        ("expired", json!({"expires_at": 5})),
+        ("other", json!({"key": "C-1"})),
+        ("spoken", json!({"asked_at": 5})),
+        ("card", json!({"card": "c1"})),
+    ] {
+        decision(more);
+        assert!(stop(sid).contains("X-07"), "{sid}");
+    }
+
+    // 앞 과제 A-1이 보고됐고 아직 병합되지 않았다
+    plan("대기 선행: A-1");
+    let done = json!({"how": "done", "outcome": "succeeded", "message": "msg_1", "at": 20});
+    let hold = json!({"reason": "순서", "owner": "lead", "resume": "나중에", "at": 30});
+    for (sid, review, liveness, hold, rule) in [
+        ("live", json!({}), "live", Value::Null, ""),
+        ("dead", json!({}), "exited", Value::Null, "FullOps[X-06]"),
+        (
+            "over",
+            json!({"settled": done}),
+            "live",
+            Value::Null,
+            "FullOps[X-06]",
+        ),
+        (
+            "held",
+            json!({"settled": done}),
+            "live",
+            hold,
+            "FullOps[X-07]",
+        ),
+    ] {
+        let mut second = dispatch("ctx_2", "run_1", "term_2", &dev, review);
+        second["purpose"] = json!("review");
+        // 닫힌 Run이라 X-05는 걸리지 않는다
+        let mut run = run_of("run_1", "lead", None);
+        run["closed_at"] = json!(40);
+        h.set_state(json!({"v": 1,
+            "runs": [run],
+            "dispatches": [dispatch("ctx_1", "run_1", "term_1", &dev, json!({"settled": done})), second],
+            "completions": [{"id": "msg_1", "dispatch": "ctx_1", "key": "A-1", "role": "dev", "branch": "fullops/dev",
+                "sha": sha, "sha_source": "done", "outcome": "succeeded", "received_at": 20, "hold": hold}]}));
+        h.sb.orca_rule(json!({"when": ["worker-show", "ctx_2"], "times": 1,
+            "stdout": {"ok": true, "result": orca_shapes::worker("run_1", "ctx_2", "task", "term_2", false, liveness)}}));
+        let ready = h.sb.cli(&lead, &["plan", "ready"]);
+        assert!(
+            ready.stdout.contains("B-1"),
+            "{sid}: {}{}",
+            ready.stdout,
+            ready.stderr
+        );
+        let text = stop(sid);
+        assert_eq!(text.split(": ").next(), Some(rule), "{sid}: {text}");
+    }
+}
+
 #[test]
 fn worker_stop_rules_follow_state() {
     let h = Hooks::new(&Setup::default());
@@ -2114,6 +2266,48 @@ fn commit_gate_sees_the_whole_repo_from_a_subfolder() {
     }
 }
 
+/// T-09: 같은 명령이 커밋 앞에서 캡처를 지우거나 보고서에 링크를 적으면 그 결과로 본다. 확실하지 않으면 전처럼 막는다.
+#[test]
+fn commit_gate_follows_what_the_same_command_did() {
+    let h = Hooks::new(&Setup::default());
+    let dev = h.sb.path("dev");
+    let qa = ".fullops/tasks/A-1/qa";
+    h.sb.write(&dev.join(qa).join("report.md"), "# A-1 test report\n");
+    h.sb.write(&dev.join(qa).join("shot.png"), "PNG");
+    let root = path_text(&dev);
+    let link = |mark: &str, text: &str| format!("cat {mark} {qa}/report.md <<'EOF'\n{text}\nEOF\n");
+    let commit = "git add -A && git commit -m qa";
+    for command in [
+        format!("rm -f {qa}/shot.png && {commit}"),
+        format!("cd \"{root}\" && rm -f {qa}/shot.png; {commit}"),
+        format!("{}{commit}", link(">>", "![화면](shot.png)")),
+        format!("{}{commit}", link(">", "![화면](shot.png)")),
+    ] {
+        assert_eq!(h.bash("dev", "s", &command), json!({}), "{command}");
+    }
+    let refused = |command: &str| {
+        let out = h.bash("dev", "s", command);
+        assert!(
+            reason(&out).starts_with("FullOps[T-09]"),
+            "{command}: {out}"
+        );
+    };
+    for command in [
+        format!("rm -f {qa}/other.png && {commit}"),
+        format!("rm -f {qa}/shot.png; node shot.mjs; {commit}"),
+        format!("{commit}; rm -f {qa}/shot.png"),
+        format!("cd src; rm -f {qa}/shot.png; {commit}"),
+        format!("{}{commit}", link(">>", "캡처는 나중에")),
+        // 다른 과제의 보고서에 적었다
+        format!("{}{commit}", link(">>", "shot.png").replace("A-1", "B-1")),
+    ] {
+        refused(&command);
+    }
+    // 이미 스테이지에 오른 캡처는 파일만 지워서는 커밋에서 빠지지 않는다
+    h.sb.git_ok(&dev, &["add", "-A"]);
+    refused(&format!("rm -f {qa}/shot.png; git commit -m qa"));
+}
+
 /// 감시 스레드: stdin이 끝나지 않으면 내부 기한 뒤에 그 호스트의 통과 글을 내고 종료 코드 0으로 끝난다.
 /// `--event`로 이벤트를 아는 agy는 그 이벤트의 내부 기한(PreToolUse 4초)을 쓴다: 등록 타임아웃(8초)보다 먼저 답한다.
 #[test]
@@ -2284,6 +2478,54 @@ fn risky_git_is_refused_to_workers() {
         "git branch -d old",
     ] {
         assert_eq!(shell("dev", command), json!({}), "{command}");
+    }
+}
+
+/// T-20: 이 워크트리에서 커밋했고 기준 브랜치에 병합된 브랜치는 지워도 된다. 하나라도 확인되지 않으면 막는다.
+#[test]
+fn a_worker_may_delete_its_own_merged_branch() {
+    let h = Hooks::new(&Setup::default());
+    let (dev, lead) = (h.sb.path("dev"), h.sb.path("lead"));
+    let git = |args: &[&str]| h.sb.git_ok(&dev, args);
+    for name in ["merged", "open"] {
+        git(&["switch", "-q", "-c", name]);
+        h.commit("dev", &format!("src/{name}.py"), "x = 1\n");
+        git(&["switch", "-q", "fullops/dev"]);
+    }
+    // 남의 브랜치: 병합됐지만 이 워크트리가 커밋하지 않았다
+    h.sb.git_ok(&lead, &["merge", "-q", "--no-edit", "merged"]);
+    h.sb.git_ok(&lead, &["branch", "theirs"]);
+    let refused = |command: &str| {
+        let out = h.bash("dev", "s", command);
+        assert!(
+            reason(&out).starts_with("FullOps[T-20]"),
+            "{command}: {out}"
+        );
+    };
+    refused("git branch -D merged"); // 아직 push 전이다: 원격 기준 브랜치에 없다
+    h.sb.git_ok(&lead, &["push", "-q", "origin", "main"]);
+    let root = path_text(&dev);
+    for command in [
+        "git branch -D merged".to_string(),
+        "git fetch -q origin && git switch -q --detach origin/main && git branch -D merged".into(),
+        format!("cd \"{root}\" && git branch -D merged 2>&1 | tail -1; git status -sb"),
+    ] {
+        assert_eq!(h.bash("dev", "s", &command), json!({}), "{command}");
+    }
+    for command in [
+        "git branch -D open",
+        "git branch -D merged open",
+        "git branch -D theirs",
+        "git branch -D fullops/dev",
+        "git branch -D main",
+        "git branch -D missing",
+        "git branch -D merged && git push --force origin fullops/dev",
+        "git branch -D merged; git reset --hard origin/main",
+        "git switch merged && git commit -qam x; git branch -D merged",
+        "cd ../other && git branch -D merged",
+        "git -C ../lead branch -D merged",
+    ] {
+        refused(command);
     }
 }
 
@@ -2589,6 +2831,47 @@ fn x03_waits_for_a_background_result_the_host_reports() {
         let text = stop(sid, extra);
         assert!(text.starts_with("FullOps[X-03]: "), "{sid}: {text}");
     }
+}
+
+/// X-03: 결과를 기다리는 명령은 처음 본 뒤 한 시간까지만 봐준다. 하위 에이전트에는 한계가 없고, 끝난 작업은 지운다.
+#[test]
+fn x03_stops_waiting_for_a_command_after_the_limit() {
+    let h = Hooks::new(&Setup::default());
+    let live = orca_shapes::worker("run_9", "ctx_9", "task_9", "term_9", false, "live");
+    h.sb.orca_rule(json!({"when": ["worker-show"], "stdout": {"ok": true, "result": live}}));
+    h.prompt("dev", "s", PREAMBLE);
+    let sid = SessionId::new("s").unwrap();
+    let task = |id: &str, kind: &str| json!({"id": id, "type": kind, "status": "running", "command": "until [ -f never.txt ]; do sleep 5; done; cat never.txt"});
+    let stop = |tasks: Vec<Value>| {
+        let more = json!({"background_tasks": tasks});
+        reason(&h.claude("dev", "s", "Stop", more, &[])).to_string()
+    };
+    let waits = || {
+        let session = fullops_store::read_session(&h.repo("dev"), &sid).yes();
+        session.flatten().unwrap().waits
+    };
+    let age = |seconds: i64| {
+        fullops_store::update_session(&h.repo("dev"), &sid, fullops_store::CLI_WAIT, |s| {
+            for at in s.waits.values_mut() {
+                *at -= seconds;
+            }
+        })
+        .unwrap();
+    };
+    assert_eq!(stop(vec![task("b1", "shell")]), "");
+    let first = waits()["b1"];
+    age(3000);
+    assert_eq!(stop(vec![task("b1", "shell")]), "", "한계 안");
+    assert!(waits()["b1"] <= first - 3000, "처음 본 시각을 지킨다");
+    age(700);
+    assert!(stop(vec![task("b1", "shell")]).starts_with("FullOps[X-03]"));
+    // 새로 띄운 명령과 하위 에이전트는 기다림이다
+    assert_eq!(stop(vec![task("b1", "shell"), task("b2", "shell")]), "");
+    age(9000);
+    assert_eq!(stop(vec![task("b1", "shell"), task("a1", "subagent")]), "");
+    assert_eq!(waits().keys().collect::<Vec<_>>(), ["b1"]);
+    stop(vec![]);
+    assert!(waits().is_empty());
 }
 
 /// X-03: Orca에서 이 배정의 질문이 답 없이 열려 있음을 확인했을 때만 기다리게 둔다. 그 밖에는 전처럼 막는다.

@@ -98,6 +98,17 @@ orca plugin install tourbut.fullops-panel    # 코드를 실행하는 플러그�
 
 설치만으로는 아무 레포에서도 동작하지 않는다. 레포마다 `setup-fullops` 스킬로 켠다(`fullops init`). Python판(`fullops-squad` 1.24.0)을 쓰던 레포는 `fullops migrate --from-python`으로 넘어온다. 2.0.x에서 쓰던 레포(레포 폴더가 `.fullops-squad/`다)는 `fullops migrate --layout`으로 레포 폴더를 `.fullops/`로 옮긴다(그 전에는 hook과 명령이 돌지 않고 옮기라는 안내만 나온다). 두 플러그인은 이름과 활성 표식이 달라 한 PC에 함께 있어도 서로 간섭하지 않는다.
 
+### 첫 과제까지
+
+켤 레포의 기본 브랜치에서 한다. 명령은 Claude Code 세션이 부르는 꼴이고, 사람은 `setup-fullops`를 부탁한 뒤 할 일을 말하면 된다.
+
+1. `fullops init --roles coor,dev --kind coor=coordinator`. 만든 파일을 커밋하고 push한다. 역할 브랜치 `fullops/<역할>`은 원격에 생긴다.
+2. Orca에서 `fullops/dev` 브랜치를 체크아웃한 워크트리를 만든다.
+3. 새 세션에서 `fullops status`가 `역할: lead`를 내는지 본다.
+4. `fullops route A-1 --request "<요청>" --class direct --role dev --reason "<근거>"` → `fullops task new --role dev --key A-1 --goal "<한 줄>"` → 인박스 본문을 채운다.
+5. `fullops dispatch A-1 --role dev --agent claude --model <모델> --effort medium`. worker가 구현하고 `fullops done --lint`로 보고한다.
+6. `fullops wait --run <R>`로 보고를 받고 `fullops merge A-1`로 병합한다.
+
 ## 갱신과 디렉터리판
 
 - 갱신은 새 패키지로 `fullops install`을 다시 실행하는 것이다(npx로는 `npx --yes github:tourbut/fullops install`의 `install` 대신 `update`). agy에는 갱신 명령이 없고 grok의 로컬 경로 설치는 자동 갱신되지 않으므로 두 호스트는 이 명령으로만 갱신된다. 레포 적용은 `update-fullops` 스킬(`fullops upgrade`)을 따른다.

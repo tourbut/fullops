@@ -1,10 +1,15 @@
 //! 진행 중인 백그라운드 명령이 끝이 있는 결과(시험, 빌드, 검사, CI, 폴링)를 기다리는 것인가. X-01과 X-03이 헛막지 않는 근거다.
 //! 모르는 것이 하나라도 있으면 아니라고 답한다: 개발 서버, `tail -f`, 모르는 스크립트는 끝나지 않을 수 있다.
+//! 글만 보고는 끝나는지 다 가릴 수 없다(영영 생기지 않을 파일을 기다리는 반복). 그래서 `WAIT_LIMIT`이 모든 명령에 함께 걸린다.
 
 use crate::model::Dialect;
 use crate::shell::{
     KEYWORDS, PREFIXES, Token, after_options, command_name, is_assignment, script, split, var_name,
 };
+
+/// 명령 하나를 결과 대기로 봐주는 시간(초). fullops가 그 작업을 처음 본 Stop부터 센다(호스트는 시작 시각을 주지 않는다).
+/// 2026-11~12의 세션 기록에서 끝까지 돈 백그라운드 명령 가운데 결과 대기는 p99 38분, 가장 긴 것이 55분(CI 폴링)이다.
+pub const WAIT_LIMIT: i64 = 60 * 60;
 
 /// 결과를 내지 않지만 스스로 끝나는 조각.
 const SMALL: &[&str] = &[
@@ -145,6 +150,49 @@ fn after_flags<'a>(mut args: &'a [Token], valued: &[&str], plain: &[&str]) -> Op
     Some(args)
 }
 
+/// Go의 기간 표기(`90s`, `1h30m`)를 초로. 읽지 못하면 `None`이다.
+fn go_seconds(text: &str) -> Option<f64> {
+    let (mut total, mut rest) = (0.0, text);
+    while !rest.is_empty() {
+        let unit = rest.find(|c: char| !(c.is_ascii_digit() || c == '.'))?;
+        let (number, tail) = rest.split_at(unit);
+        let end = tail
+            .find(|c: char| c.is_ascii_digit())
+            .unwrap_or(tail.len());
+        let (unit, tail) = tail.split_at(end);
+        let scale = match unit {
+            "h" => 3600.0,
+            "m" => 60.0,
+            "s" => 1.0,
+            "ms" => 0.001,
+            _ => return None,
+        };
+        total += number.parse::<f64>().ok()? * scale;
+        rest = tail;
+    }
+    Some(total)
+}
+
+/// `go test -timeout`이 대기 한계 안인가. 없으면 Go의 기본값 10분이다. 0은 한계 없음이고, 긴 값은 띄워 두는 서버다.
+fn go_ends(args: &[Token]) -> bool {
+    let mut args = args.iter();
+    while let Some(t) = args.next() {
+        let flag = t.text.trim_start_matches('-');
+        let (name, value) = flag.split_once('=').unwrap_or((flag, ""));
+        if !t.text.starts_with('-') || !["timeout", "test.timeout"].contains(&name) {
+            continue;
+        }
+        let value = match value {
+            "" => args.next().map_or("", |v| v.text.as_str()),
+            _ => value,
+        };
+        if !go_seconds(value).is_some_and(|s| s > 0.0 && s <= WAIT_LIMIT as f64) {
+            return false;
+        }
+    }
+    true
+}
+
 enum Kind {
     /// 결과를 내고 끝난다.
     Result,
@@ -180,6 +228,7 @@ fn kind(name: &str, args: &[Token]) -> Kind {
                 && !args
                     .iter()
                     .any(|t| t.text.trim_start_matches('-').starts_with("fuzz"))
+                && go_ends(args)
         }
         "npm" | "pnpm" | "yarn" | "bun" => {
             let valued = [
@@ -293,6 +342,11 @@ fn look(text: &str, dialect: Dialect, depth: u8) -> Option<bool> {
         let mut last = std::mem::take(&mut carried);
         while let Some((first, args)) = rest.split_first() {
             if is_assignment(first) {
+                // `while (x=1)`: 대입만 한 조건은 바뀌지 않는다. `until s=$(…)`는 그 명령의 결과다
+                endless |= args.is_empty()
+                    && matches!(last, "while" | "until")
+                    && !first.text.contains("$(")
+                    && !first.text.contains('`');
                 rest = args;
                 continue;
             }
@@ -301,12 +355,15 @@ fn look(text: &str, dialect: Dialect, depth: u8) -> Option<bool> {
                 let value = args.get(1..).unwrap_or_default();
                 // 한 낱말짜리 실행은 값과 가릴 수 없다. fullops 말고는 실행으로 본다.
                 // 그 이름을 명령으로 부르면(`& $py -m pytest`) 부르는 자리에서 값으로 판정한다
-                let called = commands.iter().any(|tokens| {
-                    tokens
-                        .first()
-                        .is_some_and(|t| t.var && var_name(&t.text) == var_name(&first.text))
-                        && tokens.get(1).is_none_or(|t| t.text != "=")
-                });
+                // 이름을 풀 수 없으면(`$env:LOG`) 불렀는지도 모른다
+                let name = var_name(&first.text);
+                let called = name.is_some()
+                    && commands.iter().any(|tokens| {
+                        tokens
+                            .first()
+                            .is_some_and(|t| t.var && var_name(&t.text) == name)
+                            && tokens.get(1).is_none_or(|t| t.text != "=")
+                    });
                 let runs = |t: &Token| {
                     let path = t.text.to_lowercase();
                     [".exe", ".ps1", ".cmd", ".bat"]
@@ -380,13 +437,20 @@ fn look(text: &str, dialect: Dialect, depth: u8) -> Option<bool> {
             }
             // 끝나지 않는 조건: `while true`, `until false`
             // 끝날 수 있는 조건은 바뀌는 것을 재는 확인뿐이다. `while sleep 30`, `for ((;;))`은 끝을 모른다
-            // `[ 1 ]`처럼 상수 하나만 재는 조건도 바뀌지 않는다
+            // `[ 1 ]`, `[ 1 = 1 ]`처럼 상수만 재는 조건도 바뀌지 않는다. 파일을 재는 것(`-f`, `-nt`)은 바뀐다
+            let operands: Vec<&Token> = args
+                .iter()
+                .filter(|t| !matches!(t.text.as_str(), "]" | "]]"))
+                .collect();
+            let changes = |t: &&Token| {
+                t.var
+                    || ["-nt", "-ot", "-ef"].contains(&t.text.as_str())
+                    || (t.text.len() == 2
+                        && t.text.starts_with('-')
+                        && !["-n", "-z"].contains(&t.text.as_str()))
+            };
             let constant = matches!(name.as_str(), "[" | "[[" | "test")
-                && args
-                    .iter()
-                    .filter(|t| !matches!(t.text.as_str(), "]" | "]]"))
-                    .count()
-                    < 2;
+                && (operands.len() < 2 || !operands.iter().any(changes));
             let settles = PROBES.contains(&name.as_str()) && name != "git" && !constant;
             endless |= matches!(last, "while" | "until") && !settles;
             endless |= name == "for" && args.get(1).is_none_or(|t| t.text != "in");
@@ -456,6 +520,11 @@ mod tests {
             "$npm = \"C:\\nodejs\\npm.cmd\"; & $npm test",
             "$cargo = \"$env:USERPROFILE\\.cargo\\bin\\cargo.exe\"; & $cargo test",
             "$env:PATH = \"C:\\x;$env:PATH\"; fullops lint *> C:\\t\\l.log; \"exit $LASTEXITCODE\"",
+            "go test -timeout 20m ./...",
+            "go test -timeout=1h ./... && go test -race ./...",
+            "until s=$(gh pr checks 1 --json bucket) && [ -n \"$s\" ]; do sleep 60; done",
+            "while [ ! -s out.txt ]; do sleep 5; done; tail -3 out.txt",
+            "while [ \"$(date -u +%H%M)\" -lt 0850 ]; do sleep 20; done; gh run rerun 1 --failed",
         ] {
             assert!(awaits_result(command), "{command}");
         }
@@ -505,6 +574,16 @@ mod tests {
             "npm test; & \"C:\\Program Files\\app\\server.exe\"",
             "$log = npm run dev; npm test",
             ">dev.log npm run dev; npm test",
+            // 띄워 두는 시험 서버: 스스로 적은 시간 제한이 한계보다 길거나 없다
+            "FIXTURE='m.json' go test -tags integration -run '^TestFixtureServer$' -count=1 -timeout 13h -v ./internal/web > f.log 2>&1",
+            "go test -timeout=0 ./...",
+            "go test -timeout $T ./...",
+            "while (x=1); do cargo test; sleep 60; done",
+            "while x=1; do git fetch; sleep 60; done",
+            "while [ 1 = 1 ]; do cargo test; sleep 60; done",
+            "while [[ a == a ]]; do git fetch; sleep 60; done",
+            "until [ -z x ]; do git fetch; sleep 60; done",
+            "$env:LOG = .\\server.exe; \"exit $LASTEXITCODE\"; npm test",
         ] {
             assert!(!awaits_result(command), "{command}");
         }

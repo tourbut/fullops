@@ -152,6 +152,16 @@ fn run(input: &HookInput, facts: &mut dyn Facts, trace: &mut Vec<RuleTrace>) -> 
         evaluate(&prompt, facts, trace);
         call::effect(Effect::SetPromptFp(fp));
     }
+    if input.event == EventKind::Stop {
+        let seen = facts.session().yes().map(|s| &s.waits);
+        let same = seen.map_or(input.waits.is_empty(), |seen| {
+            seen.len() == input.waits.len() && input.waits.iter().all(|id| seen.contains_key(id))
+        });
+        if !same {
+            call::ensure_session(facts);
+            call::effect(Effect::SeeWaits(input.waits.clone()));
+        }
+    }
     evaluate(input, facts, trace)
 }
 

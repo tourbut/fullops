@@ -57,6 +57,8 @@ pub struct RealFacts {
     head: Option<Known<Sha>>,
     actor: Option<Known<Actor>>,
     changed: Option<Known<ChangeSet>>,
+    /// `tasks/` 아래의 git status. T-09가 커밋 대상과 이미 스테이지에 오른 것을 따로 묻는다.
+    qa_status: Option<Known<Vec<fullops_ext::StatusEntry>>>,
     /// 터미널 핸들로 묶인 dispatch(7.3절 2번). 효과 실행이 세션 파일에 쓴다.
     pub bind: Option<(DispatchId, Option<String>)>,
     /// 이 호출이 계산한 통합 위치(SHA → 위치). `status.json`의 유도값으로 넘긴다.
@@ -88,6 +90,7 @@ impl RealFacts {
             head: None,
             actor: None,
             changed: None,
+            qa_status: None,
             bind: None,
             landings: BTreeMap::new(),
             settled_failed: false,
@@ -440,14 +443,32 @@ impl Facts for RealFacts {
         Known::Yes(landing)
     }
     fn qa_commit_candidates(&mut self, scope: &CommitScope) -> Known<Vec<String>> {
-        let entries = know!(self.git(|g| g.status(Some(layout::tasks_dir()))));
+        if self.qa_status.is_none() {
+            self.qa_status = Some(self.git(|g| g.status(Some(layout::tasks_dir()))));
+        }
+        let entries = know!(self.qa_status.as_ref().unwrap_or(&Known::Unknown("status")));
         Known::Yes(
             entries
-                .into_iter()
+                .iter()
                 .filter(|e| scope.takes(e.index, &e.path))
-                .map(|e| e.path)
+                .map(|e| e.path.clone())
                 .collect(),
         )
+    }
+    fn own_branch(&mut self, name: &str) -> Known<Sha> {
+        let log = std::fs::read(self.repo.git_dir.join("logs/HEAD")).unwrap_or_default();
+        let head = match fullops_store::head(&self.repo) {
+            Ok(HeadRef::Branch(name)) => Some(name),
+            _ => None,
+        };
+        let log = String::from_utf8_lossy(&log);
+        if !fullops_core::committed_here(&log, head.as_deref(), name) {
+            return Known::Unknown("branch");
+        }
+        match self.ref_sha(&format!("refs/heads/{name}")) {
+            Some(sha) => Known::Yes(sha),
+            None => Known::Unknown("branch"),
+        }
     }
     fn orca_settled(&mut self, id: &DispatchId) -> Known<bool> {
         if let Some(known) = self.settled.get(id.as_str()) {

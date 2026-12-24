@@ -2,14 +2,16 @@
 
 use super::decide::{INBOX, TASKS};
 use super::{Effect, Finding, call, hit, hit_case, known};
+use crate::certain::{Step, before_commit, branch_deletes};
 use crate::config::is_code;
 use crate::facts::{CommitScope, Facts};
 use crate::frontmatter::{inbox_of, parse_front_matter};
 use crate::model::{
-    Card, HookInput, Intent, Known, Parallel, RoleId, RouteClass, RunId, TaskKey, ToolKind,
-    TurnKind,
+    Card, Dialect, HookInput, Intent, Known, Landing, Parallel, RoleId, RouteClass, RunId, TaskKey,
+    ToolKind, TurnKind, path_text, same_path,
 };
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 /// 정책 오류에서도 받는 하위 명령(CLI의 복구 명령 목록과 같다).
 const RECOVERY: [&str; 9] = [
@@ -324,11 +326,82 @@ pub(super) fn t09(input: &HookInput, facts: &mut dyn Facts) -> Finding {
             Known::Unknown(_) => {}
         }
     }
+    if !unlinked.is_empty() {
+        settle(command, input, facts, &mut unlinked);
+    }
     if unlinked.is_empty() {
         return Finding::None;
     }
     unlinked.truncate(5);
     hit("", vec![unlinked.join(", ")])
+}
+
+/// 셸 글의 폴더 `dir`(Git Bash의 `/c/…` 포함)이 `from`에서 레포 루트인가.
+fn is_root(dir: &str, from: &Path, facts: &mut dyn Facts) -> bool {
+    let bytes = dir.as_bytes();
+    let drive = bytes.first() == Some(&b'/')
+        && bytes.get(1).is_some_and(u8::is_ascii_alphabetic)
+        && matches!(bytes.get(2), None | Some(b'/'));
+    let dir = match dir.get(1..2).filter(|_| cfg!(windows) && drive) {
+        Some(letter) => format!("{letter}:/{}", dir.get(3..).unwrap_or("")),
+        None => dir.to_string(),
+    };
+    let real = path_text(&facts.real_path(&from.join(dir)));
+    same_path(&real, &path_text(&facts.real_path(&call::root())))
+}
+
+/// T-09: 같은 명령이 커밋 앞에서 지운 캡처와, 방금 쓴 보고서가 링크하는 캡처를 뺀다. 확실히 알 수 없으면 그대로 둔다.
+fn settle(command: &str, input: &HookInput, facts: &mut dyn Facts, unlinked: &mut Vec<String>) {
+    let bash = input
+        .tool
+        .as_ref()
+        .is_some_and(|t| t.kind == ToolKind::Shell(Dialect::Bash));
+    let Some(steps) = before_commit(command).filter(|_| bash) else {
+        return;
+    };
+    // 이미 스테이지에 오른 파일은 지워도 커밋에 남는다
+    let Known::Yes(staged) = facts.qa_commit_candidates(&CommitScope::default()) else {
+        return;
+    };
+    let mut at = input.clone();
+    let mut removed = BTreeSet::new();
+    let mut reports: BTreeMap<String, String> = BTreeMap::new();
+    for step in steps {
+        match step {
+            Step::Move(dir) => {
+                if !is_root(&dir, &at.cwd, facts) {
+                    return;
+                }
+                at.cwd = call::root();
+            }
+            Step::Remove(path) => {
+                removed.extend(call::rel_path(Path::new(&path), &at, facts));
+            }
+            Step::Write { path, append, body } => {
+                let Some(rel) = call::rel_path(Path::new(&path), &at, facts) else {
+                    continue;
+                };
+                let before = match reports.remove(&rel) {
+                    _ if !append => String::new(),
+                    Some(text) => text,
+                    None => match facts.file_text(&call::root().join(&rel)) {
+                        Known::Yes(text) => text.unwrap_or_default(),
+                        Known::Unknown(_) => return,
+                    },
+                };
+                reports.insert(rel, before + &body);
+            }
+        }
+    }
+    unlinked.retain(|path| {
+        let linked = crate::layout::qa_parts(path).is_some_and(|(key, inner)| {
+            let report = crate::layout::qa_report(key);
+            reports
+                .get(&report)
+                .is_some_and(|text| text.contains(inner))
+        });
+        !linked && (!removed.contains(path) || staged.contains(path))
+    });
 }
 
 /// 차수 접미사: `FIX`·`RECHECK`·`RETEST`·`LOWS`·`R<숫자>`(대소문자 무시).
@@ -588,15 +661,58 @@ pub(super) fn t19(input: &HookInput, _facts: &mut dyn Facts) -> Finding {
     Finding::None
 }
 
-/// T-20: worker가 되돌리기 어려운 git 명령(강제 push, `reset --hard`, 강제 브랜치 삭제)을 부른다. lead의 `merge`가 안에서 부르는 git은 hook을 거치지 않는다.
-pub(super) fn t20(_input: &HookInput, _facts: &mut dyn Facts) -> Finding {
-    match call::intents().into_iter().find_map(|intent| match intent {
-        Intent::GitRisk { what } => Some(what),
-        _ => None,
-    }) {
-        Some(what) => hit(what.clone(), vec![format!("`{what}`")]),
-        None => Finding::None,
+/// 이 워크트리가 만들었고 기준 브랜치에 병합된 것이 git으로 확인된 브랜치만 지우는가. 하나라도 모르면 아니다.
+fn deletes_own_merged(calls: usize, input: &HookInput, facts: &mut dyn Facts) -> bool {
+    let Some((ToolKind::Shell(dialect), Some(command))) =
+        input.tool.as_ref().map(|t| (t.kind, t.command.as_deref()))
+    else {
+        return false;
+    };
+    let Some(found) = branch_deletes(command, dialect).filter(|f| f.calls == calls) else {
+        return false;
+    };
+    // 기준 브랜치와 역할 브랜치는 병합됐어도 지우지 않는다
+    let Ok(kept) = facts.config().map(|c| {
+        let roles = c.roles.values().map(|r| r.branch.clone());
+        let mut kept: Vec<String> = roles.chain(c.primary_branch.clone()).collect();
+        kept.extend([c.base.clone(), "main".into(), "master".into()]);
+        kept
+    }) else {
+        return false;
+    };
+    let mut at = input.cwd.clone();
+    for dir in &found.dirs {
+        if !is_root(dir, &at, facts) {
+            return false;
+        }
+        at = call::root();
     }
+    found.names.iter().all(|name| {
+        !kept.iter().any(|k| k.eq_ignore_ascii_case(name))
+            && facts
+                .own_branch(name)
+                .yes()
+                .is_some_and(|sha| facts.landing(&sha) == Known::Yes(Landing::Landed))
+    })
+}
+
+/// T-20: worker가 되돌리기 어려운 git 명령(강제 push, `reset --hard`, 강제 브랜치 삭제)을 부른다. lead의 `merge`가 안에서 부르는 git은 hook을 거치지 않는다.
+/// 이미 병합된 자기 브랜치를 지우는 것은 커밋을 잃지 않으므로 걸리지 않는다.
+pub(super) fn t20(input: &HookInput, facts: &mut dyn Facts) -> Finding {
+    let risks: Vec<String> = call::intents()
+        .into_iter()
+        .filter_map(|intent| match intent {
+            Intent::GitRisk { what } => Some(what),
+            _ => None,
+        })
+        .collect();
+    let Some(what) = risks.first() else {
+        return Finding::None;
+    };
+    if risks.iter().all(|r| r == "git branch -D") && deletes_own_merged(risks.len(), input, facts) {
+        return Finding::None;
+    }
+    hit(what.clone(), vec![format!("`{what}`")])
 }
 
 #[cfg(test)]

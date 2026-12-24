@@ -67,6 +67,10 @@ pub trait Facts {
     fn session_handle(&self) -> Option<String>;
     /// S-06: 설치된 사용자 스킬의 본문. 파일이 없으면 `Yes(None)`.
     fn user_skill(&mut self, name: &str) -> Known<Option<SkillText>>;
+    /// T-20: 이 워크트리가 커밋한 로컬 브랜치의 tip. 브랜치가 없거나 이 워크트리의 커밋이 없으면 `Unknown`이다.
+    fn own_branch(&mut self, _name: &str) -> Known<Sha> {
+        Known::Unknown("branch")
+    }
     /// T-14: 이 세션의 마지막 입력 턴(`human`·Orca 메시지·작업 알림·중계. 하위 에이전트 턴은 뺀다). 기록이 없으면 `Yes(None)`.
     fn last_input_turn(&mut self) -> Known<Option<TurnKind>> {
         Known::Unknown("turns")

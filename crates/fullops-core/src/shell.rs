@@ -708,7 +708,7 @@ struct Scope<'a> {
 }
 
 /// 읽기만 하는 명령. 출력 방향 바꾸기(`>`)가 없을 때만 그렇게 본다.
-const READS: [&str; 23] = [
+const READS: [&str; 32] = [
     "cat",
     "head",
     "tail",
@@ -733,9 +733,19 @@ const READS: [&str; 23] = [
     "join-path",
     "split-path",
     "resolve-path",
+    // 파일로 쓰는 옵션이 없는 것만 둔다(`sort -o`, `diff --output`, `uniq <입력> <출력>`은 뺀다)
+    "jq",
+    "cut",
+    "nl",
+    "tac",
+    "cmp",
+    "du",
+    "sha256sum",
+    "md5sum",
+    "get-filehash",
 ];
 /// 작업 폴더를 옮기는 명령. 옮기기만으로는 쓰지 않는다: 옮긴 뒤의 쓰기를 본다(`classify`).
-const MOVES: [&str; 5] = ["cd", "pushd", "set-location", "sl", "push-location"];
+pub(crate) const MOVES: [&str; 5] = ["cd", "pushd", "set-location", "sl", "push-location"];
 /// 기록 폴더로 옮겨 간 뒤에도 쓰지 않는 조각: 화면에 찍거나 받은 글을 다듬기만 한다. 명령 치환이 든 인자는 모르는 것으로 본다.
 const SHOWS: [&str; 16] = [
     "for",
@@ -880,15 +890,23 @@ fn copies_out(tokens: &[Token], vars: &BTreeMap<String, Option<String>>) -> bool
         && !rsi_record(&dest.text)
 }
 
-/// 읽기만 하는 명령인가: 읽기·옮기기 목록, 또는 제자리 고치기(`-i`·`--in-place`)가 없는 `sed`.
+/// 읽기만 하는 명령인가: 읽기·옮기기 목록, 또는 제자리 고치기(`-i`·`--in-place`)가 없는 `sed`, 찾기만 하는 `find`.
 fn reads(name: &str, tokens: &[Token]) -> bool {
     let in_place = |t: &Token| {
         t.text.starts_with("--in-place")
             || (t.text.starts_with('-') && !t.text.starts_with("--") && t.text.contains('i'))
     };
+    // `find`는 지우거나(`-delete`) 명령을 부르거나(`-exec`, `-ok`) 파일로 쓸(`-fprint`, `-fls`) 수 있다
+    let acts = |t: &Token| {
+        t.var
+            || ["-delete", "-exec", "-ok", "-fprint", "-fls"]
+                .iter()
+                .any(|flag| t.text.starts_with(flag))
+    };
     READS.contains(&name)
         || MOVES.contains(&name)
         || (name == "sed" && !tokens.iter().any(in_place))
+        || (name == "find" && !tokens.iter().any(acts))
 }
 
 /// 명령의 이름(앞 대입과 제어 키워드를 뗀 첫 낱말).
@@ -900,7 +918,7 @@ fn head_name(tokens: &[Token]) -> Option<String> {
 }
 
 /// RSI 기록 폴더로 옮겨 간 뒤의 명령이 쓰는가: 출력 방향 바꾸기나, 읽기·옮기기가 아닌 명령.
-fn writes_after_move(tokens: &[Token]) -> bool {
+pub(crate) fn writes_after_move(tokens: &[Token]) -> bool {
     let quiet = ["2>/dev/null", "2>&1", "2>$null"];
     let redirects = tokens
         .iter()
@@ -1539,6 +1557,10 @@ mod tests {
             "cd D:/w/app/.git/fullops/rsi/records && grep -h '^at:' *.md | tr '\\n' ' '; echo; grep -l done *.md | head",
             "for f in .git/fullops/rsi/records/*; do head -3 $f; done",
             "cp \"$(git rev-parse --git-common-dir)/fullops/rsi/ledger.jsonl\" \"$TEMP/ledger-before.jsonl\"",
+            // 파일로 쓰는 옵션이 없는 읽기
+            "jq -r .id .git/fullops/rsi/ledger.jsonl | sort | uniq -c",
+            "find .git/fullops/rsi -name '*.md' -newer x | head",
+            "sha256sum .git/fullops/rsi/ledger.jsonl; du -sh .git/fullops/rsi",
         ] {
             assert!(!has(command, Bash, Intent::RsiRecord), "{command}");
         }
@@ -1563,6 +1585,14 @@ mod tests {
             "cd .git/fullops/rsi && echo \"$(rm ledger.jsonl)\"",
             "cd .git/fullops/rsi && if true; then rm ledger.jsonl; fi",
             "echo .git/fullops/rsi/ledger.jsonl | xargs rm",
+            "find .git/fullops/rsi -name '*.md' -delete",
+            "find .git/fullops/rsi -type f -exec rm {} +",
+            "find .git/fullops/rsi -fprintf .git/fullops/rsi/ledger.jsonl x",
+            "find .git/fullops/rsi $ACT",
+            "jq . a.json > .git/fullops/rsi/ledger.jsonl",
+            "sort -o .git/fullops/rsi/ledger.jsonl a",
+            "uniq a .git/fullops/rsi/ledger.jsonl",
+            "python read.py .git/fullops/rsi/ledger.jsonl",
             "cp /tmp/x .git/fullops/rsi/ledger.jsonl",
             "cp .git/fullops/rsi/a .git/fullops/rsi/ledger.jsonl > /tmp/o",
             "cp -t .git/fullops/rsi /tmp/a /tmp/b",

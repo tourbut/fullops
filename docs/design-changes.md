@@ -1210,3 +1210,12 @@ PR #97. 재검토 기록은 `docs/rsi-review.md`.
 - 남긴 것: 경로·글 규칙(`sendable_path`·`sendable_text`)과 `repo_path`·`path_refusal`은 `route`가, `ls_tree`·`blob_prefixes`와 `header_summary`·`lint_excludes`는 `lint`가 쓴다.
 - 없어진 명령의 안내. `cmd::REMOVED`에 든 이름을 부르면 없어졌다는 것과 대신 할 일을 한 줄로 내고 종료 코드 1로 끝난다. 2.10.0의 `context`는 이 안내 없이 "모르는 명령"으로 끝났다.
 - 옛 색인(`<git-dir>/fullops/search/`)과 결과(`<git-common-dir>/fullops/explore/`)는 읽지도 지우지도 않는다. `.gitattributes`의 `fullops-explore` 표식은 효과가 없다.
+
+## 31. 기다림의 한계와 헛막힘 줄이기 (2026-12-24)
+
+- X-01·X-03의 결과 대기 명령에 한 시간 한계를 뒀다(`running::WAIT_LIMIT`, 세션 파일 `waits`). 글만 보고는 끝나는 명령인지 다 가릴 수 없다. 한계는 세션 기록의 실측이다: 끝까지 돈 결과 대기는 가장 긴 것이 55분(CI 폴링)이었다.
+- 글로 확실한 넷은 바로 막는다: `go test -timeout`이 0이거나 한 시간을 넘거나 읽을 수 없음, 대입만 하는 반복 조건, 상수만 재는 반복 조건, 이름을 풀 수 없는 PowerShell 변수에 담은 실행.
+- 남는 틈: 한계는 다음 Stop에서만 본다. 끝나지 않는 명령을 걸고 바로 턴을 끝낸 세션은 누가 깨울 때까지 멈춰 있다. 명령을 다시 띄우면 새로 센다.
+- X-06·X-07·T-09·T-20은 기계가 확인하는 기록이나 명령의 글로 확실할 때만 통과한다(7.4·7.5절의 표). 하나라도 모르면 전처럼 막는다.
+- T-18은 파일로 쓰는 옵션이 없는 읽기(`jq`, `cut`, `nl`, `tac`, `cmp`, `du`, `sha256sum`, `md5sum`, `Get-FileHash`)와 찾기만 하는 `find`를 읽기로 본다. 스크립트 실행은 그대로 막는다.
+- squash로 병합한 브랜치는 조상이 아니므로 T-20이 계속 막는다.

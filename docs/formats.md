@@ -502,6 +502,7 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 | `routed` | `TaskKey` 목록 | 이 세션이 분류한 키. 합치기 연산(`Session::add_routed`) | `route` |
 | `blocks` | 객체(규칙 ID → `{ "fp": 글, "turn": 정수 }`) | 한 번 막기 기록. 새 dispatch가 묶이면 비운다(`Session::bind`) | Stop의 BlockOnce |
 | `noticed` | 글 목록 | 세션당 한 번 낸 안내·경고의 키. 합치기 연산(`Session::notice`) | hook |
+| `waits` | 작업 ID → 시각 | 마지막 Stop에 돌던 결과 대기 명령을 처음 본 시각(`Session::see_waits`). 끝난 작업은 지운다. 비면 적지 않는다 | hook(Stop) |
 
 ### 5.2 `sessions/<sid>.seen/<이벤트>`
 
