@@ -82,7 +82,7 @@ on:
       RELEASE_DEPLOY_KEY:
         required: false # 비었으면 push 단계가 멈춘다
 
-  # dist 잡: 마지막 단계(`main 커밋과 태그와 GitHub Release`)를 떼고 만든 것을 넘긴다. tar가 실행 비트를 지킨다
+  # dist 잡: `permissions`의 `contents`를 `read`로 줄이고, 마지막 단계(`main 커밋과 태그와 GitHub Release`)를 떼고 만든 것을 넘긴다. tar가 실행 비트를 지킨다
       - name: 배포본 묶기
         if: ${{ !inputs.dry_run }}
         run: tar cf "$RUNNER_TEMP/dist.tar" dist/native/fullops .claude-plugin/marketplace.json .agents/plugins/marketplace.json orca-catalog.json
@@ -206,6 +206,7 @@ rm -f "$dir/key" "$dir/key.pub"
 앞 조건: 3절의 PR이 main에 병합됐고 그 PR에 `gate`가 통과로 보였다. 릴리스가 돌고 있지 않다.
 
 ```bash
+# 터미널을 닫아 `$dir`이 없으면 4.3의 `rules.json` 만들기를 다시 한다
 id=$(gh api repos/tourbut/fullops/rulesets --jq '.[]|select(.name=="main-protection").id')
 gh api -X PUT "repos/tourbut/fullops/rulesets/$id" --input "$dir/rules.json"
 rm -rf "$dir"

@@ -204,6 +204,10 @@ pub(crate) fn parse(command: &str, dialect: Dialect) -> Option<Line> {
             ';' => {
                 next_command!();
             }
+            // `>|`는 덮어쓰기를 허락하는 `>`다
+            '|' if current
+                .as_ref()
+                .is_some_and(|t| t.text.ends_with('>') && bare_arrow(&t.text)) => {}
             '|' => {
                 next_command!();
                 if at(i + 1) == Some('|') {
