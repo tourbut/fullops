@@ -178,6 +178,10 @@ fn go_ends(args: &[Token]) -> bool {
     let mut args = args.iter();
     while let Some(t) = args.next() {
         let flag = t.text.trim_start_matches('-');
+        // 뒤는 시험 실행본의 인자다
+        if flag == "args" && t.text != flag {
+            break;
+        }
         let (name, value) = flag.split_once('=').unwrap_or((flag, ""));
         if !t.text.starts_with('-') || !["timeout", "test.timeout"].contains(&name) {
             continue;
@@ -313,6 +317,8 @@ fn kind(name: &str, args: &[Token]) -> Kind {
 
 /// 모든 조각을 알면 결과를 기다리는 것인지를, 모르는 조각이 있으면 `None`을 준다.
 fn look(text: &str, dialect: Dialect, depth: u8) -> Option<bool> {
+    // 따옴표 밖 백틱에서는 조각이 끊겨 조건이 비어 보인다: 상수로 치지 않고 시간 한계에 맡긴다
+    let ticks = text.contains('`');
     let (commands, subs) = split(text, dialect)?;
     // 같은 명령 안에서 한 번 대입된 이름의 값
     let value = |name: &str| {
@@ -346,7 +352,7 @@ fn look(text: &str, dialect: Dialect, depth: u8) -> Option<bool> {
                 endless |= args.is_empty()
                     && matches!(last, "while" | "until")
                     && !first.text.contains("$(")
-                    && !first.text.contains('`');
+                    && !ticks;
                 rest = args;
                 continue;
             }
@@ -450,7 +456,7 @@ fn look(text: &str, dialect: Dialect, depth: u8) -> Option<bool> {
                         && !["-n", "-z"].contains(&t.text.as_str()))
             };
             let constant = matches!(name.as_str(), "[" | "[[" | "test")
-                && (operands.len() < 2 || !operands.iter().any(changes));
+                && (operands.len() < 2 || !(ticks || operands.iter().any(changes)));
             let settles = PROBES.contains(&name.as_str()) && name != "git" && !constant;
             endless |= matches!(last, "while" | "until") && !settles;
             endless |= name == "for" && args.get(1).is_none_or(|t| t.text != "in");
@@ -521,6 +527,9 @@ mod tests {
             "$cargo = \"$env:USERPROFILE\\.cargo\\bin\\cargo.exe\"; & $cargo test",
             "$env:PATH = \"C:\\x;$env:PATH\"; fullops lint *> C:\\t\\l.log; \"exit $LASTEXITCODE\"",
             "go test -timeout 20m ./...",
+            "go test ./... -args -timeout 0",
+            "until s=`gh pr checks 1`; do sleep 30; done",
+            "while [ `gh run list | wc -l` -gt 0 ]; do sleep 5; done",
             "go test -timeout=1h ./... && go test -race ./...",
             "until s=$(gh pr checks 1 --json bucket) && [ -n \"$s\" ]; do sleep 60; done",
             "while [ ! -s out.txt ]; do sleep 5; done; tail -3 out.txt",

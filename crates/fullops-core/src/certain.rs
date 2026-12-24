@@ -159,7 +159,14 @@ fn idle(tokens: &[Token]) -> bool {
         }
         "awk" => !tokens
             .iter()
-            .any(|t| writes(t) || t.text.contains("system") || t.text.contains('|')),
+            // 스크립트 파일(`-f`, `--file`)은 읽지 못한다
+            .any(|t| {
+                writes(t)
+                    || t.text.contains("system")
+                    || t.text.contains('|')
+                    || t.text.starts_with("-f")
+                    || t.text.starts_with("--")
+            }),
         name => {
             !crate::shell::KEYWORDS.contains(&name) && name != "for" && !writes_after_move(tokens)
         }
@@ -250,6 +257,11 @@ impl Walk {
     }
 }
 
+/// 갈라 돌리는 것(`||`, 백그라운드 `&`)이 있는가.
+fn forks(text: &str) -> bool {
+    text.contains("||") || text.replace("&&", "").replace(">&", "").contains('&')
+}
+
 /// 첫 `git commit` 앞에서 명령이 옮기고 지우고 쓴 것. 그 앞에 모르는 조각이 하나라도 있으면 `None`이다.
 /// 여럿을 갈라 돌리는 것(`||`, 백그라운드 `&`)도 무엇이 돌았는지 모르므로 `None`이다.
 pub(crate) fn before_commit(command: &str) -> Option<Vec<Step>> {
@@ -262,13 +274,14 @@ pub(crate) fn before_commit(command: &str) -> Option<Vec<Step>> {
             line.is_some_and(|end| split(&rest[..at + end], Dialect::Bash).is_some())
         });
         let head = here.map_or(rest, |at| &rest[..at]);
-        let before = head.split("git commit").next().unwrap_or("");
-        if before.contains("||") || before.replace("&&", "").replace(">&", "").contains('&') {
+        let Some(at) = here else {
+            // 커밋 뒤의 갈래는 상관없다. 글에 여러 번 나오면 마지막 것 앞까지 본다
+            let before = rest.rsplit_once("git commit").map_or(rest, |(b, _)| b);
+            return (!forks(before) && walk.text(rest, None)?).then_some(walk.steps);
+        };
+        if forks(head) {
             return None;
         }
-        let Some(at) = here else {
-            return walk.text(rest, None)?.then_some(walk.steps);
-        };
         let end = at + rest[at..].find('\n')?;
         let mark = rest[at + 2..end].trim();
         // 표식 뒤에 다른 조각이 있으면(`<<EOF | sh`) 본문이 어디로 가는지 모른다
@@ -422,6 +435,9 @@ mod tests {
             "if false; then rm -f a.png; fi; git commit -m x",
             "true || rm -f a.png; git commit -m x",
             "rm -f a.png & git commit -m x",
+            "# git commit 앞\ncd /w || rm -f a.png; git add -A; git commit -m x",
+            "echo git commit; true || rm -f a.png; git add -A; git commit -m x",
+            "rm -f a.png; awk -f gen.awk x; git add -A; git commit -m x",
             "rm -f $A; git commit -m x",
             "rm -f *.png; git commit -m x",
             "rm -rf qa; git commit -m x",

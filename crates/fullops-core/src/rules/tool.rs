@@ -375,7 +375,10 @@ fn settle(command: &str, input: &HookInput, facts: &mut dyn Facts, unlinked: &mu
                 at.cwd = call::root();
             }
             Step::Remove(path) => {
-                removed.extend(call::rel_path(Path::new(&path), &at, facts));
+                if let Some(rel) = call::rel_path(Path::new(&path), &at, facts) {
+                    reports.insert(rel.clone(), String::new());
+                    removed.insert(rel);
+                }
             }
             Step::Write { path, append, body } => {
                 let Some(rel) = call::rel_path(Path::new(&path), &at, facts) else {
@@ -389,6 +392,7 @@ fn settle(command: &str, input: &HookInput, facts: &mut dyn Facts, unlinked: &mu
                         Known::Unknown(_) => return,
                     },
                 };
+                removed.remove(&rel);
                 reports.insert(rel, before + &body);
             }
         }

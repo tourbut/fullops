@@ -147,6 +147,7 @@ fn decode_snake(
         agent_id: text(&v, "agent_id"),
         awaiting: false,
         waits: Vec::new(),
+        merging: false,
     };
     Ok((input, v))
 }

@@ -708,7 +708,7 @@ struct Scope<'a> {
 }
 
 /// 읽기만 하는 명령. 출력 방향 바꾸기(`>`)가 없을 때만 그렇게 본다.
-const READS: [&str; 32] = [
+const READS: [&str; 23] = [
     "cat",
     "head",
     "tail",
@@ -733,7 +733,10 @@ const READS: [&str; 32] = [
     "join-path",
     "split-path",
     "resolve-path",
-    // 파일로 쓰는 옵션이 없는 것만 둔다(`sort -o`, `diff --output`, `uniq <입력> <출력>`은 뺀다)
+];
+/// 파일로 쓰는 옵션이 없는 읽기(`sort -o`, `diff --output`, `uniq <입력> <출력>`은 뺀다). 인자에 명령 치환이 없을 때만 읽기로 본다.
+/// `find`는 넣지 않는다: 고른 경로를 `xargs rm`에 넘기면 그쪽에는 기록 폴더 이름이 없어 가릴 수 없다.
+const PLAIN_READS: [&str; 9] = [
     "jq",
     "cut",
     "nl",
@@ -890,23 +893,17 @@ fn copies_out(tokens: &[Token], vars: &BTreeMap<String, Option<String>>) -> bool
         && !rsi_record(&dest.text)
 }
 
-/// 읽기만 하는 명령인가: 읽기·옮기기 목록, 또는 제자리 고치기(`-i`·`--in-place`)가 없는 `sed`, 찾기만 하는 `find`.
+/// 읽기만 하는 명령인가: 읽기·옮기기 목록, 또는 제자리 고치기(`-i`·`--in-place`)가 없는 `sed`.
 fn reads(name: &str, tokens: &[Token]) -> bool {
     let in_place = |t: &Token| {
         t.text.starts_with("--in-place")
             || (t.text.starts_with('-') && !t.text.starts_with("--") && t.text.contains('i'))
     };
-    // `find`는 지우거나(`-delete`) 명령을 부르거나(`-exec`, `-ok`) 파일로 쓸(`-fprint`, `-fls`) 수 있다
-    let acts = |t: &Token| {
-        t.var
-            || ["-delete", "-exec", "-ok", "-fprint", "-fls"]
-                .iter()
-                .any(|flag| t.text.starts_with(flag))
-    };
+    let runs = |t: &Token| t.text.contains(['`', '(']) && t.var;
     READS.contains(&name)
         || MOVES.contains(&name)
         || (name == "sed" && !tokens.iter().any(in_place))
-        || (name == "find" && !tokens.iter().any(acts))
+        || (PLAIN_READS.contains(&name) && !tokens.iter().any(runs))
 }
 
 /// 명령의 이름(앞 대입과 제어 키워드를 뗀 첫 낱말).
@@ -1559,7 +1556,6 @@ mod tests {
             "cp \"$(git rev-parse --git-common-dir)/fullops/rsi/ledger.jsonl\" \"$TEMP/ledger-before.jsonl\"",
             // 파일로 쓰는 옵션이 없는 읽기
             "jq -r .id .git/fullops/rsi/ledger.jsonl | sort | uniq -c",
-            "find .git/fullops/rsi -name '*.md' -newer x | head",
             "sha256sum .git/fullops/rsi/ledger.jsonl; du -sh .git/fullops/rsi",
         ] {
             assert!(!has(command, Bash, Intent::RsiRecord), "{command}");
@@ -1586,9 +1582,11 @@ mod tests {
             "cd .git/fullops/rsi && if true; then rm ledger.jsonl; fi",
             "echo .git/fullops/rsi/ledger.jsonl | xargs rm",
             "find .git/fullops/rsi -name '*.md' -delete",
-            "find .git/fullops/rsi -type f -exec rm {} +",
-            "find .git/fullops/rsi -fprintf .git/fullops/rsi/ledger.jsonl x",
-            "find .git/fullops/rsi $ACT",
+            "find .git/fullops/rsi -name '*.md' | xargs rm",
+            "rm $(find .git/fullops/rsi -type f)",
+            "for f in $(find .git/fullops/rsi -name '*.md'); do rm $f; done",
+            "find .git/fullops/rsi -type f | while read f; do sed -i s/a/b/ $f; done",
+            "cd .git/fullops/rsi && jq -r \"$(rm ledger.jsonl)\" x",
             "jq . a.json > .git/fullops/rsi/ledger.jsonl",
             "sort -o .git/fullops/rsi/ledger.jsonl a",
             "uniq a .git/fullops/rsi/ledger.jsonl",

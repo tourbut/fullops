@@ -1040,6 +1040,7 @@ fn x06_waits_for_rework_and_for_its_own_merge() {
     let held = fullops_store::lock::acquire(&lock, std::time::Duration::from_secs(1)).unwrap();
     assert!(!stop("m2", merge), "병합 lint 중");
     assert!(stop("m3", "npm run dev"), "기다릴 명령이 없다");
+    assert!(stop("m4", "fullops lint --from main"), "병합이 아니다");
     drop(held);
 }
 
@@ -2298,6 +2299,15 @@ fn commit_gate_follows_what_the_same_command_did() {
         format!("{commit}; rm -f {qa}/shot.png"),
         format!("cd src; rm -f {qa}/shot.png; {commit}"),
         format!("{}{commit}", link(">>", "캡처는 나중에")),
+        // 적은 보고서를 지우거나, 지운 캡처를 다시 만들었다
+        format!(
+            "{}rm -f {qa}/report.md; {commit}",
+            link(">>", "![화면](shot.png)")
+        ),
+        format!(
+            "rm -f {qa}/shot.png; {}{commit}",
+            link(">", "x").replace("report.md", "shot.png")
+        ),
         // 다른 과제의 보고서에 적었다
         format!("{}{commit}", link(">>", "shot.png").replace("A-1", "B-1")),
     ] {
@@ -2863,7 +2873,13 @@ fn x03_stops_waiting_for_a_command_after_the_limit() {
     age(3000);
     assert_eq!(stop(vec![task("b1", "shell")]), "", "한계 안");
     assert!(waits()["b1"] <= first - 3000, "처음 본 시각을 지킨다");
-    age(700);
+    age(-9000);
+    assert!(
+        stop(vec![task("b1", "shell")]).starts_with("FullOps[X-03]"),
+        "처음 본 시각이 미래다"
+    );
+    h.prompt("dev", "s", "이어서");
+    age(9700);
     assert!(stop(vec![task("b1", "shell")]).starts_with("FullOps[X-03]"));
     // 새로 띄운 명령과 하위 에이전트는 기다림이다
     assert_eq!(stop(vec![task("b1", "shell"), task("b2", "shell")]), "");

@@ -110,7 +110,7 @@ fn command_waits(input: &HookInput, facts: &mut dyn Facts) -> bool {
     let seen = facts.session().yes().map(|s| &s.waits);
     let fresh = |id: &String| {
         seen.and_then(|seen| seen.get(id))
-            .is_none_or(|at| now - at < WAIT_LIMIT)
+            .is_none_or(|at| (0..WAIT_LIMIT).contains(&(now - at)))
     };
     input.waits.iter().any(fresh)
 }
@@ -467,7 +467,7 @@ pub(super) fn x06(input: &HookInput, facts: &mut dyn Facts) -> Finding {
             Known::Yes(Landing::MergeLeft) => "병합 남음",
             // 이 세션이 백그라운드로 돌린 `fullops merge`가 push 전 lint를 도는 중이다. 끝나면 호스트가 깨운다
             Known::Yes(Landing::PushLeft)
-                if command_waits(input, facts) && facts.lint_running() =>
+                if input.merging && command_waits(input, facts) && facts.lint_running() =>
             {
                 continue;
             }

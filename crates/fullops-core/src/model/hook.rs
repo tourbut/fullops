@@ -180,6 +180,8 @@ pub struct HookInput {
     pub awaiting: bool,
     /// Stop: 진행 중 작업 가운데 끝이 있는 결과(시험·검사·CI)를 기다리는 명령의 작업 ID. 처음 본 뒤 `running::WAIT_LIMIT`까지만 기다림이다.
     pub waits: Vec<String>,
+    /// Stop: `waits` 가운데 `fullops merge`가 있다(X-06의 병합 lint).
+    pub merging: bool,
 }
 
 /// 셸 명령 하나의 분류(설계 7.4절). `Other`와 `Unparsed`에는 어떤 규칙도 걸리지 않는다.

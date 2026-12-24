@@ -104,6 +104,7 @@ impl Host for Agy {
             agent_id: None,
             awaiting: false,
             waits: Vec::new(),
+            merging: false,
         })
     }
 
