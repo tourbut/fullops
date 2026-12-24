@@ -9,7 +9,7 @@ use crate::facts::Facts;
 use crate::model::{DecisionId, Dialect, HookInput, Known, ToolKind, path_text};
 use crate::shell::{MOVES, PLAIN_READS, READS, SHOWS, command_name, outside_subs};
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// `<git 폴더>/fullops/` 바로 아래에서 사람의 입력과 결정을 증언하는 기록.
 const RECORDS: [&str; 4] = ["turns.jsonl", "state.json", "approval.json", "sessions"];
@@ -1154,17 +1154,23 @@ fn code_relay(code: &str, own: impl Fn(&str) -> Option<String>) -> Option<String
         })
     };
     let receives = |address: &str| {
-        code.match_indices(address).all(|(at, _)| {
-            let before = code[..at].trim_end_matches(gap);
-            let name = &before[before.trim_end_matches(word).len()..];
-            before.ends_with("--to")
-                || (!name.is_empty() && given("--to", name) && !given("--from", name))
-        })
+        // 자리가 많으면 다 보지 않고 막는다: 훅의 기한을 넘기면 통과가 된다
+        code.match_indices(address).nth(64).is_none()
+            && code.match_indices(address).all(|(at, _)| {
+                let before = code[..at].trim_end_matches(gap);
+                let name = &before[before.trim_end_matches(word).len()..];
+                before.ends_with("--to")
+                    || (!name.is_empty() && given("--to", name) && !given("--from", name))
+            })
     };
-    quoted(code).iter().find_map(|text| {
-        let text = text.rsplit("--from").next()?.trim_start_matches([' ', '=']);
-        own(text.split(' ').next()?).filter(|address| !receives(address))
-    })
+    let given: BTreeSet<String> = quoted(code)
+        .iter()
+        .filter_map(|text| {
+            let text = text.rsplit("--from").next()?;
+            own(text.trim_start_matches([' ', '=']).split(' ').next()?)
+        })
+        .collect();
+    given.into_iter().find(|address| !receives(address))
 }
 
 fn relay_name(run: &Run, here: &Here) -> Option<String> {
