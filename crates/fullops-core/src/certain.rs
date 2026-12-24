@@ -320,9 +320,9 @@ pub(crate) fn before_commit(command: &str) -> Option<Vec<Step>> {
 /// `cd <폴더> && … && git commit`: 맨 앞에서 한 번 옮기고 마지막 커밋까지 `&&`로만 이은 명령의 그 폴더.
 /// 바깥 프로그램은 셸의 폴더를 옮기지 못하므로 모르는 프로그램이 끼어도 된다. 셸의 상태를 바꾸는 내장 명령은 안 된다.
 pub(crate) fn joined_from_root(command: &str) -> Option<String> {
-    const SHELL_STATE: [&str; 14] = [
-        "eval", "source", ".", "popd", "alias", "builtin", "command", "exec", "trap", "export",
-        "function", "set", "shopt", "declare",
+    const SHELL_STATE: [&str; 17] = [
+        "eval", "source", ".", "popd", "env", "time", "typeset", "alias", "builtin", "command",
+        "exec", "trap", "export", "function", "set", "shopt", "declare",
     ];
     let (before, _) = command.rsplit_once("git commit")?;
     // 따옴표 안의 글도 세므로 넓게 거른다
@@ -333,7 +333,8 @@ pub(crate) fn joined_from_root(command: &str) -> Option<String> {
     let moves = command
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| MOVES.iter().any(|m| w.eq_ignore_ascii_case(m)));
-    let (commands, subs) = split(command, Dialect::Bash)?;
+    // 커밋 앞의 치환은 위에서 걸렀다. 남은 것은 커밋 메시지의 것이다
+    let (commands, _) = split(command, Dialect::Bash)?;
     let ([first, dir], rest) = commands.split_first().and_then(|(first, rest)| {
         let first: &[Token; 2] = first.as_slice().try_into().ok()?;
         Some((first, rest))
@@ -343,7 +344,7 @@ pub(crate) fn joined_from_root(command: &str) -> Option<String> {
             !t.var && !t.text.contains('=') && !SHELL_STATE.contains(&t.text.as_str())
         })
     };
-    let known = first.text == "cd" && moves.count() == 1 && subs.is_empty();
+    let known = first.text == "cd" && moves.count() == 1;
     (known && !dir.text.starts_with('-') && rest.iter().all(steady))
         .then(|| literal(dir).map(str::to_string))
         .flatten()
@@ -406,7 +407,7 @@ pub(crate) fn only_reads(command: &str, dialect: Dialect) -> bool {
     ];
     // `split`이 두 셸의 문법을 다 읽지는 못한다: here-doc, 주석(`<# #>`), 스크립트 블록, `$'…'`, 치환, 둥근 따옴표가 있으면 모른다
     let odd = [
-        '<', '#', '{', '}', '(', ')', '`', '@', '‘', '’', '‚', '‛', '“', '”', '„',
+        '\r', '<', '#', '{', '}', '(', ')', '`', '@', '‘', '’', '‚', '‛', '“', '”', '„',
     ];
     if command.contains(odd) || command.contains("$'") || command.contains("$\"") {
         return false;

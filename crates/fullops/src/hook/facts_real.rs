@@ -76,14 +76,11 @@ fn defines_agent(dir: &Path, name: &str, depth: usize, left: &mut usize) -> Know
         };
         let text = String::from_utf8_lossy(&text);
         // 정의의 이름은 머리글의 `name:`이다. 파일 이름이 같은 것도 정의로 본다
-        // YAML의 여러 표기(따옴표, 공백, 뒤 주석)를 다 풀지 않고 넓게 본다: 잘못 잡으면 전처럼 막을 뿐이다
-        let wanted = name.to_lowercase();
+        let bare = |s: &str| s.trim().trim_matches(['"', '\'']).trim().to_lowercase();
+        let wanted = bare(name);
         let named = text.lines().any(|line| {
             line.split_once(':').is_some_and(|(key, value)| {
-                key.trim()
-                    .trim_matches(['"', '\''])
-                    .eq_ignore_ascii_case("name")
-                    && value.to_lowercase().contains(&wanted)
+                bare(key) == "name" && bare(value.split(" #").next().unwrap_or(value)) == wanted
             })
         });
         let stem = path.file_stem().map(|s| s.to_string_lossy());

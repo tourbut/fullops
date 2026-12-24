@@ -2701,6 +2701,11 @@ fn reader_agents_need_no_purpose_unless_someone_redefined_them() {
         "---\n\"name\" : Explore # 우리 것\ntools: Edit\n---\n",
     );
     refused(call(json!("Explore"), "이 문서를 읽어 줘"));
+    // 이름이 비슷할 뿐인 정의는 상관없다
+    h.sb.write(
+        &dev.join(".claude/agents/planner.md"),
+        "---\nname: planner\n---\n",
+    );
     assert_eq!(call(json!("Plan"), "이 문서를 읽어 줘"), "");
     h.sb.write(&h.sb.home.join(".claude/agents/Plan.md"), "고친다\n");
     refused(call(json!("Plan"), "이 문서를 읽어 줘"));
@@ -2968,6 +2973,9 @@ fn a_commit_joined_from_the_root_is_judged_by_its_paths() {
         format!("cd \"{root}\" && git add src/a.py && git commit -m a"),
         format!("cd \"{root}\" && rm -f {qa}/shot.png && git add -A && git commit -m a"),
         format!("cd \"{root}\" && cargo fmt && git add src/a.py && git commit -m 'a; b'"),
+        format!(
+            "cd \"{root}\" && git add src/a.py && git commit -q -m \"$(cat <<'EOF'\n제목 (둘; 셋)\n\n본문\nEOF\n)\""
+        ),
     ] {
         assert_eq!(h.bash("dev", "s", &command), json!({}), "{command}");
     }
@@ -2978,6 +2986,8 @@ fn a_commit_joined_from_the_root_is_judged_by_its_paths() {
         format!("cd \"{root}\" && git add src/a.py || true && git commit -m a"),
         format!("cd \"{root}\" && cd src && git add ../.fullops && git commit -m a"),
         "cd .. && git add src/a.py && git commit -m a".to_string(),
+        format!("cd \"{root}\" && env -C {qa} git add shot.png && git commit -m a"),
+        format!("cd \"{root}\" && time source x && git add shot.png && git commit -m a"),
         format!("cd \"{root}\" && eval 'cd {qa}' && git add shot.png && git commit -m a"),
         format!(
             "cd \"{root}\" && git commit -m a && source x && git add shot.png && git commit -m b"
@@ -3036,6 +3046,7 @@ fn a_broken_policy_refuses_powershell_writes_behind_odd_syntax() {
     assert_eq!(run("Get-Content .fullops/fullops.toml"), json!({}));
     for command in [
         "gc a.txt <# note #>; ri -Recurse src",
+        "gc a.txt\rri -Recurse src",
         "gci src | gc -Path:{ri $_.FullName}",
         "echo ’a'’; ri -Recurse src #'",
     ] {

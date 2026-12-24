@@ -435,6 +435,9 @@ pub fn squashed(root: &Path, base: &str, tip: &Sha, until: Instant) -> Known<boo
         let tree = ask!(|g: GitCli| g.rev_parse(&format!("{commit}^{{tree}}")));
         let merged = ask!(|g: GitCli| g.read(&[
             "-c",
+            "core.attributesFile=",
+            NO_ATTRS,
+            "-c",
             "merge.directoryRenames=false",
             "-c",
             "merge.renames=false",
