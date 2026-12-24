@@ -324,7 +324,7 @@ impl Facts for RealFacts {
     }
     fn approval(&mut self) -> Option<Policy> {
         let config = self.config().ok()?.clone();
-        // 이벤트의 git 상한 밖이다: 앞 규칙이 상한을 다 쓴 호출에서 이것을 못 읽으면 작업 트리에서 푼 설정이 그대로 듣는다
+        // 이벤트의 git 상한 밖이다: 앞 규칙이 상한을 다 쓴 호출에서도 읽어야 작업 트리에서 푼 설정과 견준다
         let left = (self.started + SQUASH_LATEST).saturating_duration_since(Instant::now());
         let git = GitCli {
             timeout: APPROVAL_TIMEOUT.min(left),
