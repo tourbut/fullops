@@ -10,6 +10,9 @@ pub const HANDOVER_TEMPLATE: &str = include_str!("../assets/repo/templates/hando
 /// RSI 회차 기록 양식. `rsi record`가 채운다. 레포에 사본을 깔지 않는다(실행본의 글만 쓴다).
 pub const RSI_CYCLE_TEMPLATE: &str = include_str!("../assets/repo/templates/rsi-cycle.md");
 
+/// RSI 기준표의 양식(채점 규칙 포함). `rsi observe rubric`이 기준표가 없는 레포에서 낸다. 레포에 깔지 않는다.
+pub const RSI_RUBRIC_TEMPLATE: &str = include_str!("../assets/repo/templates/rsi-rubric.toml");
+
 /// `.fullops/config/lint.json`의 내장 템플릿. `lint_excludes`의 `template_lint_json` 인자다.
 pub const LINT_JSON: &str = include_str!("../assets/repo/config/lint.json");
 
