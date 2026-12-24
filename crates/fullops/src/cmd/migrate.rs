@@ -28,9 +28,6 @@ use std::path::{Path, PathBuf};
 const PY_MARKER: &str = ".fullops-squad/fullops.json";
 const PY_MARKER_MOVED: &str = ".fullops-squad/fullops.json.py-1.24.0";
 const TOML_MARKER: &str = ".fullops-squad/fullops.toml";
-const TOML_ROLLED_BACK: &str = ".fullops-squad/fullops.toml.rolled-back";
-/// 자리를 옮긴 뒤의 옛 표식(`--finalize`가 `git rm`을 안내한다).
-const PY_MARKER_AT_NEW: &str = ".fullops/fullops.json.py-1.24.0";
 /// 전환을 담는 커밋. 바로 뒤에 자리 옮김 커밋(`relocate::COMMIT`)이 온다.
 const SWITCH_COMMIT: &str = "fullops: Python판에서 전환";
 const PY_BLOCK: (&str, &str) = ("<!-- fullops-squad:start -->", "<!-- fullops-squad:end -->");
@@ -45,7 +42,6 @@ const PY_STATE_DIRS: [&str; 5] = [
 const FLOW_NODES: [&str; 9] = [
     "intent", "design", "assign", "build", "report", "review", "merge", "qa", "done",
 ];
-const ROLLBACK_RECORD: &str = "migrate.json";
 const IGNORE_REL: &str = ".fullops-squad/.gitignore";
 /// 새 템플릿이 없는 1.24.0 템플릿 문서. 남은 Python판 명령만 알린다.
 const PY_ONLY_DOCS: [&str; 1] = ["docs/evaluations/scenarios/README.md"];

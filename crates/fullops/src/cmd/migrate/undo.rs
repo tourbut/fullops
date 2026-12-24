@@ -2,6 +2,9 @@
 
 use super::*;
 
+const TOML_ROLLED_BACK: &str = ".fullops-squad/fullops.toml.rolled-back";
+const ROLLBACK_RECORD: &str = "migrate.json";
+
 pub(super) fn record_path(common: &Path) -> PathBuf {
     common.join("fullops/py-backup").join(ROLLBACK_RECORD)
 }
@@ -33,7 +36,7 @@ pub(super) fn interrupted(root: &Path, common: &Path) -> bool {
 }
 
 /// 전환 뒤 사람이 고친 글에서 전환이 넣은 것만 뺀다(엔트리 문서의 블록, `.gitignore`의 줄). 그 밖의 파일은 `None`이다.
-pub(super) fn patch_back(rel: &str, text: &str, before: &str) -> Option<String> {
+fn patch_back(rel: &str, text: &str, before: &str) -> Option<String> {
     if assets::ENTRY_DOCS.contains(&rel) {
         let new = init::block_span(text, assets::BLOCK_START, assets::BLOCK_END).ok()??;
         let old = init::block_span(before, PY_BLOCK.0, PY_BLOCK.1)

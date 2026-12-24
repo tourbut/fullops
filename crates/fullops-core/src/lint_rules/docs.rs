@@ -2,12 +2,14 @@
 
 use super::*;
 
+// ---- 문서 front matter ----
+
 /// 문서 상태 어휘(설계 8.12절).
 pub const DOC_STATUSES: [&str; 3] = ["draft", "review", "approved"];
-pub(super) const DOC_REQUIRED: [&str; 6] = ["id", "title", "status", "updated", "owner", "summary"];
-pub(super) const DOC_LISTS: [&str; 3] = ["tasks", "upstream", "downstream"];
+const DOC_REQUIRED: [&str; 6] = ["id", "title", "status", "updated", "owner", "summary"];
+const DOC_LISTS: [&str; 3] = ["tasks", "upstream", "downstream"];
 /// front matter를 쓰는 순서. 모르는 키는 그 뒤에 이름순이다.
-pub(super) const DOC_ORDER: [&str; 10] = [
+const DOC_ORDER: [&str; 10] = [
     "id",
     "title",
     "status",
@@ -19,7 +21,7 @@ pub(super) const DOC_ORDER: [&str; 10] = [
     "downstream",
     "summary",
 ];
-pub(super) fn value<'a>(fm: &'a FrontMatter, name: &str) -> Option<&'a FmValue> {
+fn value<'a>(fm: &'a FrontMatter, name: &str) -> Option<&'a FmValue> {
     fm.fields.iter().find(|(n, _)| n == name).map(|(_, v)| v)
 }
 
@@ -40,12 +42,12 @@ pub fn document_status<'a>(fm: &'a FrontMatter, doc_id: Option<&str>) -> Option<
         .or_else(|| fm.get("status"))
 }
 
-pub(super) fn is_doc_id(text: &str) -> bool {
+fn is_doc_id(text: &str) -> bool {
     let b = text.as_bytes();
     b.len() == 3 && b[0] == b'D' && b[1].is_ascii_digit() && b[2].is_ascii_digit()
 }
 
-pub(super) fn is_date(text: &str) -> bool {
+fn is_date(text: &str) -> bool {
     let b = text.as_bytes();
     b.len() == 10
         && b.iter().enumerate().all(|(i, c)| {

@@ -26,7 +26,7 @@ pub(super) fn old_bin_name(at: i64) -> String {
 }
 
 /// 옛 실행본을 옮겨 둘 빈 자리. 같은 초에 두 번 바꿔도 실행 중일 수 있는 옛 파일을 덮지 않게 시각을 올려 찾는다.
-pub(super) fn old_bin_path(bin_dir: &Path) -> PathBuf {
+fn old_bin_path(bin_dir: &Path) -> PathBuf {
     let now = fullops_store::now();
     (now..now + 60)
         .map(|at| bin_dir.join(old_bin_name(at)))
@@ -34,7 +34,7 @@ pub(super) fn old_bin_path(bin_dir: &Path) -> PathBuf {
         .unwrap_or_else(|| bin_dir.join(old_bin_name(now)))
 }
 
-pub(super) fn same_file(a: &Path, b: &Path) -> bool {
+fn same_file(a: &Path, b: &Path) -> bool {
     matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
 }
 
@@ -52,7 +52,7 @@ pub(super) fn swap_in(new: &Path, place: &Path, old: &Path) -> io::Result<()> {
 }
 
 /// 바꿔 넣은 실행본이 `--version`에 답해야 하는 시간.
-pub(super) const START_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
+const START_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// `command`가 `limit` 안에 성공으로 끝나는가. 끝나지 않으면 끝내 보되 기다리지 않는다(시작 전에 붙잡힌 프로세스는 끝나지도 않는다).
 pub(super) fn starts(command: &mut std::process::Command, limit: std::time::Duration) -> bool {
@@ -115,7 +115,7 @@ pub(super) fn kept_source(root: &Path) -> io::Result<Option<PathBuf>> {
 
 /// 통합 패키지를 보관 자리로 복사한다. npx 캐시처럼 지워질 수 있는 폴더를 `install.json`의 `source`로 남기지 않게 한다.
 /// 이미 같은 내용이면 건너뛴다. 디렉터리판은 사람이 둔 폴더에서 그대로 돌므로 복사하지 않고 그 자리를 적는다.
-pub(super) fn keep_source(root: &Path) -> io::Result<PathBuf> {
+fn keep_source(root: &Path) -> io::Result<PathBuf> {
     let Some(target) = kept_source(root)? else {
         return std::path::absolute(root);
     };

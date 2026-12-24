@@ -1,5 +1,5 @@
 //! `fullops dispatch`: 선행 조건 검사, 준비 커밋, 동기화, Orca 배정(설계 8.5절). worker가 부르면 하위 배정이다(8.15절).
-//! 흐름 명령이 함께 쓰는 CLI 쪽 `Facts`와 작은 도우미도 여기에 둔다.
+//! 흐름 명령이 함께 쓰는 작은 도우미도 여기에 둔다. CLI 쪽 `Facts`는 `dispatch/cli_facts.rs`에 있다.
 
 mod cli_facts;
 mod worktree;

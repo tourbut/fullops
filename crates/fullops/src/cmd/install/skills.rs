@@ -2,11 +2,7 @@
 
 use super::*;
 
-pub(super) fn files_under(
-    dir: &Path,
-    base: &Path,
-    out: &mut Vec<(String, PathBuf)>,
-) -> io::Result<()> {
+fn files_under(dir: &Path, base: &Path, out: &mut Vec<(String, PathBuf)>) -> io::Result<()> {
     for entry in std::fs::read_dir(dir)? {
         let path = entry?.path();
         if path.is_dir() {
@@ -34,7 +30,7 @@ pub(super) fn folder_sha256(dir: &Path) -> io::Result<String> {
 }
 
 /// 스킬 명령의 `--skill` 뒤 이름들. `*`도 그대로 돌려준다.
-pub(super) fn skill_names(step: &Step) -> Vec<&str> {
+fn skill_names(step: &Step) -> Vec<&str> {
     step.argv
         .iter()
         .skip_while(|a| *a != "--skill")
@@ -45,7 +41,7 @@ pub(super) fn skill_names(step: &Step) -> Vec<&str> {
 }
 
 /// 스킬 폴더 `root` 아래에서 이 명령이 덮어쓸 수 있는 폴더들.
-pub(super) fn skills_at_risk(root: &Path, names: &[&str]) -> Vec<PathBuf> {
+fn skills_at_risk(root: &Path, names: &[&str]) -> Vec<PathBuf> {
     if !names.contains(&"*") {
         return names.iter().map(|name| root.join(name)).collect();
     }
@@ -60,14 +56,14 @@ pub(super) fn skills_at_risk(root: &Path, names: &[&str]) -> Vec<PathBuf> {
 }
 
 /// 스킬 백업 폴더 안에 원래 자리를 적는 파일. 되살릴 때는 복사하지 않는다.
-pub(super) const ORIGIN_FILE: &str = ".fullops-origin.json";
+const ORIGIN_FILE: &str = ".fullops-origin.json";
 
-pub(super) fn hash12(hash: &str) -> &str {
+fn hash12(hash: &str) -> &str {
     hash.get(..12).unwrap_or(hash)
 }
 
 /// 스킬 폴더 하나를 `<backups>/<호스트>/<이름>/<앞 12자>/`에 한 번만 복사하고 원래 자리를 `ORIGIN_FILE`에 더한다.
-pub(super) fn backup_skill(backups: &Path, host: &str, dir: &Path) -> io::Result<()> {
+fn backup_skill(backups: &Path, host: &str, dir: &Path) -> io::Result<()> {
     let Some(name) = dir.file_name() else {
         return Ok(());
     };
@@ -201,7 +197,7 @@ pub(super) fn restore_skills(ctx: &Ctx, apply: bool) -> Result<u8, CliError> {
 }
 
 /// 백업 하나를 원래 자리에 넣는다. 지금 있는 폴더는 백업한 뒤 비운다(내용은 백업에 남는다).
-pub(super) fn put_back(backups: &Path, host: &str, copy: &Path, place: &Path) -> io::Result<()> {
+fn put_back(backups: &Path, host: &str, copy: &Path, place: &Path) -> io::Result<()> {
     let staging = backups.join(format!(".restore-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&staging);
     copy_tree(copy, &staging)?;

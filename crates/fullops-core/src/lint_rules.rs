@@ -919,8 +919,6 @@ pub fn config_finding(code: &str, config_path: &str) -> LintFinding {
     finding(code, Severity::Warning, config_path, None, &[])
 }
 
-// ---- 문서 front matter ----
-
 #[cfg(test)]
 mod tests {
     use super::*;

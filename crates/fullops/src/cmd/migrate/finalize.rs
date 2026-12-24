@@ -2,14 +2,17 @@
 
 use super::*;
 
+/// 자리를 옮긴 뒤의 옛 표식(`--finalize`가 `git rm`을 안내한다).
+const PY_MARKER_AT_NEW: &str = ".fullops/fullops.json.py-1.24.0";
+
 /// 전환 뒤 정리를 기다리는 날 수(설계 13.4절의 '2주').
-pub(super) const FINALIZE_DAYS: i64 = 14;
+const FINALIZE_DAYS: i64 = 14;
 
 /// 되돌리기 재료. 정리에서 맨 마지막에 옮긴다.
-pub(super) const PY_BACKUP: &str = "fullops/py-backup";
+const PY_BACKUP: &str = "fullops/py-backup";
 
 /// 작업 트리마다(`--absolute-git-dir` 아래) Python판이 쓰던 것.
-pub(super) const PY_PER_TREE: [&str; 4] = [
+const PY_PER_TREE: [&str; 4] = [
     "fullops-gate",
     "fullops-search",
     "fullops-setup.json",
@@ -17,7 +20,7 @@ pub(super) const PY_PER_TREE: [&str; 4] = [
 ];
 
 /// Git 공용 디렉터리 기준으로 정리하는 것: Python판 상태(작업 트리별 것은 `worktrees/<이름>/` 아래), 맨 끝에 되돌리기 재료.
-pub(super) fn retired_paths(common: &Path) -> Vec<String> {
+fn retired_paths(common: &Path) -> Vec<String> {
     let mut rels: Vec<String> = PY_STATE_DIRS.iter().map(|d| d.to_string()).collect();
     rels.extend(["fullops-snapshots", "fullops-mode-transition.json"].map(String::from));
     rels.extend(PY_PER_TREE.map(String::from));

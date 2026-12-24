@@ -31,7 +31,7 @@ impl<'a> CliFacts<'a> {
     }
 }
 
-pub(super) const CLI_ONLY: &str = "cli";
+const CLI_ONLY: &str = "cli";
 
 impl Facts for CliFacts<'_> {
     fn now(&self) -> i64 {

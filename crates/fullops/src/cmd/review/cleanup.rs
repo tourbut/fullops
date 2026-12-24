@@ -3,11 +3,7 @@
 use super::*;
 
 /// snapshot에 살아 있는 터미널. `patient`면 없어질 때까지 최대 8초 다시 본다.
-pub(super) fn live_terminals(
-    repo: &Repo,
-    path: &Path,
-    patient: bool,
-) -> Result<Vec<String>, String> {
+fn live_terminals(repo: &Repo, path: &Path, patient: bool) -> Result<Vec<String>, String> {
     let orca = OrcaCli::new(repo.root.clone(), Duration::from_secs(10));
     let deadline = Instant::now() + Duration::from_secs(if patient { 8 } else { 0 });
     loop {
