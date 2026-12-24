@@ -343,15 +343,18 @@ pub fn after_output(facts: &mut RealFacts, effects: &[Effect], errors: &mut Vec<
                     writes.push(Write::Bound(id.clone()));
                 }
             }
-            // 지표 줄과 current.json은 실패해도 무시한다
             Effect::RecordTurn(kind) => {
                 let turn = Turn {
                     at: now,
                     sid: facts.sid.clone(),
                     kind: *kind,
                 };
-                let _ = fullops_store::append_turn(&facts.repo, &turn);
+                // T-14와 DC-04가 이 줄로 판정한다. 빠졌으면 추적에 남긴다
+                if fullops_store::append_turn(&facts.repo, &turn).is_err() {
+                    errors.push("io");
+                }
             }
+            // current.json은 실패해도 무시한다
             Effect::StampCurrent => {
                 let current = Current {
                     sid: facts.sid.clone(),

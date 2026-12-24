@@ -748,7 +748,7 @@ for f in sorted(glob.glob(sys.argv[1] + '/fullops/usage/*.jsonl')):  # 인자: g
 | 이벤트 | 내부 기한 | 등록 타임아웃 | git 호출 상한 | Orca 호출 상한 |
 |---|---|---|---|---|
 | SessionStart | 4초 | 10초 | 3 | 0 |
-| UserPromptSubmit | 1.5초 | 5초 | 0 | 0 |
+| UserPromptSubmit | 4초 | 5초 | 0 | 0 |
 | PreToolUse | 4초 | 8초 | 1 | 1 (T-11만, 2.5초) |
 | Stop | 12초 | 20초 | 6 + 통합 대기 건수 × 2 | 1 (X-01·X-03, 3초. 같은 배정의 답은 다시 쓴다). 두 규칙이 막기 직전에만 하나 더(열린 질문, dev 직접 작업은 배정의 생존, 2초) |
 | StopFailure | 8초 | 15초 | 0 | 1 (6초) |
@@ -1021,7 +1021,7 @@ S-06의 계산(프로세스 0개, 파일 읽기 최대 2회):
 |---|---|---|---|
 | P-00 | 전부 | 항상 | 효과: 세션의 `turn += 1`, `last_seen` 갱신 |
 | P-01 | 전부 | 프롬프트에 `--dispatch-id` 뒤 공백 또는 `=`와 `[A-Za-z0-9_.:-]+`가 있고 그 값이 세션의 dispatch와 다르다 | 효과: 세션에 dispatch를 묶고(`bound_by = "preamble"`, `--task-id` 값이 있으면 함께) `blocks`를 비운다. `state.json`에 같은 ID의 dispatch가 있으면 `bound_session`을 쓴다. dev 모드이고 `context_at_prompt`가 참이면 `Context`로 역할 안내(S-01의 역할 부분)를 준다 |
-| P-02 | lead | P-01의 패턴이 없다 | 효과: `turns.jsonl`에 한 줄. 분류는 아래 표. 실패는 무시한다 |
+| P-02 | lead | P-01의 패턴이 없다 | 효과: `turns.jsonl`에 한 줄. 분류는 아래 표. 실패해도 판정은 그대로이고 추적에 `io`를 남긴다 |
 | P-03 | 전부 | 정책 오류 | `Context`(세션당 한 번): 정책 오류 사유와 복구 방법. `Warn`이 아닌 이유: `systemMessage`는 모델에게 가지 않는다. `context_at_prompt`가 거짓이면 내지 않는다(T-00과 X-00이 같은 사유를 전한다) |
 
 P-02의 분류. 프롬프트의 앞 공백과 줄바꿈을 뗀 글을 P라 한다. 위에서부터 먼저 맞는 것을 쓴다.
@@ -1061,7 +1061,7 @@ P-02의 분류. 프롬프트의 앞 공백과 줄바꿈을 뗀 글을 P라 한�
 | T-10 | 전부 | 편집이 차수 이름의 새 과제 폴더 아래 `qa/`에 쓴다(아래) | Deny | 통과 | 기존 `tasks/<KEY>/qa/report.md`에 절을 덧붙인다. 재작업은 `fullops task reopen` |
 | T-11 | lead | `OrcaCheck { peek: false }` | 효과: Orca `orchestration check [--run R] --peek`(2.5초)를 불러 8.6절과 같은 방법으로 completion과 메시지를 기록한다. 판정은 통과 | 통과 | - |
 | T-12 | 전부 | Intent에 `Fullops`가 있다 | 효과: `current.json` 쓰기. 판정은 통과 | 통과 | - |
-| T-13 | 전부 | 도구가 `SubAgent` 또는 `Workflow`이고 T-00·T-08에 걸리지 않았다 | 효과: `turns.jsonl`에 `{"at","sid","kind":"subagent"}`(`Workflow`면 `"kind":"workflow"`) 한 줄(6.7절의 병렬 사용 지표). 실패는 무시한다. 판정은 통과 | 통과 | - |
+| T-13 | 전부 | 도구가 `SubAgent` 또는 `Workflow`이고 T-00·T-08에 걸리지 않았다 | 효과: `turns.jsonl`에 `{"at","sid","kind":"subagent"}`(`Workflow`면 `"kind":"workflow"`) 한 줄(6.7절의 병렬 사용 지표). 실패해도 판정은 그대로이고 추적에 `io`를 남긴다. 판정은 통과 | 통과 | - |
 | T-14 | dispatch가 묶인 세션, lead | 도구가 질문 카드(`Ask`)다. lead는 `[decision].relay`가 있고 이 세션의 마지막 입력 턴(`turns.jsonl`. 하위 에이전트 턴 제외)이 `human`이 아닐 때만(경우 `relay`) | Deny | 통과 | preamble의 `ask`로 lead에게 묻는다. 되돌릴 수 있는 선택은 묻지 않고 추천안으로 진행해 완료 보고에 적는다. `relay`: `fullops decision add --question … --option "<1안 (추천)>" --option …`로 적고 결정 ID와 함께 중계에 보낸다 |
 | T-15 | lead | 질문 카드의 질문 가운데 1번 선택지의 label에 `(추천)`도 `(Recommended)`도 없는 것이 있다(아래) | Deny | 통과(카드의 모양을 읽지 못했다) | 추천하는 선택지를 1번에 두고 그 label에 `(추천)`을 붙여 다시 묻는다 |
 | T-16 | lead | 질문 카드이고 T-15에 걸리지 않았다 | 효과: 질문마다 `state.json`에 열린 결정을 적는다(아래). `status.json`이 함께 바뀐다. 판정은 통과 | 통과 | - |
