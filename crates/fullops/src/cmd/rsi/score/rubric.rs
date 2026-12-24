@@ -302,6 +302,12 @@ pub(in crate::cmd::rsi) fn rubric_cmd(
     if d.closed_at.is_none_or(|t| t <= ledger.scores.answered) {
         return refuse("지금 기준표를 승인한 답보다 먼저 난 답입니다. 새로 묻습니다.");
     }
+    // 때가 미래로 적힌 옛 측정은 다음 재기 차례를 막는다
+    if read_seeds(old.as_deref()).iter().any(|s| s.at > now) {
+        return refuse(&format!(
+            "`{SEEDS}`에 때(at, 유닉스 초)가 미래인 측정이 있습니다. 고쳐 커밋하고 새로 묻습니다."
+        ));
+    }
     // 보호 경로 면제와 같은 규칙: 사람 입력이 확인된 답만 받는다
     if d.extra.get("human_turn") != Some(&json!(true)) {
         return refuse(

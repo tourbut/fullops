@@ -280,8 +280,8 @@ fn old_measurements_are_bound_to_the_human_answer() {
     w.draft(RUBRIC);
     let sha = w.json("A", &["rsi", "observe"])["score"]["sha"].clone();
     let sha = sha.as_str().unwrap();
-    let seed = |step: u32| {
-        let text = json!([{ "at": 1, "rubric": sha, "version": "0", "window": "w", "note": "n", "range": null,
+    let seed = |step: u32, at: i64| {
+        let text = json!([{ "at": at, "rubric": sha, "version": "0", "window": "w", "note": "n", "range": null,
             "metrics": { "1a": count(4.0), "1b": judged(step) } }]);
         w.sb.write(&w.lead.join(".fullops/rsi/scores.json"), &text.to_string());
         w.sb.git_ok(&w.lead, &["add", "-A"]);
@@ -294,7 +294,7 @@ fn old_measurements_are_bound_to_the_human_answer() {
     };
     // 옛 측정이 생기기 전의 답
     let bare = w.decide(sha, "승인");
-    let (pin, text) = seed(50);
+    let (pin, text) = seed(50, 1);
     assert!(text.contains("옛 측정 1건(마지막 50.0점)"), "{text}");
     let no = "해시에 묶이지 않았습니다";
     w.refused(
@@ -304,7 +304,13 @@ fn old_measurements_are_bound_to_the_human_answer() {
         no,
     );
     let id = w.decide(&pin, "승인");
-    let (pin, _) = seed(100);
+    // 때가 미래인 측정은 질문에 보이고, 승인되지 않는다
+    let (pin, text) = seed(75, fullops_store::now() + 3600);
+    assert!(text.contains("옛 측정 1건(마지막 60.0점)"), "{text}");
+    let late = w.decide(&pin, "승인");
+    let check = ["rsi", "check", "rubric", "--decision", &late];
+    w.refused("lead", &check, 2, "미래인 측정");
+    let (pin, _) = seed(100, 1);
     w.refused(
         "lead",
         &["rsi", "check", "rubric", "--decision", &id],

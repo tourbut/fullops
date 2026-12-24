@@ -236,6 +236,7 @@ impl Scores {
             // 끊긴 레저의 점수도 믿지 않는다: 다시 승인하고 처음부터 잰다
             ("resume", Some("tampered")) => {
                 (self.approved, self.draft) = (None, None);
+                self.answered = line.t;
                 self.official.clear();
             }
             _ => {}
@@ -465,13 +466,16 @@ pub(super) fn standing(repo: &Repo, config: &Config, ledger: &Ledger) -> Option<
     stand(&ledger.scores, seeds.as_deref())
 }
 
+fn read_seeds(text: Option<&str>) -> Vec<Seed> {
+    text.and_then(|t| serde_json::from_str(t).ok())
+        .unwrap_or_default()
+}
+
 /// `standing`의 셈. `seeds`는 커밋된 옛 측정의 글이다.
 pub(super) fn stand(scores: &Scores, seeds: Option<&str>) -> Option<Standing> {
     let approved = scores.approved.as_ref()?;
     let rubric = parse_rubric(&approved.text).ok()?;
-    let seeds: Vec<Seed> = seeds
-        .and_then(|t| serde_json::from_str(t).ok())
-        .unwrap_or_default();
+    let seeds = read_seeds(seeds);
     let of = |seed: Seed| -> Option<Scored> {
         let marks = rubric.metrics.iter().map(|m| {
             let g = grade(m, seed.metrics.get(&m.id)?, seed.at).ok()?;
@@ -490,11 +494,8 @@ pub(super) fn stand(scores: &Scores, seeds: Option<&str>) -> Option<Standing> {
             outcomes: Vec::new(),
         })
     };
-    // 때가 미래로 적힌 측정은 다음 차례를 막는다
-    let now = fullops_store::now();
     let official = seeds
         .into_iter()
-        .filter(|s| s.at <= now)
         .filter_map(of)
         .chain(scores.official.iter().cloned())
         // 다른 기준표로 잰 점수와는 견주지 않는다
