@@ -57,14 +57,16 @@ fn closing(chars: &[char], from: usize, dialect: Dialect) -> Option<usize> {
 /// 둘째 값은 큰따옴표 안의 명령 치환(`$(…)`, Bash의 백틱) 본문이다: 따옴표 안에서도 실행된다.
 /// 괄호, 명령을 여닫는 중괄호, 따옴표 밖의 백틱은 명령 구분자로 본다(서브셸·묶음·치환의 안쪽이 명령으로 나뉜다).
 pub(crate) fn split(command: &str, dialect: Dialect) -> Option<(Vec<Vec<Token>>, Vec<String>)> {
-    parse(command, dialect).map(|line| (line.commands, line.subs))
+    let line = parse(command, dialect)?;
+    let subs = line.subs.into_iter().map(|(_, sub)| sub).collect();
+    Some((line.commands, subs))
 }
 
 /// 나눈 명령 글.
 pub(crate) struct Line {
     pub(crate) commands: Vec<Vec<Token>>,
-    /// 명령 치환의 본문.
-    pub(crate) subs: Vec<String>,
+    /// 명령 치환이 든 명령의 자리와 치환의 본문.
+    pub(crate) subs: Vec<(usize, String)>,
     /// here-doc 본문과 그것을 받는 명령의 자리(`commands`의 순번).
     pub(crate) docs: Vec<(usize, String)>,
     /// 괄호로 묶은 명령들의 자리(첫 순번, 다음 순번). Bash의 괄호 안에서 옮긴 폴더는 밖에 남지 않는다.
@@ -119,7 +121,7 @@ pub(crate) fn parse(command: &str, dialect: Dialect) -> Option<Line> {
     let at = |i: usize| chars.get(i).copied();
     let mut commands: Vec<Vec<Token>> = vec![Vec::new()];
     let mut current: Option<Token> = None;
-    let mut subs: Vec<String> = Vec::new();
+    let mut subs: Vec<(usize, String)> = Vec::new();
     // 이 줄이 끝난 뒤 건너뛸 here-doc의 끝 표식(`<<-`면 앞 탭을 봐준다)
     let mut heredocs: Vec<(usize, String, bool)> = Vec::new();
     let mut docs: Vec<(usize, String)> = Vec::new();
@@ -152,6 +154,12 @@ pub(crate) fn parse(command: &str, dialect: Dialect) -> Option<Line> {
                 })
                 .text
                 .push($c)
+        };
+    }
+
+    macro_rules! sub {
+        ($from:expr, $end:expr) => {
+            subs.push((commands.len() - 1, chars.get($from..$end)?.iter().collect()))
         };
     }
 
@@ -220,7 +228,7 @@ pub(crate) fn parse(command: &str, dialect: Dialect) -> Option<Line> {
             // `d=$(…)/fullops/rsi`의 뒷부분이 명령 이름으로 떨어지지 않고, `> $(…)/x`의 대상이 그대로 남는다
             '(' if current.as_ref().is_some_and(|t| t.text.ends_with('$')) => {
                 let end = closing(&chars, i + 1, dialect)?;
-                subs.push(chars.get(i + 1..end)?.iter().collect());
+                sub!(i + 1, end);
                 let token = current.as_mut()?;
                 token.var = true;
                 token.text.extend(chars.get(i..=end)?);
@@ -233,7 +241,7 @@ pub(crate) fn parse(command: &str, dialect: Dialect) -> Option<Line> {
                 && commands.last().is_some_and(|c| !c.is_empty()) =>
             {
                 let end = closing(&chars, i + 1, dialect)?;
-                subs.push(chars.get(i + 1..end)?.iter().collect());
+                sub!(i + 1, end);
                 current = Some(Token {
                     text: chars.get(i..=end)?.iter().collect(),
                     var: true,
@@ -328,14 +336,14 @@ pub(crate) fn parse(command: &str, dialect: Dialect) -> Option<Line> {
                         }
                         '$' if at(i + 1) == Some('(') => {
                             let end = closing(&chars, i + 2, dialect)?;
-                            subs.push(chars.get(i + 2..end)?.iter().collect());
+                            sub!(i + 2, end);
                             token.var = true;
                             token.text.extend(chars.get(i..=end)?);
                             i = end;
                         }
                         '`' if dialect == Dialect::Bash => {
                             let end = (i + 1..chars.len()).find(|j| at(*j) == Some('`'))?;
-                            subs.push(chars.get(i + 1..end)?.iter().collect());
+                            sub!(i + 1, end);
                             token.var = true;
                             token.text.extend(chars.get(i..=end)?);
                             i = end;
@@ -439,7 +447,7 @@ pub(crate) fn parse(command: &str, dialect: Dialect) -> Option<Line> {
         i += 1;
     }
     flush!();
-    // 빈 명령은 끝에만 남는다: `docs`의 순번은 그대로다
+    // 빈 명령은 끝에만 남는다: `subs`와 `docs`의 순번은 그대로다
     commands.retain(|c| !c.is_empty());
     commands.iter_mut().for_each(arrows_last);
     Some(Line {

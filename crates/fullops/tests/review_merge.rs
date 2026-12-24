@@ -8,6 +8,7 @@ use fullops_core::model::{
     RunOwner, SessionId, SessionMode, Settled, SettledHow, Sha, ShaSource, SnapshotState, State,
     TaskKey, TestLevel, WorkOutcome, path_text,
 };
+use fullops_core::rules::approval::{Act, Approval, NO};
 use fullops_store::{CLI_WAIT, Repo};
 use fullops_testkit::{Sandbox, Setup, orca_shapes, run_scenario, scenario};
 use serde_json::{Value, json};
@@ -1539,12 +1540,25 @@ fn merge_sweeps_old_records() {
         reservation.started_at = now - 90_000;
         state.dispatches.push(reservation);
         state.decisions[0].closed_at = Some(now - 31 * 86_400);
-        // 기한이 남은 상시 승인은 닫힌 지 오래돼도 남는다
+        // 기한이 남은 상시 승인은 닫힌 지 오래돼도 남고, 그동안은 거절도 남는다
         let mut standing = state.decisions[0].clone();
         standing.id = DecisionId::from_number(4);
         standing.status = DecisionStatus::Answered;
+        let mut approval = Approval {
+            acts: vec![Act::Publish],
+            command: "npm publish".into(),
+            days: None,
+            used_at: None,
+            used_by: None,
+        };
+        let mut refused = standing.clone();
+        refused.id = DecisionId::from_number(5);
+        refused.answer = Some(NO.into());
+        refused.set_approval(&approval);
+        approval.days = Some(90);
+        standing.set_approval(&approval);
         standing.expires_at = Some(now + 86_400);
-        state.decisions.push(standing);
+        state.decisions.extend([standing, refused]);
     });
 
     expect(&w.cli(&["merge", "A-1"]), 0, &[]);
@@ -1588,7 +1602,7 @@ fn merge_sweeps_old_records() {
         assert_eq!(closed(&format!("run_{name}")), want, "{name}");
     }
     let decisions: Vec<&str> = state.decisions.iter().map(|d| d.id.as_str()).collect();
-    assert_eq!(decisions, ["D002", "D003", "D004"]);
+    assert_eq!(decisions, ["D002", "D003", "D004", "D005"]);
     let archived = w.archive();
     assert!(
         archived.iter().any(|l| l["decision"]["id"] == "D001"),
