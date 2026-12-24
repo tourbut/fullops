@@ -199,6 +199,9 @@ jobs:
     permissions:
       contents: write
       checks: read
+      # release.yml의 dist 잡이 배포 파일의 출처를 증명할 때 쓴다
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/release.yml
     with:
       version: ${{ needs.changes.outputs.version }}
