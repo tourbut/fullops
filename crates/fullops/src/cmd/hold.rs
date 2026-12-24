@@ -459,7 +459,14 @@ fn running(state: &State, key: &TaskKey, which: impl Fn(&Dispatch) -> bool) -> V
 
 /// 도는 배정을 멈춰 둔다. X-03이 이 기록을 보고 worker를 막지 않으므로 lead만 적는다.
 fn hold_running(ctx: &Ctx, key: &TaskKey, ids: &[DispatchId], hold: Hold) -> Result<u8, CliError> {
-    if !ctx.caller()?.actor.is_lead() {
+    // 워크트리로 가른 좌석만으로는 lead 체크아웃으로 옮겨 가 부른 worker를 모른다: 터미널도 본다
+    let mine =
+        ["ORCA_AGENT_SESSION_ID", "ORCA_TERMINAL_HANDLE"].map(|name| std::env::var(name).ok());
+    let worker = load_state(ctx)?
+        .dispatches
+        .iter()
+        .any(|d| d.settled.is_none() && d.terminal.is_some() && mine.contains(&d.terminal));
+    if worker || !ctx.caller()?.actor.is_lead() {
         return Err(refused("HD-01", "lead", &[key.as_str()]));
     }
     ctx.update_state(None, |state| {

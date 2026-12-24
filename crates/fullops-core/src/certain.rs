@@ -317,27 +317,36 @@ pub(crate) fn before_commit(command: &str) -> Option<Vec<Step>> {
     }
 }
 
-/// `cd <폴더> && … && git commit`: 맨 앞에서 한 번 옮기고 커밋까지 `&&`로만 이은 명령의 그 폴더.
+/// `cd <폴더> && … && git commit`: 맨 앞에서 한 번 옮기고 마지막 커밋까지 `&&`로만 이은 명령의 그 폴더.
+/// 바깥 프로그램은 셸의 폴더를 옮기지 못하므로 모르는 프로그램이 끼어도 된다. 셸의 상태를 바꾸는 내장 명령은 안 된다.
 pub(crate) fn joined_from_root(command: &str) -> Option<String> {
+    const SHELL_STATE: [&str; 14] = [
+        "eval", "source", ".", "popd", "alias", "builtin", "command", "exec", "trap", "export",
+        "function", "set", "shopt", "declare",
+    ];
     let (before, _) = command.rsplit_once("git commit")?;
     // 따옴표 안의 글도 세므로 넓게 거른다
-    if before
-        .replace("&&", "")
-        .contains(['&', ';', '|', '\n', '<', '(', '`', '!'])
-    {
+    let forks = ['&', ';', '|', '\n', '\r', '<', '(', '{', '`', '!', '#'];
+    if before.replace("&&", "").contains(forks) {
         return None;
     }
-    let steps = before_commit(command)?;
-    let (commands, _) = split(command, Dialect::Bash)?;
-    let moves = commands
-        .iter()
-        .filter_map(|c| c.first())
-        .filter(|t| MOVES.contains(&command_name(&t.text).as_str()))
-        .count();
-    match steps.into_iter().next() {
-        Some(Step::Move(dir)) if moves == 1 && before.trim_start().starts_with("cd ") => Some(dir),
-        _ => None,
-    }
+    let moves = command
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| MOVES.iter().any(|m| w.eq_ignore_ascii_case(m)));
+    let (commands, subs) = split(command, Dialect::Bash)?;
+    let ([first, dir], rest) = commands.split_first().and_then(|(first, rest)| {
+        let first: &[Token; 2] = first.as_slice().try_into().ok()?;
+        Some((first, rest))
+    })?;
+    let steady = |tokens: &Vec<Token>| {
+        tokens.first().is_some_and(|t| {
+            !t.var && !t.text.contains('=') && !SHELL_STATE.contains(&t.text.as_str())
+        })
+    };
+    let known = first.text == "cd" && moves.count() == 1 && subs.is_empty();
+    (known && !dir.text.starts_with('-') && rest.iter().all(steady))
+        .then(|| literal(dir).map(str::to_string))
+        .flatten()
 }
 
 /// `sed` 주소 하나(`3`, `$`, `/글/`)를 뗀 나머지. 주소가 없으면 그대로다.
@@ -395,8 +404,11 @@ pub(crate) fn only_reads(command: &str, dialect: Dialect) -> bool {
         "test-path",
         "findstr",
     ];
-    // here-doc 본문의 치환은 나눠지지 않는다
-    if command.contains("<<") {
+    // `split`이 두 셸의 문법을 다 읽지는 못한다: here-doc, 주석(`<# #>`), 스크립트 블록, `$'…'`, 치환, 둥근 따옴표가 있으면 모른다
+    let odd = [
+        '<', '#', '{', '}', '(', ')', '`', '@', '‘', '’', '‚', '‛', '“', '”', '„',
+    ];
+    if command.contains(odd) || command.contains("$'") || command.contains("$\"") {
         return false;
     }
     let Some((commands, subs)) = split(command, dialect) else {
@@ -406,21 +418,23 @@ pub(crate) fn only_reads(command: &str, dialect: Dialect) -> bool {
         let Some((first, args)) = tokens.split_first() else {
             return true;
         };
-        let odd = |t: &Token| {
-            (t.text.contains(['>', '`']) && !quiet(&t))
-                || t.text.contains("$(")
-                || t.text.contains("@{")
-        };
-        if first.var || tokens.iter().any(odd) {
+        let writes = |t: &Token| t.text.contains('>') && !quiet(&t);
+        if first.var || tokens.iter().any(writes) {
             return false;
         }
-        match command_name(&first.text).as_str() {
+        // 경로가 붙은 이름(`./tools/ls.cmd`)은 그 프로그램이 아닐 수 있다
+        match first.text.to_lowercase().as_str() {
             "sed" => sed_prints(args),
             "git" => {
                 let reading = ["status", "log", "show", "diff"];
                 args.first()
                     .is_some_and(|t| reading.contains(&t.text.as_str()))
                     && keeps_branches(args)
+                    // git은 줄인 옵션(`--outp`)도 받는다. 바깥 diff 프로그램은 실행이다
+                    && args.iter().all(|t| {
+                        t.text == "--oneline"
+                            || !["--o", "--ext", "--textc"].iter().any(|p| t.text.starts_with(p))
+                    })
             }
             name => PLAIN.contains(&name),
         }

@@ -241,6 +241,19 @@ const SERVERS: &[&str] = &[
     "yes",
 ];
 
+/// `start`나 `run`으로 서버를 띄우는 프로그램.
+const APPS: &[&str] = &[
+    "next",
+    "nuxt",
+    "astro",
+    "ng",
+    "expo",
+    "gatsby",
+    "flask",
+    "react-scripts",
+    "remix-serve",
+];
+
 /// 끝나지 않는 줄 아는 명령인가. 넓게 잡는다: 잘못 잡으면 전처럼 막을 뿐이다.
 fn stays(name: &str, args: &[Token]) -> bool {
     let lower: Vec<String> = args.iter().map(|t| t.text.to_lowercase()).collect();
@@ -250,6 +263,22 @@ fn stays(name: &str, args: &[Token]) -> bool {
         .filter(|w| !w.starts_with(['-', '+']))
         .collect();
     let has = |flag: &str| lower.iter().any(|t| t == flag);
+    // 묶은 짧은 옵션(`-ft`, `-NL`)에 그 글자가 있는가
+    let short = |c: char| {
+        args.iter()
+            .filter_map(|t| t.text.strip_prefix('-'))
+            .any(|t| t.contains(c) && t.chars().all(|c| c.is_ascii_alphabetic()))
+    };
+    // 나가는 길이 없는 반복을 담은 한 줄 스크립트
+    let spins = lower.iter().any(|t| {
+        let t: String = t.split_whitespace().collect();
+        ["whiletrue", "while1", "while(true)", "while(1)", "for(;;)"]
+            .iter()
+            .any(|w| t.contains(w))
+            && !["break", "exit", "return", "raise", "throw"]
+                .iter()
+                .any(|w| t.contains(w))
+    });
     // 파일 이름의 마디(`dev-server.mjs`, `./serve.sh`). 폴더 이름은 보지 않는다
     let served = |path: &str| {
         let file = path.rsplit(['/', '\\']).next().unwrap_or(path);
@@ -263,7 +292,8 @@ fn stays(name: &str, args: &[Token]) -> bool {
         ]
         .contains(&name);
     let script = [
-        "python", "python3", "py", "node", "deno", "ruby", "php", "bash", "sh",
+        "python", "python3", "py", "node", "deno", "ruby", "php", "bash", "sh", "zsh", "dash",
+        "ksh", "tsx", "ts-node", "bun",
     ]
     .contains(&name);
     (SERVERS.contains(&name) && words.first() != Some(&"build"))
@@ -288,16 +318,24 @@ fn stays(name: &str, args: &[Token]) -> bool {
             "gh",
         ]
         .contains(&name)
-            && has("-f")
+            && (has("-f") || (name != "gh" && short('f')))
             && (name == "journalctl" || words.contains(&"logs")))
         || (["docker", "docker-compose", "podman"].contains(&name)
             && words.contains(&"up")
             && !has("-d")
             && !has("--detach"))
-        || (name == "tsc" && has("-w"))
+        || ([
+            "tsc", "webpack", "rollup", "esbuild", "sass", "jest", "mocha",
+        ]
+        .contains(&name)
+            && has("-w"))
+        || (name == "kubectl" && (has("-w") || words.first() == Some(&"port-forward")))
+        || (name == "php" && args.iter().any(|t| t.text == "-S"))
+        || (name == "rails" && words.first() == Some(&"s"))
+        || (script && spins)
         || (name == "vitest" && words.first() != Some(&"run"))
-        || (name == "ssh" && args.iter().any(|t| t.text == "-N"))
-        || (["next", "nuxt", "astro", "ng", "expo", "gatsby", "flask"].contains(&name)
+        || (name == "ssh" && short('N'))
+        || ((APPS.contains(&name) || (runner && words.iter().any(|w| APPS.contains(w))))
             && words.iter().any(|w| ["start", "run"].contains(w)))
 }
 
@@ -399,7 +437,9 @@ fn kind(name: &str, args: &[Token]) -> Kind {
                 || (t.text.starts_with('-') && !t.text.starts_with("--"))
                     && t.text.contains(['f', 'F'])
         }),
-        "get-content" => args.iter().any(|t| t.text.eq_ignore_ascii_case("-wait")),
+        "get-content" | "gc" | "cat" | "type" => {
+            args.iter().any(|t| t.text.eq_ignore_ascii_case("-wait"))
+        }
         // `sleep infinity`
         "sleep" => !args.iter().all(|t| {
             t.text
@@ -600,7 +640,9 @@ fn look(text: &str, dialect: Dialect, depth: u8) -> Result<bool, Miss> {
             }
             let dash_c = |t: &str| t.starts_with('-') && !t.starts_with("--") && t.ends_with('c');
             let inner = match name.as_str() {
-                "bash" | "sh" => script(args, dash_c, false).map(|s| (s, Dialect::Bash)),
+                "bash" | "sh" | "zsh" | "dash" | "ksh" => {
+                    script(args, dash_c, false).map(|s| (s, Dialect::Bash))
+                }
                 "pwsh" | "powershell" => {
                     let flag = |t: &str| ["-c", "-command"].contains(&t.to_lowercase().as_str());
                     script(args, flag, true).map(|s| (s, Dialect::PowerShell))
@@ -828,6 +870,9 @@ mod tests {
     fn unknown_commands_may_wait_but_known_endless_ones_do_not() {
         for command in [
             "npm test",
+            "python -c 'while True: break'",
+            "gc app.log",
+            "ssh host ./build.sh",
             "bash /t/shards.sh /t/web /t/r1; node /t/fails.mjs /t/r1 5 > /t/r1.txt",
             "for i in 1 2 3; do s=$(date +%s); python3 scripts/make.py test > r$i.log 2>&1; done",
             "sleep 3000 && ssh -o BatchMode=yes u@host 'bash /tmp/state.sh </dev/null' > out.txt",
@@ -858,6 +903,21 @@ mod tests {
             "kubectl logs -f pod/x",
             "yarn start",
             "ssh -N -L 1:2:3 host",
+            "gc app.log -Wait",
+            "docker logs -ft x",
+            "journalctl -fu x",
+            "kubectl get pods -w",
+            "zsh -c 'npm run dev'",
+            "dash -c './a.sh; tail -f x'",
+            "php -S 0.0.0.0:80",
+            "rails s",
+            "python -m flask run",
+            "npx react-scripts start",
+            "tsx server.ts",
+            "kubectl port-forward svc/x 80:80",
+            "ssh -NL 1:2:3 host",
+            "webpack -w",
+            "python -c 'while True: pass'",
             "npm run dev \"열린 따옴표… [+900 chars]",
             "docker compose up web… [+20 chars]",
         ] {

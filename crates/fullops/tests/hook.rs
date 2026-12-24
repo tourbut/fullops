@@ -1041,6 +1041,26 @@ fn x06_waits_for_rework_and_for_its_own_merge() {
     assert!(!stop("m2", merge), "병합 lint 중");
     assert!(stop("m3", "npm run dev"), "기다릴 명령이 없다");
     assert!(stop("m4", "fullops lint --from main"), "병합이 아니다");
+    // 한 시간이 지난 병합은 곁에 새 명령이 돌아도 기다리지 않는다
+    h.claude(
+        "lead",
+        "m5",
+        "SessionStart",
+        json!({"source": "startup"}),
+        &[],
+    );
+    fullops_store::update_session(
+        &h.repo("lead"),
+        &SessionId::new("m5").unwrap(),
+        fullops_store::CLI_WAIT,
+        |s| {
+            s.waits.insert("b1".into(), 1);
+        },
+    )
+    .unwrap();
+    let task = |id: &str, command: &str| json!({"id": id, "type": "shell", "status": "running", "command": command});
+    let both = json!({"background_tasks": [task("b1", merge), task("b2", "./run.sh")]});
+    assert!(x06(&h.claude("lead", "m5", "Stop", both, &[])));
     drop(held);
 }
 
@@ -2670,12 +2690,16 @@ fn reader_agents_need_no_purpose_unless_someone_redefined_them() {
     }
     // 구현을 맡기는 표시와 off는 이름과 상관없이 막는다
     refused(call(json!("Explore"), "Purpose: implementation\n고쳐라"));
+    refused(call(json!("Explore"), "Purpose: fix login"));
     set("off");
     refused(call(json!("Explore"), "이 문서를 읽어 줘"));
     set("read");
     // 같은 이름의 정의: 머리글의 이름, 하위 폴더, 사용자 폴더
     let mine = dev.join(".claude/agents/deep/mine.md");
-    h.sb.write(&mine, "---\nname: \"Explore\"\ntools: Edit\n---\n");
+    h.sb.write(
+        &mine,
+        "---\n\"name\" : Explore # 우리 것\ntools: Edit\n---\n",
+    );
     refused(call(json!("Explore"), "이 문서를 읽어 줘"));
     assert_eq!(call(json!("Plan"), "이 문서를 읽어 줘"), "");
     h.sb.write(&h.sb.home.join(".claude/agents/Plan.md"), "고친다\n");
@@ -2840,6 +2864,10 @@ fn a_held_worker_may_stop_until_the_lead_resumes_it() {
     assert_eq!(own.code, Some(2), "{}{}", own.stdout, own.stderr);
     assert!(own.stderr.contains("lead만 보류합니다"), "{}", own.stderr);
     assert!(stops("own").starts_with("FullOps[X-03]: "));
+    // lead 체크아웃에서 불러도 worker의 터미널이면 거절한다
+    let moved =
+        h.sb.fullops(&lead, &hold, &[("ORCA_TERMINAL_HANDLE", "term_9")], b"");
+    assert_eq!(moved.code, Some(2), "{}{}", moved.stdout, moved.stderr);
     let held = h.sb.cli(&lead, &hold);
     assert_eq!(held.code, Some(0), "{}{}", held.stdout, held.stderr);
     assert_eq!(stops("held"), "");
@@ -2912,6 +2940,18 @@ fn a_worker_may_delete_a_squashed_branch() {
     for name in ["more", "split", "empty", "same more"] {
         refused(&format!("git branch -D {name}"));
     }
+    // 같은 블록이 두 번 나온다: 브랜치는 둘째를, 기본 브랜치는 첫째를 똑같이 고쳤다
+    let block = |mark: &str| format!("a\nb\nc\n{mark}\nd\ne\nf\n");
+    let twice = |one: &str, two: &str| format!("{}{}", block(one), block(two));
+    h.commit("lead", "src/t.py", &twice("old", "old"));
+    h.sb.git_ok(&lead, &["push", "-q", "origin", "main"]);
+    git(&["fetch", "-q", "origin"]);
+    git(&["switch", "-q", "-c", "second", "origin/main"]);
+    h.commit("dev", "src/t.py", &twice("old", "new"));
+    git(&["switch", "-q", "fullops/dev"]);
+    h.commit("lead", "src/t.py", &twice("new", "old"));
+    h.sb.git_ok(&lead, &["push", "-q", "origin", "main"]);
+    refused("git branch -D second");
 }
 
 /// T-09: 레포 루트로 옮긴 뒤 `&&`로만 이은 커밋은 담는 경로를 안다. 앞 명령이 실패해도 커밋이 이어지는 꼴과 다른 폴더는 계속 막는다.
@@ -2927,6 +2967,7 @@ fn a_commit_joined_from_the_root_is_judged_by_its_paths() {
     for command in [
         format!("cd \"{root}\" && git add src/a.py && git commit -m a"),
         format!("cd \"{root}\" && rm -f {qa}/shot.png && git add -A && git commit -m a"),
+        format!("cd \"{root}\" && cargo fmt && git add src/a.py && git commit -m 'a; b'"),
     ] {
         assert_eq!(h.bash("dev", "s", &command), json!({}), "{command}");
     }
@@ -2937,6 +2978,10 @@ fn a_commit_joined_from_the_root_is_judged_by_its_paths() {
         format!("cd \"{root}\" && git add src/a.py || true && git commit -m a"),
         format!("cd \"{root}\" && cd src && git add ../.fullops && git commit -m a"),
         "cd .. && git add src/a.py && git commit -m a".to_string(),
+        format!("cd \"{root}\" && eval 'cd {qa}' && git add shot.png && git commit -m a"),
+        format!(
+            "cd \"{root}\" && git commit -m a && source x && git add shot.png && git commit -m b"
+        ),
     ] {
         let out = h.bash("dev", "s", &command);
         assert!(
@@ -2967,8 +3012,34 @@ fn a_broken_policy_still_lets_known_reads_through() {
         "cat src/a.py && python x.py",
         "git -c alias.status='!rm x' status",
         "git log --output=x",
+        "git log --outp=x",
+        "echo $'\\''; rm -rf src #'",
+        "./tools/ls.cmd --fix",
     ] {
         let out = h.bash("dev", "s", command);
+        assert!(
+            reason(&out).starts_with("FullOps[T-00]"),
+            "{command}: {out}"
+        );
+    }
+}
+
+/// T-00: PowerShell의 주석, 인자에 붙은 스크립트 블록, 둥근 따옴표 뒤에 숨은 쓰기도 막는다.
+#[test]
+fn a_broken_policy_refuses_powershell_writes_behind_odd_syntax() {
+    let h = Hooks::new(&Setup::default());
+    h.sb.write(&h.sb.path("dev").join(".fullops/fullops.toml"), "[broken\n");
+    let run = |command: &str| {
+        let more = json!({"tool_name": "PowerShell", "tool_input": {"command": command}});
+        h.claude("dev", "s", "PreToolUse", more, &[])
+    };
+    assert_eq!(run("Get-Content .fullops/fullops.toml"), json!({}));
+    for command in [
+        "gc a.txt <# note #>; ri -Recurse src",
+        "gci src | gc -Path:{ri $_.FullName}",
+        "echo ’a'’; ri -Recurse src #'",
+    ] {
+        let out = run(command);
         assert!(
             reason(&out).starts_with("FullOps[T-00]"),
             "{command}: {out}"

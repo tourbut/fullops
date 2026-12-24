@@ -30,7 +30,7 @@ fn cards_of(args: &Value) -> Vec<Card> {
 
 /// Stop 입력의 `background_tasks`에서 도는 하위 에이전트가 있는가와, 결과를 기다리는 명령의 작업 ID들. 글로 "기다린다"고 한 것과 스스로 한 예약(`session_crons`)은 보지 않는다.
 /// 끝나는지 모르는 명령도 센다(시간 한계는 규칙이 건다). 개발 서버처럼 끝나지 않는 줄 아는 명령과 모르는 종류의 작업은 세지 않는다.
-fn awaiting(v: &Value) -> (bool, Vec<String>, bool) {
+fn awaiting(v: &Value) -> (bool, Vec<String>, Vec<String>) {
     let merge = |command: &str| {
         let words: Vec<&str> = command.split_whitespace().collect();
         words.windows(2).any(|w| {
@@ -38,7 +38,7 @@ fn awaiting(v: &Value) -> (bool, Vec<String>, bool) {
             program.ends_with("fullops") && w[1] == "merge"
         })
     };
-    let (mut agent, mut commands, mut merging) = (false, Vec::new(), false);
+    let (mut agent, mut commands, mut merging) = (false, Vec::new(), Vec::new());
     let running = |t: &&Value| t["status"] == "running";
     for t in v["background_tasks"]
         .as_array()
@@ -50,8 +50,11 @@ fn awaiting(v: &Value) -> (bool, Vec<String>, bool) {
             "subagent" | "workflow" => agent = true,
             "shell" | "monitor" => {
                 if let Some(command) = text(t, "command").filter(|c| may_wait(c)) {
-                    merging |= merge(&command) && awaits_result(&command);
-                    commands.push(text(t, "id").unwrap_or(command));
+                    let id = text(t, "id").unwrap_or_else(|| command.clone());
+                    if merge(&command) && awaits_result(&command) {
+                        merging.push(id.clone());
+                    }
+                    commands.push(id);
                 }
             }
             _ => {}

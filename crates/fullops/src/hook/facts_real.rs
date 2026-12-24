@@ -24,8 +24,10 @@ const WAITER_FRESH: i64 = 90;
 /// S-06이 읽는 스킬 파일의 한도.
 const SKILL_LIMIT: u64 = 256 * 1024;
 
-/// T-20이 squash 병합을 찾는 데 쓰는 시간. 앞의 통합 위치 조회(2초)와 합쳐 PreToolUse의 내부 기한(4초)보다 짧다.
+/// T-20이 squash 병합을 찾는 데 쓰는 시간과, 훅이 시작한 뒤 그 일을 끝내는 때. PreToolUse의 내부 기한(4초)을 넘기면
+/// 통과가 되므로 프로세스를 끝내는 시간까지 남긴다.
 const SQUASH_BUDGET: Duration = Duration::from_millis(1_500);
+const SQUASH_LATEST: Duration = Duration::from_millis(2_500);
 /// T-08이 읽는 에이전트 정의 파일 수의 한도. 넘으면 모른다.
 const AGENT_FILES: usize = 500;
 
@@ -74,14 +76,18 @@ fn defines_agent(dir: &Path, name: &str, depth: usize, left: &mut usize) -> Know
         };
         let text = String::from_utf8_lossy(&text);
         // 정의의 이름은 머리글의 `name:`이다. 파일 이름이 같은 것도 정의로 본다
-        let named = text.lines().filter_map(|l| l.trim().strip_prefix("name:"));
+        // YAML의 여러 표기(따옴표, 공백, 뒤 주석)를 다 풀지 않고 넓게 본다: 잘못 잡으면 전처럼 막을 뿐이다
+        let wanted = name.to_lowercase();
+        let named = text.lines().any(|line| {
+            line.split_once(':').is_some_and(|(key, value)| {
+                key.trim()
+                    .trim_matches(['"', '\''])
+                    .eq_ignore_ascii_case("name")
+                    && value.to_lowercase().contains(&wanted)
+            })
+        });
         let stem = path.file_stem().map(|s| s.to_string_lossy());
-        let same = |n: &str| {
-            n.trim()
-                .trim_matches(['"', '\''])
-                .eq_ignore_ascii_case(name)
-        };
-        if named.into_iter().any(same) || stem.is_some_and(|s| same(&s)) {
+        if named || stem.is_some_and(|s| s.eq_ignore_ascii_case(name)) {
             return Known::Yes(true);
         }
     }
@@ -118,6 +124,7 @@ pub struct RealFacts {
     /// 이 호출이 계산한 통합 위치(SHA → 위치). `status.json`의 유도값으로 넘긴다.
     landings: BTreeMap<String, Landing>,
     squash_until: Option<Instant>,
+    started: Instant,
     /// X-03의 Orca 조회가 본 결과가 실패였는가.
     pub settled_failed: bool,
 }
@@ -149,6 +156,7 @@ impl RealFacts {
             bind: None,
             landings: BTreeMap::new(),
             squash_until: None,
+            started: Instant::now(),
             settled_failed: false,
         }
     }
@@ -532,9 +540,10 @@ impl Facts for RealFacts {
             Err(_) => return Known::Unknown("policy"),
         };
         // 이벤트당 한 번의 상한 밖이다: 막기 직전에만 묻는다. 훅이 기한을 넘기면 통과가 되므로 모든 브랜치를 합쳐 시간을 건다
+        let latest = self.started + SQUASH_LATEST;
         let until = *self
             .squash_until
-            .get_or_insert_with(|| Instant::now() + SQUASH_BUDGET);
+            .get_or_insert_with(|| latest.min(Instant::now() + SQUASH_BUDGET));
         fullops_ext::squashed(&self.repo.root, &base, tip, until)
     }
     fn agent_defined(&mut self, cwd: &Path, name: &str) -> Known<bool> {

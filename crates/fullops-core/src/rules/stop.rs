@@ -102,17 +102,18 @@ pub(super) fn x01(input: &HookInput, facts: &mut dyn Facts) -> Finding {
 
 /// 도는 백그라운드 결과를 기다리는 중인가. 명령은 처음 본 뒤 `WAIT_LIMIT`까지만 봐준다: 끝나지 않는 명령을 글만 보고 다 가릴 수 없다.
 fn awaiting(input: &HookInput, facts: &mut dyn Facts) -> bool {
-    input.awaiting || command_waits(input, facts)
+    input.awaiting || still_fresh(&input.waits, facts)
 }
 
-fn command_waits(input: &HookInput, facts: &mut dyn Facts) -> bool {
+/// 처음 본 뒤 한계 안인 명령이 하나라도 있는가.
+fn still_fresh(ids: &[String], facts: &mut dyn Facts) -> bool {
     let now = facts.now();
     let seen = facts.session().yes().map(|s| &s.waits);
     let fresh = |id: &String| {
         seen.and_then(|seen| seen.get(id))
             .is_none_or(|at| (0..WAIT_LIMIT).contains(&(now - at)))
     };
-    input.waits.iter().any(fresh)
+    ids.iter().any(fresh)
 }
 
 /// X-01: 이 과제가 다른 사람이나 세션의 답을 기다린다는 기록이 있는가. 확인하지 못하면 아니다.
@@ -514,7 +515,7 @@ pub(super) fn x06(input: &HookInput, facts: &mut dyn Facts) -> Finding {
             Known::Yes(Landing::MergeLeft) => "병합 남음",
             // 이 세션이 백그라운드로 돌린 `fullops merge`가 push 전 lint를 도는 중이다. 끝나면 호스트가 깨운다
             Known::Yes(Landing::PushLeft)
-                if input.merging && command_waits(input, facts) && facts.lint_running() =>
+                if still_fresh(&input.merging, facts) && facts.lint_running() =>
             {
                 continue;
             }

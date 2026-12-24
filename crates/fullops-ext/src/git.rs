@@ -412,7 +412,7 @@ pub fn squashed(root: &Path, base: &str, tip: &Sha, until: Instant) -> Known<boo
         "-p",
         "--first-parent",
         "--no-merges",
-        "--format=%x00",
+        "--format=%x00%H",
         "--no-show-signature",
         "--no-notes",
         "--full-diff",
@@ -424,8 +424,30 @@ pub fn squashed(root: &Path, base: &str, tip: &Sha, until: Instant) -> Known<boo
     args.extend([range.as_str(), "--"]);
     args.extend(names.iter().map(String::as_str));
     let log = ask!(|g: GitCli| g.read(&args));
-    let same = |patch: &[u8]| unplaced(patch) == mine;
-    Known::Yes(log.split(|b| *b == 0).any(same))
+    for entry in log.split(|b| *b == 0) {
+        let at = entry.iter().position(|b| *b == b'\n');
+        let (commit, patch) = entry.split_at(at.unwrap_or(entry.len()));
+        if unplaced(patch) != mine {
+            continue;
+        }
+        // 같은 줄이 여러 번 나오는 파일에서는 다른 자리를 고친 커밋도 같아 보인다: 그 커밋에 브랜치를 합쳐도 바뀌는 것이 없어야 한다
+        let commit = text(commit);
+        let tree = ask!(|g: GitCli| g.rev_parse(&format!("{commit}^{{tree}}")));
+        let merged = ask!(|g: GitCli| g.read(&[
+            "-c",
+            "merge.directoryRenames=false",
+            "-c",
+            "merge.renames=false",
+            "merge-tree",
+            "--write-tree",
+            &commit,
+            tip.as_str(),
+        ]));
+        if text(&merged).trim() == tree.as_str() {
+            return Known::Yes(true);
+        }
+    }
+    Known::Yes(false)
 }
 
 impl Git for GitCli {

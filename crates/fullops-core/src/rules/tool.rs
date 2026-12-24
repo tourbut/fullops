@@ -270,10 +270,12 @@ pub(super) fn t08(input: &HookInput, facts: &mut dyn Facts) -> Finding {
                 .any(|mark| text.contains(mark));
             let reader = |name: &&String| READERS.contains(&name.as_str());
             match purpose {
+                // 쓰임을 적었는데 아는 말이 아니면(`Purpose: fix`) 전처럼 막는다.
                 // 같은 이름의 사용자 에이전트는 도구가 다를 수 있다
-                None if tool.agent.as_ref().filter(reader).is_some_and(|name| {
-                    facts.agent_defined(&input.cwd, name) == Known::Yes(false)
-                }) =>
+                None if purpose_of(&text).is_none()
+                    && tool.agent.as_ref().filter(reader).is_some_and(|name| {
+                        facts.agent_defined(&input.cwd, name) == Known::Yes(false)
+                    }) =>
                 {
                     return Finding::None;
                 }
@@ -726,10 +728,15 @@ fn deletes_own_merged(calls: usize, input: &HookInput, facts: &mut dyn Facts) ->
     }
     found.names.iter().all(|name| {
         !kept.iter().any(|k| k.eq_ignore_ascii_case(name))
-            && facts.own_branch(name).yes().is_some_and(|sha| {
-                facts.landing(&sha) == Known::Yes(Landing::Landed)
-                    || facts.squashed(&sha) == Known::Yes(true)
-            })
+            && facts
+                .own_branch(name)
+                .yes()
+                .is_some_and(|sha| match facts.landing(&sha) {
+                    Known::Yes(Landing::Landed) => true,
+                    // git이 답하지 못했다: 더 물으면 훅의 기한을 넘겨 통과가 될 수 있다
+                    Known::Unknown("git") => false,
+                    _ => facts.squashed(&sha) == Known::Yes(true),
+                })
     })
 }
 
