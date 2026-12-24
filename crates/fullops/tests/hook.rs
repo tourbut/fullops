@@ -2925,6 +2925,53 @@ fn rsi_brakes_and_records_are_out_of_reach() {
     assert!(!h.repo("lead").shared().join("rsi/ledger.jsonl").exists());
 }
 
+/// 다른 규칙이 통과시키는 꼴(깨진 설정의 읽기, 읽기 에이전트, 루트에서 이은 커밋, 병합된 브랜치 삭제)에 붙인 공개 명령도 막는다.
+#[test]
+fn what_other_rules_let_through_does_not_carry_a_release() {
+    let h = Hooks::new(&Setup::default());
+    let (dev, lead) = (h.sb.path("dev"), h.sb.path("lead"));
+    let config = lead.join(".fullops/fullops.toml");
+    let plain = std::fs::read_to_string(&config).unwrap();
+    h.commit(
+        "lead",
+        ".fullops/fullops.toml",
+        &format!("{plain}{APPROVAL}"),
+    );
+    h.sb.git_ok(&dev, &["switch", "-q", "-c", "gone"]);
+    h.commit("dev", "src/gone.py", "x = 1\n");
+    h.sb.git_ok(&dev, &["switch", "-q", "fullops/dev"]);
+    h.sb.git_ok(&lead, &["merge", "-q", "--squash", "gone"]);
+    h.sb.git_ok(&lead, &["commit", "-q", "-m", "합침"]);
+    h.sb.git_ok(&lead, &["push", "-q", "origin", "main"]);
+    h.sb.git_ok(&dev, &["merge", "-q", "--no-edit", "origin/main"]);
+    h.sb.write(&dev.join("src/a.py"), "x = 1\n");
+
+    let release = "gh release create v1";
+    let commit = format!("cd \"{}\" && git add src/a.py", path_text(&dev));
+    for (front, back) in [
+        (commit.as_str(), " && git commit -m a"),
+        ("git branch -D gone", ""),
+    ] {
+        let alone = format!("{front}{back}");
+        assert_eq!(h.bash("dev", "s", &alone), json!({}), "{alone}");
+        let both = format!("{front} && {release}{back}");
+        let out = h.bash("dev", "s", &both);
+        assert!(reason(&out).starts_with("FullOps[T-21]"), "{both}: {out}");
+    }
+    let more = json!({
+        "tool_name": "Bash", "tool_input": {"command": release},
+        "agent_id": "a1", "agent_type": "Explore",
+    });
+    let out = h.claude("dev", "s", "PreToolUse", more, &[]);
+    assert!(reason(&out).starts_with("FullOps[T-21]"), "{out}");
+
+    h.sb.write(&dev.join(".fullops/fullops.toml"), "[broken\n");
+    let read = "cat .fullops/fullops.toml";
+    assert_eq!(h.bash("dev", "s", read), json!({}));
+    let out = h.bash("dev", "s", &format!("{read} && {release}"));
+    assert!(reason(&out).starts_with("FullOps[T-"), "{out}");
+}
+
 /// T-08: 고치는 도구가 없는 기본 에이전트는 `Purpose:` 없이 부른다. 범용 에이전트와, 같은 이름을 사용자나 레포가 따로 정의한 에이전트는 계속 막는다.
 #[test]
 fn reader_agents_need_no_purpose_unless_someone_redefined_them() {

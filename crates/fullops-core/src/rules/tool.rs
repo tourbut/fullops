@@ -726,6 +726,8 @@ fn deletes_own_merged(calls: usize, input: &HookInput, facts: &mut dyn Facts) ->
         }
         at = call::root();
     }
+    // squash 확인은 git에 몇 초를 쓴다. 같은 글의 T-21 판정을 그 뒤에 두면 긴 글이 훅의 기한을 넘겨 통과가 된다
+    super::approval::found(input, facts);
     found.names.iter().all(|name| {
         !kept.iter().any(|k| k.eq_ignore_ascii_case(name))
             && facts
