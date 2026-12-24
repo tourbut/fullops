@@ -159,13 +159,14 @@ fn idle(tokens: &[Token]) -> bool {
         }
         "awk" => !tokens
             .iter()
-            // 스크립트 파일(`-f`, `--file`)은 읽지 못한다
+            // 스크립트 파일(`-f`, `-E`)은 읽지 못하고 `-i inplace`는 파일을 고친다
             .any(|t| {
                 writes(t)
                     || t.text.contains("system")
                     || t.text.contains('|')
-                    || t.text.starts_with("-f")
-                    || t.text.starts_with("--")
+                    || (t.text.starts_with('-')
+                        && !t.text.starts_with("-F")
+                        && !t.text.starts_with("-v"))
             }),
         name => {
             !crate::shell::KEYWORDS.contains(&name) && name != "for" && !writes_after_move(tokens)
@@ -277,7 +278,9 @@ pub(crate) fn before_commit(command: &str) -> Option<Vec<Step>> {
         let Some(at) = here else {
             // 커밋 뒤의 갈래는 상관없다. 글에 여러 번 나오면 마지막 것 앞까지 본다
             let before = rest.rsplit_once("git commit").map_or(rest, |(b, _)| b);
-            return (!forks(before) && walk.text(rest, None)?).then_some(walk.steps);
+            // 주석 속의 글은 커밋이 아니다
+            let comment = before.split_whitespace().any(|w| w.starts_with('#'));
+            return (!comment && !forks(before) && walk.text(rest, None)?).then_some(walk.steps);
         };
         if forks(head) {
             return None;
@@ -438,6 +441,10 @@ mod tests {
             "# git commit 앞\ncd /w || rm -f a.png; git add -A; git commit -m x",
             "echo git commit; true || rm -f a.png; git add -A; git commit -m x",
             "rm -f a.png; awk -f gen.awk x; git add -A; git commit -m x",
+            "rm -f a.png; awk -E gen.awk x; git add -A; git commit -m x",
+            "rm -f a.png; awk -i inplace '{print 1}' r.md; git add -A; git commit -m x",
+            "cd /w || rm -f a.png; git add -A; git  commit -m x # git commit",
+            "# git commit\ncd /w || rm -f a.png; git add -A; git  commit -m x",
             "rm -f $A; git commit -m x",
             "rm -f *.png; git commit -m x",
             "rm -rf qa; git commit -m x",

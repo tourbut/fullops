@@ -735,18 +735,8 @@ const READS: [&str; 23] = [
     "resolve-path",
 ];
 /// 파일로 쓰는 옵션이 없는 읽기(`sort -o`, `diff --output`, `uniq <입력> <출력>`은 뺀다). 인자에 명령 치환이 없을 때만 읽기로 본다.
-/// `find`는 넣지 않는다: 고른 경로를 `xargs rm`에 넘기면 그쪽에는 기록 폴더 이름이 없어 가릴 수 없다.
-const PLAIN_READS: [&str; 9] = [
-    "jq",
-    "cut",
-    "nl",
-    "tac",
-    "cmp",
-    "du",
-    "sha256sum",
-    "md5sum",
-    "get-filehash",
-];
+/// 경로를 찍는 `find`, `du`, `sha256sum`은 넣지 않는다: 그것을 `xargs rm`에 넘기면 그쪽에는 기록 폴더 이름이 없어 가릴 수 없다.
+const PLAIN_READS: [&str; 5] = ["jq", "cut", "nl", "tac", "cmp"];
 /// 작업 폴더를 옮기는 명령. 옮기기만으로는 쓰지 않는다: 옮긴 뒤의 쓰기를 본다(`classify`).
 pub(crate) const MOVES: [&str; 5] = ["cd", "pushd", "set-location", "sl", "push-location"];
 /// 기록 폴더로 옮겨 간 뒤에도 쓰지 않는 조각: 화면에 찍거나 받은 글을 다듬기만 한다. 명령 치환이 든 인자는 모르는 것으로 본다.
@@ -1556,7 +1546,7 @@ mod tests {
             "cp \"$(git rev-parse --git-common-dir)/fullops/rsi/ledger.jsonl\" \"$TEMP/ledger-before.jsonl\"",
             // 파일로 쓰는 옵션이 없는 읽기
             "jq -r .id .git/fullops/rsi/ledger.jsonl | sort | uniq -c",
-            "sha256sum .git/fullops/rsi/ledger.jsonl; du -sh .git/fullops/rsi",
+            "nl .git/fullops/rsi/lessons.md | head; tac .git/fullops/rsi/ledger.jsonl | cut -c1-80",
         ] {
             assert!(!has(command, Bash, Intent::RsiRecord), "{command}");
         }
@@ -1584,6 +1574,8 @@ mod tests {
             "find .git/fullops/rsi -name '*.md' -delete",
             "find .git/fullops/rsi -name '*.md' | xargs rm",
             "rm $(find .git/fullops/rsi -type f)",
+            "du -a .git/fullops/rsi | cut -f2 | xargs rm",
+            "sha256sum .git/fullops/rsi/* | awk '{print $2}' | xargs rm",
             "for f in $(find .git/fullops/rsi -name '*.md'); do rm $f; done",
             "find .git/fullops/rsi -type f | while read f; do sed -i s/a/b/ $f; done",
             "cd .git/fullops/rsi && jq -r \"$(rm ledger.jsonl)\" x",
