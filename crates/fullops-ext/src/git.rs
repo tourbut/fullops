@@ -5,7 +5,7 @@ use crate::ExtError;
 use crate::proc::{ProcResult, ProcStatus, run};
 use fullops_core::model::{FileStat, Known, Sha, TreeEntry};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// `git status --porcelain`의 한 항목.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -328,6 +328,129 @@ impl GitCli {
             false => Known::Unknown("git_format"),
         }
     }
+}
+
+/// 견줄 바뀐 경로 수와 글자 수의 한도(Windows의 명령줄 길이 32K).
+const SQUASH_PATHS: usize = 300;
+const SQUASH_CHARS: usize = 20_000;
+
+/// 패치에서 자리만 나타내는 것을 뗀다: `@@` 줄의 줄 번호와, 바이너리가 아닌 파일의 `index` 줄(앞뒤 파일 전체의 해시).
+/// 바뀐 줄과 앞뒤 세 줄, 파일 이름, 모드, 바이너리 내용은 그대로 남는다.
+fn unplaced(mut patch: &[u8]) -> Vec<&[u8]> {
+    // 커밋 사이의 빈 줄
+    while let Some(rest) = patch.strip_prefix(b"\n") {
+        patch = rest;
+    }
+    while let Some(rest) = patch.strip_suffix(b"\n") {
+        patch = rest;
+    }
+    let lines: Vec<&[u8]> = patch.split(|b| *b == b'\n').collect();
+    let binary = |i: usize| {
+        lines
+            .get(i + 1)
+            .is_some_and(|l| l.starts_with(b"GIT binary"))
+    };
+    // 파일 머리글은 `diff --git`부터 첫 `@@`까지다. 바뀐 줄은 ` `·`+`·`-`로 시작해 머리글과 섞이지 않는다
+    let placed = |(i, line): (usize, &&[u8])| !line.starts_with(b"index ") || binary(i);
+    let lines = lines.iter().enumerate().filter(|l| placed(*l));
+    lines
+        .map(|(_, line)| {
+            if line.starts_with(b"@@ ") {
+                b"@@"
+            } else {
+                *line
+            }
+        })
+        .collect()
+}
+
+/// `tip`이 갈라진 뒤 바꾼 내용이 `base`의 커밋 하나와 똑같은가(squash 병합). `until`까지 답하지 못하면 `Unknown`이다.
+pub fn squashed(root: &Path, base: &str, tip: &Sha, until: Instant) -> Known<bool> {
+    let git = || {
+        let timeout = until.saturating_duration_since(Instant::now());
+        (!timeout.is_zero()).then(|| GitCli {
+            repo_root: root.to_path_buf(),
+            timeout,
+        })
+    };
+    macro_rules! ask {
+        ($call:expr) => {
+            match git().map($call) {
+                Some(Known::Yes(value)) => value,
+                _ => return Known::Unknown("git"),
+            }
+        };
+    }
+    const PATCH: [&str; 8] = [
+        "--no-renames",
+        "--full-index",
+        "--binary",
+        "--no-color",
+        "--submodule=short",
+        "-U3",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+    ];
+    let from = ask!(|g: GitCli| g.merge_base(tip.as_str(), base));
+    let revs = [from.as_str(), tip.as_str()];
+    let names = ask!(|g: GitCli| g.diff_names(revs[0], revs[1]));
+    if names.is_empty() {
+        return Known::Yes(false);
+    }
+    if names.len() > SQUASH_PATHS || names.iter().map(String::len).sum::<usize>() > SQUASH_CHARS {
+        return Known::Unknown("git");
+    }
+    let mine = ask!(|g: GitCli| g.diff(&PATCH, &revs));
+    let mine = unplaced(&mine);
+    let range = format!("{from}..{base}");
+    let mut args = vec![
+        "--literal-pathspecs",
+        "-c",
+        "core.attributesFile=",
+        NO_ATTRS,
+        "log",
+        "-p",
+        "--first-parent",
+        "--no-merges",
+        "--format=%x00%H",
+        "--no-show-signature",
+        "--no-notes",
+        "--full-diff",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-relative",
+    ];
+    args.extend(PATCH);
+    args.extend([range.as_str(), "--"]);
+    args.extend(names.iter().map(String::as_str));
+    let log = ask!(|g: GitCli| g.read(&args));
+    for entry in log.split(|b| *b == 0) {
+        let at = entry.iter().position(|b| *b == b'\n');
+        let (commit, patch) = entry.split_at(at.unwrap_or(entry.len()));
+        if unplaced(patch) != mine {
+            continue;
+        }
+        // 같은 줄이 여러 번 나오는 파일에서는 다른 자리를 고친 커밋도 같아 보인다: 그 커밋에 브랜치를 합쳐도 바뀌는 것이 없어야 한다
+        let commit = text(commit);
+        let tree = ask!(|g: GitCli| g.rev_parse(&format!("{commit}^{{tree}}")));
+        let merged = ask!(|g: GitCli| g.read(&[
+            "-c",
+            "core.attributesFile=",
+            NO_ATTRS,
+            "-c",
+            "merge.directoryRenames=false",
+            "-c",
+            "merge.renames=false",
+            "merge-tree",
+            "--write-tree",
+            &commit,
+            tip.as_str(),
+        ]));
+        if text(&merged).trim() == tree.as_str() {
+            return Known::Yes(true);
+        }
+    }
+    Known::Yes(false)
 }
 
 impl Git for GitCli {

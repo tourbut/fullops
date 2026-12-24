@@ -392,6 +392,26 @@ pub(super) fn dir(repo: &Repo) -> PathBuf {
     repo.shared().join("rsi")
 }
 
+/// `rsi export [<파일>]`: 기록 폴더 안 파일의 원문을 그대로 낸다. T-18이 막는 스크립트가 기록을 직접 열지 않고 이 출력을 받는다.
+pub(super) fn export_cmd(ctx: &Ctx, file: Option<&str>) -> Result<u8, CliError> {
+    use std::io::Write;
+    let dir = dir(ctx.repo()?);
+    let file = file.unwrap_or("ledger.jsonl");
+    let missing = |_| CliError::Usage(format!("기록 폴더에 `{file}`이 없습니다."));
+    let root = dir.canonicalize().map_err(missing)?;
+    let path = root.join(file).canonicalize().map_err(missing)?;
+    // `..`·절대 경로·링크로 기록 폴더를 벗어나지 않는다
+    if !path.starts_with(&root) || !path.is_file() {
+        return Err(CliError::Usage(format!(
+            "`{file}`은 기록 폴더의 파일이 아닙니다. 예: `ledger.jsonl`, `lessons.md`, `records/<이름>`"
+        )));
+    }
+    let bytes = std::fs::read(&path).map_err(missing)?;
+    // 받는 쪽이 먼저 닫아도(`| head`) 오류가 아니다
+    let _ = std::io::stdout().write_all(&bytes);
+    Ok(EXIT_OK)
+}
+
 /// 레저의 글과 줄. 깨진 줄(쓰다 끊긴 끝 줄 등)은 건너뛴다.
 pub(super) fn read_lines(repo: &Repo) -> (String, Vec<Line>) {
     let text = std::fs::read_to_string(dir(repo).join("ledger.jsonl")).unwrap_or_default();

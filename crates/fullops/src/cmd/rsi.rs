@@ -316,6 +316,7 @@ fn run_verb(
         }
         Some("observe") if lesson.is_some() => item_cmd(ctx, id()?),
         Some("observe") => observe_cmd(ctx, now, false, all, false),
+        Some("export") => export_cmd(ctx, lesson.as_deref()),
         Some("add") if hand => add_and_handoff(ctx, now, &opts, myself),
         Some("add") => add_cmd(ctx, now, &opts),
         Some("handoff") => handoff_cmd(ctx, now, id()?, &opts, myself),

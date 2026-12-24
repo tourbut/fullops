@@ -119,17 +119,15 @@ fn finite(script: &str) -> bool {
         "format",
         "fmt",
     ];
-    // 뒤에 붙은 말이 화면이나 서버를 띄운다는 뜻이면 끝나지 않는다
-    let stays = [
-        "watch", "watchall", "serve", "server", "dev", "ui", "start", "open", "debug", "headed",
-    ];
     let mut parts = script.split([':', '-']);
-    parts.next().is_some_and(|first| known.contains(&first))
-        && !parts.any(|part| {
-            let part = part.to_lowercase();
-            stays.contains(&part.as_str())
-                || ["watch", "serve", "dev"].iter().any(|w| part.contains(w))
-        })
+    parts.next().is_some_and(|first| known.contains(&first)) && !parts.any(opens)
+}
+
+/// 패키지 스크립트 이름의 마디가 화면이나 서버를 띄운다는 뜻인가.
+fn opens(part: &str) -> bool {
+    let part = part.to_lowercase();
+    ["ui", "start", "open", "debug", "headed"].contains(&part.as_str())
+        || ["watch", "serve", "dev"].iter().any(|w| part.contains(w))
 }
 
 /// 패키지 관리자의 하위 명령부터. 값을 받는지 모르는 옵션이 앞에 있으면 `None`이다.
@@ -202,7 +200,143 @@ enum Kind {
     Result,
     /// 스스로 끝난다.
     Small,
+    /// 끝나지 않는 줄 안다(개발 서버, 지켜보기).
+    Stays,
     Unknown,
+}
+
+/// 띄워 두는 프로그램. `vite build`처럼 만들기만 하는 꼴은 뺀다.
+const SERVERS: &[&str] = &[
+    "vite",
+    "nodemon",
+    "webpack-dev-server",
+    "http-server",
+    "http.server",
+    "live-server",
+    "json-server",
+    "browser-sync",
+    "serve",
+    "uvicorn",
+    "gunicorn",
+    "hypercorn",
+    "daphne",
+    "ngrok",
+    "cloudflared",
+    "caddy",
+    "nginx",
+    "httpd",
+    "redis-server",
+    "postgres",
+    "mongod",
+    "mysqld",
+    "watch",
+    "watchexec",
+    "watchman",
+    "chokidar",
+    "storybook",
+    "streamlit",
+    "jupyter",
+    "top",
+    "htop",
+    "yes",
+];
+
+/// `start`나 `run`으로 서버를 띄우는 프로그램.
+const APPS: &[&str] = &[
+    "next",
+    "nuxt",
+    "astro",
+    "ng",
+    "expo",
+    "gatsby",
+    "flask",
+    "react-scripts",
+    "remix-serve",
+];
+
+/// 끝나지 않는 줄 아는 명령인가. 넓게 잡는다: 잘못 잡으면 전처럼 막을 뿐이다.
+fn stays(name: &str, args: &[Token]) -> bool {
+    let lower: Vec<String> = args.iter().map(|t| t.text.to_lowercase()).collect();
+    let words: Vec<&str> = lower
+        .iter()
+        .map(String::as_str)
+        .filter(|w| !w.starts_with(['-', '+']))
+        .collect();
+    let has = |flag: &str| lower.iter().any(|t| t == flag);
+    // 묶은 짧은 옵션(`-ft`, `-NL`)에 그 글자가 있는가
+    let short = |c: char| {
+        args.iter()
+            .filter_map(|t| t.text.strip_prefix('-'))
+            .any(|t| t.contains(c) && t.chars().all(|c| c.is_ascii_alphabetic()))
+    };
+    // 나가는 길이 없는 반복을 담은 한 줄 스크립트
+    let spins = lower.iter().any(|t| {
+        let t: String = t.split_whitespace().collect();
+        ["whiletrue", "while1", "while(true)", "while(1)", "for(;;)"]
+            .iter()
+            .any(|w| t.contains(w))
+            && !["break", "exit", "return", "raise", "throw"]
+                .iter()
+                .any(|w| t.contains(w))
+    });
+    // 파일 이름의 마디(`dev-server.mjs`, `./serve.sh`). 폴더 이름은 보지 않는다
+    let served = |path: &str| {
+        let file = path.rsplit(['/', '\\']).next().unwrap_or(path);
+        file.split(['-', '_', '.', ':'])
+            .any(|part| ["serve", "server", "watch", "dev", "devserver", "daemon"].contains(&part))
+    };
+    let manager = ["npm", "pnpm", "yarn", "bun"].contains(&name);
+    let runner = manager
+        || [
+            "npx", "bunx", "uv", "uvx", "poetry", "pipenv", "python", "python3", "py", "",
+        ]
+        .contains(&name);
+    let script = [
+        "python", "python3", "py", "node", "deno", "ruby", "php", "bash", "sh", "zsh", "dash",
+        "ksh", "tsx", "ts-node", "bun",
+    ]
+    .contains(&name);
+    (SERVERS.contains(&name) && words.first() != Some(&"build"))
+        || served(name)
+        || (script && words.first().is_some_and(|w| served(w)))
+        || words.iter().any(|w| {
+            ["dev", "serve", "server", "runserver", "watch", "preview"].contains(w)
+                || (runner && SERVERS.contains(w))
+                || (manager && w.split([':', '-']).any(opens))
+        })
+        || lower.iter().any(|t| {
+            ["--watch", "--serve", "--follow", "--forever", "--ui"]
+                .iter()
+                .any(|flag| t.starts_with(flag))
+        })
+        || ([
+            "docker",
+            "docker-compose",
+            "podman",
+            "kubectl",
+            "journalctl",
+            "gh",
+        ]
+        .contains(&name)
+            && (has("-f") || (name != "gh" && short('f')))
+            && (name == "journalctl" || words.contains(&"logs")))
+        || (["docker", "docker-compose", "podman"].contains(&name)
+            && words.contains(&"up")
+            && !has("-d")
+            && !has("--detach"))
+        || ([
+            "tsc", "webpack", "rollup", "esbuild", "sass", "jest", "mocha",
+        ]
+        .contains(&name)
+            && has("-w"))
+        || (name == "kubectl" && (has("-w") || words.first() == Some(&"port-forward")))
+        || (name == "php" && args.iter().any(|t| t.text == "-S"))
+        || (name == "rails" && words.first() == Some(&"s"))
+        || (script && spins)
+        || (name == "vitest" && words.first() != Some(&"run"))
+        || (name == "ssh" && short('N'))
+        || ((APPS.contains(&name) || (runner && words.iter().any(|w| APPS.contains(w))))
+            && words.iter().any(|w| ["start", "run"].contains(w)))
 }
 
 fn kind(name: &str, args: &[Token]) -> Kind {
@@ -218,13 +352,17 @@ fn kind(name: &str, args: &[Token]) -> Kind {
     let watching = args
         .iter()
         .any(|t| t.text.starts_with("--watch") || ["--ui", "--debug"].contains(&t.text.as_str()));
+    let unknown = || match stays(name, args) {
+        true => Kind::Stays,
+        false => Kind::Unknown,
+    };
     let result = match name {
         "fullops" => {
             ["lint", "review", "merge", "wait"].contains(&first)
                 || (first == "done" && has("--lint"))
         }
         "gh" => matches!((first, second), ("pr", "checks") | ("run", "watch")),
-        _ if watching => return Kind::Unknown,
+        _ if watching => return Kind::Stays,
         "cargo" => ["test", "build", "check", "clippy", "nextest", "fmt"].contains(&first),
         // 퍼징은 시간을 정하지 않으면 끝나지 않는다
         "go" => {
@@ -247,13 +385,13 @@ fn kind(name: &str, args: &[Token]) -> Kind {
             ];
             let plain = ["-s", "--silent", "--if-present", "-r", "--workspaces"];
             let Some(rest) = after_flags(args, &valued, &plain) else {
-                return Kind::Unknown;
+                return unknown();
             };
             let rest = match rest.split_first() {
                 Some((run, more)) if run.text == "run" => {
                     match after_flags(more, &valued, &plain) {
                         Some(more) => more,
-                        None => return Kind::Unknown,
+                        None => return unknown(),
                     }
                 }
                 Some((ci, _)) if ci.text == "ci" => return Kind::Result,
@@ -299,7 +437,9 @@ fn kind(name: &str, args: &[Token]) -> Kind {
                 || (t.text.starts_with('-') && !t.text.starts_with("--"))
                     && t.text.contains(['f', 'F'])
         }),
-        "get-content" => args.iter().any(|t| t.text.eq_ignore_ascii_case("-wait")),
+        "get-content" | "gc" | "cat" | "type" => {
+            args.iter().any(|t| t.text.eq_ignore_ascii_case("-wait"))
+        }
         // `sleep infinity`
         "sleep" => !args.iter().all(|t| {
             t.text
@@ -308,18 +448,74 @@ fn kind(name: &str, args: &[Token]) -> Kind {
         }),
         _ => false,
     };
+    // 시간 한계가 없거나 대기 한계보다 긴 시험은 띄워 두는 서버다
+    let unbounded = name == "go"
+        && first == "test"
+        && (!go_ends(args)
+            || args
+                .iter()
+                .any(|t| t.text.trim_start_matches('-').starts_with("fuzz")));
     match (result, SMALL.contains(&name) && !follows) {
         (true, _) => Kind::Result,
         (_, true) => Kind::Small,
-        _ => Kind::Unknown,
+        _ if follows || unbounded => Kind::Stays,
+        _ => unknown(),
     }
 }
 
-/// 모든 조각을 알면 결과를 기다리는 것인지를, 모르는 조각이 있으면 `None`을 준다.
-fn look(text: &str, dialect: Dialect, depth: u8) -> Option<bool> {
+/// 결과를 기다리는 것인지 답하지 못하는 까닭.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Miss {
+    /// 모르는 조각이 있다.
+    Unknown,
+    /// 끝나지 않는 줄 아는 조각이 있다.
+    Stays,
+}
+
+/// 조각들의 글을 다시 명령으로 읽는 프로그램: 그 안에 끝나지 않는 것이 있는지만 본다.
+const CARRIERS: &[&str] = &[
+    "cmd",
+    "eval",
+    "invoke-expression",
+    "iex",
+    "start-process",
+    "saps",
+    "start",
+    "concurrently",
+    "xargs",
+    "wsl",
+];
+
+/// 셸로 읽지 못한 글(잘린 글)에서 낱말만으로 끝나지 않는 줄 아는 명령을 찾는다.
+fn rough(text: &str) -> bool {
+    text.split(['\n', ';', '|', '&', '(', ')', '{', '}', '`', '"', '\''])
+        .any(|piece| {
+            let tokens: Vec<Token> = piece
+                .split_whitespace()
+                .map(|w| Token {
+                    text: w.to_string(),
+                    var: false,
+                })
+                .collect();
+            (0..tokens.len().min(4)).any(|at| {
+                tokens
+                    .split_at(at)
+                    .1
+                    .split_first()
+                    .is_some_and(|(n, args)| {
+                        matches!(kind(&command_name(&n.text), args), Kind::Stays)
+                    })
+            })
+        })
+}
+
+/// 모든 조각을 알면 결과를 기다리는 것인지를 준다.
+fn look(text: &str, dialect: Dialect, depth: u8) -> Result<bool, Miss> {
     // 따옴표 밖 백틱에서는 조각이 끊겨 조건이 비어 보인다: 상수로 치지 않고 시간 한계에 맡긴다
     let ticks = text.contains('`');
-    let (commands, subs) = split(text, dialect)?;
+    let (commands, subs) = split(text, dialect).ok_or(Miss::Unknown)?;
+    // 모르는 조각이 있어도 끝까지 본다: 뒤에 끝나지 않는 줄 아는 조각이 있을 수 있다
+    let mut unsure = false;
     // 같은 명령 안에서 한 번 대입된 이름의 값
     let value = |name: &str| {
         let bash = commands.iter().flatten().filter_map(|t| {
@@ -378,7 +574,10 @@ fn look(text: &str, dialect: Dialect, depth: u8) -> Option<bool> {
                         && command_name(&t.text) != "fullops"
                 };
                 if value.len() == 1 && !called && value.iter().any(runs) {
-                    return None;
+                    if value.iter().any(|t| stays(&command_name(&t.text), &[])) {
+                        return Err(Miss::Stays);
+                    }
+                    unsure = true;
                 }
                 rest = if value.len() > 1 { value } else { &[] };
                 continue;
@@ -402,13 +601,24 @@ fn look(text: &str, dialect: Dialect, depth: u8) -> Option<bool> {
                 break;
             }
             let path = match var_name(&first.text).filter(|_| first.var) {
-                Some(name) => value(name)?,
-                None => first.text.clone(),
+                Some(name) => value(name),
+                None => Some(first.text.clone()),
             };
-            let name = command_name(&path);
-            if name.contains('$') {
-                return None;
+            // PowerShell의 `while ($true)`, `while (1)`
+            let fixed = ["$true", "$false"].contains(&first.text.to_lowercase().as_str())
+                || first.text.bytes().all(|b| b.is_ascii_digit());
+            if fixed && matches!(last, "while" | "until") {
+                endless = true;
+                break;
             }
+            let name = path.map(|p| command_name(&p));
+            let Some(name) = name.filter(|n| !n.contains('$')) else {
+                unsure = true;
+                if stays("", args) {
+                    return Err(Miss::Stays);
+                }
+                break;
+            };
             if let Some(word) = KEYWORDS.iter().find(|k| **k == name) {
                 looping |= matches!(*word, "while" | "until");
                 inside |= *word == "do";
@@ -430,16 +640,28 @@ fn look(text: &str, dialect: Dialect, depth: u8) -> Option<bool> {
             }
             let dash_c = |t: &str| t.starts_with('-') && !t.starts_with("--") && t.ends_with('c');
             let inner = match name.as_str() {
-                "bash" | "sh" => Some((script(args, dash_c, false)?, Dialect::Bash)),
+                "bash" | "sh" | "zsh" | "dash" | "ksh" => {
+                    script(args, dash_c, false).map(|s| (s, Dialect::Bash))
+                }
                 "pwsh" | "powershell" => {
                     let flag = |t: &str| ["-c", "-command"].contains(&t.to_lowercase().as_str());
-                    Some((script(args, flag, true)?, Dialect::PowerShell))
+                    script(args, flag, true).map(|s| (s, Dialect::PowerShell))
                 }
                 _ => None,
             };
             if let Some((text, dialect)) = inner {
-                result |= look(&text, dialect, depth.checked_sub(1)?)?;
+                match depth.checked_sub(1).map(|d| look(&text, dialect, d)) {
+                    Some(Ok(found)) => result |= found,
+                    Some(Err(Miss::Stays)) => return Err(Miss::Stays),
+                    _ => unsure = true,
+                }
                 break;
+            }
+            if CARRIERS.contains(&name.as_str()) {
+                let words: Vec<&str> = args.iter().map(|t| t.text.as_str()).collect();
+                if rough(&words.join(" ")) {
+                    return Err(Miss::Stays);
+                }
             }
             // 끝나지 않는 조건: `while true`, `until false`
             // 끝날 수 있는 조건은 바뀌는 것을 재는 확인뿐이다. `while sleep 30`, `for ((;;))`은 끝을 모른다
@@ -458,7 +680,10 @@ fn look(text: &str, dialect: Dialect, depth: u8) -> Option<bool> {
             let constant = matches!(name.as_str(), "[" | "[[" | "test")
                 && (operands.len() < 2 || !(ticks || operands.iter().any(changes)));
             let settles = PROBES.contains(&name.as_str()) && name != "git" && !constant;
-            endless |= matches!(last, "while" | "until") && !settles;
+            // 모르는 조건(`while read …`)은 끝날 수도 있다: 모르는 조각으로 센다
+            endless |= matches!(last, "while" | "until")
+                && !settles
+                && !matches!(kind(&name, args), Kind::Unknown);
             endless |= name == "for" && args.get(1).is_none_or(|t| t.text != "in");
             inside &= name != "done";
             looping |= name == "for";
@@ -468,30 +693,66 @@ fn look(text: &str, dialect: Dialect, depth: u8) -> Option<bool> {
             match kind(&name, args) {
                 Kind::Result => result = true,
                 Kind::Small => {}
-                Kind::Unknown => return None,
+                Kind::Stays => return Err(Miss::Stays),
+                Kind::Unknown => unsure = true,
             }
             break;
         }
     }
     for sub in &subs {
-        look(sub, dialect, depth.checked_sub(1)?)?;
+        match depth.checked_sub(1).map(|d| look(sub, dialect, d)) {
+            Some(Ok(_)) => {}
+            Some(Err(Miss::Stays)) => return Err(Miss::Stays),
+            _ => unsure = true,
+        }
         // `s=$(gh run view …)`도 확인이다
         probing |= sub.trim_start().starts_with("gh ");
     }
     endless |= !carried.is_empty();
     if endless && !leaves {
-        return None;
+        return Err(Miss::Stays);
     }
-    Some(result || (looping && sleeping && probing))
+    if unsure {
+        return Err(Miss::Unknown);
+    }
+    Ok(result || (looping && sleeping && probing))
+}
+
+/// 호스트가 길이를 잘라 준 명령인가: 뒤를 모른다.
+fn cut(command: &str) -> bool {
+    command.trim_end().ends_with(" chars]") && command.contains("… [+")
+}
+
+/// 백그라운드 명령 하나를 `WAIT_LIMIT`까지 기다려 볼 것인가(X-01, X-03): 결과를 기다리는 것이거나 모르는 꼴이다.
+/// 끝나지 않는 줄 아는 조각이 있거나, 다 알지만 결과를 내지 않는 명령(`sleep 3600`)은 아니다.
+pub fn may_wait(command: &str) -> bool {
+    if awaits_result(command) {
+        return true;
+    }
+    // 글 안의 서버(`python - <<EOF`의 본문)는 조각으로 나뉘지 않는다
+    if command.trim().is_empty()
+        || ["serve_forever", "http.server", "run_forever"]
+            .iter()
+            .any(|word| command.contains(word))
+    {
+        return false;
+    }
+    let dialects = [Dialect::Bash, Dialect::PowerShell];
+    if dialects.iter().all(|d| split(command, *d).is_none()) {
+        return !rough(command);
+    }
+    // 어느 쪽으로든 끝나지 않는 줄 알면 막는다. 잘린 명령은 보이는 데까지만 안다
+    let seen = dialects.map(|dialect| look(command, dialect, 3));
+    !seen.contains(&Err(Miss::Stays)) && (cut(command) || !seen.iter().any(Result::is_ok))
 }
 
 /// 백그라운드 명령 하나가 결과를 기다리는 것인가. 호스트가 길이를 잘라 준 명령은 뒤를 모르므로 아니다.
 pub fn awaits_result(command: &str) -> bool {
-    let cut = command.trim_end().ends_with(" chars]") && command.contains("… [+");
     // 호스트가 셸의 종류를 알려 주지 않는다. 둘 가운데 하나로 온전히 읽히면 된다
-    !cut && [Dialect::Bash, Dialect::PowerShell]
-        .into_iter()
-        .any(|dialect| look(command, dialect, 3) == Some(true))
+    !cut(command)
+        && [Dialect::Bash, Dialect::PowerShell]
+            .into_iter()
+            .any(|dialect| look(command, dialect, 3) == Ok(true))
 }
 
 #[cfg(test)]
@@ -595,6 +856,72 @@ mod tests {
             "$env:LOG = .\\server.exe; \"exit $LASTEXITCODE\"; npm test",
         ] {
             assert!(!awaits_result(command), "{command}");
+            // 모르는 꼴만 한 시간까지 기다려 본다
+            let unknown = [
+                "./run.sh",
+                "$(cat cmd) test",
+                "npm test && a long thing… [+200 chars]",
+            ];
+            assert_eq!(may_wait(command), unknown.contains(&command), "{command}");
+        }
+    }
+
+    #[test]
+    fn unknown_commands_may_wait_but_known_endless_ones_do_not() {
+        for command in [
+            "npm test",
+            "python -c 'while True: break'",
+            "gc app.log",
+            "ssh host ./build.sh",
+            "bash /t/shards.sh /t/web /t/r1; node /t/fails.mjs /t/r1 5 > /t/r1.txt",
+            "for i in 1 2 3; do s=$(date +%s); python3 scripts/make.py test > r$i.log 2>&1; done",
+            "sleep 3000 && ssh -o BatchMode=yes u@host 'bash /tmp/state.sh </dev/null' > out.txt",
+            "cd /c/w/fullops/dev && python collect.py a 0/3 > log 2>&1 & wait",
+            "while :; do s=$(gh run view 1 | paste -sd' '); case \"$s\" in *completed*) break;; esac; sleep 45; done",
+            "python - <<'EOF'\nwhile True:\n    dev = 1\n    break\nEOF",
+            "while read -r x; do ./one.sh $x; done < list.txt",
+            "python - <<'EOF'\nt = 길다… [+900 chars]",
+        ] {
+            assert!(may_wait(command), "{command}");
+        }
+        for command in [
+            "./dev.sh",
+            "node scripts/dev-server.mjs",
+            "python -m http.server 8000",
+            "python - <<'EOF'\nhttpd.serve_forever()\nEOF",
+            "./setup.sh && npm run dev",
+            "npm run dev && ./setup.sh",
+            "./setup.sh; tail -f out.log",
+            "./setup.sh; while true; do ./poll.sh; sleep 5; done",
+            "bash -c './setup.sh; npm run dev'",
+            "cmd /c \"npm run dev\"",
+            "Start-Process npm -ArgumentList 'run dev'",
+            "$X run dev",
+            "echo $(./serve.sh)",
+            "pnpm dlx vite preview --port 5311 > p.log 2>&1",
+            "uv run uvicorn app:api",
+            "kubectl logs -f pod/x",
+            "yarn start",
+            "ssh -N -L 1:2:3 host",
+            "gc app.log -Wait",
+            "docker logs -ft x",
+            "journalctl -fu x",
+            "kubectl get pods -w",
+            "zsh -c 'npm run dev'",
+            "dash -c './a.sh; tail -f x'",
+            "php -S 0.0.0.0:80",
+            "rails s",
+            "python -m flask run",
+            "npx react-scripts start",
+            "tsx server.ts",
+            "kubectl port-forward svc/x 80:80",
+            "ssh -NL 1:2:3 host",
+            "webpack -w",
+            "python -c 'while True: pass'",
+            "npm run dev \"열린 따옴표… [+900 chars]",
+            "docker compose up web… [+20 chars]",
+        ] {
+            assert!(!may_wait(command), "{command}");
         }
     }
 }

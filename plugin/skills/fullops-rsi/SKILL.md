@@ -13,7 +13,7 @@ description: FullOps 활성 레포에서 RSI 모드(개선점·새 기능을 스
 
 ## 지킬 것
 
-- 이전 대화에 기대지 않는다. 매 회차는 `fullops rsi tick`의 출력(레저·교훈·후보)만 보고 정한다. 판정할 과제와 제안의 가설·완료 조건·메모, 현재 시각(`now`)이 거기 들어 있다. `observe`로 다시 묻지 않는다. 다른 레포에서 얻은 교훈을 옮겨 쓰지 않는다.
+- 이전 대화에 기대지 않는다. 매 회차는 `fullops rsi tick`의 출력(레저·교훈·후보)만 보고 정한다. 판정할 과제와 제안의 가설·완료 조건·메모, 현재 시각(`now`)이 거기 들어 있다. `observe`로 다시 묻지 않는다. 기록을 스크립트로 세어야 하면 `fullops rsi export ledger.jsonl | <스크립트>`로 원문을 넘긴다(스크립트가 기록 폴더를 직접 열면 T-18이 막는다). 다른 레포에서 얻은 교훈을 옮겨 쓰지 않는다.
 - 회차당 과제 하나다. `fullops rsi handoff`가 두 번째를 거절한다.
 - 이 세션은 `state.json`을 쓰는 lead 명령(`route`, `task new`, `dispatch`, `merge`, `decision`)을 부르지 않는다. lead에게 넘긴다. (자동승인 모드에서 lead 대신 일하는 worker는 operate.md의 대행을 본다.)
 - 새 LLM 리뷰, 통합 시험, 상시 eval을 만들지 않는다. 시험은 바꾼 부분만 표적으로 돌리고 새 시험은 더하기만 한다.

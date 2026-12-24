@@ -6,7 +6,7 @@ use crate::facts::Facts;
 use crate::layout;
 use crate::model::{
     AckBy, Actor, Completion, DispatchId, HookInput, Known, Landing, MessageId, Plan, RoleId,
-    RunId, RunOwner, Seat, Sha, TaskKey, WorkOutcome, ack_by, orca_wakes,
+    RunId, RunOwner, Seat, Sha, State, TaskKey, WorkOutcome, ack_by, orca_wakes,
 };
 use crate::model::{DecisionStatus, Purpose};
 use crate::running::WAIT_LIMIT;
@@ -102,17 +102,18 @@ pub(super) fn x01(input: &HookInput, facts: &mut dyn Facts) -> Finding {
 
 /// 도는 백그라운드 결과를 기다리는 중인가. 명령은 처음 본 뒤 `WAIT_LIMIT`까지만 봐준다: 끝나지 않는 명령을 글만 보고 다 가릴 수 없다.
 fn awaiting(input: &HookInput, facts: &mut dyn Facts) -> bool {
-    input.awaiting || command_waits(input, facts)
+    input.awaiting || still_fresh(&input.waits, facts)
 }
 
-fn command_waits(input: &HookInput, facts: &mut dyn Facts) -> bool {
+/// 처음 본 뒤 한계 안인 명령이 하나라도 있는가.
+fn still_fresh(ids: &[String], facts: &mut dyn Facts) -> bool {
     let now = facts.now();
     let seen = facts.session().yes().map(|s| &s.waits);
     let fresh = |id: &String| {
         seen.and_then(|seen| seen.get(id))
             .is_none_or(|at| (0..WAIT_LIMIT).contains(&(now - at)))
     };
-    input.waits.iter().any(fresh)
+    ids.iter().any(fresh)
 }
 
 /// X-01: 이 과제가 다른 사람이나 세션의 답을 기다린다는 기록이 있는가. 확인하지 못하면 아니다.
@@ -200,6 +201,10 @@ pub(super) fn x03(input: &HookInput, facts: &mut dyn Facts) -> Finding {
     // state.json의 기록: 없으면(또는 읽지 못하면) Orca에 묻는다
     let recorded = match facts.state() {
         Known::Yes(state) if state.sub_open(&id) || state.asking(&id) => return Finding::None,
+        // lead가 멈춰 둔 worker다. 풀 때까지 할 일이 없다
+        Known::Yes(state) if state.dispatch(&id).is_some_and(|d| d.hold().is_some()) => {
+            return Finding::None;
+        }
         Known::Yes(state) => state.dispatch(&id).map(|d| d.settled.is_some()),
         Known::Unknown(_) => None,
     };
@@ -226,8 +231,10 @@ pub(super) fn x03(input: &HookInput, facts: &mut dyn Facts) -> Finding {
 
 /// X-04
 pub(super) fn x04(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
-    let routed = match facts.session() {
-        Known::Yes(session) if !session.routed.is_empty() => session.routed.clone(),
+    let (routed, routed_at) = match facts.session() {
+        Known::Yes(session) if !session.routed.is_empty() => {
+            (session.routed.clone(), session.routed_at.clone())
+        }
         _ => return Finding::None,
     };
     let mut dispatched: BTreeSet<TaskKey> = known!(facts.state())
@@ -248,6 +255,24 @@ pub(super) fn x04(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
                 .is_none_or(|route| route.created_at <= *at)
         {
             dispatched.insert(key.clone());
+        }
+    }
+    // 분류한 뒤에 난 성공 보고가 있으면 끝난 과제다. 지시서와 배정 기록이 다른 브랜치에만 있어도 안다
+    for key in routed
+        .iter()
+        .filter(|k| !dispatched.contains(*k))
+        .cloned()
+        .collect::<Vec<_>>()
+    {
+        let route = facts.route(&key).yes().flatten().map(|r| r.created_at);
+        let at = routed_at.get(&key).copied().or(route);
+        let done = |c: &Completion| {
+            c.key.as_ref() == Some(&key)
+                && c.outcome == WorkOutcome::Succeeded
+                && at.is_some_and(|at| c.received_at > at)
+        };
+        if known!(facts.state()).completions.iter().any(done) {
+            dispatched.insert(key);
         }
     }
     let planned: BTreeSet<TaskKey> = known!(facts.plan())
@@ -294,8 +319,10 @@ pub(super) fn x04(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
 struct RunView {
     id: RunId,
     coordinator: Option<String>,
-    /// `fullops merge`가 처리 표시까지 하는 완료 보고: `KEY(메시지 ID)`와 그 SHA.
-    merge: Vec<(String, Option<Sha>)>,
+    /// `fullops merge`가 처리 표시까지 하는 완료 보고: `KEY(메시지 ID)`와 그 기록.
+    merge: Vec<(String, Option<Completion>)>,
+    /// 리뷰·재작업·결정이 끝나기를 기다리는 보고가 있다. 막지 않지만 Run을 닫지도 않는다.
+    waiting: bool,
     /// 처리한 뒤 `wait --ack`로 표시할 메시지 ID.
     ack: Vec<MessageId>,
     unsettled: Vec<DispatchId>,
@@ -323,7 +350,7 @@ pub(super) fn x05(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
                     let done = state.completions.iter().find(|c| c.id == m.id);
                     let key = done.and_then(|c| c.key.as_ref());
                     let key = key.map_or("키 없음".to_string(), |k| k.to_string());
-                    merge.push((format!("{key}({})", m.id), done.and_then(|c| c.sha.clone())));
+                    merge.push((format!("{key}({})", m.id), done.cloned()));
                 } else {
                     ack.push(m.id.clone());
                 }
@@ -336,6 +363,7 @@ pub(super) fn x05(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
                 id: run.id.clone(),
                 coordinator: run.coordinator.clone(),
                 merge,
+                waiting: false,
                 ack,
                 unsettled: unsettled.map(|d| d.id.clone()).collect(),
             }
@@ -343,10 +371,21 @@ pub(super) fn x05(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
         .collect();
     // 이미 통합된 보고(날것 git merge·push)는 미처리로 세지 않는다: 같은 호출의 X-06 효과가 처리 표시를 한다
     if owner == RunOwner::Lead {
+        let decided = decided(known!(facts.state()));
         for run in &mut runs {
-            run.merge.retain(|(_, sha)| {
-                !sha.as_ref()
-                    .is_some_and(|sha| facts.landing(sha) == Known::Yes(Landing::Landed))
+            run.merge.retain(|(_, done)| {
+                let Some(done) = done else {
+                    return true;
+                };
+                let landed = done
+                    .sha
+                    .as_ref()
+                    .is_some_and(|sha| facts.landing(sha) == Known::Yes(Landing::Landed));
+                let waits = !landed
+                    && done.outcome == WorkOutcome::Succeeded
+                    && in_progress(facts, &decided, done);
+                run.waiting |= waits;
+                !(landed || waits)
             });
         }
     }
@@ -385,7 +424,9 @@ pub(super) fn x05(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
             }
             args.push(text);
         } else if run.unsettled.is_empty() {
-            close.push(run.id);
+            if !run.waiting {
+                close.push(run.id);
+            }
         } else {
             // (b) 실행 중인 worker가 있는데 깨움 보장이 없다
             let woken = orca_wakes(terminal.as_deref(), run.coordinator.as_deref())
@@ -418,17 +459,27 @@ pub(super) fn x05(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
     hit_case(fp.join(" "), args, case)
 }
 
+/// 열린 결정이 걸린 과제들.
+fn decided(state: &State) -> BTreeSet<TaskKey> {
+    state
+        .decisions
+        .iter()
+        .filter(|d| d.status == DecisionStatus::Open)
+        .filter_map(|d| d.key.clone())
+        .collect()
+}
+
+/// 그 완료 보고가 병합 전에 무엇을 기다리는 중인가: 열린 결정, 또는 살아 있는 리뷰·재작업(X-05와 X-06이 함께 쓴다).
+fn in_progress(facts: &mut dyn Facts, decided: &BTreeSet<TaskKey>, done: &Completion) -> bool {
+    done.key.as_ref().is_some_and(|key| decided.contains(key)) || followed(facts, done)
+}
+
 /// X-06
 pub(super) fn x06(input: &HookInput, facts: &mut dyn Facts) -> Finding {
     // dev 직접 작업의 완료 기록은 통합을 기다리지 않는다. 기본 브랜치에 들어갔으면 통합 시각만 적는다(RSI가 병합을 안다)
     let state = known!(facts.state());
     // 그 과제의 독립 리뷰나 재작업이 돌고 있거나 결정이 열려 있으면 병합하지 않고 기다리는 중이다(M-04 흐름)
-    let decided: BTreeSet<TaskKey> = state
-        .decisions
-        .iter()
-        .filter(|d| d.status == DecisionStatus::Open)
-        .filter_map(|d| d.key.clone())
-        .collect();
+    let decided = decided(state);
     let open: Vec<Completion> = state
         .completions
         .iter()
@@ -438,10 +489,7 @@ pub(super) fn x06(input: &HookInput, facts: &mut dyn Facts) -> Finding {
     let open: Vec<(MessageId, Option<TaskKey>, Option<Sha>, bool)> = open
         .into_iter()
         .map(|c| {
-            let held = c.hold.is_some()
-                || c.direct
-                || c.key.as_ref().is_some_and(|key| decided.contains(key))
-                || followed(facts, &c);
+            let held = c.hold.is_some() || c.direct || in_progress(facts, &decided, &c);
             (c.id, c.key, c.sha, held)
         })
         .collect();
@@ -467,7 +515,7 @@ pub(super) fn x06(input: &HookInput, facts: &mut dyn Facts) -> Finding {
             Known::Yes(Landing::MergeLeft) => "병합 남음",
             // 이 세션이 백그라운드로 돌린 `fullops merge`가 push 전 lint를 도는 중이다. 끝나면 호스트가 깨운다
             Known::Yes(Landing::PushLeft)
-                if input.merging && command_waits(input, facts) && facts.lint_running() =>
+                if still_fresh(&input.merging, facts) && facts.lint_running() =>
             {
                 continue;
             }
