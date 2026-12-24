@@ -415,9 +415,18 @@ fn harmless(run: &Run, obvious: bool) -> bool {
 
 const SPECIAL: &str = ";|&()<>#{}";
 
+/// 주소 속의 계정과 비밀번호(`https://u:pw@h/`)를 뺀 글.
+fn masked(word: &str) -> String {
+    let hidden = word.split_once("://").and_then(|(scheme, rest)| {
+        let (user, host) = rest.split_once('@')?;
+        (!user.contains('/')).then(|| format!("{scheme}://…@{host}"))
+    });
+    hidden.unwrap_or_else(|| word.into())
+}
+
 /// 한 낱말을 셸에 다시 넣어도 같은 낱말이 되게 적는다. 따옴표와 백틱은 뺀다(거절문을 그대로 붙여 넣을 수 있어야 한다).
 fn quoted(word: &str) -> String {
-    let word = word.replace(['\'', '"', '`'], "");
+    let word = masked(word).replace(['\'', '"', '`'], "");
     let word = word.split_whitespace().collect::<Vec<_>>().join(" ");
     if word.is_empty() || word.contains(|c: char| c.is_whitespace() || SPECIAL.contains(c)) {
         format!("\"{word}\"")
@@ -438,7 +447,7 @@ fn render(run: &Run, dir: &str) -> (String, bool) {
         let (name, _) = e.split_once('=')?;
         match name {
             // 실행 파일을 찾는 자리일 뿐이다
-            "PATH" => None,
+            _ if name.eq_ignore_ascii_case("PATH") => None,
             _ if secret(name) => Some(format!("{name}=…")),
             _ => {
                 open |= run.loose.contains(e);
@@ -456,7 +465,9 @@ fn render(run: &Run, dir: &str) -> (String, bool) {
     let host = if run.remote { 2 } else { 0 };
     for (at, word) in run.words.iter().enumerate().skip(host) {
         let before = at.checked_sub(1).and_then(|i| run.words.get(i));
-        let unknown = run.vars.contains(&at);
+        // 비밀번호 자리의 변수는 무엇에 대한 일인지를 바꾸지 않는다: 값을 적으라고 하지 않는다
+        let unknown =
+            run.vars.contains(&at) && (at == host || masked(word).contains(['$', '`', '(']));
         let note = before.is_some_and(|b| {
             let short = SHORT_NOTES.contains(&b.as_str());
             (takes_note(&run.words, b) && (!short || unknown || word.contains(char::is_whitespace)))
@@ -1043,6 +1054,28 @@ mod tests {
                 "cat > d.sh <<'EOF'\nnpm publish\nEOF\nbash d.sh v1",
                 "publish: d.sh v1",
             ),
+            ("bash <<<'npm publish'", "publish: npm publish"),
+            // 치환은 그때까지의 환경 변수와 폴더로 돈다
+            ("export URL=$(vercel --prod)", "deploy: vercel --prod"),
+            ("out=$(npm publish); cd b", "publish: npm publish"),
+            (
+                "cd a; TARGET=x; export TARGET; echo \"$(npm publish)\"; export TARGET=y",
+                "publish: cd a && TARGET=x npm publish",
+            ),
+            // 이 PC의 환경 변수는 `ssh`를 건너가지 않는다
+            (
+                "export A=$B; ssh prod 'bash /tmp/deploy-1.sh deploy'",
+                "deploy: ssh prod /tmp/deploy-1.sh deploy",
+            ),
+            // 주소 속의 비밀번호는 적지 않고, 값을 적으라고도 하지 않는다
+            (
+                "uv run --index-url=https://u:pw@h/ twine upload x",
+                "publish: uv run --index-url=https://…@h/ twine upload x",
+            ),
+            (
+                "psql \"postgres://$U:$P@h/db\" -c 'drop database x'",
+                "delete: psql postgres://…@h/db -c \"drop database x\"",
+            ),
             (
                 "yarn workspace a npm publish",
                 "publish: yarn workspace a npm publish",
@@ -1068,6 +1101,11 @@ mod tests {
             ("$env:TARGET = 'a' + 'b'", "TARGET=$TARGET ?"),
             ("$env:TARGET += 'b'", "TARGET=$TARGET ?"),
             ("$env:TARGET = Get-Content x", "TARGET=$TARGET ?"),
+            ("$env:TARGET=(Get-X)", "TARGET=$TARGET ?"),
+            ("$env:TARGET = (Get-X)", "\"TARGET=(Get-X)\" ?"),
+            ("$env:TARGET=''", "TARGET="),
+            ("$env:Path += ';C:/x'; $env:TARGET = $null", "TARGET="),
+            ("$env:TARGET = $true", "TARGET=True"),
         ] {
             let command = format!("{set}; & .\\scripts\\deploy.sh prod");
             let (env, open) = want.split_at(want.find(" ?").unwrap_or(want.len()));
@@ -1174,6 +1212,15 @@ mod tests {
         let command = "bash big.sh; ".repeat(50) + "npm publish";
         let found = policy().gated(&command, Bash, &|dir| dir.into(), &mut script);
         assert_eq!((found.len(), read), (1, 4));
+        // 없는 파일도 여는 만큼 센다
+        let mut opened = 0;
+        let mut missing = |_: &str, _: &str| {
+            opened += 1;
+            None
+        };
+        let command = "./x.sh; ".repeat(1000) + "npm publish";
+        let found = policy().gated(&command, Bash, &|dir| dir.into(), &mut missing);
+        assert_eq!((found.len(), opened), (1, 256));
         let started = std::time::Instant::now();
         let arrows = format!("npm publish\necho {}", ">".repeat(99_000));
         let found = policy().gated(&arrows, Bash, &|dir| dir.into(), &mut |_, _| None);

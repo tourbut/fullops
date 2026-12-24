@@ -89,11 +89,15 @@ const VALUED: [&str; 26] = [
     "--conditions",
 ];
 /// PowerShell 식의 둘째 낱말. 앞의 글은 명령이 아니라 값이다(`$ok = 'x.ps1' -in $files`).
-const OPERATORS: [&str; 12] = [
+const OPERATORS: [&str; 17] = [
     "+",
     "-in",
     "-notin",
+    "-contains",
+    "-notcontains",
     "-replace",
+    "-creplace",
+    "-ireplace",
     "-match",
     "-notmatch",
     "-eq",
@@ -101,13 +105,18 @@ const OPERATORS: [&str; 12] = [
     "-like",
     "-split",
     "-join",
-    "-f",
+    "-as",
+    "-is",
 ];
 /// 한 호출에서 읽는 스크립트의 총 바이트.
 /// shortcut: 넘치면 더 읽지 않고 통과한다(기한을 넘기면 모든 규칙이 꺼진다), 이보다 큰 배포 스크립트가 나오면 늘린다.
 const SCRIPTS: usize = 1 << 18;
-/// 명령마다 옮겨 적는 환경 변수의 수. 넘치면 모르는 값이 있는 것으로 본다.
+/// 스크립트 하나를 읽는 값의 최소. 없거나 빈 파일도 여는 데 시간이 든다.
+const OPENING: usize = 1 << 10;
+/// 명령마다 옮겨 적는 환경 변수와 앞부분 낱말의 수. 넘치면 모르는 값이 있는 것으로 본다.
 const EXPORTS: usize = 64;
+/// 값을 아는 것으로 보는 변수의 길이. 긴 값을 여러 명령에 옮겨 적으면 hook의 기한을 넘긴다.
+const VALUE: usize = 4000;
 
 struct Walk<'a, 'b> {
     read: Read<'a>,
@@ -168,7 +177,12 @@ fn join(dir: &str, next: &str) -> String {
 }
 
 /// PowerShell의 `$env:NAME='값'`과 `$env:NAME = 값`, 그리고 값을 아는가. 값이 낱말 하나가 아니면(식, 명령, `+=`) 모른다.
-fn power_env(tokens: &[Token], vars: &BTreeMap<String, Option<String>>) -> Option<(String, bool)> {
+/// `group`은 바로 뒤에 괄호가 온다는 뜻이다: `$env:NAME=(Get-Content x)`의 값은 빈 글이 아니다.
+fn power_env(
+    tokens: &[Token],
+    vars: &BTreeMap<String, Option<String>>,
+    group: bool,
+) -> Option<(String, bool)> {
     let first = tokens.first()?.text.get(..5)?;
     let at = tokens.iter().position(|t| t.text.contains('='))?;
     if !first.eq_ignore_ascii_case("$env:") || at > 1 {
@@ -187,9 +201,15 @@ fn power_env(tokens: &[Token], vars: &BTreeMap<String, Option<String>>) -> Optio
     let sum = head.ends_with('+') || tokens[at].text == "+=";
     match (values.next(), values.next()) {
         (Some(value), None) if !sum => {
-            let (value, open) = expand(value, vars);
+            let (value, open) = match value.text.to_lowercase().as_str() {
+                "$null" => (String::new(), false),
+                "$true" => ("True".into(), false),
+                "$false" => ("False".into(), false),
+                _ => expand(value, vars),
+            };
             Some((format!("{name}={value}"), !open))
         }
+        (None, _) if !sum && !group => Some((format!("{name}="), true)),
         _ => Some((format!("{name}=${name}"), false)),
     }
 }
@@ -223,11 +243,9 @@ fn expand(token: &Token, vars: &BTreeMap<String, Option<String>>) -> (String, bo
         rest = tail;
     }
     out.push_str(rest);
-    (out, open || out_has_backtick(&token.text))
-}
-
-fn out_has_backtick(text: &str) -> bool {
-    text.contains('`')
+    // 백틱과 PowerShell 인자 자리의 괄호는 명령의 출력이다
+    let ran = token.text.contains('`') || token.text.starts_with('(');
+    (out, open || ran)
 }
 
 /// 방향 바꾸기를 뺀 인자, 표준 입력으로 받은 파일(`< x.sh`), 출력을 쓰는 파일들(`> x`).
@@ -237,7 +255,9 @@ fn redirects(args: &[Token]) -> (Vec<&Token>, Option<String>, Vec<Token>) {
     while let Some(t) = args.next() {
         let body = arrow(&t.text);
         // 따옴표로 묶은 글 속의 `<`는 방향 바꾸기가 아니다
-        if !body.starts_with(['<', '>']) || outside_subs(&t.text).contains(char::is_whitespace) {
+        let here = t.text.starts_with("<<<");
+        let spaced = outside_subs(&t.text).contains(char::is_whitespace);
+        if !body.starts_with(['<', '>']) || (spaced && !here) {
             kept.push(t);
             continue;
         }
@@ -263,11 +283,15 @@ impl Walk<'_, '_> {
         let Some(line) = parse(command, dialect) else {
             return;
         };
-        let vars = assignments(&line.commands);
+        let mut vars = assignments(&line.commands);
+        for value in vars.values_mut() {
+            value.take_if(|v| v.len() > VALUE);
+        }
         let mut exported = self.env.clone();
+        let mut subs = line.subs.iter().peekable();
         // 괄호 안에서 옮긴 폴더는 닫을 때 되돌린다
         let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-        for (from, end) in line.groups.iter().filter(|_| dialect == Dialect::Bash) {
+        for (from, end) in &line.groups {
             groups.entry(*from).or_default().push(*end);
         }
         let mut back: BTreeMap<usize, String> = BTreeMap::new();
@@ -275,10 +299,19 @@ impl Walk<'_, '_> {
             if let Some(before) = back.remove(&at) {
                 dir = before;
             }
-            for end in groups.remove(&at).unwrap_or_default() {
+            let ends = groups.remove(&at).unwrap_or_default();
+            for end in ends.into_iter().filter(|_| dialect == Dialect::Bash) {
                 back.entry(end).or_insert_with(|| dir.clone());
             }
-            let set = power_env(tokens, &vars);
+            // 치환은 그 명령보다 먼저, 그때까지의 환경 변수와 폴더로 돈다
+            while let Some((_, sub)) = subs.next_if(|(owner, _)| *owner == at) {
+                if depth < DEPTH {
+                    let before = std::mem::replace(&mut self.env, exported.clone());
+                    self.line(sub, dialect, dir.clone(), depth + 1);
+                    self.env = before;
+                }
+            }
+            let set = power_env(tokens, &vars, groups.contains_key(&(at + 1)));
             let value_only = set.is_some();
             exported.extend(set);
             // PowerShell: `$r = npm publish`는 명령이다. 값 하나(`$p = 'x'`)와 식은 아니다
@@ -383,13 +416,6 @@ impl Walk<'_, '_> {
                 }
             };
             self.command(name, args, &vars, run, &doc, &fed, depth);
-        }
-        if depth < DEPTH {
-            let before = std::mem::replace(&mut self.env, exported);
-            for sub in &line.subs {
-                self.line(sub, dialect, dir.clone(), depth + 1);
-            }
-            self.env = before;
         }
     }
 
@@ -596,12 +622,14 @@ impl Walk<'_, '_> {
             return None;
         }
         let made = self.made.get(&join(dir, path)).cloned();
-        let text = made.or_else(|| (self.read)(dir, path))?;
-        self.left = self.left.saturating_sub(text.len());
-        Some(text)
+        let text = made.or_else(|| (self.read)(dir, path));
+        let size = text.as_ref().map_or(0, String::len);
+        let fits = size <= self.left;
+        self.left = self.left.saturating_sub(size.max(OPENING));
+        text.filter(|_| fits)
     }
 
-    /// `ssh <호스트> <명령>`: 안쪽 명령마다 `ssh <호스트>`를 앞에 붙인다.
+    /// `ssh <호스트> <명령>`: 안쪽 명령마다 `ssh <호스트>`를 앞에 붙인다. 이 PC의 환경 변수는 건너가지 않는다.
     fn remote(
         &mut self,
         args: &[Token],
@@ -620,6 +648,7 @@ impl Walk<'_, '_> {
         let text: Vec<String> = rest.iter().map(|t| expand(t, vars).0).collect();
         let text = text.join(" ");
         let before = self.prefix.clone();
+        let (env, via) = (std::mem::take(&mut self.env), std::mem::take(&mut self.via));
         self.prefix.extend(["ssh".to_string(), host]);
         let first = self.out.len();
         if text.is_empty() {
@@ -642,10 +671,12 @@ impl Walk<'_, '_> {
         }
         if let Some(path) = input {
             // 먹인 파일의 이름으로도 견준다
-            run.remote = true;
-            run.words = self.prefix.clone();
+            run = Run {
+                remote: true,
+                words: self.prefix.clone(),
+                ..Run::default()
+            };
             run.words.push(plain(&path));
-            run.dir = String::new();
             self.out.push(run);
         }
         if open {
@@ -653,7 +684,7 @@ impl Walk<'_, '_> {
                 run.vars.push(1);
             }
         }
-        self.prefix = before;
+        (self.prefix, self.env, self.via) = (before, env, via);
     }
 }
 
@@ -684,12 +715,16 @@ fn via(run: &mut Run, tool: &str, skipped: &[Token], vars: &BTreeMap<String, Opt
         return;
     }
     run.via.push(tool.to_string());
-    for token in skipped {
+    for token in skipped.iter().take(EXPORTS) {
         let (text, open) = expand(token, vars);
         if open {
             run.loose.push(text.clone());
         }
         run.via.push(text);
+    }
+    if skipped.len() > EXPORTS {
+        run.loose.push("…".into());
+        run.via.push("…".into());
     }
 }
 
@@ -843,8 +878,8 @@ mod tests {
             (
                 "git commit -m \"$(cat <<'EOF'\nnpm publish\nEOF\n)\"",
                 vec![
-                    "git commit -m $(cat <<'EOF'\nnpm publish\nEOF\n) (열림)",
                     "cat",
+                    "git commit -m $(cat <<'EOF'\nnpm publish\nEOF\n) (열림)",
                 ],
             ),
         ] {
