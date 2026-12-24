@@ -4,8 +4,6 @@ use crate::model::{RoleKind, SkillText, TestLevel};
 
 /// SessionStart의 `Context` 전체 한도(글자 수, 설계 7.7절).
 pub const CONTEXT_LIMIT: usize = 9000;
-/// S-06이 붙이는 caveman 본문의 한도.
-const SKILL_BODY: usize = 3000;
 
 /// `context_at_start`가 거짓인 호스트(grok)에서 S-01이 사용자에게 내는 한 줄.
 pub const NO_CONTEXT_AT_START: &str = "이 호스트는 세션 시작 안내를 모델에게 전하지 못한다. 에이전트가 `fullops status`를 먼저 실행하게 한다(`AGENTS.md`의 FullOps 블록이 그렇게 지시한다)";
@@ -256,29 +254,18 @@ fn clip(text: &str, n: usize) -> String {
     text.chars().take(n).collect()
 }
 
-fn skill_text(skill: &SkillText, with_body: bool) -> String {
-    let path = skill.path.display();
-    if !with_body {
-        return format!("{SKILL_HEAD} (본문은 `{path}`를 읽는다)");
-    }
-    let body = skill.body.trim();
-    if body.chars().count() > SKILL_BODY {
-        format!(
-            "{SKILL_HEAD}\n{}\n(나머지는 `{path}`를 읽는다)",
-            clip(body, SKILL_BODY)
-        )
-    } else {
-        format!("{SKILL_HEAD}\n{body}")
-    }
+/// 본문은 넣지 않고 읽을 자리만 알린다(세션마다 약 3,000자다).
+fn skill_text(skill: &SkillText) -> String {
+    format!("{SKILL_HEAD} (본문은 `{}`를 읽는다)", skill.path.display())
 }
 
-/// 줄이기 단계 `cut`(0~5)을 적용한 글.
+/// 줄이기 단계 `cut`(0~4)을 적용한 글.
 fn render(brief: &Brief, skill: Option<&SkillText>, cut: u8) -> String {
     let mut parts = brief.head.clone();
     if !brief.ready.is_empty() {
         let shown = match cut {
-            0 | 1 => 10,
-            2..=4 => 5,
+            0 => 10,
+            1..=3 => 5,
             _ => 0,
         };
         let mut text = format!("준비된 과제 {}건", brief.ready.len());
@@ -300,14 +287,14 @@ fn render(brief: &Brief, skill: Option<&SkillText>, cut: u8) -> String {
         parts.push(text);
     }
     if !brief.delegation.is_empty() {
-        parts.push(if cut >= 3 {
+        parts.push(if cut >= 2 {
             "위임 범위: `PLANS.md`의 `## 위임 범위`를 읽는다.".into()
         } else {
             format!("위임 범위(사용자 원문):\n{}", brief.delegation.join("\n"))
         });
     }
     if !brief.decisions.is_empty() {
-        parts.push(if cut >= 4 {
+        parts.push(if cut >= 3 {
             format!(
                 "열린 결정 {}건(`fullops decision list --open`)",
                 brief.decisions.len()
@@ -318,14 +305,14 @@ fn render(brief: &Brief, skill: Option<&SkillText>, cut: u8) -> String {
     }
     parts.extend(brief.tail.iter().cloned());
     if let Some(skill) = skill {
-        parts.push(skill_text(skill, cut == 0));
+        parts.push(skill_text(skill));
     }
     parts.join("\n\n")
 }
 
 /// S-01의 안내와 S-06의 caveman 글을 한 `Context`로 잇는다. 한도를 넘으면 설계 7.7절의 순서로 줄인다.
 pub fn session_context(brief: &Brief, skill: Option<&SkillText>) -> String {
-    for cut in 0..=5 {
+    for cut in 0..=4 {
         let text = render(brief, skill, cut);
         if text.chars().count() <= CONTEXT_LIMIT {
             return text;
@@ -333,7 +320,7 @@ pub fn session_context(brief: &Brief, skill: Option<&SkillText>) -> String {
     }
     const TAIL: &str = "(안내가 잘렸다. `fullops status`)";
     let keep = CONTEXT_LIMIT - TAIL.chars().count();
-    format!("{}{TAIL}", clip(&render(brief, skill, 5), keep))
+    format!("{}{TAIL}", clip(&render(brief, skill, 4), keep))
 }
 
 #[cfg(test)]
@@ -404,19 +391,15 @@ mod tests {
             decisions: vec!["D001 질문".into()],
             ..Brief::default()
         };
-        // 한도 안: 본문 3,000자와 경로, 준비된 행 10개와 목표 60자
+        // 한도 안: 스킬은 본문 없이 경로만, 준비된 행 10개와 목표 60자
         let text = session_context(&brief, Some(&skill));
-        assert!(text.contains(&"가".repeat(3000)) && !text.contains(&"가".repeat(3001)));
-        assert!(text.contains("(나머지는 `/h/.agents/skills/caveman/SKILL.md`를 읽는다)"));
+        assert!(text.contains("(본문은 `/h/.agents/skills/caveman/SKILL.md`를 읽는다)"));
+        assert!(!text.contains("가가가"));
         assert!(text.contains("- K-9: ") && !text.contains("- K-10: "));
         assert!(text.contains("나머지는 `fullops plan ready`"));
-        // 1단계: 본문을 뺀다
-        brief.head.push("나".repeat(6500));
-        let text = session_context(&brief, Some(&skill));
-        assert!(text.contains("(본문은 `") && !text.contains("가가가") && text.contains("- K-9: "));
-        // 2~4단계: 준비된 행 5개, 위임 범위 한 문장, 결정 건수
+        // 1~3단계: 준비된 행 5개, 위임 범위 한 문장, 결정 건수
         brief.delegation = vec!["다".repeat(1500)];
-        brief.head.push("라".repeat(1300));
+        brief.head.push("라".repeat(7800));
         let text = session_context(&brief, Some(&skill));
         assert!(text.contains("- K-4: ") && !text.contains("- K-5: "));
         assert!(text.contains("`## 위임 범위`를 읽는다") && text.chars().count() <= CONTEXT_LIMIT);

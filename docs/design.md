@@ -405,12 +405,12 @@ parallel: on
 |---|---|---|---|
 | `state.json` | JSON | CLI, lead의 Stop·T-11 효과 | 열린 것만 담는다 |
 | `state.json.lock` | 빈 파일 | 잠금용 | - |
-| `archive.jsonl` | JSONL, 추가만 | `merge`·`settle`·`gc` | 영구. 줄당 과제 하나 |
+| `archive.jsonl` | JSONL, 추가만 | `merge`·`settle` | 영구. 줄당 과제 하나 |
 | `turns.jsonl` | JSONL, 추가만 | P-02, T-13 | 영구 |
 | `waiters/<run>.json` | JSON | `wait` | 대기 중. 30초마다 갱신. 파일 이름의 `<run>`은 Run ID에서 `[A-Za-z0-9_.-]` 밖 글자를 `_`로 바꾼 것이다 |
 | `status.json` | JSON | `update_state`가 같은 잠금 안에서 다시 만든다. 유도값은 넘겨받았을 때만 바꾼다(6.2.3절) | 덮어쓴다 |
 | `py-backup/` | 디렉터리 | `migrate` | 전환 기록 |
-| `usage/<YYYY-MM-DD>.jsonl` | JSONL, 추가만 | hook, CLI, `lint` | 날짜(UTC)마다 한 파일. 하루 1MB, 날 파일 60개까지(6.2.4절. 쓰지 않은 날은 세지 않는다). `gc`와 snapshot 정리는 지우지 않는다 |
+| `usage/<YYYY-MM-DD>.jsonl` | JSONL, 추가만 | hook, CLI, `lint` | 날짜(UTC)마다 한 파일. 하루 1MB, 날 파일 60개까지(6.2.4절. 쓰지 않은 날은 세지 않는다). `merge`의 자동 정리와 snapshot 정리는 지우지 않는다 |
 | `rsi/ledger.jsonl`, `rsi/lock` | JSONL, 추가만 | `rsi` | RSI 레저(8.16절). 지우지 않는다 |
 | `rsi/records/<YYYY-MM-DD>-<NN>.md` | front matter + Markdown | `rsi record` | 기본 브랜치에 들어가기를 기다리는 회차 기록. `rsi land`가 커밋한 뒤 지운다 |
 
@@ -452,7 +452,7 @@ parallel: on
 
 - `runs[].owner`: `"lead"` 또는 `"dispatch:<DispatchId>"`(dispatch 받은 세션이 만든 하위 Run).
 - `runs[].coordinator`: 그 Run이 Orca에서 묶여 있는 세션의 세션 핸들(4절) 또는 `null`. `dispatch`가 Run을 만들 때 호출한 세션의 핸들을 쓰고, `wait`가 `run-use`로 Run을 다시 묶으면 그 세션의 핸들로 바꾼다. Orca가 깨우는 대상이 이 세션이다(X-05).
-- `dispatches[].id`: Orca의 dispatch ID(형태는 `ctx_<16진수 12자>`이고 형태에 기대지 않는다). Orca 응답을 받기 전의 예약 기록은 `"pending:<request>"`다. 예약 기록은 dispatch로 세지 않는다: X-03·X-05·D-10·R-11·`stage_of`·하위 작업 남음(6.6절)·`status.json`이 건너뛴다. `gc`가 24시간 지난 예약 기록을 지운다.
+- `dispatches[].id`: Orca의 dispatch ID(형태는 `ctx_<16진수 12자>`이고 형태에 기대지 않는다). Orca 응답을 받기 전의 예약 기록은 `"pending:<request>"`다. 예약 기록은 dispatch로 세지 않는다: X-03·X-05·D-10·R-11·`stage_of`·하위 작업 남음(6.6절)·`status.json`이 건너뛴다. `merge`가 24시간 지난 예약 기록을 지운다.
 - `dispatches[].request`: `fullops dispatch`가 만든 요청 ID(`req_` + 16진수 16자). Orca `worker-start`의 `--retry-request` 값으로 쓴다(8.5절 8단계).
 - `dispatches[].terminal`: worker 터미널의 핸들 또는 `null`. 채팅 방식으로 뜬 worker는 터미널이 없다.
 - `dispatches[].purpose`: `build`·`fix`·`review`·`research`. `session_mode`: `fresh`·`retain`. `reason`: `null`·`"limit"`.
@@ -475,7 +475,7 @@ parallel: on
 - `decisions[]`: 필드 뜻은 8.10절. 답한 결정에는 `human_turn`(bool)이 붙는다: 결정을 연 뒤의 사람 턴을 확인하고 받은 답이면 참이다(DC-04. 8.10절). 예시에 없는 필드라 모르는 필드처럼 보존되는 자리(`extra`)에 쓴다. 질문 카드로 물은 결정에는 `card: true`가 같은 자리에 붙는다(T-16. 7.5절).
 - `v`가 바이너리가 아는 값보다 크면 읽는 쪽은 `Unknown`으로 본다. 모르는 필드는 보존한다(`serde(flatten)`으로 받아 다시 쓴다).
 
-통합되고 열린 dispatch가 없는 과제는 `merge`·`settle`·`gc`가 `archive.jsonl`로 옮긴다. 줄 형식은 `{"key","role","sha","received_at","landed_at","rounds","dispatches":[{"purpose","started_at","reason","sub":bool}],"direct":bool,"failed":[시각]}`이다. `sub`는 하위 배정이었는지다. `failed`는 병합 전에 받은 실패 보고(직접 보고 제외)의 시각이고 없으면 쓰지 않는다(8.16절의 관찰이 읽는다). 13.2절 4단계가 넣는 줄은 `landed_at`에 전환 시각을 쓴다(`stage_of` 1번은 `landed_at`이 있는 줄만 본다). `archive_keys`는 줄마다 `key`와 `landed_at`만 뽑는 줄 훑기로 읽는다(줄 전체를 타입으로 풀지 않는다).
+통합되고 열린 dispatch가 없는 과제는 `merge`·`settle`이 `archive.jsonl`로 옮긴다. 줄 형식은 `{"key","role","sha","received_at","landed_at","rounds","dispatches":[{"purpose","started_at","reason","sub":bool}],"direct":bool,"failed":[시각]}`이다. `sub`는 하위 배정이었는지다. `failed`는 병합 전에 받은 실패 보고(직접 보고 제외)의 시각이고 없으면 쓰지 않는다(8.16절의 관찰이 읽는다). 13.2절 4단계가 넣는 줄은 `landed_at`에 전환 시각을 쓴다(`stage_of` 1번은 `landed_at`이 있는 줄만 본다). `archive_keys`는 줄마다 `key`와 `landed_at`만 뽑는 줄 훑기로 읽는다(줄 전체를 타입으로 풀지 않는다).
 
 #### 6.2.2 `turns.jsonl`
 
@@ -703,14 +703,13 @@ for f in sorted(glob.glob(sys.argv[1] + '/fullops/usage/*.jsonl')):  # 인자: g
 - 세션 파일·추적·`seen`: `last_seen`이 14일 지난 것을 lead의 SessionStart가 지운다(50ms 예산).
 - 추적 파일은 1MB를 넘으면 앞 절반을 버린다.
 - `waiters/<run>.json`: Run이 닫히면 지운다.
-- 하위 배정의 뒷정리: 부모 dispatch가 정산됐는데 `settled`가 없는 하위 dispatch는 `gc`가 `settled = { how: "lost" }`로 닫고, 그 부모가 소유한 Run(`owner == "dispatch:<부모 ID>"`)을 닫는다.
-- `state.json`의 닫힌 Run·정산된 dispatch·통합된 completion·닫힌 결정(30일 경과)·제거된 snapshot은 `fullops gc`와 `merge`가 `archive.jsonl`로 옮기거나 지운다. 결정은 `archive.jsonl`에 `{"decision":{…}}` 줄로 남긴다.
+- 하위 배정의 뒷정리: 부모 dispatch가 정산됐는데 `settled`가 없는 하위 dispatch는 `merge`가 `settled = { how: "lost" }`로 닫고, 그 부모가 소유한 Run(`owner == "dispatch:<부모 ID>"`)을 닫는다. Run을 연 지 24시간이 지난 것만 닫는다: 방금 끝난 부모의 하위 worker가 아직 워크트리에 쓰고 있을 수 있다.
+- 통합된 과제의 dispatch·completion·처리한 메시지와 닫힌 결정(30일 경과)은 `merge`가 `archive.jsonl`로 옮긴다. 닫힌 snapshot은 M-04가 구현자 세션을 확인하는 근거라 지우지 않는다. 닫힌 Run과 완료 보고 없이 끝난 dispatch도 남는다(다른 판정에 걸리지 않는다). 결정은 `archive.jsonl`에 `{"decision":{…}}` 줄로 남긴다.
 - `turns.jsonl`·`archive.jsonl`은 지우지 않는다.
-- `usage/`: 날 파일이 60개 이상이면 새 날 파일을 만들 때 오래된 것부터 지운다. 하루 파일은 1MB에서 멈춘다. `gc`·snapshot 정리·세션 정리는 건드리지 않는다(6.2.4절).
+- `usage/`: 날 파일이 60개 이상이면 새 날 파일을 만들 때 오래된 것부터 지운다. 하루 파일은 1MB에서 멈춘다. `merge`의 자동 정리·snapshot 정리·세션 정리는 건드리지 않는다(6.2.4절).
 
 **구현 묶음이 정한 것**(2026-11-14. 건별 근거는 `docs/design-changes.md` 7절).
 
-- `gc`가 지우는 '정산된 dispatch'의 범위: 완료 보고가 있는 과제는 `archive.jsonl`로 함께 옮긴다. 그 밖에는 완료 보고가 없는 키의 정산된 조사·리뷰 dispatch와 부모가 없어진 하위 dispatch만 지운다. 완료 보고 없이 끝난 구현 dispatch(lost, escalated)는 단계 판정이 바뀌므로 남긴다.
 - archive로 옮길 때 `tasks[KEY]`와 처리 표시된 메시지도 지운다. archive 줄은 잠금 안에서 먼저 쓰고 그 뒤에 `state.json`에서 뺀다(중간에 죽으면 줄이 겹칠 수 있지만 과제는 사라지지 않는다).
 
 ## 7. hook
@@ -1011,7 +1010,7 @@ S-06의 계산(프로세스 0개, 파일 읽기 최대 2회):
 
 - 찾는 자리는 순서대로 `~/.agents/skills/caveman/SKILL.md`, 그다음 `skill_roots(facts.host())`(10.2절. 9.5절 표의 "사용자 스킬 폴더" 행과 같은 목록)의 폴더마다 `caveman/SKILL.md`다. 같은 폴더는 한 번만 본다. 그래서 `claude`는 `~/.agents/skills` → `$CLAUDE_CONFIG_DIR`(없으면 `~/.claude`)의 `skills`, `codex`는 `~/.agents/skills` → `$CODEX_HOME`(없으면 `~/.codex`)의 `skills`, `grok`은 `~/.agents/skills` → `$GROK_HOME`(없으면 `~/.grok`)의 `skills` 순이고(grok은 S-06을 내지 않으므로 쓰이지 않는다), `agy`는 `~/.agents/skills` → `~/.gemini/config/skills` → `~/.gemini/antigravity-cli/skills` → `~/.gemini/skills` 순이다. 먼저 있는 파일 하나를 쓴다. 호스트의 스킬 폴더 목록은 `skill_roots` 한 곳에만 정의한다. `claude`의 `skill_roots`에 없는 `~/.agents/skills`를 S-06이 먼저 보는 이유: S-06은 호스트가 스킬을 읽어 들이는 자리를 확인하는 것이 아니라 붙일 본문을 가져오는 것이고, 1.24.0의 `caveman_start`가 호스트와 무관하게 `~/.agents`를 먼저 봤다. 설치 확인(`install --check`)은 `skill_roots`만 본다.
 - 본문은 파일이 `---` 줄로 시작하면 둘째 `---` 줄 뒤부터, 아니면 전부다. 256KB를 넘는 파일은 없는 것으로 본다.
-- 붙이는 글: 고정 머리말 "설치된 caveman 스킬을 이 새 세션에 full 강도로 적용한다. 사용자가 바꾸거나 끄라고 하면 따른다. 안전과 소통에 관한 상위 지시가 우선한다." 뒤에 본문의 앞 3,000자를 붙인다. 본문이 3,000자를 넘으면 잘린 자리에 "(나머지는 `<파일 경로>`를 읽는다)"를 붙인다. 7.7절의 분량 한도에 걸리면 본문 없이 머리말과 파일 경로만 낸다.
+- 붙이는 글: 고정 머리말 "설치된 caveman 스킬을 이 새 세션에 full 강도로 적용한다. 사용자가 바꾸거나 끄라고 하면 따른다. 안전과 소통에 관한 상위 지시가 우선한다." 뒤에 "(본문은 `<파일 경로>`를 읽는다)"를 붙인다. 본문은 넣지 않는다(2026-12-24 레포 주인 결정. 전에는 앞 3,000자를 붙였다).
 - 스킬 이름 `caveman`은 코드의 상수다. 의존 목록(`deps.toml`)이 이 스킬을 설치하지만 S-06은 그 파일을 읽지 않는다. 이유: SessionStart에서 읽는 파일 수를 늘리지 않고, 주입 문구가 이 스킬에만 맞는 글이다.
 - 1.24.0은 스킬이 없을 때 "의존성을 설치하라"는 경고를 냈다. 새 판은 조용히 지나가고 빠진 스킬은 `doctor`가 알린다(DF-12).
 
@@ -1201,7 +1200,7 @@ F-01의 `<오류 글>`은 `HookInput.error`(종류 이름)와 `HookInput.error_d
 | lead | `state.json`을 못 읽었거나 `PLANS.md`에 문법 오류가 있으면 한 문장(7.8절의 세션당 한 번 알림) |
 | coor 모드에서 dispatch가 묶인 기본 브랜치 세션 | 맡은 역할을 알 수 없으므로 역할 안내 대신 '역할 규칙이 적용되지 않는다' 한 줄(보고는 preamble의 `worker_done`) |
 
-효과로 하던 `.env*` 연결은 `dispatch`와 `task recover`가 한다(8.5절). 손으로 연결할 때는 그 워크트리에서 `fullops env link`를 쓴다(스킬 `fullops-orca`의 bootstrap 절).
+효과로 하던 `.env*` 연결은 `dispatch`와 `task recover`가 한다(8.5절). 배정 전에 연결할 때는 `fullops sync --role <역할>`을 쓴다(스킬 `fullops-orca`의 bootstrap 절).
 
 **역할 안내의 항목.** 1.24.0의 `BRIEF`·`PRODUCT_BRIEF`가 역할마다 말하던 것 가운데 지금도 유효한 것을 담는다(검증 보고 R6-3). 에이전트가 이 글만 보고 다음 명령을 알 수 있어야 하므로 Python 스크립트 이름 자리에 `fullops` 명령을 적는다. 문구는 `messages::hook::role_guide(guide, sub, split)`이고 `split`은 `routing = "split"`이다. S-05와 P-01도 같은 글을 쓰므로 한 역할의 글은 1,500자를 넘지 않는다(단위 시험이 본다).
 
@@ -1223,13 +1222,12 @@ F-01의 `<오류 글>`은 `HookInput.error`(종류 이름)와 `HookInput.error_d
 
 | 순서 | 줄이는 것 | 줄인 뒤 |
 |---|---|---|
-| 1 | S-06의 caveman 본문 | 머리말과 파일 경로만 |
-| 2 | 준비된 행 10개 | 5개와 "나머지는 `fullops plan ready`" |
-| 3 | `## 위임 범위`의 원문 | "`PLANS.md`의 `## 위임 범위`를 읽는다" 한 문장 |
-| 4 | 열린 결정 목록 | 건수와 "`fullops decision list --open`" |
-| 5 | 준비된 행 5개 | 건수와 "`fullops plan ready`" |
+| 1 | 준비된 행 10개 | 5개와 "나머지는 `fullops plan ready`" |
+| 2 | `## 위임 범위`의 원문 | "`PLANS.md`의 `## 위임 범위`를 읽는다" 한 문장 |
+| 3 | 열린 결정 목록 | 건수와 "`fullops decision list --open`" |
+| 4 | 준비된 행 5개 | 건수와 "`fullops plan ready`" |
 
-다섯을 다 줄여도 넘으면 9,000자에서 자르고 끝에 "(안내가 잘렸다. `fullops status`)"를 붙인다. UserPromptSubmit의 `Context`(P-01, P-03)는 2,000자 이하의 고정 문구다.
+넷을 다 줄여도 넘으면 9,000자에서 자르고 끝에 "(안내가 잘렸다. `fullops status`)"를 붙인다. UserPromptSubmit의 `Context`(P-01, P-03)는 2,000자 이하의 고정 문구다.
 
 ### 7.8 오류 처리
 
@@ -1282,7 +1280,6 @@ F-01의 `<오류 글>`은 `HookInput.error`(종류 이름)와 `HookInput.error_d
 | `fullops wait` | lead, 하위 Run을 가진 worker | 메시지 받기(미리 보기를 기록한 뒤 읽음 표시), heartbeat 흡수, 완료 보고 기록, 처리 표시(`--ack`), Orca가 깨울 수 없는 세션의 기다림 | `orca_wait.py` |
 | `fullops done` | worker, 설계 역할, dev 주 담당 | 완료 기록 보존, 검사, push, 보낼 본문 출력 | `work.py finish` |
 | `fullops merge` | lead | 리뷰 판정, 병합, lint, push, 기록, 동기화 | 스킬의 병합 절차, `review.py need`, `integration.py set-sha` 일부 |
-| `fullops lead handover` | lead | 인수인계 파일 `<git-common-dir>/fullops/handover.md`(진행·리뷰·병합 대기·배포 대기·결정 대기·외부 약속·준비된 행·열린 Run·놀고 있는 역할. 이슈 #89). 컨텍스트 교체 권고는 하지 않는다: fullops는 세션의 컨텍스트 사용량을 알 신호가 없다 | 없음 |
 | `fullops hold\|resume\|settle`, `fullops completion set-sha` | lead | 보류, 재개, 통합 일괄 확인, SHA 지정 | `integration.py` |
 | `fullops sync` | lead | 예약된 워크트리 동기화 | 스킬의 동기화 절차 |
 | `fullops review need\|snapshot\|check\|waive\|cleanup\|supersede\|prune` | lead, 리뷰어 | 8.9절 | `review.py` |
@@ -1292,7 +1289,7 @@ F-01의 `<오류 글>`은 `HookInput.error`(종류 이름)와 `HookInput.error_d
 | `fullops status`, `fullops why`, `fullops rules` | 사람, lead, 패널 | 요약, hook 추적, 규칙 표 | `flow_state.py`, `integration.py status`, `done_gate status`, `board.py` 지표 |
 | `fullops init`, `fullops mode dev`, `fullops upgrade`, `fullops migrate` | 사람, setup 스킬 | 10·13절 | `setup.py`, `update.py` |
 | `fullops install` | 사람, setup 스킬 | 실행본 복사, 네 호스트의 플러그인 등록(grok·agy는 조립한 패키지), grok의 hook 등록 파일, 의존 플러그인·스킬 설치와 확인(10.3절) | `bin/fullops-squad.cjs`(통합 설치기), `deps.py`, `install.py`, `hook_runtime.py` |
-| `fullops doctor`, `fullops env link`, `fullops gc` | 사람, setup 스킬 | 10절 | `deps.py --check`, `grok_trust.py --check`, `env_link.py` |
+| `fullops doctor` | 사람, setup 스킬 | 10절 | `deps.py --check`, `grok_trust.py --check` |
 | `fullops rsi gate\|tick\|observe\|add\|handoff\|check\|set\|record\|land\|release\|dream\|lesson\|pause\|resume` | RSI 세션, Orca 자동화의 사전 검사, lead(`check`) | RSI 모드의 브레이크·관찰·레저·넘기기·범위 검사(8.16절) | 없음 |
 
 ### 8.3 `route`
@@ -1377,7 +1374,7 @@ fullops dispatch <KEY> [--role <R>] [--purpose build|fix|review|research] [--run
 fullops dispatch <KEY> --reason <원인> --wait-until "<리셋 시각>"
 ```
 
-재배정 원인(이슈 #89): `--reason`은 dispatch 기록의 `reason`에 남는다. 원인을 적은 Build·Fix 재배정은 D-10의 같은 배정 검사를 건너뛴다(앞 worker가 끝내지 못한다는 뜻이다). D-07(같은 모델, 2회까지)은 `limit`에만 걸린다. 같은 과제에 같은 원인이 이미 있으면 배정 전에 알림 한 줄을 낸다: 몇 번째인지, 그 역할의 `[models]` 후보 가운데 지금과 다른 모델, 놀고 있는 같은 kind 역할, `limit`·`credit`이면 `--wait-until` 안내. `--wait-until`은 배정하지 않고 `tasks[<KEY>].reset_wait`(`reason`, `until`, `at`)를 적는다. `status --summary`와 `lead handover`가 그 과제를 "재배정 대기"로 보이고, 그 과제를 다시 배정하면 지운다. 한도·크레딧 화면을 알아채는 일은 이 명령이 하지 않는다(이슈 #83).
+재배정 원인(이슈 #89): `--reason`은 dispatch 기록의 `reason`에 남는다. 원인을 적은 Build·Fix 재배정은 D-10의 같은 배정 검사를 건너뛴다(앞 worker가 끝내지 못한다는 뜻이다). D-07(같은 모델, 2회까지)은 `limit`에만 걸린다. 같은 과제에 같은 원인이 이미 있으면 배정 전에 알림 한 줄을 낸다: 몇 번째인지, 그 역할의 `[models]` 후보 가운데 지금과 다른 모델, 놀고 있는 같은 kind 역할, `limit`·`credit`이면 `--wait-until` 안내. `--wait-until`은 배정하지 않고 `tasks[<KEY>].reset_wait`(`reason`, `until`, `at`)를 적는다. `status --summary`가 그 과제를 "재배정 대기"로 보이고, 그 과제를 다시 배정하면 지운다. 한도·크레딧 화면을 알아채는 일은 이 명령이 하지 않는다(이슈 #83).
 
 기본값: `--purpose build`. `--role`은 route의 `role`(class가 `design`·`product`이고 인박스가 없으면 설계 역할). tuple은 플래그 → `tasks/<KEY>/route.json`의 `tuples[<역할 또는 reviewer>]` → 그 자리의 `[models]` 후보가 하나뿐이면 그 후보 순이다(2.2.0). 하위 배정이면 KEY는 호출자에 묶인 dispatch의 키여야 하고, `--role`의 기본은 호출자의 역할, tuple은 플래그 → 호출자 dispatch의 tuple 순이다(8.15절).
 
@@ -1655,7 +1652,7 @@ M-04에서 `need.required`일 때:
 
 **구현 묶음이 정한 것**(2026-11-14. 건별 근거는 `docs/design-changes.md` 7절).
 
-- 호출자 검사는 M-01뿐이다. `hold`·`resume`·`settle`·`completion`·`sync`·`decision`·`review`·`gc`에는 호출자 검사를 두지 않는다.
+- 호출자 검사는 M-01뿐이다. `hold`·`resume`·`settle`·`completion`·`sync`·`decision`·`review`에는 호출자 검사를 두지 않는다.
 - M-03의 '깨끗하다'는 기록 경로(6.6절의 다섯 경로) 밖에 변경이 없다는 뜻이다. 리뷰 뒤의 lead 체크아웃에는 항상 미커밋 리뷰 파일이 있고 M-08이 그것을 병합 기록 커밋에 넣기 때문이다.
 - M-04 표에 없던 두 경우. (1) 리뷰 기록은 있는데 결론이 없거나 수락되지 않았으면 거절하고 탈출구는 `fullops review check`다. (2) 그 SHA의 열린 결정이 만료됐으면 `dropped`(`drop_reason`은 '만료')로 닫고 새 결정을 연다. '그 SHA에 묶인 결정'은 `sha`가 같은 것으로만 가린다. 수정 커밋으로 SHA가 바뀌면 이전 SHA의 '진행' 답을 새 SHA로 잇지 않는다: 표대로 결정을 새로 열고 종료 코드 3이며 글에 `FullOps[M-04]`를 넣는다(`review.auto`가 참이면 종료 코드 2).
 - M-04의 base는 `merge-base(기본 워크트리 HEAD, sha)`이고 8.9절의 리뷰 base와 같은 값이다.
@@ -1700,7 +1697,7 @@ fullops review prune
 1. `targets.json`의 `base`·`head`가 현재 completion의 것과 다르다. completion에는 base가 없으므로 리뷰의 base는 `merge-base(refs/heads/<base>, head)`다(`targets.json`의 `base`와 `merge_base`가 같은 값이다). 기본 브랜치 위에서 직접 일해 merge-base가 `head` 자신이면(dev 직접 작업) 통합 기준 ref, 세션 anchor 순으로 넘어간다.
 2. `result.json`의 `files`가 `targets.json`의 `(path, status)` 집합과 다르다(누락·추가).
 3. `review_status`가 `reviewed`·`skipped`가 아니거나 `skipped`인데 `reason`이 비었다.
-4. `reviewer_session`이 비었거나 구현자 세션과 같다. 구현자 세션은 리뷰어가 쓰는 `result.json`의 값이 아니라 `state.json`의 snapshot에 적힌 `implementer_session`이다(그 기록이 gc로 정리됐을 때만 `result.json`의 값). 구현자가 기록되지 않았으면 실패다(R1-6). `read_only`가 참이 아니다.
+4. `reviewer_session`이 비었거나 구현자 세션과 같다. 구현자 세션은 리뷰어가 쓰는 `result.json`의 값이 아니라 `state.json`의 snapshot에 적힌 `implementer_session`이다(그 기록이 없을 때만 `result.json`의 값). 구현자가 기록되지 않았으면 실패다(R1-6). `read_only`가 참이 아니다.
 5. snapshot이 `active`인데 `HEAD`가 `head`와 다르거나 detached가 아니거나 깨끗하지 않다. snapshot이 이미 `removed`면 이 항목은 건너뛴다.
 6. `conclusion`이 `accept`·`reject`가 아니다.
 7. `resolved`가 거짓인 `critical`·`high` finding이 있다.
@@ -1958,7 +1955,7 @@ fullops가 관리하는 세션(lead와 worker)은 나눌 수 있는 일을 서�
 
 - 깊이는 한 단계다(D-13 (a)). Orca에도 깊이 상한이 있다. Orca가 하위 배정을 거절하면(`nested_worker_depth_exceeded` 등) `dispatch`는 예약 기록을 지우고 Orca의 오류를 그대로 내고 종료 코드 4로 끝나며(8.5절 8단계의 결과 표), 부모는 직접 하거나 호스트 서브에이전트를 쓴다. Orca의 preamble에 `=== SUB-DISPATCH ===` 절이 붙는 조건은 확인하지 못했다(미정-M13). fullops는 그 절에 기대지 않고 spec의 문장으로 요청한다.
 - 하위 worker에게 새 워크트리를 만들어 주는 길(Orca의 `--worktree new-child`)은 v1에 없다. 이유: 등록 역할이 아닌 브랜치의 좌석·lint 기준·병합 경로를 새로 정해야 하고, 서로 다른 워크트리가 필요한 일은 lead의 역할 단위 배정으로 이미 된다.
-- 부모가 죽으면 하위 dispatch는 `gc`가 `lost`로 닫는다(6.8절). 닫히기 전에도 남은 기록은 다른 판정에 걸리지 않는다(하위 dispatch는 D-03·D-10·`stage_of`에서 빠지고, X-05와 R-11은 자기 dispatch가 소유한 Run만 본다).
+- 부모가 죽으면 하위 dispatch는 `merge`가 `lost`로 닫는다(6.8절). 닫히기 전에도 남은 기록은 다른 판정에 걸리지 않는다(하위 dispatch는 D-03·D-10·`stage_of`에서 빠지고, X-05와 R-11은 자기 dispatch가 소유한 Run만 본다).
 - 1.24.0에서 worker의 하위 worker는 스킬 문서의 규약("부모는 하위 결과를 취합한 뒤 자기 완료를 보고한다")이었고 강제하는 규칙이 없었다. R-11이 그 규약을 `done`의 거절로 옮긴 것이다.
 
 **게이트와의 관계.**
@@ -2203,7 +2200,7 @@ crates/
     main.rs  cli.rs  assets.rs  usage.rs  hook/{mod,host_claude,host_codex,host_grok,host_agy,facts_real,changes,effects}.rs
                                # cli.rs: 종료 코드·--repo·--json·거절 출력·Ctx::caller(A). assets.rs: 내장 자산의 상수(아래)
     cmd/{mod,help,route,task,plan,dispatch,wait,done,merge,merge_jobs,hold,sync,review,decision,lint,doc,board,status,why,rules,
-         lead,rsi,init,mode,models,upgrade,migrate,relocate,retire,install,doctor,env,gc}.rs
+         rsi,init,mode,models,upgrade,migrate,relocate,retire,install,doctor,env,gc}.rs
     cmd/dispatch/{cli_facts,worktree}.rs  cmd/install/{runtime,skills}.rs  cmd/migrate/{undo,finalize}.rs  cmd/review/cleanup.rs   # 자식 모듈
     assets/                    # include_str!의 원본. assets/repo/는 .fullops/의 내장 템플릿이고 그 밖은 릴리스 노트다. deps.toml의 내장 사본은 파일을 따로 두지 않고 plugin/deps.toml을 include_str!로 읽는다(assets::DEPS_TOML)
   fullops-testkit/             # dev: 임시 레포 빌더, fake-orca, fake-host, fake-curl, 시나리오 실행기
@@ -2836,7 +2833,7 @@ grok과 agy에 ponytail을 스킬로 넣는 줄은 1.24.0의 `portable_skills`�
 | SessionStart 역할 안내, 레벨, lead의 준비된 행·위임 범위·열린 결정·버전 차이 | S-01 | v1 |
 | SessionStart 세션 기준점(reflog 길이) | S-02의 `anchor`(HEAD SHA)와 6.6절 `changed()` | v1, 방법 변경 |
 | SessionStart 사라진 snapshot 닫기 | S-03 | v1 |
-| SessionStart `.env*` 연결 | `dispatch` 6단계, `task recover`, `env link` | v1, 위치 이동 |
+| SessionStart `.env*` 연결 | `dispatch` 6단계, `sync`, `task recover` | v1, 위치 이동 |
 | SessionStart 필수 CLI 누락 알림 | S-01(git·orca) | v1 |
 | SessionStart caveman 스킬 주입 | S-06. 별도 프로세스가 아니라 같은 SessionStart 호출의 출력에 붙인다. 스킬이 없으면 조용히 지나간다. 1.24.0처럼 활성 표식이 없는 레포의 새 세션에도 붙인다(7.1절) | v1, 방법 변경(DF-12) |
 | SessionStart python3·orca 전체 경로 안내 | - | 버림. 스킬이 `fullops`만 부른다 |
@@ -2895,7 +2892,7 @@ grok과 agy에 ponytail을 스킬로 넣는 줄은 1.24.0의 `portable_skills`�
 | `orca_wait` | `fullops wait` | v1 |
 | `orca_wait --settings` | `fullops.toml`의 `[wait]` | 대체 |
 | `session_cache` | - | 버림(확정). 호스트 내부 기록 형식에 기댄다. 기본은 새 세션이고 이어 하기는 `dispatch --terminal`로 lead가 정한다 |
-| `env_link` | `dispatch` 6단계, `fullops env link` | v1 |
+| `env_link` | `dispatch` 6단계, `sync`, `task recover` | v1 |
 | `grok_trust --check` | `doctor`의 grok 폴더 신뢰 항목, `dispatch` 7단계의 알림(읽기만 한다) | v1 |
 | `grok_trust --add` | - | 버림. 신뢰는 사람이 grok 화면이나 `/hooks-trust`로 정한다. fullops는 호스트의 신뢰 설정 파일을 쓰지 않는다 |
 | `decision` | `fullops decision` | v1 |
@@ -3141,7 +3138,7 @@ expect = { verdict = "pass", flow = "continues" }
 | Q4 | `install`: `FULLOPS_OFFLINE=1` | - | 실행본 단계만, 건너뜀 알림, 종료 코드 0. `fake-host` 호출 0건 | - |
 | Q5 | `install`: grok에 넘긴 인자 / `npx`가 PATH에 없음 / 있는 스킬 폴더를 다시 설치 | `--trust` 없음 / 실패 / 백업 | `--trust` 없음 / 스킬 단계 건너뜀과 알림 / `skill-backups`에 한 번만 복사 | - |
 | Q6 | `install --check`와 `doctor`: 스킬 하나의 `SKILL.md`를 지움 / `deps.toml`을 바꿈 | 빠진 것 보고 | `<호스트>: skill <이름>`, `install --check`는 종료 코드 2(`doctor`는 같은 줄을 내고 종료 코드 0) / "설치 기록이 낡았다" | - |
-| Q7 | SessionStart: caveman 스킬 있음 / 없음 / 본문이 3,000자를 넘음 / 전체 안내가 9,000자를 넘음 | 주입 / 경고 / 전문 주입 / - | S-06 안내 포함 / 아무 말 없음(DF-12) / 3,000자와 경로 / 7.7절의 순서로 줄임. 프로세스 1개 | - |
+| Q7 | SessionStart: caveman 스킬 있음 / 없음 / 전체 안내가 9,000자를 넘음 | 주입 / 경고 / - | S-06 안내와 본문의 경로 / 아무 말 없음(DF-12) / 7.7절의 순서로 줄임. 프로세스 1개 | - |
 | Q8 | SessionStart: 호스트 `claude` / `codex` / `agy` / `grok` | - | 역할 안내 있음 / 있음 / 있음 / `Context` 자체가 없음(`Warn` 한 줄) | - |
 | Q9 | `xtask dist`: 통합 패키지와 디렉터리판 | - | 네 매니페스트, hook 등록 파일 셋(`hooks/hooks.json`·`hooks/codex.json`·`hosts/agy/hooks.json`), MCP 파일 셋이 `deps.toml`·10.4절과 맞음. 디렉터리판에 Codex 파일·`hosts/`·의존 선언이 없음. `skills/fullops-motion/`이 하위 폴더째 있고 배포본의 `.mjs`가 `render.mjs` 하나뿐임(G4) | - |
 | Q10 | `install --remove-hooks` / grok의 hook 등록 파일을 지운 뒤 `install --check`와 `doctor` | - | `<GROK_HOME>/hooks/fullops.json`만 지우고 경로를 냄. `fake-host` 호출 0건 / `grok: hook 등록`, `install --check`는 종료 코드 2(`doctor`는 종료 코드 0) | fullops가 쓴 것만 지운다 |
@@ -3176,7 +3173,7 @@ M1·M2와 Codex의 Stop 동작은 1.24.0도 실제 세션에서 확인하지 못
 | DF-9 | 인박스 생성은 `task new`만 한다. Write로 만든 인박스는 거부한다 | front matter를 명령만 쓰게 해 과제 키 판독을 확정한다 |
 | DF-10 | Stop에 여러 사유가 걸리면 하나의 차단에 모아 낸다 | Stop 프로세스가 하나다. 에이전트가 한 턴에 다 처리한다 |
 | DF-11 | 재시도 판정이 `stop_hook_active`가 아니라 턴 기준이다 | 호스트 차이를 없앤다(7.6절). 결과는 같다 |
-| DF-12 | python3·orca 경로 안내와 긴 출력 줄이기가 없다. caveman 주입은 있되 (1) 별도 hook 프로세스가 아니고 (2) 본문은 앞 3,000자까지이며 (3) 스킬이 없을 때 경고를 내지 않는다. 레포를 가리지 않는 것(비활성 레포의 새 세션에도 붙인다)과 `resume`·`compact`에 붙이지 않는 것은 1.24.0과 같다 | SessionStart의 프로세스를 하나로 두고 문맥 한도를 지킨다. 빠진 스킬은 `doctor`가 알린다 |
+| DF-12 | python3·orca 경로 안내와 긴 출력 줄이기가 없다. caveman 주입은 있되 (1) 별도 hook 프로세스가 아니고 (2) 본문 대신 읽을 경로만 붙이며 (3) 스킬이 없을 때 경고를 내지 않는다. 레포를 가리지 않는 것(비활성 레포의 새 세션에도 붙인다)과 `resume`·`compact`에 붙이지 않는 것은 1.24.0과 같다 | SessionStart의 프로세스를 하나로 두고 문맥 한도를 지킨다. 빠진 스킬은 `doctor`가 알린다 |
 | DF-13 | 새 lead 세션도 열린 Run의 대기 의무를 진다(I5). 기준선이 낡은 워크트리는 `dispatch`가 동기화하고, 더러워 동기화할 수 없으면 배정하지 않고 종료 코드 2로 멈춘다(D4). SHA 없는 보고를 스스로 채운다(J5) | 흐름이 더 이어진다 |
 | DF-14 | 뗐다(탐색 색인의 정의 추출 방법) | `find`가 없다(`docs/design-changes.md` 30절) |
 | DF-15 | worker가 실행 중이어도, Run을 연 세션이 Orca가 깨울 수 있는 세션이면 대기 프로세스 없이 Stop을 통과시킨다(I2·I3). 1.24.0은 막고 `orca_wait`를 걸게 했다 | 현재 Orca는 조율자가 턴을 끝내면 메일이 올 때 깨운다. 그 위에 폴링을 겹치면 스크립트의 소비형 `check`가 조율자의 메일을 가져간다. Codex·grok lead도 포그라운드로 턴을 잡고 있지 않아도 된다 |

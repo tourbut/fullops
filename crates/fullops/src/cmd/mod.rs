@@ -9,12 +9,10 @@ mod doc;
 mod doctor;
 mod done;
 mod env;
-mod gc;
 pub mod help;
 mod hold;
 mod init;
 mod install;
-mod lead;
 mod lint;
 mod merge;
 mod merge_jobs;
@@ -104,7 +102,6 @@ pub static COMMANDS: &[Command] = &[
         merge::run,
     ),
     command("hold", "통합 보류", hold::run),
-    command("lead", "lead 세션 인수인계 파일 쓰기(handover)", lead::run),
     command("resume", "보류 재개", hold::run),
     command("settle", "통합 일괄 확인", hold::run),
     command("completion", "완료 보고의 SHA 지정(set-sha)", hold::run),
@@ -125,8 +122,6 @@ pub static COMMANDS: &[Command] = &[
         "산출물 문서 검사(check)와 front matter 갱신(stamp)",
         doc::run,
     ),
-    command("env", "환경 파일 연결(link)", env::run),
-    command("gc", "닫힌 기록 정리", gc::run),
     command(
         "rsi",
         "RSI 모드: 브레이크(gate), 회차 관찰(tick·observe), 레저(add·set·pause·resume), lead에게 넘기기(handoff), 범위 검사(check), 드리밍(dream·lesson)",
@@ -160,10 +155,24 @@ pub static COMMANDS: &[Command] = &[
 ];
 
 /// 없어진 명령과 대신 할 일. `cli`가 모르는 명령 대신 이 글을 낸다.
-pub const REMOVED: &[(&str, &str)] = &[(
-    "find",
-    "코드와 문서는 에이전트의 검색 도구(`rg`, `git grep` 등)로 찾습니다.",
-)];
+pub const REMOVED: &[(&str, &str)] = &[
+    (
+        "find",
+        "코드와 문서는 에이전트의 검색 도구(`rg`, `git grep` 등)로 찾습니다.",
+    ),
+    (
+        "lead",
+        "새 lead 세션은 `fullops status`와 `fullops status --summary`로 이어받고, 외부에 약속한 것은 `.fullops/PLANS.md`에 적습니다.",
+    ),
+    (
+        "env",
+        "환경 파일은 `fullops dispatch`가 잇습니다. 배정 전에 필요하면 `fullops sync --role <역할>`을 실행합니다.",
+    ),
+    (
+        "gc",
+        "닫힌 기록은 `fullops merge`가 정리합니다. 따로 할 일이 없습니다.",
+    ),
+];
 
 /// 실행본 단계(설계 10.3절). hook의 `SelfInstall` 효과(S-04의 자동 설치)가 `install --only runtime`과 같은 함수를 부른다.
 pub(crate) use decision::{

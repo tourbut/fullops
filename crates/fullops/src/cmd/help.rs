@@ -52,7 +52,6 @@ fullops merge --status\n(--job <ID>는 --background 작업의 하위 프로세�
 fullops hold --completion <ID> --reason \"<사유>\" --owner \"<담당>\" --resume \"<재개 조건>\"
 fullops hold --all --reason \"<사유>\" --owner \"<담당>\" --resume \"<재개 조건>\"",
     ),
-    ("lead", "fullops lead handover [--promise \"<외부 약속>\"]..."),
     (
         "resume",
         "fullops resume <KEY> [--completion <ID>]\nfullops resume --all [--merge]",
@@ -90,8 +89,6 @@ fullops decision list [--open]",
         "fullops doc check [--id <Dnn>] [--strict]
 fullops doc stamp --path <경로> [--owner <담당>] [--summary \"<요약>\"] [--task <KEY>] [--status draft|review|approved]",
     ),
-    ("env", "fullops env link"),
-    ("gc", "fullops gc"),
     (
         "rsi",
         "fullops rsi gate
@@ -200,14 +197,11 @@ mod tests {
             "done" => include_str!("done.rs"),
             "merge" => include_str!("merge.rs"),
             "hold" | "resume" | "settle" | "completion" => include_str!("hold.rs"),
-            "lead" => include_str!("lead.rs"),
             "sync" => include_str!("sync.rs"),
             "review" => include_str!("review.rs"),
             "decision" => include_str!("decision.rs"),
             "lint" => include_str!("lint.rs"),
             "doc" => include_str!("doc.rs"),
-            "env" => include_str!("env.rs"),
-            "gc" => include_str!("gc.rs"),
             "rsi" => include_str!("rsi.rs"),
             "status" => include_str!("status.rs"),
             "why" => include_str!("why.rs"),

@@ -231,11 +231,6 @@ fn dispatch_records_state_and_sends_the_spec() {
         std::fs::read_to_string(sb.path("dev").join(".fullops/.env")).unwrap(),
         "TOKEN_FOR_TEST=1\n"
     );
-    // 이미 연결된 뒤의 `env link`는 할 일이 없다
-    assert_eq!(
-        out(&sb.cli(&sb.path("dev"), &["env", "link", "--json"]))["linked"],
-        json!([])
-    );
     let status: Value = serde_json::from_str(
         &std::fs::read_to_string(lead.join(".git/fullops/status.json")).unwrap(),
     )

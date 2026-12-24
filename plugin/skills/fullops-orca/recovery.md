@@ -16,7 +16,7 @@
 
 역할 워크트리는 Orca로 만든다. 역할 브랜치는 `fullops/<역할>`이고 `fullops init`이 원격에 만들어 둔다. 그 브랜치를 체크아웃한 워크트리가 없으면 배정이 거절된다. 역할과 책임은 `.fullops/fullops.toml`의 `[roles]`, 모델 후보는 `[models]`에 있다. 같은 worker에 터미널을 둘 띄우지 않는다. 진행 중인 worker를 다른 과제에 다시 쓰려면 그 과제가 끝나고 세션이 분리됐는지 먼저 확인한다. grok worker는 원본 레포의 폴더 신뢰가 필요하고 사용자가 grok에서 승인한다.
 
-역할 워크트리의 환경 파일(`.fullops/.env*`)은 `fullops dispatch`와 `fullops task recover`가 주 체크아웃에서 연결한다. 배정 전에 그 워크트리에서 직접 쓸 일이 있거나 연결이 빠졌으면 그 워크트리에서 `fullops env link`를 실행한다. 추적 파일과 이미 있는 파일은 건드리지 않는다.
+역할 워크트리의 환경 파일(`.fullops/.env*`)은 `fullops dispatch`와 `fullops task recover`가 주 체크아웃에서 연결한다. 배정 전에 그 워크트리에서 직접 쓸 일이 있거나 연결이 빠졌으면 `fullops sync --role <역할>`을 실행한다(기준 브랜치를 반영하고 연결한다. 커밋하지 않은 변경이나 도는 배정이 있으면 미룬다). 추적 파일과 이미 있는 파일은 건드리지 않는다.
 
 ## 끊긴 worker 복구
 

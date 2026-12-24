@@ -338,7 +338,7 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 | `brief` | 글 \| null | 하위 배정에 준 `--brief` 글의 sha256 앞 16자. 글은 저장하지 않는다 | `dispatch` |
 | `round` | 정수(값이 있을 때만) | 작업 배정이 보낸 인박스의 차수. 인박스 없이 받는 배정과 이 필드가 생기기 전의 기록에는 없다. `derive::last_failed`가 같은 차수의 다른 배정의 성공 보고를 끝난 차수로 칠 때 쓴다 | `dispatch` |
 | `reported` | `Reported` \| null | `fullops done`의 기록 | `done` |
-| `settled` | `Settled` \| null | null이면 미정산이다 | `wait`·T-11, X-03 효과, `gc` |
+| `settled` | `Settled` \| null | null이면 미정산이다 | `wait`·T-11, X-03 효과, `merge`의 자동 정리 |
 | `limit_escalated` | 불 | F-01이 escalation을 보냈다. escalation 메시지는 이미 `done`으로 정산된 dispatch의 `settled`를 바꾸지 않고 이 값만 쓴다 | F-01 효과, `wait` |
 
 `Dispatch`의 판정 메서드: `is_work()`(Build·Fix), `is_reservation()`(`id`가 `pending:`으로 시작한다), `is_sub()`(`sub_of`가 있다), `counts()`(예약 기록도 하위 배정도 아니다). 예약 기록은 dispatch로 세지 않는다: X-03·X-05·D-10·R-11·`stage_of`·`State::sub_open`·`status.json`이 건너뛴다. 하위 배정은 completion을 만들지 않고 `stage_of`·D-03·D-10·지표의 "이어진 배정 수"·`status.json`의 `tasks`에서 건너뛴다.
@@ -419,7 +419,7 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 
 ### 4.2 `archive.jsonl`
 
-추가만 한다(`fullops_store::append_archive`). 쓰는 주체는 `merge`·`settle`·`gc`·`migrate`다. 타입은 `ArchiveLine`이고 줄은 둘 가운데 하나다.
+추가만 한다(`fullops_store::append_archive`). 쓰는 주체는 `merge`·`settle`·`migrate`다. 타입은 `ArchiveLine`이고 줄은 둘 가운데 하나다.
 
 | 줄 | 필드 |
 |---|---|
@@ -726,7 +726,7 @@ CLI의 거절 ID(`Refusal.rule`)는 hook 규칙 ID와 겹치지 않는다: `rout
 | 세션 핸들 | `cli::session_handle()`: `ORCA_AGENT_SESSION_ID`, 없으면 `ORCA_TERMINAL_HANDLE`. hook(`Facts::session_handle`)과 CLI가 함께 쓴다 |
 | 플러그인 루트 | `cli::plugin_root()`: (1) 자기 실행 파일이 `<X>/bin/` 아래에 있고 `<X>/VERSION`이 있으면 X(`plugin_root_of_exe()`. hook의 추론도 이 함수다) (2) `install.json`의 `source` 폴더에 `VERSION`이 있으면 그 폴더 (3) 없음. CLI는 `--plugin-root` 인자를 받지 않는다 |
 | 상태 쓰기 | `Ctx::update_state(derived, f)`. 잠금 대기 10초. `state_broken`이면 `state.json.broken-<시각>`으로 옮기고 빈 상태로 시작한 뒤 종료 코드 1로 알린다 |
-| 명령 추가 | `cmd/mod.rs`의 `COMMANDS` 표에 모든 명령이 있다(`route`, `task`, `plan`, `dispatch`, `wait`, `done`, `merge`, `hold`·`resume`·`settle`·`completion`, `sync`, `review`, `decision`, `lint`, `doc`, `env`, `gc`, `status`, `why`, `mode`, `upgrade`, `rules`, `init`, `migrate`, `install`, `doctor`). 각 묶음은 자기 `cmd/<이름>.rs`의 `run(ctx, args)`만 채운다. 한 파일이 여러 명령을 맡으면 `ctx.command`로 가른다(`hold.rs`: `hold`·`resume`·`settle`·`completion`) |
+| 명령 추가 | `cmd/mod.rs`의 `COMMANDS` 표에 모든 명령이 있다(`route`, `task`, `plan`, `dispatch`, `wait`, `done`, `merge`, `hold`·`resume`·`settle`·`completion`, `sync`, `review`, `decision`, `lint`, `doc`, `status`, `why`, `mode`, `upgrade`, `rules`, `init`, `migrate`, `install`, `doctor`). 각 묶음은 자기 `cmd/<이름>.rs`의 `run(ctx, args)`만 채운다. 한 파일이 여러 명령을 맡으면 `ctx.command`로 가른다(`hold.rs`: `hold`·`resume`·`settle`·`completion`) |
 
 호출자 판정 `resolve_actor(&ActorInput) -> ResolvedActor`(`fullops_core::facts`. hook과 CLI가 함께 쓴다): 세션 파일의 dispatch 또는 세션 핸들이 같은 미정산 dispatch(예약 기록 제외, 정확히 하나, 같은 워크트리)로 묶고, 좌석은 묶였든 아니든 설계 7.3절 3~6번으로 정한다(리뷰 사본에서는 dispatch가 묶여도 `Reviewer`). `Actor { seat, dispatch, direct_dev, sub }`의 `sub`는 묶인 dispatch가 `state.json`에서 `sub_of`를 가질 때 참이다(`state.json`을 읽지 못하거나 그 dispatch가 없으면 거짓).
 
