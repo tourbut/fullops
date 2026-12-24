@@ -111,11 +111,11 @@ const OPERATORS: [&str; 17] = [
 /// 한 호출에서 읽는 스크립트의 총 바이트.
 /// shortcut: 넘치면 더 읽지 않고 통과한다(기한을 넘기면 모든 규칙이 꺼진다), 이보다 큰 배포 스크립트가 나오면 늘린다.
 const SCRIPTS: usize = 1 << 18;
-/// 스크립트 하나를 읽는 값의 최소. 없거나 빈 파일도 여는 데 시간이 든다.
-const OPENING: usize = 1 << 10;
+/// 스크립트 하나를 읽는 값의 최소. 없는 파일과 폴더는 다시 읽어 보느라 오래 걸린다.
+const OPENING: usize = 1 << 12;
 /// 명령마다 옮겨 적는 환경 변수와 앞부분 낱말의 수. 넘치면 모르는 값이 있는 것으로 본다.
 const EXPORTS: usize = 64;
-/// 값을 아는 것으로 보는 변수의 길이. 긴 값을 여러 명령에 옮겨 적으면 hook의 기한을 넘긴다.
+/// 값을 아는 것으로 보는 변수의 길이. 긴 값을 여러 명령에 옮겨 적으면 hook의 기한을 넘긴다. 환경 변수는 모두 합쳐 이것의 네 배까지다.
 const VALUE: usize = 4000;
 
 struct Walk<'a, 'b> {
@@ -177,11 +177,11 @@ fn join(dir: &str, next: &str) -> String {
 }
 
 /// PowerShell의 `$env:NAME='값'`과 `$env:NAME = 값`, 그리고 값을 아는가. 값이 낱말 하나가 아니면(식, 명령, `+=`) 모른다.
-/// `group`은 바로 뒤에 괄호가 온다는 뜻이다: `$env:NAME=(Get-Content x)`의 값은 빈 글이 아니다.
+/// `command`는 전체 글이다: 뒤에 낱말이 없는 `$env:NAME=`이 빈 글(`''`)인지, 괄호나 `&`로 이어지는지는 여기서만 보인다.
 fn power_env(
     tokens: &[Token],
     vars: &BTreeMap<String, Option<String>>,
-    group: bool,
+    command: &str,
 ) -> Option<(String, bool)> {
     let first = tokens.first()?.text.get(..5)?;
     let at = tokens.iter().position(|t| t.text.contains('='))?;
@@ -209,7 +209,14 @@ fn power_env(
             };
             Some((format!("{name}={value}"), !open))
         }
-        (None, _) if !sum && !group => Some((format!("{name}="), true)),
+        (None, _)
+            if !sum
+                && ["''", "\"\""]
+                    .iter()
+                    .any(|empty| command.contains(&format!("{}{empty}", tokens[0].text))) =>
+        {
+            Some((format!("{name}="), true))
+        }
         _ => Some((format!("{name}=${name}"), false)),
     }
 }
@@ -243,9 +250,10 @@ fn expand(token: &Token, vars: &BTreeMap<String, Option<String>>) -> (String, bo
         rest = tail;
     }
     out.push_str(rest);
-    // 백틱과 PowerShell 인자 자리의 괄호는 명령의 출력이다
-    let ran = token.text.contains('`') || token.text.starts_with('(');
-    (out, open || ran)
+    // 백틱과 PowerShell 인자 자리의 괄호는 명령의 출력이다. Bash의 `"(v$A)"`는 글이다
+    let text = &token.text;
+    let ran = text.starts_with('(') && (text.contains(' ') || !text.contains('$'));
+    (out, open || ran || text.contains('`'))
 }
 
 /// 방향 바꾸기를 뺀 인자, 표준 입력으로 받은 파일(`< x.sh`), 출력을 쓰는 파일들(`> x`).
@@ -291,7 +299,7 @@ impl Walk<'_, '_> {
         let mut subs = line.subs.iter().peekable();
         // 괄호 안에서 옮긴 폴더는 닫을 때 되돌린다
         let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-        for (from, end) in &line.groups {
+        for (from, end) in line.groups.iter().filter(|_| dialect == Dialect::Bash) {
             groups.entry(*from).or_default().push(*end);
         }
         let mut back: BTreeMap<usize, String> = BTreeMap::new();
@@ -299,8 +307,7 @@ impl Walk<'_, '_> {
             if let Some(before) = back.remove(&at) {
                 dir = before;
             }
-            let ends = groups.remove(&at).unwrap_or_default();
-            for end in ends.into_iter().filter(|_| dialect == Dialect::Bash) {
+            for end in groups.remove(&at).unwrap_or_default() {
                 back.entry(end).or_insert_with(|| dir.clone());
             }
             // 치환은 그 명령보다 먼저, 그때까지의 환경 변수와 폴더로 돈다
@@ -311,7 +318,7 @@ impl Walk<'_, '_> {
                     self.env = before;
                 }
             }
-            let set = power_env(tokens, &vars, groups.contains_key(&(at + 1)));
+            let set = power_env(tokens, &vars, command);
             let value_only = set.is_some();
             exported.extend(set);
             // PowerShell: `$r = npm publish`는 명령이다. 값 하나(`$p = 'x'`)와 식은 아니다
@@ -335,8 +342,15 @@ impl Walk<'_, '_> {
             if value_only && tokens[0].text.starts_with('$') {
                 continue;
             }
-            if exported.len() > EXPORTS {
-                exported.truncate(EXPORTS);
+            let mut room = 4 * VALUE;
+            let fits = exported.iter().take(EXPORTS).take_while(|(text, _)| {
+                let fits = text.len() <= room;
+                room = room.saturating_sub(text.len());
+                fits
+            });
+            let fits = fits.count();
+            if fits < exported.len() {
+                exported.truncate(fits);
                 exported.push(("…=$?".into(), false));
             }
             let Some((name, args)) = actual(tokens, &vars) else {
