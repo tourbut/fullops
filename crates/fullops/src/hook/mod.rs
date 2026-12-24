@@ -89,6 +89,7 @@ fn tool(name: &str, kind: ToolKind) -> ToolCall {
         content: None,
         edits: Vec::new(),
         text: None,
+        agent: None,
         truncated: false,
         cards: Vec::new(),
     }

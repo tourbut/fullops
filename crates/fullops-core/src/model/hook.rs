@@ -135,6 +135,8 @@ pub struct ToolCall {
     pub edits: Vec<EditOp>,
     /// `SubAgent`의 지시 글(인자가 여럿이면 줄바꿈으로 이은 것).
     pub text: Option<String>,
+    /// `SubAgent`의 에이전트 종류 이름. Claude Code만 준다.
+    pub agent: Option<String>,
     /// 호스트가 입력을 잘랐다(grok의 `toolInputTruncated`). 참이면 잘린 글로 판정하지 않는다.
     pub truncated: bool,
     /// `Ask`의 질문들. 모양을 읽지 못하면 비어 있다(기록도 거부도 하지 않는다).

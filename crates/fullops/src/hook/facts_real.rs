@@ -17,12 +17,17 @@ use fullops_ext::{Git, GitCli, Orca, OrcaCli};
 use fullops_store::Repo;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// 대기 프로세스의 heartbeat를 살아 있다고 보는 시간(초).
 const WAITER_FRESH: i64 = 90;
 /// S-06이 읽는 스킬 파일의 한도.
 const SKILL_LIMIT: u64 = 256 * 1024;
+
+/// T-20이 squash 병합을 찾는 데 쓰는 시간. 앞의 통합 위치 조회(2초)와 합쳐 PreToolUse의 내부 기한(4초)보다 짧다.
+const SQUASH_BUDGET: Duration = Duration::from_millis(1_500);
+/// T-08이 읽는 에이전트 정의 파일 수의 한도. 넘으면 모른다.
+const AGENT_FILES: usize = 500;
 
 /// `Unknown`이면 그 사유로 돌려준다.
 macro_rules! know {
@@ -32,6 +37,55 @@ macro_rules! know {
             Known::Unknown(why) => return Known::Unknown(why),
         }
     };
+}
+
+/// 폴더 아래의 에이전트 정의에 그 이름이 있는가. 읽지 못한 것이 하나라도 있으면 모른다.
+fn defines_agent(dir: &Path, name: &str, depth: usize, left: &mut usize) -> Known<bool> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Known::Yes(false),
+        Err(_) => return Known::Unknown("agents"),
+    };
+    for entry in entries {
+        let Ok(path) = entry.map(|e| e.path()) else {
+            return Known::Unknown("agents");
+        };
+        if path.is_dir() {
+            if depth >= 8 {
+                return Known::Unknown("agents");
+            }
+            if know!(defines_agent(&path, name, depth + 1, left)) {
+                return Known::Yes(true);
+            }
+            continue;
+        }
+        if !path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("md"))
+        {
+            continue;
+        }
+        let Some(rest) = left.checked_sub(1) else {
+            return Known::Unknown("agents");
+        };
+        *left = rest;
+        let Ok(text) = std::fs::read(&path) else {
+            return Known::Unknown("agents");
+        };
+        let text = String::from_utf8_lossy(&text);
+        // 정의의 이름은 머리글의 `name:`이다. 파일 이름이 같은 것도 정의로 본다
+        let named = text.lines().filter_map(|l| l.trim().strip_prefix("name:"));
+        let stem = path.file_stem().map(|s| s.to_string_lossy());
+        let same = |n: &str| {
+            n.trim()
+                .trim_matches(['"', '\''])
+                .eq_ignore_ascii_case(name)
+        };
+        if named.into_iter().any(same) || stem.is_some_and(|s| same(&s)) {
+            return Known::Yes(true);
+        }
+    }
+    Known::Yes(false)
 }
 
 pub struct RealFacts {
@@ -63,6 +117,7 @@ pub struct RealFacts {
     pub bind: Option<(DispatchId, Option<String>)>,
     /// 이 호출이 계산한 통합 위치(SHA → 위치). `status.json`의 유도값으로 넘긴다.
     landings: BTreeMap<String, Landing>,
+    squash_until: Option<Instant>,
     /// X-03의 Orca 조회가 본 결과가 실패였는가.
     pub settled_failed: bool,
 }
@@ -93,6 +148,7 @@ impl RealFacts {
             qa_status: None,
             bind: None,
             landings: BTreeMap::new(),
+            squash_until: None,
             settled_failed: false,
         }
     }
@@ -469,6 +525,52 @@ impl Facts for RealFacts {
             Some(sha) => Known::Yes(sha),
             None => Known::Unknown("branch"),
         }
+    }
+    fn squashed(&mut self, tip: &Sha) -> Known<bool> {
+        let base = match self.config() {
+            Ok(config) => config.base_ref(),
+            Err(_) => return Known::Unknown("policy"),
+        };
+        // 이벤트당 한 번의 상한 밖이다: 막기 직전에만 묻는다. 훅이 기한을 넘기면 통과가 되므로 모든 브랜치를 합쳐 시간을 건다
+        let until = *self
+            .squash_until
+            .get_or_insert_with(|| Instant::now() + SQUASH_BUDGET);
+        fullops_ext::squashed(&self.repo.root, &base, tip, until)
+    }
+    fn agent_defined(&mut self, cwd: &Path, name: &str) -> Known<bool> {
+        let mut dirs: Vec<PathBuf> = cwd
+            .ancestors()
+            .chain(self.repo.root.ancestors())
+            .chain(self.repo.common_dir.parent())
+            .map(|dir| dir.join(".claude"))
+            .collect();
+        // 사용자 설정 폴더와 관리 설정 폴더
+        let config = fullops_ext::skill_roots(HostId::Claude);
+        if config.is_empty() {
+            return Known::Unknown("agents");
+        }
+        dirs.extend(
+            config
+                .iter()
+                .filter_map(|d| d.parent())
+                .map(Path::to_path_buf),
+        );
+        dirs.extend(
+            [
+                "C:/Program Files/ClaudeCode/.claude",
+                "C:/ProgramData/ClaudeCode/.claude",
+                "/Library/Application Support/ClaudeCode/.claude",
+                "/etc/claude-code/.claude",
+            ]
+            .map(PathBuf::from),
+        );
+        let mut left = AGENT_FILES;
+        for dir in dirs {
+            if know!(defines_agent(&dir.join("agents"), name, 0, &mut left)) {
+                return Known::Yes(true);
+            }
+        }
+        Known::Yes(false)
     }
     fn orca_settled(&mut self, id: &DispatchId) -> Known<bool> {
         if let Some(known) = self.settled.get(id.as_str()) {

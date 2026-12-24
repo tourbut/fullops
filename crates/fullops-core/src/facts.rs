@@ -71,6 +71,14 @@ pub trait Facts {
     fn own_branch(&mut self, _name: &str) -> Known<Sha> {
         Known::Unknown("branch")
     }
+    /// T-20: 그 브랜치가 바꾼 내용이 기본 브랜치의 커밋 하나와 똑같다(squash 병합). 확인하지 못하면 `Unknown`.
+    fn squashed(&mut self, _tip: &Sha) -> Known<bool> {
+        Known::Unknown("git")
+    }
+    /// T-08: 그 이름의 에이전트를 사용자나 레포가 따로 정의했는가. 호스트의 기본 에이전트를 가린다.
+    fn agent_defined(&mut self, _cwd: &std::path::Path, _name: &str) -> Known<bool> {
+        Known::Unknown("agents")
+    }
     /// T-14: 이 세션의 마지막 입력 턴(`human`·Orca 메시지·작업 알림·중계. 하위 에이전트 턴은 뺀다). 기록이 없으면 `Yes(None)`.
     fn last_input_turn(&mut self) -> Known<Option<TurnKind>> {
         Known::Unknown("turns")

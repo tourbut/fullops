@@ -2,8 +2,8 @@
 
 use super::decide::{INBOX, TASKS};
 use super::{Effect, Finding, call, hit, hit_case, known};
-use crate::certain::{Step, before_commit, branch_deletes};
-use crate::config::is_code;
+use crate::certain::{Step, before_commit, branch_deletes, joined_from_root, only_reads};
+use crate::config::{PolicyKind, is_code};
 use crate::facts::{CommitScope, Facts};
 use crate::frontmatter::{inbox_of, parse_front_matter};
 use crate::model::{
@@ -17,6 +17,8 @@ use std::path::Path;
 const RECOVERY: [&str; 9] = [
     "doctor", "mode", "init", "migrate", "upgrade", "status", "why", "install", "rules",
 ];
+/// 호스트가 고치는 도구를 뺀 에이전트 종류(Claude Code의 기본 에이전트). 훅 입력에는 도구 목록이 없어 이름으로 안다.
+const READERS: [&str; 4] = ["web-fetch", "Explore", "Plan", "claude-code-guide"];
 const MEDIA: [&str; 8] = [
     ".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".webm", ".mov",
 ];
@@ -72,6 +74,14 @@ pub(super) fn t00(input: &HookInput, facts: &mut dyn Facts) -> Finding {
     }
     let paths = call::target_paths(input, facts);
     if !paths.is_empty() && paths.iter().all(|p| p == CONFIG) {
+        return Finding::None;
+    }
+    // 깨진 설정을 고치려면 먼저 읽어야 한다
+    if let (PolicyKind::Unreadable | PolicyKind::Invalid, ToolKind::Shell(dialect), Some(command)) =
+        (error.kind, tool.kind, &tool.command)
+        && !tool.truncated
+        && only_reads(command, dialect)
+    {
         return Finding::None;
     }
     hit(error.kind.as_str(), vec![error.detail])
@@ -258,7 +268,15 @@ pub(super) fn t08(input: &HookInput, facts: &mut dyn Facts) -> Finding {
             let read_only = ["read only", "read-only", "읽기 전용"]
                 .iter()
                 .any(|mark| text.contains(mark));
+            let reader = |name: &&String| READERS.contains(&name.as_str());
             match purpose {
+                // 같은 이름의 사용자 에이전트는 도구가 다를 수 있다
+                None if tool.agent.as_ref().filter(reader).is_some_and(|name| {
+                    facts.agent_defined(&input.cwd, name) == Known::Yes(false)
+                }) =>
+                {
+                    return Finding::None;
+                }
                 None => "f",
                 Some("implementation") => "g",
                 Some(_) if !read_only => "g",
@@ -291,6 +309,21 @@ pub(super) fn t09(input: &HookInput, facts: &mut dyn Facts) -> Finding {
     let moved = command
         .split(|c: char| !(c.is_alphanumeric() || c == '-'))
         .any(|w| MOVES.iter().any(|m| w.eq_ignore_ascii_case(m)));
+    // `cd <레포 루트> && git add <경로> && git commit`은 어디인지 안다. 하나라도 실패하면 커밋하지 않는다
+    let bash = input
+        .tool
+        .as_ref()
+        .is_some_and(|t| t.kind == ToolKind::Shell(Dialect::Bash));
+    let rooted = joined_from_root(command)
+        .filter(|dir| moved && bash && is_root(dir, &input.cwd, facts))
+        .map(|_| HookInput {
+            cwd: call::root(),
+            ..input.clone()
+        });
+    let (moved, at) = match &rooted {
+        Some(at) => (false, at),
+        None => (moved, input),
+    };
     for intent in &intents {
         if let Intent::GitAdd { paths, update } = intent {
             scope.tracked |= update;
@@ -298,7 +331,7 @@ pub(super) fn t09(input: &HookInput, facts: &mut dyn Facts) -> Finding {
                 // pathspec 마법(glob, `:/`)과 레포 밖·루트는 레포 전체로 본다(넓게 보는 쪽이 안전하다)
                 let magic = moved || path.starts_with(':') || path.contains(['*', '?', '[']);
                 let rel = (!magic)
-                    .then(|| call::rel_path(std::path::Path::new(path), input, facts))
+                    .then(|| call::rel_path(std::path::Path::new(path), at, facts))
                     .flatten();
                 scope.added.push(rel.unwrap_or_default());
             }
@@ -665,7 +698,7 @@ pub(super) fn t19(input: &HookInput, _facts: &mut dyn Facts) -> Finding {
     Finding::None
 }
 
-/// 이 워크트리가 만들었고 기준 브랜치에 병합된 것이 git으로 확인된 브랜치만 지우는가. 하나라도 모르면 아니다.
+/// 이 워크트리가 만들었고 기준 브랜치에 병합된(squash 포함) 것이 git으로 확인된 브랜치만 지우는가. 하나라도 모르면 아니다.
 fn deletes_own_merged(calls: usize, input: &HookInput, facts: &mut dyn Facts) -> bool {
     let Some((ToolKind::Shell(dialect), Some(command))) =
         input.tool.as_ref().map(|t| (t.kind, t.command.as_deref()))
@@ -693,10 +726,10 @@ fn deletes_own_merged(calls: usize, input: &HookInput, facts: &mut dyn Facts) ->
     }
     found.names.iter().all(|name| {
         !kept.iter().any(|k| k.eq_ignore_ascii_case(name))
-            && facts
-                .own_branch(name)
-                .yes()
-                .is_some_and(|sha| facts.landing(&sha) == Known::Yes(Landing::Landed))
+            && facts.own_branch(name).yes().is_some_and(|sha| {
+                facts.landing(&sha) == Known::Yes(Landing::Landed)
+                    || facts.squashed(&sha) == Known::Yes(true)
+            })
     })
 }
 
