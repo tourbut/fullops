@@ -2727,6 +2727,11 @@ fn an_approval_opened_from_the_refusal_fits_the_command() {
             assert_eq!(h.bash(who, "w", command), json!({}));
         }
     }
+    // 거절은 거두지 못한다: 거두면 앞선 상시 승인이 다시 듣는다
+    approve(&h, "D003", "npm publish", &[]);
+    assert_eq!(answer(&h, "D003", "거절").0, Some(0));
+    let drop = ["decision", "drop", "D003", "--reason", "x"];
+    assert!(h.sb.cli(&lead, &drop).stdout.contains("이미 닫혔습니다"));
 }
 
 /// 상시 승인은 적힌 꼴이 전부 맞는 명령을 기한 동안 묻지 않게 한다. `drop`으로 거둔다.

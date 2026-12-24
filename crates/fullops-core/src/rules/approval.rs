@@ -56,6 +56,8 @@ const OBVIOUS: &[(Act, &str)] = &[
     (Act::Publish, "yarn publish"),
     (Act::Publish, "yarn npm publish"),
     (Act::Publish, "yarn workspace * npm publish"),
+    (Act::Publish, "yarn workspaces foreach npm publish"),
+    (Act::Publish, "changeset publish"),
     (Act::Publish, "bun publish"),
     (Act::Publish, "cargo publish"),
     (Act::Publish, "twine upload"),
@@ -71,6 +73,12 @@ const OBVIOUS: &[(Act, &str)] = &[
     (Act::Delete, "gh repo delete"),
     (Act::Delete, "gh release delete"),
     (Act::Delete, "npm unpublish"),
+];
+
+/// 바깥에 내지 않는 하위 명령. 앞에 값 없는 옵션이 와도(`pnpm -r test publish`) 알아본다.
+const LOCAL: [&str; 17] = [
+    "test", "run", "build", "check", "clippy", "doc", "bench", "exec", "install", "add", "lint",
+    "dev", "start", "pull", "logs", "ls", "env",
 ];
 
 /// 승인 글에서 줄이는 자유 글 옵션. 값은 무엇에 대한 일인지를 바꾸지 않는다. 뒤 묶음(짧은 옵션)은 `gh release`에서 값이 글일 때만이다.
@@ -218,10 +226,13 @@ fn word_hit(pattern: &str, word: &str) -> bool {
     if pattern.contains(' ') || word.contains(' ') {
         return pattern.contains(' ') && word.contains(&pattern);
     }
-    wild(&pattern, &word)
-        || word
-            .match_indices('/')
-            .any(|(at, _)| wild(&pattern, &word[at + 1..]))
+    // 마디 수가 같은 뒤쪽만 맞을 수 있다
+    let mut cuts = word.rmatch_indices('/');
+    let tail = cuts.nth(pattern.matches('/').count());
+    wild(
+        &pattern,
+        tail.map_or(word.as_str(), |(at, _)| &word[at + 1..]),
+    )
 }
 
 /// 막는 꼴: 명령(과 원격 호스트)이 그것이고 나머지 낱말이 순서대로 나온다. 사이에 다른 낱말이 있어도 된다.
@@ -248,6 +259,15 @@ fn caught(pattern: &Run, run: &Run, dir: &str) -> bool {
     let blind = run.vars.contains(&(run.words.len() - have.len())) && !rest.is_empty();
     let named =
         blind || word_hit(head, &format!("{dir}/{name}")) || word_hit(head, &command_name(name));
+    // `ssh`는 인자를 이어 보내므로 따옴표로 묶은 자리가 남지 않는다: 낱말로 풀어 견준다
+    let cut = |list: &[String]| -> Vec<String> {
+        let words = list.iter().flat_map(|w| w.split_whitespace());
+        match run.remote {
+            true => words.map(String::from).collect(),
+            false => list.to_vec(),
+        }
+    };
+    let (rest, words) = (cut(rest), cut(words));
     let mut left = words.iter();
     named
         && pattern.env.iter().all(|e| run.env.contains(e))
@@ -264,20 +284,26 @@ fn obvious(pattern: &Run, run: &Run) -> bool {
     if run.remote || !(run.vars.contains(&0) || command_name(name) == *head) {
         return false;
     }
-    let option = |at: usize| words.get(at).is_some_and(|w| w.starts_with(['-', '+']));
-    // 옵션도 옵션의 값도 아닌 낱말
-    let plain = |at: usize| !option(at) && !at.checked_sub(1).is_some_and(option);
+    let option = |at: usize| words.get(at).is_some_and(|w| w.starts_with('-'));
+    let after = |at: usize| at.checked_sub(1).is_some_and(option);
+    let local = |at: usize| words.get(at).is_some_and(|w| LOCAL.contains(&w.as_str()));
+    // 옵션도 옵션의 값도 아닌 낱말(`cargo +nightly`의 `+nightly`는 옵션이다)
+    let plain = |at: usize| !option(at) && !words[at].starts_with('+') && (local(at) || !after(at));
     let subs = want.iter().take_while(|w| !w.starts_with('-')).count();
     let (subs, options) = want.split_at(subs);
     let mut at = 0;
     for sub in subs {
-        while words.get(at).is_some_and(|w| !wild(sub, &w.to_lowercase())) {
+        while words
+            .get(at)
+            .is_some_and(|w| *sub != "*" && !w.eq_ignore_ascii_case(sub))
+        {
             if plain(at) {
                 return false;
             }
             at += 1;
         }
-        if at >= words.len() {
+        // `pnpm --filter publish test`의 `publish`는 옵션의 값이다
+        if at >= words.len() || (after(at) && local(at + 1)) {
             return false;
         }
         at += 1;
@@ -323,7 +349,16 @@ fn whole_text(pattern: &str, key: &str) -> bool {
 
 /// `gh release …`인가. `-n`·`-t`·`-d` 같은 짧은 옵션은 명령마다 뜻이 다르다.
 fn gh_release(words: &[String]) -> bool {
-    words.iter().any(|w| command_name(w) == "gh") && words.iter().any(|w| w == "release")
+    let mut words = words.iter().take(8).skip_while(|w| command_name(w) != "gh");
+    words.next();
+    while let Some(word) = words.next() {
+        if ["-R", "--repo"].contains(&word.as_str()) {
+            words.next();
+        } else if !word.starts_with('-') {
+            return word == "release";
+        }
+    }
+    false
 }
 
 /// 값이 자유 글인 옵션인가.
@@ -399,18 +434,21 @@ fn render(run: &Run, dir: &str) -> (String, bool) {
     if !dir.is_empty() {
         parts.push(format!("cd {} &&", quoted(dir)));
     }
-    parts.extend(run.env.iter().filter_map(|e| {
+    let env = run.env.iter().filter_map(|e| {
         let (name, _) = e.split_once('=')?;
         match name {
             // 실행 파일을 찾는 자리일 뿐이다
             "PATH" => None,
             _ if secret(name) => Some(format!("{name}=…")),
             _ => {
-                open |= e.contains(['$', '`']);
+                open |= run.loose.contains(e);
                 Some(quoted(e))
             }
         }
-    }));
+    });
+    parts.extend(env);
+    open |= run.via.iter().any(|word| run.loose.contains(word));
+    parts.extend(run.via.iter().map(|word| quoted(word)));
     // 앞에 붙일 `ssh <호스트>`의 낱말 수
     let host = if run.remote { 2 } else { 0 };
     for (at, word) in run.words.iter().enumerate().skip(host) {
@@ -522,9 +560,19 @@ impl Policy {
         };
         for run in runs(command, dialect, read) {
             let dir = placed(&run);
-            let hits = gates.iter().filter(|(_, gate, known)| match known {
-                true => obvious(gate, &run),
-                false => caught(gate, &run, &dir),
+            // `pnpm vercel --prod`와 `yarn vercel --prod`는 그 도구를 바로 부른다
+            let tool = run.words.first().map(|w| command_name(w));
+            let direct = matches!(tool.as_deref(), Some("pnpm" | "yarn")).then(|| Run {
+                words: run.words[1..].to_vec(),
+                vars: run.vars.iter().filter_map(|at| at.checked_sub(1)).collect(),
+                ..run.clone()
+            });
+            let hit = |gate: &Run, known: bool, run: &Run| match known {
+                true => obvious(gate, run),
+                false => caught(gate, run, &dir),
+            };
+            let hits = gates.iter().filter(|(_, gate, known)| {
+                hit(gate, *known, &run) || direct.as_ref().is_some_and(|run| hit(gate, *known, run))
             });
             let hits: Vec<(Act, bool)> = hits.map(|(act, _, known)| (*act, *known)).collect();
             if hits.is_empty() {
@@ -753,7 +801,12 @@ mod tests {
                 "TARGET=prod make up",
             ]),
             publish: list(&["gh workflow run release.yml"]),
-            delete: list(&["psql 'drop database'", "dropdb", "ssh prod psql"]),
+            delete: list(&[
+                "psql 'drop database'",
+                "dropdb",
+                "ssh prod psql",
+                "ssh db psql 'drop table'",
+            ]),
             pass: list(&["./scripts/deploy.sh staging **"]),
         }
     }
@@ -891,6 +944,41 @@ mod tests {
                 "bash -euo pipefail scripts/deploy.sh",
                 "deploy: scripts/deploy.sh",
             ),
+            (
+                "ssh db \"psql -c 'drop table x'\"",
+                "delete: ssh db psql -c drop table x",
+            ),
+            // 떼어 낸 앞부분의 설정도 남는다
+            (
+                "node --env-file=.env.prod scripts/deploy.sh",
+                "deploy: node --env-file=.env.prod scripts/deploy.sh",
+            ),
+            (
+                "npm exec --workspace=prod -- vercel --prod",
+                "deploy: npm exec --workspace=prod -- vercel --prod",
+            ),
+            (
+                "uv run --env-file $E python -u scripts/deploy.sh",
+                "deploy: uv run --env-file $E scripts/deploy.sh ?",
+            ),
+            (
+                "TARGET=$(cat x); export TARGET; scripts/deploy.sh",
+                "deploy: TARGET=$TARGET scripts/deploy.sh ?",
+            ),
+            (
+                "SPEC='$.a' scripts/deploy.sh",
+                "deploy: SPEC=$.a scripts/deploy.sh",
+            ),
+            (
+                "TARGET=prod bash -c 'make up'",
+                "deploy: TARGET=prod make up",
+            ),
+            ("pnpm vercel --prod", "deploy: pnpm vercel --prod"),
+            (
+                "yarn workspace @o/a npm publish",
+                "publish: yarn workspace @o/a npm publish",
+            ),
+            ("cargo +nightly publish", "publish: cargo +nightly publish"),
             // npm은 이 변수를 보지 않는다
             ("DRY_RUN=1 npm publish", "publish: DRY_RUN=1 npm publish"),
             (
@@ -956,7 +1044,13 @@ mod tests {
             "gh pr create --label release --title create",
             "vercel build --prod",
             "vercel logs --prod",
+            "cargo +nightly test publish",
+            "pnpm -r test publish",
+            "pnpm --filter publish test",
+            "vercel --yes build --prod",
+            "ssh db \"psql -c 'select 1'\"",
             // 하지 않는 실행
+            "node --check scripts/deploy.sh",
             "bash -n scripts/deploy.sh",
             "gh workflow run release.yml -F dry_run=true",
             "cargo publish -n",
@@ -980,6 +1074,8 @@ mod tests {
             "psql -h h -c \"DROP DATABASE x;\"",
             "ssh prod 'psql -c \"DROP DATABASE x;\"' ",
             "cd packages/a && npm publish",
+            "A=1 uv run --env-file=p.env python -u scripts/deploy.sh x",
+            "npm exec --workspace=prod -- vercel --prod",
         ] {
             let first = keys(command, Bash);
             let key = first[0].split_once(": ").unwrap().1;
