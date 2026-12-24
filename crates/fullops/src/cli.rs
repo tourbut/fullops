@@ -235,9 +235,19 @@ pub struct Ctx {
     pub start: PathBuf,
     repo: Option<Repo>,
     config: Option<Result<Config, PolicyError>>,
+    /// 한 명령이 이어 부른 앞뒤 단계의 출력을 stderr로 돌리는 중인가(stdout에는 결과 하나만 쓴다).
+    aside: std::cell::Cell<bool>,
 }
 
 impl Ctx {
+    /// 이어 부르는 단계 하나를 돌린다. 그 단계의 결과 글은 stderr로 간다.
+    pub fn aside<T>(&self, step: impl FnOnce(&Self) -> T) -> T {
+        let before = self.aside.replace(true);
+        let out = step(self);
+        self.aside.set(before);
+        out
+    }
+
     pub fn repo(&self) -> Result<&Repo, CliError> {
         self.repo.as_ref().ok_or(CliError::Inactive)
     }
@@ -307,6 +317,9 @@ impl Ctx {
 
     /// 성공 출력(stdout). `--json`이면 `{"ok":true, …fields}` 한 줄, 아니면 사람용 글이다. `fields`는 JSON 객체다.
     pub fn print(&self, human: &str, fields: serde_json::Value) {
+        if self.aside.get() {
+            return self.note(human);
+        }
         if !self.json {
             println!("{human}");
             return;
@@ -408,7 +421,9 @@ fn dispatch(name: &str, args: Vec<OsString>, as_json: &mut bool) -> Result<u8, C
         .take_while(|a| *a != "--")
         .any(|a| a == "--help" || a == "-h");
     if asks_help {
-        print!("{}", cmd::help::text(command));
+        // `fullops review check --help`는 그 하위 명령의 사용법만 낸다
+        let sub = rest.first().and_then(|a| a.to_str());
+        print!("{}", cmd::help::text_of(command, sub));
         return Ok(EXIT_OK);
     }
     let start = match repo_arg {
@@ -496,6 +511,7 @@ fn run_in(
         start,
         repo,
         config,
+        aside: std::cell::Cell::new(false),
     };
     (command.run)(&ctx, lexopt::Parser::from_args(rest))
 }

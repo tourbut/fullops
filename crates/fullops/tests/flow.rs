@@ -5455,3 +5455,173 @@ fn rsi_usage_errors_give_a_command_that_runs() {
         run.stderr
     );
 }
+
+/// 한 회차를 tick → add 두 번으로 끝낸다: 넘기기와 기록이 이어지고 stdout에는 넘긴 결과 하나만 나온다.
+#[test]
+fn an_rsi_cycle_is_added_handed_off_and_recorded_in_one_call() {
+    let sb = rsi_repo(0, true);
+    let lead = sb.path("lead");
+    let rsi = |args: &[&str]| sb.cli(&lead, &[&["rsi"], args].concat());
+    let observed =
+        || -> Value { serde_json::from_str(&rsi(&["observe", "--all", "--json"]).stdout).unwrap() };
+    let add = |more: &[&str]| {
+        let base = [
+            "add",
+            "--handoff",
+            "--self",
+            "--json",
+            "--title",
+            "t",
+            "--done-when",
+            "d",
+        ];
+        rsi(&[&base, more].concat())
+    };
+    let words = ["--summary", "넘겼다", "--next", "본다", "--end", "propose"];
+    assert_eq!(rsi(&["tick"]).code, Some(0));
+
+    // 고른 근거나 서술 하나가 빠지면 아무것도 적지 않고 거절한다
+    let improve = ["--kind", "improve", "--hypothesis", "가설 하나"];
+    let bare = add(&[&improve[..], &words].concat());
+    assert_eq!(bare.code, Some(1), "{}", said(&bare));
+    let short = add(&[&improve[..], &["--why", "w", "--summary", "s"]].concat());
+    assert_eq!(short.code, Some(1), "{}", said(&short));
+    assert_eq!(observed()["items"], json!([]));
+
+    // 업스트림 제안은 적기만 한다
+    let up = add(&[
+        "--kind",
+        "upstream",
+        "--hypothesis",
+        "다른 뜻",
+        "--why",
+        "w",
+    ]);
+    assert_eq!(up.code, Some(0), "{}", said(&up));
+    assert_eq!(observed()["items"][0]["status"], "proposed");
+
+    let done = add(&[&improve[..], &["--why", "w"], &words].concat());
+    assert_eq!(done.code, Some(0), "{}", said(&done));
+    let out: Value = serde_json::from_str(&done.stdout).unwrap();
+    assert!(out["body"].as_str().unwrap().contains("가설 하나"), "{out}");
+    let now = observed();
+    assert_eq!(now["items"][1]["status"], "started", "{now}");
+    assert_eq!(now["records"]["missing"], Value::Null, "{now}");
+    let again = rsi(&[
+        "record",
+        "--summary",
+        "s",
+        "--next",
+        "n",
+        "--end",
+        "e",
+        "--json",
+    ]);
+    assert!(again.stdout.contains("recorded"), "{}", said(&again));
+
+    // 넘기기가 멈추면(회차당 하나) 제안은 남고, 끝난 이유가 달라졌으므로 기록하지 않는다
+    let over = [
+        "--kind",
+        "improve",
+        "--hypothesis",
+        "셋째 생각",
+        "--why",
+        "w",
+    ];
+    let over = add(&[&over[..], &words].concat());
+    assert_eq!(over.code, Some(2), "{}", said(&over));
+    assert!(over.stdout.contains("edit_budget"), "{}", said(&over));
+    assert!(
+        over.stderr.contains("회차 기록은 적지 않았습니다"),
+        "{}",
+        said(&over)
+    );
+    assert_eq!(observed()["items"][2]["status"], "proposed");
+}
+
+/// `tick --dream`은 드리밍 차례에만 재료까지 낸다. 재료에 판단할 글이 들어 과제를 다시 묻지 않는다.
+#[test]
+fn tick_can_carry_the_dream_and_the_words_to_judge_by() {
+    let sb = rsi_repo(0, false);
+    let lead = sb.path("lead");
+    let rsi = |args: &[&str]| sb.cli(&lead, &[&["rsi"], args].concat());
+    let tick = |args: &[&str]| -> Value {
+        let run = rsi(&[&["tick", "--json"], args].concat());
+        serde_json::from_str(&run.stdout).unwrap_or_else(|_| panic!("{}", said(&run)))
+    };
+    for _ in 0..2 {
+        let add = [
+            "--title",
+            "t",
+            "--hypothesis",
+            "같은 가설",
+            "--done-when",
+            "d",
+        ];
+        let run = rsi(&[&["add", "--kind", "improve"], &add[..]].concat());
+        assert_eq!(run.code, Some(0), "{}", said(&run));
+    }
+    let first = tick(&["--dream"]);
+    assert_eq!(first["next"], "propose", "{first}");
+    assert!(
+        first["dream"]["material"].is_null() && first["now"].is_i64(),
+        "{first}"
+    );
+    let toml = lead.join(".fullops/fullops.toml");
+    let text = read(&toml).replace("max_in_flight", "dream_every_cycles = 1\nmax_in_flight");
+    sb.write(&toml, &text);
+    sb.git_ok(&lead, &["commit", "-qam", "주기"]);
+    sb.git_ok(&lead, &["push", "-q", "origin", "HEAD"]);
+    let due = tick(&["--dream"]);
+    assert_eq!(due["next"], "dream", "{due}");
+    let twin = &due["dream"]["material"]["duplicates"][0];
+    assert_eq!(twin["hypothesis"], "같은 가설", "{due}");
+    assert!(due["dream"]["material"]["premises"].is_array(), "{due}");
+    let text = rsi(&["observe"]).stdout;
+    assert!(text.contains("가설: 같은 가설 / 완료 조건: d"), "{text}");
+}
+
+/// `done --lint`는 통과 기록이 없을 때 검사를 돌리고, 검사가 떨어지면 전처럼 R-03으로 거절한다.
+#[test]
+fn done_can_run_the_missing_lint_but_not_skip_it() {
+    let mut d = Driver::new(&Setup {
+        mode: "dev".into(),
+        primary_role: Some("dev".into()),
+        ..Setup::default()
+    });
+    steps(
+        &mut d,
+        &format!(
+            r#"[[step]]
+act = "runs_fullops"
+args = ["task", "new", "--role", "dev", "--key", "A-1", "--goal", "직접 구현"]
+expect = {{ verdict = "pass" }}
+[[step]]
+act = "file"
+path = "src/a.py"
+content = "value = eval('1')\n"
+{}"#,
+            report("lead").replace("to_lead.md", "to_dev.md")
+        ),
+    );
+    let sb = &d.sb;
+    let lead = sb.path("lead");
+    let both = sb.cli(&lead, &["done", "--lint", "--no-checks", "x"]);
+    assert_eq!(both.code, Some(1), "{}", said(&both));
+    let bad = sb.cli(&lead, &["done", "--lint"]);
+    assert_eq!(bad.code, Some(2), "{}", said(&bad));
+    assert!(
+        bad.stderr.contains("R-03") && bad.stderr.contains("미통과"),
+        "{}",
+        said(&bad)
+    );
+    sb.write(&lead.join("src/a.py"), "value = 1\n");
+    sb.git_ok(&lead, &["commit", "-qam", "고침"]);
+    let good = sb.cli(&lead, &["done", "--lint", "--json"]);
+    assert_eq!(good.code, Some(0), "{}", said(&good));
+    assert!(
+        serde_json::from_str::<Value>(&good.stdout).is_ok(),
+        "{}",
+        good.stdout
+    );
+}

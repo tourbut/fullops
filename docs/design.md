@@ -1252,7 +1252,8 @@ F-01의 `<오류 글>`은 `HookInput.error`(종류 이름)와 `HookInput.error_d
 ### 8.1 공통 규약
 
 - 종료 코드: 0 성공, 1 내부 오류·사용법 오류, 2 규칙에 의한 거절(상태를 바꾸지 않는다), 3 사람 손이 필요함(결정을 열었거나 병합 충돌), 4 바깥 도구 실패(다시 실행해도 안전하다). 거절이 여럿이면 걸린 `Refusal.exit`의 최댓값이다. 정책 오류는 2다.
-- 출력 자리: 명령의 결과는 stdout에, 거절·오류·알림 문구는 stderr에 쓴다. `--json`이면 stdout에는 JSON 객체 하나만 쓴다. 거절·오류의 사람용 문구는 `--json`이어도 stderr에 함께 낸다(JSON을 읽는 쪽은 stdout만 본다).
+- 출력 자리: 명령의 결과는 stdout에, 거절·오류·알림 문구는 stderr에 쓴다. `--json`이면 stdout에는 JSON 객체 하나만 쓴다. 거절·오류의 사람용 문구는 `--json`이어도 stderr에 함께 낸다(JSON을 읽는 쪽은 stdout만 본다). 한 명령이 이어 부른 앞뒤 단계(`done --lint`의 lint, `rsi`의 이어진 기록)의 결과 글은 stderr로 간다.
+- `fullops <명령> <하위 명령> --help`는 그 하위 명령의 사용법만 낸다. 모르는 하위 명령이면 명령 전체의 사용법이다.
 - 거절 출력(사람용): 건마다 `FullOps[<규칙>]: <사유> 다음: <탈출구>` 한 줄.
 - `--json`의 형태: 성공은 `{"ok":true, …명령별 필드}`. 거절은 `{"ok":false,"refused":[{"rule","reason","escape"}]}`. 사람 손이 필요한 종료(코드 3)는 `{"ok":false,"human":{"decision":"<결정 ID>"|null,"message":"<글>"}}`. 그 밖의 오류는 `{"ok":false,"error":{"kind":"usage"|"internal"|"external"|"policy"|"inactive","message":"<글>"}}`다.
 - 모든 명령은 `--repo <경로>`(기본은 cwd)와 `--json`을 받는다. 두 옵션은 하위 명령 이름 뒤 어디에나 올 수 있고 명령보다 먼저 떼어 낸다. 다른 옵션의 값이 `--json`이나 `--repo`와 같은 글이면 `--옵션=값` 꼴로 준다.
@@ -1568,7 +1569,7 @@ Orca의 사실 넷이 이 명령의 모양을 정한다(`docs/contracts/orca.md`
 ### 8.7 `done`
 
 ```
-fullops done [--failed "<사유>"] [--followup "<역할>: <글>"]... [--no-checks "<사유>"]
+fullops done [--failed "<사유>"] [--followup "<역할>: <글>"]... [--lint | --no-checks "<사유>"]
 ```
 
 worker·설계 역할·dev 주 담당이 자기 워크트리에서 실행한다. 이 과제의 키는 위에서부터 먼저 있는 것이다: 호출자에 묶인 dispatch의 `key`, 자기 인박스의 `key`, 그리고(인박스가 이미 옮겨진 뒤 다시 실행한 경우) `HEAD` 커밋의 메시지가 `fullops: 완료 기록 <KEY> (<R>)`일 때 그 KEY. 셋 다 없으면 R-08과 R-09를 하지 않고 "보낼 완료 보고가 없다"를 알린다(종료 코드 0). 보내지는 않는다. Orca에 보내는 것은 preamble의 `worker_done` 명령이다(이유: preamble이 `--from`·capability·task·dispatch 값을 가진 정본이고, 그 형식을 `fullops`가 흉내 내면 Orca가 바뀔 때 깨진다).
@@ -1577,7 +1578,7 @@ worker·설계 역할·dev 주 담당이 자기 워크트리에서 실행한다.
 |---|---|---|
 | R-01 | 호출자의 좌석이 `Role` 또는 dev 직접 작업의 `Lead`이고 하위 worker(`sub`)가 아니다. `sub`는 세션에 묶인 dispatch로만 안다(7.3절). 묶이지 않은 하위 worker 세션은 R-11이 거절한다 | 거절. 하위 worker와, 배정이 묶였지만 역할이 없는 세션의 탈출구: `fullops done` 없이 preamble의 `worker_done`을 보낸다 |
 | R-02 | 작업 트리가 깨끗하다(미추적 포함, 무시 파일 제외) | 거절. 탈출구: 커밋 |
-| R-03 | `changed()`가 비어 있지 않으면 `pass_covers(HEAD)`가 참이다 | 거절. 탈출구: `fullops lint --from <시작점>`. 적용할 검사가 없으면 `--no-checks "<사유>"`(사유는 완료 기록 커밋 본문에 남는다) |
+| R-03 | `changed()`가 비어 있지 않으면 `pass_covers(HEAD)`가 참이다 | 거절. 탈출구: `fullops lint --from <시작점>`. 적용할 검사가 없으면 `--no-checks "<사유>"`(사유는 완료 기록 커밋 본문에 남는다). `--lint`를 주면 통과 기록이 없을 때 거절하기 전에 `fullops lint --from <시작점>`을 돌리고 `pass_covers`를 다시 본다. 떨어지면 그대로 거절한다 |
 | R-04 | 자기 인박스가 있으면 `## 완료 보고` 절에 템플릿 안내 문장이 아닌 줄이 하나 이상 있다. 인박스 front matter를 읽지 못하면(문법 오류) 없는 것으로 보지 않고 거절한다(`syntax`. R4-5. `--failed`는 그대로 보낸다) | 거절. `syntax`의 탈출구: front matter를 `fullops task new`가 쓴 형식으로 되돌리고 커밋 |
 | R-05 | 알림(거절이 아니다): `test_level`이 minimal·lite인데 그 과제의 `tasks/<KEY>/qa/report.md`가 40줄을 넘는다(리뷰 보고서 제외). 보고서가 `raw/`를 링크한다 | - |
 | R-10 | 2.1.0에서 뗐다(`docs/design-changes.md` 9절). 완료 때의 패킷 검사(`check_packet(Completion)`)였다. 번호는 다시 쓰지 않는다 | - |
@@ -1994,15 +1995,15 @@ fullops가 관리하는 세션(lead와 worker)은 나눌 수 있는 일을 서�
 | 명령 | 한 일 | 종료 코드 |
 |---|---|---|
 | `rsi gate` | 브레이크를 본다. 넘길 곳(lead 주소, 또는 이 세션이 lead)도 판정할 진행 중 과제도 없으면 `no_lead`로 멈춘다(자동화가 세션을 띄우지 않는다) | 0 진행, 2 멈춤 |
-| `rsi tick` | 브레이크를 보고 회차를 하나 적은 뒤 관찰한다. `next`(`judge`·`dream`·`propose`·`stop`), 예산, 진행 중 과제의 자리·판정·검사, 후보, 교훈, 구성요소별 최대 이득, lead 주소, 업스트림 제안(`upstream`). 넘길 곳이 없으면 `propose`를 내지 않고, 판정할 진행 중 과제도 없으면 회차를 적지 않는다(하루 회차 상한을 쓰지 않는다). 진행 중 과제에는 그 과제가 잡은 신호의 창 안 사건 수(`signal`, `count`)를 붙인다 | 0, 2 멈춤 |
+| `rsi tick [--dream]` | 브레이크를 보고 회차를 하나 적은 뒤 관찰한다. `next`(`judge`·`dream`·`propose`·`stop`), 예산, 진행 중 과제의 자리·판정·검사, 후보, 교훈, 구성요소별 최대 이득, lead 주소, 업스트림 제안(`upstream`). 넘길 곳이 없으면 `propose`를 내지 않고, 판정할 진행 중 과제도 없으면 회차를 적지 않는다(하루 회차 상한을 쓰지 않는다). 진행 중 과제에는 그 과제가 잡은 신호의 창 안 사건 수(`signal`, `count`)와 가설·완료 조건·메모를 붙이고, 현재 시각(`now`)을 함께 낸다(판정하려고 `observe`를 다시 부르지 않게). `--dream`이면 `next`가 `dream`일 때 같은 회차에서 `rsi dream`까지 하고 재료를 `dream.material`에 싣는다 | 0, 2 멈춤 |
 | `rsi observe [--all \| <ID>]` | `tick`과 같은 관찰. 회차를 적지 않는다. `--all`은 닫힌 과제까지, `<ID>`는 닫힌 것을 포함해 그 과제와 사건 줄만 | 0 |
-| `rsi add --kind improve\|feature\|prune\|upstream --title --hypothesis --done-when [--signal] [--component]` | 레저에 제안 `RSI-<n>`(그대로 과제 키)을 적는다. 반증·악화·무효로 닫힌 가설과 같은 뜻의 글(글자 2-gram 자카드 0.6 이상), 레저가 잡고 있는 신호는 거절. `upstream`은 fullops 업스트림 제안이다: 원인이 실행본에 내장된 자산(지시서 양식, 기본 지침)이라 이 레포에서 고칠 수 없다. `--component`가 내장 양식의 레포 사본(`templates/handover.md`)이면 종류를 `upstream`으로 바꿔 적는다 | 0, 2 |
+| `rsi add --kind improve\|feature\|prune\|upstream --title --hypothesis --done-when [--signal] [--component] [--handoff]` | 레저에 제안 `RSI-<n>`(그대로 과제 키)을 적는다. 반증·악화·무효로 닫힌 가설과 같은 뜻의 글(글자 2-gram 자카드 0.6 이상), 레저가 잡고 있는 신호는 거절. `upstream`은 fullops 업스트림 제안이다: 원인이 실행본에 내장된 자산(지시서 양식, 기본 지침)이라 이 레포에서 고칠 수 없다. `--component`가 내장 양식의 레포 사본(`templates/handover.md`)이면 종류를 `upstream`으로 바꿔 적는다. `--handoff`면 이어서 `rsi handoff`를 한다(`--to`·`--self`·`--why`도 받는다. 업스트림 제안은 적기만 한다). 넘기기가 멈추면 제안은 남고 그 종료 코드다 | 0, 1, 2, 4 |
 | `rsi handoff <ID> [--to <주소>\|--self] [--why "…"]` | lead 세션(열린 lead Run의 세션 핸들, 없으면 `[rsi] lead`)에 `orchestration send --type handoff`로 과제 본문을 보내고 시작으로 적는다. 보내지 못하면 적지 않는다. 주소가 없으면 `no_lead`, 업스트림 제안이면 `upstream`으로 거절한다. `--why`는 선택 근거이고 과제 선택 권한이 켜져 있으면 필수다(없으면 종료 1) | 0, 1, 2, 4 |
 | `rsi check <ID> [--decision <결정 ID>]` | 그 과제의 최근 완료 보고 SHA를 기준(병합 전은 기본 브랜치와의 merge-base(로컬이 원격보다 뒤처졌으면 원격 줄기에서 과제를 시작하기 전에 들어간 커밋까지 기준을 옮긴다. 시작 뒤의 커밋과 과제 키가 있는 커밋은 이 과제의 것일 수 있어 건너뛰지 않는다), 뒤는 리뷰 기록의 base, 없으면 `merge`가 레저에 적은 기준. dev 직접 작업은 아래 범위 검사 문단)과 비교해 범위·누출·복잡도 위반을 낸다. `--decision`은 그 과제와 그 SHA에 묶여 답이 난 결정으로 위반 면제를 레저에 적는다 | 0 깨끗·면제, 2 위반 |
 | `rsi set <ID> --status adopted\|no_effect\|regressed\|rejected\|refuted\|dropped\|reverted [--note] [--evidence] [--supersede]` | 닫는다. 판정 값(ΔS·ΔC·δ·사건 수·커밋·위반)을 함께 적는다. 닫힌 과제는 `--supersede`와 `--note`·`--evidence`로만 다른 상태로 정정한다(원 사건은 남기고 정정 사건을 덧붙이며 판정 검사는 그대로) | 0, 2 |
 | `rsi release <ID> --version <판> --tag <태그>` | 과제를 병합한 뒤 낸 릴리스를 레저에 적는다(`release` 줄). lead가 부른다. 과제 선택 권한이 켜져 있으면 줄에 `autonomy: agent`가 붙는다. 레저에 없는 ID와 인자 누락은 종료 1 | 0, 1, 2 |
 | `rsi dream` | 드리밍의 결정적 부분(아래). 회차 하나를 쓴다 | 0, 2 멈춤 |
-| `rsi record --summary --next --end` | 이번 회차(가장 최근 `cycle` 줄)의 기록을 내장 양식으로 쓴다(아래 회차 기록). 서술 셋이 모두 있어야 한다(없으면 종료 1). 회차가 없으면 `no_cycle`, 이미 기록한 회차면 `recorded` | 0, 1, 2 |
+| `rsi record --summary --next --end` | 이번 회차(가장 최근 `cycle` 줄)의 기록을 내장 양식으로 쓴다(아래 회차 기록). 서술 셋이 모두 있어야 한다(없으면 종료 1). 회차가 없으면 `no_cycle`, 이미 기록한 회차면 `recorded`. `add`·`handoff`·`set`·`lesson`에 서술 셋을 함께 주면 그 명령이 성공(0)한 뒤 같은 기록을 이어 쓴다. 성공하지 않으면 끝난 이유가 달라졌으므로 기록하지 않고 알린다 | 0, 1, 2 |
 | `rsi land` | 기다리는 회차 기록을 `.fullops/rsi/cycles/`로 옮겨 기록만 담은 커밋 하나를 만든다. lead 자리에서만 한다(아니면 `not_lead`). 과제 선택 권한(`[rsi] autonomy = "agent"`, 사람 승인이 듣는 상태)이 켜져 있으면 브랜치를 체크아웃한 lead가 아닌 세션도 한다(대행). push하지 않는다 | 0, 2 |
 | `rsi land <ID> --sha <커밋>` | 완료 보고 없이 PR이나 git으로 병합된 과제의 병합을 레저에 적는다(`landed` 줄). 시작한 과제이고, 커밋이 원격 기본 브랜치의 첫 부모 줄기에 있고, 과제를 시작한 뒤의 것이고, 메시지에 과제 키가 있고, 그 키의 가장 새 커밋일 때만 받는다. `[git]`의 base·remote는 그 브랜치에 커밋된 값과 같아야 한다. 성공한 완료 보고가 있으면 `fullops merge`로 보내고, 적은 뒤에 보고가 생기면 보고가 정본이며 앞 기록의 위반도 함께 낸다. 적은 뒤에 같은 과제의 커밋이 더 올라오면 다시 적기 전까지 `adopted`를 거절한다(`outdated`). 범위 검사는 첫 부모부터 보고, 과제를 시작한 뒤 제목에 과제 키가 있는 앞 커밋이 있으면 거기까지 넓힌다. 제목에 키가 없어 검사하지 않은 커밋은 목록으로 알린다. 레저·관찰·판정에 '게이트 기록 없음'을 남기고, 위반이 있으면 `adopted`를 거절한다. lead이거나 과제 선택 권한의 대행일 때만 한다(아니면 `not_lead`) | 0, 1, 2 |
 | `rsi lesson [<L-ID>] [--text] [--evidence <ID,ID>] [--status active\|retired] [--note]` | 교훈을 적거나 고치거나 내린다. 근거는 판정이 끝난 과제 2건 이상, 글은 한 줄 200자까지, 색인의 교훈과 같은 뜻이면 거절 | 0, 2 |
