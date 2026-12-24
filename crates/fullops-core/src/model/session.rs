@@ -42,6 +42,9 @@ pub struct Session {
     pub dispatch: Option<SessionDispatch>,
     #[serde(default)]
     pub routed: Vec<TaskKey>,
+    /// 분류한 과제 → 마지막으로 분류한 시각. 분류 기록은 워크트리에 있어 다른 브랜치에서는 읽지 못한다.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub routed_at: BTreeMap<TaskKey, i64>,
     /// 규칙 ID → 한 번 막기 기록(설계 7.6절).
     #[serde(default)]
     pub blocks: BTreeMap<String, BlockMark>,

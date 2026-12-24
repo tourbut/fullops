@@ -190,6 +190,10 @@ fn text(id: &str, case: &str, a: &[&str]) -> Option<(String, String)> {
             ),
             "그 워크트리에서 기본 브랜치를 손으로 병합한 뒤 `fullops sync`".into(),
         ),
+        ("HD-01", "lead") => (
+            format!("{}의 도는 배정은 lead만 보류합니다.", v(0)),
+            "멈춰야 하면 preamble의 `ask`로 lead에게 묻습니다.".into(),
+        ),
         ("HD-01", _) => (
             format!("{}의 보류 중인 완료 보고가 없습니다.", v(0)),
             "`fullops status`로 확인합니다.".into(),

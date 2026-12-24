@@ -271,6 +271,11 @@ impl Dispatch {
         self.sub_of.is_some()
     }
 
+    /// lead가 `fullops hold`로 멈춰 둔 배정이면 그 보류다(X-03이 막지 않는다).
+    pub fn hold(&self) -> Option<Hold> {
+        serde_json::from_value(self.extra.get("hold")?.clone()).ok()
+    }
+
     /// 과제의 배정으로 세는가: 예약 기록도 하위 배정도 아니다(`stage_of`, D-03, D-10).
     pub fn counts(&self) -> bool {
         !self.is_reservation() && !self.is_sub()

@@ -276,6 +276,7 @@ mod tests {
             content: None,
             edits: Vec::new(),
             text: None,
+            agent: None,
             truncated: false,
             cards: Vec::new(),
         }

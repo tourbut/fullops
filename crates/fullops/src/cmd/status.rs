@@ -8,8 +8,8 @@ use crate::cli::{CliError, Ctx, EXIT_OK};
 use fullops_core::layout;
 use fullops_core::messages::{self, flow::METRICS_CAVEAT};
 use fullops_core::model::{
-    BriefAt, Derived, Known, Landing, MessageId, Mode, Parallel, RoleId, RunOwner, Seat, Status,
-    TaskKey,
+    BriefAt, Derived, Dispatch, Known, Landing, MessageId, Mode, Parallel, RoleId, RunOwner, Seat,
+    Status, StatusDispatch, TaskKey,
 };
 use fullops_ext::{Git, GitCli};
 use lexopt::prelude::*;
@@ -232,15 +232,34 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             if t.held { " | 보류" } else { "" }
         ));
     }
+    let now = fullops_store::now();
+    let stopped = |d: &StatusDispatch| {
+        let same = |s: &&Dispatch| s.key == d.key && s.role == d.role && s.settled.is_none();
+        let hold = state
+            .dispatches
+            .iter()
+            .filter(same)
+            .find_map(Dispatch::hold)?;
+        let hours = (now - hold.at).max(0) / 3_600;
+        let age = match hours {
+            0..48 => format!("{hours}시간째"),
+            _ => format!("{}일째", hours / 24),
+        };
+        Some(format!(
+            " | 보류 {age}: {} (담당 {}, 재개 조건 {}), 재개는 `fullops resume`",
+            hold.reason, hold.owner, hold.resume
+        ))
+    };
     for d in status.dispatches.iter().filter(|d| !d.settled) {
         out.push(format!(
-            "배정 {} → {} | {} | {}/{}{}",
+            "배정 {} → {} | {} | {}/{}{}{}",
             d.key,
             d.role,
             d.purpose,
             d.agent,
             d.model,
-            if d.sub { " | 하위 배정" } else { "" }
+            if d.sub { " | 하위 배정" } else { "" },
+            stopped(d).unwrap_or_default()
         ));
     }
     let landing: BTreeMap<&MessageId, &str> = status
@@ -258,7 +277,6 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         })
         .collect();
     // 보류의 나이: 오래 묵은 보류가 다른 보류와 섞여 보이지 않게 일수를 붙인다(병합하지 않을 보고는 `completion close`)
-    let now = fullops_store::now();
     let held_days = |id: &MessageId| {
         let c = state.completions.iter().find(|c| &c.id == id)?;
         Some((now - c.hold.as_ref()?.at).max(0) / 86_400)
