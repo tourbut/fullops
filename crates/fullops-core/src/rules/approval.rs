@@ -415,13 +415,25 @@ fn harmless(run: &Run, obvious: bool) -> bool {
 
 const SPECIAL: &str = ";|&()<>#{}";
 
-/// 주소 속의 계정과 비밀번호(`https://u:pw@h/`)를 뺀 글.
+/// 주소 속의 비밀번호(`postgres://u:pw@h/`)를 뺀 글. 계정은 대상을 가르므로 남긴다(호스트가 같은 DB 풀러).
+/// `http`의 계정 자리는 토큰일 수 있어 함께 뺀다.
 fn masked(word: &str) -> String {
     let hidden = word.split_once("://").and_then(|(scheme, rest)| {
-        let (user, host) = rest.split_once('@')?;
-        (!user.contains('/')).then(|| format!("{scheme}://…@{host}"))
+        let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let at = rest[..end].rfind('@')?;
+        let user = match rest[..at].split_once(':') {
+            _ if scheme.ends_with("http") || scheme.ends_with("https") => "",
+            Some((user, _)) => &rest[..=user.len()],
+            None => return None,
+        };
+        Some(format!("{scheme}://{user}…{}", &rest[at..]))
     });
     hidden.unwrap_or_else(|| word.into())
+}
+
+/// 승인 글에 남는 자리에 모르는 값이 있는가. 비밀번호 자리의 변수는 무엇에 대한 일인지를 바꾸지 않는다: 값을 적으라고 하지 않는다.
+fn unsure(word: &str) -> bool {
+    masked(word).contains(['$', '`', '('])
 }
 
 /// 한 낱말을 셸에 다시 넣어도 같은 낱말이 되게 적는다. 따옴표와 백틱은 뺀다(거절문을 그대로 붙여 넣을 수 있어야 한다).
@@ -450,7 +462,7 @@ fn render(run: &Run, dir: &str) -> (String, bool) {
             _ if name.eq_ignore_ascii_case("PATH") => None,
             _ if secret(name) => Some(format!("{name}=…")),
             _ => {
-                open |= run.loose.contains(e);
+                open |= run.loose.contains(e) && unsure(e);
                 Some(quoted(e))
             }
         }
@@ -465,9 +477,7 @@ fn render(run: &Run, dir: &str) -> (String, bool) {
     let host = if run.remote { 2 } else { 0 };
     for (at, word) in run.words.iter().enumerate().skip(host) {
         let before = at.checked_sub(1).and_then(|i| run.words.get(i));
-        // 비밀번호 자리의 변수는 무엇에 대한 일인지를 바꾸지 않는다: 값을 적으라고 하지 않는다
-        let unknown =
-            run.vars.contains(&at) && (at == host || masked(word).contains(['$', '`', '(']));
+        let unknown = run.vars.contains(&at) && (at == host || unsure(word));
         let note = before.is_some_and(|b| {
             let short = SHORT_NOTES.contains(&b.as_str());
             (takes_note(&run.words, b) && (!short || unknown || word.contains(char::is_whitespace)))
@@ -1068,8 +1078,20 @@ mod tests {
                 "publish: uv run --index-url=https://…@h/ twine upload x",
             ),
             (
+                "psql \"postgres://u:$P@h/db\" -c 'drop database x'",
+                "delete: psql postgres://u:…@h/db -c \"drop database x\"",
+            ),
+            (
                 "psql \"postgres://$U:$P@h/db\" -c 'drop database x'",
-                "delete: psql postgres://…@h/db -c \"drop database x\"",
+                "delete: psql postgres://$U:…@h/db -c \"drop database x\" ?",
+            ),
+            (
+                "DB=\"postgres://u:$P@h/db\" scripts/deploy.sh https://a?m=b@c d://e@f:g",
+                "deploy: DB=postgres://u:…@h/db scripts/deploy.sh https://a?m=b@c d://e@f:g",
+            ),
+            (
+                "A=1; scripts/deploy.sh \"(v$A)\"",
+                "deploy: scripts/deploy.sh \"(v1)\"",
             ),
             (
                 "yarn workspace a npm publish",
@@ -1099,6 +1121,9 @@ mod tests {
             ("$env:TARGET=(Get-X)", "TARGET=$TARGET ?"),
             ("$env:TARGET = (Get-X)", "\"TARGET=(Get-X)\" ?"),
             ("$env:TARGET=''", "TARGET="),
+            ("$env:TARGET = ''; (Get-X)", "TARGET="),
+            ("$env:TARGET = & ./x.ps1", "TARGET=$TARGET ?"),
+            ("$env:TARGET=& ./x.ps1", "TARGET=$TARGET ?"),
             ("$env:Path += ';C:/x'; $env:TARGET = $null", "TARGET="),
             ("$env:TARGET = $true", "TARGET=True"),
         ] {
@@ -1215,7 +1240,7 @@ mod tests {
         };
         let command = "./x.sh; ".repeat(1000) + "npm publish";
         let found = policy().gated(&command, Bash, &|dir| dir.into(), &mut missing);
-        assert_eq!((found.len(), opened), (1, 256));
+        assert_eq!((found.len(), opened), (1, 64));
         let started = std::time::Instant::now();
         let arrows = format!("npm publish\necho {}", ">".repeat(99_000));
         let found = policy().gated(&arrows, Bash, &|dir| dir.into(), &mut |_, _| None);
