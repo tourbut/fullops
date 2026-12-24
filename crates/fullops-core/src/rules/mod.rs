@@ -6,6 +6,7 @@ pub mod approval;
 mod call;
 mod decide;
 mod failure;
+pub mod forge;
 mod prompt;
 mod runs;
 mod session;
@@ -215,6 +216,10 @@ pub static RULES: &[Rule] = &[
     rule!("T-20", PreToolUse, worker, Deny, tool::t20,
         [("", "멈추고 preamble의 Orca `ask`로 lead에게 무엇을 왜 지우거나 덮어쓰려는지 묻는다. 내 변경만 되돌리려면 `git revert`나 새 커밋, 브랜치 정리는 lead의 `fullops merge`에 맡긴다")],
         "없음"),
+    rule!("T-22", PreToolUse, all, Deny, forge::t22,
+        [("", "사람의 답이 필요하면 그 사람에게 묻고, 답은 `fullops decision answer`로 적는다. 기록을 읽는 것(`cat`, `jq`, `fullops decision list`)은 막지 않는다. hook의 동작은 임시 레포를 쓰는 시험으로 본다. 기록이 깨졌으면 고치지 말고 `fullops doctor`의 결과와 함께 사람에게 알린다")],
+        "없음"),
+    // 승인을 쓰는 규칙이라 다른 규칙이 모두 통과시킨 뒤에 본다
     rule!("T-21", PreToolUse, all, Deny, approval::t21,
         [("", "`fullops decision add --approve '<위 명령>'`로 결정을 열고 그 ID로 사람에게 묻는다(worker는 preamble의 `ask`로 lead에게 맡긴다). 사람이 채팅에 직접 답하거나 등록된 중계로 답하면 `fullops decision answer <ID> --answer 승인`으로 적고 같은 명령을 다시 실행한다. dry-run과 상태 보기는 막지 않는다. 헛막았으면 `fullops.toml`의 `[approval] pass`에 적는다")],
         "없음"),

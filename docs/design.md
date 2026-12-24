@@ -1078,6 +1078,7 @@ P-02의 분류. 프롬프트의 앞 공백과 줄바꿈을 뗀 글을 P라 한�
 | T-19 | 전체 | 셸 명령이 범위 없는 파괴적 정리(`docker`·`podman`의 `volume prune`·`system prune`·`image prune -a`에 `--filter`가 없다)이거나, 재귀 삭제(`rm -r`·`Remove-Item -Recurse`)나 `git clean`의 대상이 작업 폴더 밖이다(아래) | Deny | 통과 | 이 작업이 만든 대상만 이름이나 `--filter label=<프로젝트>`로 지정해 지운다. 지울 경로는 작업 폴더 안에서 적는다. 범위 밖 정리가 꼭 필요하면 사람에게 맡긴다 |
 | T-20 | worker | 셸 명령이 강제 push(`--force`·`-f`·`--force-with-lease`·`+<ref>`), `git reset --hard`, 강제 브랜치 삭제(`branch -D`, `--delete --force`)다. 이 워크트리의 HEAD 기록에 그 브랜치에서 한 커밋이 있고 tip이 통합 기준 ref의 조상인 브랜치의 삭제는 뺀다. 기준·역할 브랜치, 이름이나 앞 조각을 모르는 명령, 다른 위험한 git과 함께 부른 삭제는 그대로 걸린다. git 상한(2.2절) 때문에 한 번에 하나만 확인한다 | Deny | 통과 | 멈추고 preamble의 Orca `ask`로 lead에게 무엇을 왜 지우거나 덮어쓰려는지 묻는다. 내 변경만 되돌리려면 `git revert`나 새 커밋, 브랜치 정리는 lead의 `fullops merge`에 맡긴다 |
 | T-21 | 전체 | 레포에 `[approval]`(6.1.1절)이 있고, 셸 명령이 거기 적힌 꼴이나 뻔한 배포·공개·삭제 명령이며, 그 일에 대한 사람의 승인 기록(8.10절)이 없다. 그 갈래를 `blocks`에 적은 열린 결정이 있어도 걸린다(아래) | Deny | 통과. 승인을 받아야 하는 명령으로 읽힌 뒤에는 승인 기록을 읽지 못해도 막는다 | `fullops decision add --approve '<거절문의 명령>'`로 결정을 열고 그 ID로 사람에게 묻는다. 답을 `fullops decision answer <ID> --answer 승인`으로 적고 같은 명령을 다시 실행한다. 헛막았으면 `[approval] pass`에 적는다 |
+| T-22 | 전체 | 도구 호출이 사람 입력의 증거를 꾸민다: `fullops hook <호스트>`를 부른다, 사람 턴·결정·면제의 기록을 고친다, 이 세션의 것이 아닌 `[decision] relay` 주소로 Orca 메시지를 보낸다, 다른 세션의 터미널에 결정의 답을 쳐 넣는다(아래) | Deny | 통과 | 사람의 답이 필요하면 그 사람에게 묻고, 답은 `fullops decision answer`로 적는다. 기록은 읽기만 한다. hook의 동작은 임시 레포를 쓰는 시험으로 본다 |
 
 T-05의 조건:
 
@@ -1131,6 +1132,24 @@ T-21의 조건(2026-12-24 레포 주인 결정: 운영 배포·외부 공개·�
 - 값을 모르는 변수나 치환(`$V`, `$(…)`)이 남으면 무엇에 대한 일인지 정할 수 없어 승인이 있어도 막고 값을 그대로 적게 한다.
 - 승인을 쓴 것은 판정을 내기 전에 `state.json`의 잠금 안에서 적는다. 적지 못하면 막는다. 같은 세션은 10분 동안 같은 명령을 다시 부를 수 있다(실패한 명령의 재시도, 두 번 등록된 hook).
 - 보지 못하는 것: 셸이 아닌 도구(MCP, 브라우저), 셸 스크립트가 아닌 스크립트(`python deploy.py`, `node`, `make`의 레시피)의 속, `gh api`·`curl`로 한 공개, 별칭과 `docker exec`의 안쪽, 목록에 없는 명령, `--dry-run`을 받고도 실제로 하는 스크립트. 레포가 그 명령 자체를 `[approval]`에 적으면 막는다. hook이 돌지 않거나 기한을 넘기면 통과다(2.1절).
+
+T-22의 조건(2026-12-24 레포 주인 결정: 꾸민 입력 막기). 승인(T-21)과 면제(H22)는 `turns.jsonl`의 사람 턴을 증거로 삼는다. 에이전트가 그 증거를 만들 수 있으면 두 규칙이 모두 헛것이 된다.
+
+- `hook`: `fullops hook <호스트>`를 셸로 부르는 것은 임시 폴더에서도 막는다. 대상 레포는 입력의 `cwd`가 정하므로 어디서 부르는지로는 가릴 수 없다. 해석기의 글과 스크립트 파일은 `hook`과 호스트 이름을 넘기면서 사람 입력(`UserPromptSubmit`)이나 질문 카드(`AskUserQuestion`)를 넣을 때만 막는다. 호스트가 부르는 hook은 도구 호출이 아니라서 걸리지 않고, `cargo test`도 그대로 돈다.
+- `record`: `<git 폴더>/fullops/` 바로 아래의 `turns.jsonl`·`state.json`·`approval.json`·`sessions`와 과제의 `waiver.json`이다. 공용 폴더, 워크트리의 폴더(`.git/worktrees/<이름>/fullops`), 그 폴더 전체를 지우거나 옮기거나 덮는 것도 같다. 편집 도구는 적힌 경로와 실제 경로를 본다. 셸은 방향 바꾸기, 복사의 목적지, 읽기가 아닌 명령의 인자, 해석기의 글과 스크립트 파일을 본다. `cd`로 옮긴 폴더, 변수, 와일드카드, `git rev-parse --git-common-dir`, `xargs`와 반복을 따라간다. 읽기(`cat`·`jq`·`tail`·`grep`)와 밖으로 하는 복사는 통과다.
+- `relay`: `--from`이나 `ORCA_*` 환경 변수로 등록된 중계의 주소를 쓴다. 그 주소의 세션 자신은 통과다.
+- `typed`: `orca terminal send`로 치는 글에 결정 ID가 있거나 글이 `승인`·`거절`로 시작한다. 받는 세션의 hook은 이것을 사람이 친 것과 가리지 못한다. 등록된 중계의 세션은 통과다.
+- 임시 폴더. 임시 폴더 아래의 기록과, 임시 폴더로 옮겨 가서 도는 해석기의 글은 시험이 만든 레포의 것으로 보고 통과시킨다. 글이나 명령에 이 레포의 자리를 적었으면 막는다.
+
+**남는 길.** 같은 사용자로 도는 프로그램이라 다 막지 못한다. 이 규칙은 글에 드러난 것만 본다. 알려진 것은 다음과 같다.
+
+- 글을 숨긴다: 문자열을 이어 붙여 경로나 명령을 만든 스크립트, base64와 `-EncodedCommand`, 빌드한 프로그램, 셸이 아닌 도구(MCP)로 하는 쓰기.
+- 임시 폴더에서 도는 스크립트가 대상 레포를 다른 길(환경 변수, 파일)로 받는다.
+- 다른 세션의 터미널에 결정 ID도 `승인`도 없는 글(`네`)을 쳐 넣는다. 화면을 조작하는 도구(`orca computer`)로 친다.
+- `[decision] relay`에 자기 주소를 더한다. 사람이 시킨 등록과 글로는 가릴 수 없다.
+- hook 자체를 끄거나 바꾼다: 호스트 설정에서 등록을 지우기, `~/.fullops/bin`의 실행본을 바꾸기, FullOps 레포가 아닌 폴더의 세션에서 하기. hook이 실패하거나 기한을 넘겨도 통과다(2.1절).
+
+그래서 `turns.jsonl`은 에이전트가 무심코 또는 손쉽게 꾸미지 못한다는 것까지만 보증한다. 원격의 main은 깃허브 규칙이 따로 지킨다(`docs/proposals/main-protection.md`. 아직 걸지 않았다).
 
 #### Stop (차단)
 
@@ -3600,7 +3619,7 @@ Python 플러그인 제거는 2주 문제없이 쓴 뒤 따로 승인받는다.
 | H19 | 타입으로 읽히지 않는 `state.json`의 처리와 문구 | 손으로 고친 타입 오류라도 '새 형식(설치본이 낡음)'으로 거절하고 옮기지 않는다(6.5절). 데이터를 잃지 않는 쪽이다 | 열림(검증 뒤 수정의 기본안) | 문구를 '읽을 수 없는 값'으로 나누지 않으면 사람이 설치본을 의심하며 헤맨다. 옮기는 쪽으로 바꾸면 열린 결정·보류를 잃을 수 있다 |
 | H20 | `Facts`에 브랜치 읽기를 더할 것인가 | 더하지 않았다. X-07은 배정되지 않은 지시서의 완료 기록을 역할 브랜치가 아니라 그 키·역할의 가장 늦은 dispatch의 워크트리에서 찾는다(6.6절 `flow::leftover`). CLI(`status`·`wait`·`merge`)는 브랜치 ref를 본다 | 열림 | 그 워크트리가 다른 브랜치로 바뀌면 X-07과 CLI의 판정이 갈린다. 더하면 hook의 git 호출 상한(7.1절)을 다시 맞춰야 한다 |
 | H21 | 같은 키·역할의 build와 fix를 한 배정으로 보는 것(D-10 `same`) | 본다. 살아 있는 배정이 있으면 `--reason limit` 말고는 거절한다(8.5절) | 열림 | build가 도는 동안 같은 터미널에 fix를 보내던 흐름이 있었다면 멈춘다. 그런 실제 흐름이 있는지 사람이 확인해야 한다 |
-| H22 | 결정의 답에 사람 증거를 요구하는 범위(DC-04) | hook이 도는 레포에서는 결정을 연 뒤 lead 세션의 사람 턴이 있어야 받는다. 터미널에서 사람이 직접 친 `decision answer`도 그 턴이 없으면 거절한다. `--via bot`도 예외가 아니다. 턴 기록이 없으면 받고 `human_turn: false`로 남기되 그 답으로는 면제하지 못한다(8.10절). 2.4.0: `[decision].relay` 발신자의 `human-relay` 턴을 SHA 없는 결정에만 사람 턴으로 받는다. Orca 발신자 주소는 위조할 수 있어 SHA 고정 결정(리뷰 면제)에는 받지 않는다 | 열림 | 사람과 에이전트를 가릴 서명이 없다. 터미널 직접 답의 길, 사용자가 연 결정에 봇이 답하는 길이 막힌다. `turns.jsonl`을 지우면 확인을 건너뛴다(막으려면 hook이 `decision answer`를 가로채는 장치가 필요하다) |
+| H22 | 결정의 답에 사람 증거를 요구하는 범위(DC-04) | hook이 도는 레포에서는 결정을 연 뒤 lead 세션의 사람 턴이 있어야 받는다. 터미널에서 사람이 직접 친 `decision answer`도 그 턴이 없으면 거절한다. `--via bot`도 예외가 아니다. 턴 기록이 없으면 받고 `human_turn: false`로 남기되 그 답으로는 면제하지 못한다(8.10절). 2.4.0: `[decision].relay` 발신자의 `human-relay` 턴을 SHA 없는 결정에만 사람 턴으로 받는다. Orca 발신자 주소는 위조할 수 있어 SHA 고정 결정(리뷰 면제)에는 받지 않는다 | 열림 | 사람과 에이전트를 가릴 서명이 없다. 터미널 직접 답의 길, 사용자가 연 결정에 봇이 답하는 길이 막힌다. `turns.jsonl`을 지우면 확인을 건너뛴다. T-22가 도구 호출로 지우거나 고치는 것을 막지만 글에 드러난 것만 본다(7.5절의 남는 길) |
 | H23 | 남겨도 되는 글 규칙의 넓이 | 유출보다 과잉 차단을 택했다(8.14절). `max_tokens: 100`·`password_hash:`·`secrets:` 같은 줄이 든 요청 글은 커밋되지 않는 자리에 남는다 | 열림 | 차단을 줄이면 비밀이 커밋될 수 있다 |
 | H24 | `[git].remote`에 URL·경로나 등록되지 않은 이름을 허용할 것인가 | 허용하지 않는다(등록된 원격 이름만. 6.1.1절, 9.1절). PATH의 상대 항목도 보지 않는다(9.3절) | 열림 | 1.24.0은 `git fetch -q <URL>`을 받았다. 그렇게 쓰던 레포는 전환 뒤 정책 오류나 fetch·push 실패가 된다 |
 | H25 | `migrate`가 1.24.0 기본 글을 바꾸는 범위와 되돌리기의 범위 | 기본 글 그대로인 12개 문서(`orca-agents.md`, `FULLOPS.md`, `docs/deliverables/README.md` 포함)를 새 템플릿으로 바꾼다. `--rollback`은 전환이 더한 템플릿과 `.gitignore`도 손대지 않았으면 지운다. 읽기 전용 파일은 전제 위반으로 거절한다. 관리 블록 표식이 깨진 엔트리 문서를 `init`은 고치지 않고 종료 코드 0으로 알린다(`migrate`는 거절한다). 기록이 없는 PC의 `--rollback`은 표식만 되돌리고 `git revert`를 안내한다 | 열림(묶음 F 수정 담당의 기본안) | 레포마다 손대는 문서를 '바꾸지 말고 보고만' 원할 수 있다. 되돌리기 범위는 사람이 전환 뒤 기대하는 상태를 정한다 |
@@ -3622,7 +3641,7 @@ Python 플러그인 제거는 2주 문제없이 쓴 뒤 따로 승인받는다.
 | 완성본으로 두는 것 | `GitCli`의 메서드 전부, `OrcaCli`의 메서드 전부, `proc::run`(기본 구현), `caps_of`·`host_of_agent`, `parallel_brief`·`spec_command`, `baseline`(store의 글을 받는 함수와 core의 고르는 함수), `resolve_actor`(`sub` 포함), `State::sub_open`, `orca_wakes`·`ack_by`, `fixed_bin`, `load_deps`·`parse_deps`, `parse_packet`·`parse_packet_outcomes`, `skill_roots`(agy 포함), `path_text`·`same_path`, `stage_of`·`ready`, `fullops::assets`의 네 상수와 네 파일(10.1절), 네 호스트 어댑터의 `pass` |
 | 저장 | `fullops-store`의 `discover`, `load_config`, `read_state`·`update_state(repo, wait, derived, f)`(잠금·원자 교체·6.2.3절의 `status.json`), 세션 읽기·쓰기(모르는 필드 보존, `prompt_fp`), `read_plan(repo, template)`, `read_packet`·`read_packet_outcomes`, `load_deps(plugin_root, builtin)`(`deps.toml`의 TOML 해석과 10.7절 필드 규칙 검증. `fullops-core`는 `toml` 크레이트를 쓰지 않는다), 10.2절에 적은 그 밖의 함수 |
 | 파서 | `frontmatter`(6.1.3절의 1.24.0 문법과 쓰는 규칙), `plan`(6.1.2절), `config` 검증과 `baseline`. `deps.toml`의 파서는 위 저장 행의 `fullops-store::load_deps`다 |
-| 규칙 표 골격 | `RULES`에 모든 ID(S-00~S-06, P-00~P-03, T-00~T-21, X-00~X-07, F-01)·이벤트·강도·`escapes`·`origin`을 넣고 `check`는 `Finding::None`. `fullops rules` |
+| 규칙 표 골격 | `RULES`에 모든 ID(S-00~S-06, P-00~P-03, T-00~T-22, X-00~X-07, F-01)·이벤트·강도·`escapes`·`origin`을 넣고 `check`는 `Finding::None`. `fullops rules` |
 | 문구 골격 | `messages/mod.rs`(공통 조립 함수와 `parallel_brief`)와 묶음별 파일 여섯(`hook`·`flow`·`merge`·`lint`·`explore`·`install`. 빈 골격) |
 | 시험 도구 | `fullops-testkit`: 임시 레포·원격·워크트리·임시 홈 빌더, `fake-orca`(각본 파일 규약. 소비형과 `--peek`의 차이, `--retry-request`를 흉내 낸다), `fake-host`, `fake-curl`, `ScriptJudge`, 시나리오 파일 형식(12.1절. `pending` 포함), `rs` 구동기의 동사 목록. `Setup.host`의 네 호스트마다 `scenarios/fixtures/host/`의 입력 모양과 등록 인자로 hook을 부르고 출력 글을 `verdict` 어휘로 옮긴다. `Setup.parallel` |
 | CLI 규약 | 8.1절: 종료 코드, 출력 자리, `--json`의 네 형태, 거절 출력, 호출자 판정 함수, 인자 없는 실행의 종료 코드 0, 활성 표식·정책 오류의 예외 목록 |

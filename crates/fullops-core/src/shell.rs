@@ -734,7 +734,7 @@ struct Scope<'a> {
 }
 
 /// 읽기만 하는 명령. 출력 방향 바꾸기(`>`)가 없을 때만 그렇게 본다.
-const READS: [&str; 23] = [
+pub(crate) const READS: [&str; 23] = [
     "cat",
     "head",
     "tail",
@@ -762,11 +762,11 @@ const READS: [&str; 23] = [
 ];
 /// 파일로 쓰는 옵션이 없는 읽기(`sort -o`, `diff --output`, `uniq <입력> <출력>`은 뺀다). 인자에 명령 치환이 없을 때만 읽기로 본다.
 /// 경로를 찍는 `find`, `du`, `sha256sum`은 넣지 않는다: 그것을 `xargs rm`에 넘기면 그쪽에는 기록 폴더 이름이 없어 가릴 수 없다.
-const PLAIN_READS: [&str; 5] = ["jq", "cut", "nl", "tac", "cmp"];
+pub(crate) const PLAIN_READS: [&str; 5] = ["jq", "cut", "nl", "tac", "cmp"];
 /// 작업 폴더를 옮기는 명령. 옮기기만으로는 쓰지 않는다: 옮긴 뒤의 쓰기를 본다(`classify`).
 pub(crate) const MOVES: [&str; 5] = ["cd", "pushd", "set-location", "sl", "push-location"];
 /// 기록 폴더로 옮겨 간 뒤에도 쓰지 않는 조각: 화면에 찍거나 받은 글을 다듬기만 한다. 명령 치환이 든 인자는 모르는 것으로 본다.
-const SHOWS: [&str; 16] = [
+pub(crate) const SHOWS: [&str; 16] = [
     "for",
     "done",
     "if",
@@ -817,7 +817,7 @@ pub fn rsi_record(text: &str) -> bool {
 }
 
 /// 명령 치환(`$(…)`)의 본문을 뺀 글. 본문은 따로 명령으로 나뉘고, 그 안의 here-doc(커밋 메시지)은 글이다.
-fn outside_subs(text: &str) -> String {
+pub(crate) fn outside_subs(text: &str) -> String {
     let (mut out, mut depth) = (String::new(), 0u32);
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {

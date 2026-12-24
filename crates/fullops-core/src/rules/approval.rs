@@ -11,7 +11,7 @@ use crate::model::{
 use crate::patch::repo_relative;
 use crate::shell::command_name;
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 words!(
     /// 승인을 받아야 하는 일의 갈래.
@@ -172,7 +172,7 @@ fn versioned(part: &str) -> bool {
 }
 
 /// `*`만 아는 글자 견주기. `*`는 `/`를 넘지 않는다.
-fn wild(pattern: &str, text: &str) -> bool {
+pub(super) fn wild(pattern: &str, text: &str) -> bool {
     match pattern.split_once('*') {
         None => pattern == text,
         Some((head, rest)) => text.strip_prefix(head).is_some_and(|text| {
@@ -463,6 +463,11 @@ fn local(path: &str) -> String {
     }
 }
 
+/// `cwd`에서 `dir`로 옮긴 뒤 적은 `path`의 자리. 어디로 옮겼는지 모르면 `None`이다.
+pub(super) fn reach(cwd: &Path, dir: &str, path: &str) -> Option<PathBuf> {
+    (dir != "?").then(|| cwd.join(local(dir)).join(local(path)))
+}
+
 /// `cwd`에서 `dir`로 옮긴 자리의 레포 루트 기준 경로. 루트면 빈 글, 밖이면 절대 경로다.
 pub fn place(cwd: &Path, root: &Path, dir: &str) -> String {
     if dir == "?" {
@@ -581,8 +586,8 @@ fn scan(input: &HookInput, facts: &mut dyn Facts) -> Vec<Gated> {
     };
     let root = call::root();
     let mut read = |dir: &str, path: &str| {
-        let at = input.cwd.join(local(dir)).join(local(path));
-        facts.file_text(&at).yes().flatten().filter(|_| dir != "?")
+        let at = reach(&input.cwd, dir, path)?;
+        facts.file_text(&at).yes().flatten()
     };
     policy.gated(
         command,

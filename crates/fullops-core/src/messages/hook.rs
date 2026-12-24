@@ -74,6 +74,12 @@ pub fn reason(id: &str, args: &[String]) -> Option<String> {
             "{}: worker는 되돌리기 어려운 git 명령(강제 push, `reset --hard`, 강제 브랜치 삭제)을 부르지 않는다.",
             a(0)
         ),
+        "T-22" => match a(0) {
+            "hook" => "`fullops hook`은 호스트만 부른다. 도구로 부르면 사람의 입력을 꾸밀 수 있다.".into(),
+            "record" => format!("`{}`: 사람의 입력과 결정·면제의 기록은 fullops만 쓴다.", a(1)),
+            "typed" => format!("`{}`: 다른 세션의 터미널에 결정의 답을 쳐 넣지 않는다. 받는 쪽은 사람의 입력으로 적는다. 알릴 것은 `orca orchestration send`로 보낸다.", a(1)),
+            _ => format!("`{}`: 사람의 답을 옮기는 중계의 주소다. 그 이름으로 메시지를 보내지 않는다.", a(1)),
+        },
         "T-21" => format!("`{}`: {}에는 사람의 승인이 있어야 한다. {}.", a(0), a(1), a(2)),
         "X-00" => format!("정책 오류: {}", a(0)),
         "X-01" => format!(

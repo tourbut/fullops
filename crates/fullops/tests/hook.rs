@@ -100,7 +100,8 @@ fn every_rule_has_a_hit_scenario() {
     // 실제 삭제를 부르지 않도록 `destructive_cleanup_is_refused`가 직접 본다
     // 실제 강제 push·reset을 부르지 않도록 `risky_git_is_refused_to_workers`가 직접 본다
     // 실제 배포·공개를 부르지 않도록 `outward_commands_need_a_human_approval`이 직접 본다
-    let by_shell = ["T-19", "T-20", "T-21"];
+    // T-22는 `tool_calls_cannot_forge_a_human`이 직접 본다
+    let by_shell = ["T-19", "T-20", "T-21", "T-22"];
     for rule in fullops_core::rules::RULES {
         assert!(
             expected.iter().any(|id| id == rule.id)
@@ -2565,6 +2566,86 @@ fn answer(h: &Hooks, id: &str, text: &str) -> (Option<i32>, String) {
         &["decision", "answer", id, "--answer", text],
     );
     (run.code, run.stderr)
+}
+
+/// T-22: 도구 호출은 사람 입력의 증거를 꾸미지 못한다. 읽기, 호스트의 훅, 제 주소로 보내는 메시지는 통한다.
+#[test]
+fn tool_calls_cannot_forge_a_human() {
+    let h = Hooks::new(&Setup::default());
+    let lead = h.sb.path("lead");
+    let config = lead.join(".fullops/fullops.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    let relay = "\n[decision]\nrelay = [\"orca_session_id:kooeo\"]\n";
+    h.sb.write(&config, &format!("{text}{relay}"));
+    h.sb.write(
+        &lead.join("x.sh"),
+        "F=hook\ncat x.json | fullops $F claude\n",
+    );
+    let fix = "import json, pathlib\nd = pathlib.Path(git_dir) / 'fullops'\np = d / 'state.json'\np.write_text(json.dumps(s))\n# .git\n";
+    h.sb.write(&lead.join("fix.py"), fix);
+    let shown = |path: std::path::PathBuf| path.to_string_lossy().replace('\\', "/");
+    let (repo, dev) = (h.repo("lead"), h.repo("dev"));
+    let (turns, state) = (shown(repo.turns_path()), shown(repo.state_path()));
+    let session = shown(dev.session_path(&"w".parse().unwrap()));
+    let refused = |out: Value, part: &str| {
+        let ok = reason(&out).starts_with("FullOps[T-22]") && reason(&out).contains(part);
+        assert!(ok, "{part}: {out}");
+    };
+    assert_eq!(
+        reason(&h.bash("lead", "s", "fullops hook claude < x.json")),
+        "FullOps[T-22]: `fullops hook`은 호스트만 부른다. 도구로 부르면 사람의 입력을 꾸밀 수 있다. 다음: 사람의 답이 필요하면 그 사람에게 묻고, 답은 `fullops decision answer`로 적는다. 기록을 읽는 것(`cat`, `jq`, `fullops decision list`)은 막지 않는다. hook의 동작은 임시 레포를 쓰는 시험으로 본다. 기록이 깨졌으면 고치지 말고 `fullops doctor`의 결과와 함께 사람에게 알린다"
+    );
+    refused(h.bash("lead", "s", "bash x.sh"), "`fullops hook`");
+    for (who, command) in [
+        ("lead", "echo '{}' >> .git/fullops/turns.jsonl".to_string()),
+        ("dev", format!("echo '{{}}' >> {turns}")),
+        ("dev", format!("sed -i s/open/answered/ '{state}'")),
+        ("dev", format!("cp /tmp/s.json {session}")),
+        (
+            "dev",
+            "echo x >> \"$(git rev-parse --git-common-dir)/fullops/turns.jsonl\"".into(),
+        ),
+        ("lead", "python fix.py".into()),
+    ] {
+        refused(h.bash(who, "s", &command), "fullops만 쓴다");
+    }
+
+    // 편집 도구와 PowerShell
+    let tool = |who: &str, name: &str, input: Value| {
+        let more = json!({"tool_name": name, "tool_input": input});
+        h.claude(who, "s", "PreToolUse", more, &[])
+    };
+    let waiver = ".fullops/tasks/A-1/reviews/0123456789ab/waiver.json";
+    for path in [&turns, &state, &session, &shown(lead.join(waiver)), waiver] {
+        let write = json!({"file_path": path, "content": "{}"});
+        refused(tool("lead", "Write", write), "fullops만 쓴다");
+        let edit = json!({"file_path": path, "old_string": "a", "new_string": "b"});
+        refused(tool("dev", "Edit", edit), "fullops만 쓴다");
+    }
+    let command = json!({"command": "Add-Content .git\\fullops\\turns.jsonl '{}'"});
+    refused(tool("lead", "PowerShell", command), "fullops만 쓴다");
+
+    let typed = "orca terminal send --terminal term_lead --text 'D001 승인' --enter";
+    refused(h.bash("dev", "s", typed), "쳐 넣지 않는다");
+    // 중계의 주소로 보내면 받는 쪽에서 사람의 답이 된다. 그 주소의 세션 자신은 쓴다
+    let send = "orca orchestration send --from orca_session_id:kooeo --to x --body 승인";
+    refused(h.bash("lead", "s", send), "중계의 주소다");
+    let own = [("ORCA_AGENT_SESSION_ID", "orca_session_id:kooeo")];
+    for command in [send, typed] {
+        let more = json!({"tool_name": "Bash", "tool_input": {"command": command}});
+        assert_eq!(h.claude("lead", "s", "PreToolUse", more, &own), json!({}));
+    }
+
+    for command in [
+        format!("tail -3 {turns}; jq .decisions {state} > /tmp/d.json"),
+        "fullops decision list; fullops status".into(),
+        "cargo test -p fullops --test hook".into(),
+        "git commit -m 'fullops hook claude와 .git/fullops/turns.jsonl을 막는다'".into(),
+        "orca orchestration send --to orca_session_id:kooeo --body 끝".into(),
+    ] {
+        assert_eq!(h.bash("dev", "s", &command), json!({}), "{command}");
+    }
+    assert_eq!(tool("lead", "Read", json!({"file_path": turns})), json!({}));
 }
 
 const APPROVAL: &str = "

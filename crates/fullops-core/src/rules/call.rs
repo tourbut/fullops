@@ -5,6 +5,7 @@
 use super::Effect;
 use super::approval::Gated;
 use super::decide::{INBOX, TASKS};
+use super::forge::Forged;
 use super::tool::CONFIG;
 use crate::facts::Facts;
 use crate::messages::hook::Brief;
@@ -43,6 +44,8 @@ pub(super) struct Call {
     paths: Option<Vec<String>>,
     /// 승인을 받아야 하는 명령들(T-21).
     pub gated: Option<Vec<Gated>>,
+    /// 사람 입력의 증거를 꾸미는 길(T-22).
+    pub forged: Option<Option<Forged>>,
     /// 실제 경로로 푼 레포 루트.
     real_root: Option<PathBuf>,
     pub effects: Vec<Effect>,
