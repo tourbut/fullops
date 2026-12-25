@@ -218,13 +218,14 @@ fn result(out: &ProcResult) -> Result<Value, ExtError> {
 }
 
 fn message(value: &Value) -> Result<OrcaMessage, ExtError> {
-    // payload가 객체가 아니면 세 값은 없는 것으로 본다
-    let payload = value.get("payload").filter(|p| p.is_object());
+    // `--full`의 payload는 JSON 글이다. 객체로 풀리지 않으면 세 값은 없는 것으로 본다
+    let written = text(value, "payload").and_then(|p| serde_json::from_str::<Value>(&p).ok());
+    let payload = written.as_ref().or(value.get("payload"));
     let from_payload = |name: &str| payload.and_then(|p| text(p, name));
     Ok(OrcaMessage {
         id: id::<MessageId>(value, "id")?,
         kind: text(value, "type").unwrap_or_else(|| "status".into()),
-        from: text(value, "from"),
+        from: text(value, "from").or_else(|| text(value, "from_handle")),
         subject: text(value, "subject"),
         body: text(value, "body"),
         task_id: from_payload("taskId"),
@@ -516,6 +517,8 @@ impl Orca for OrcaCli {
             run.as_str(),
             "--limit",
             "500",
+            // 없으면 본문을 200자로 자르고 payload에 ID만 남겨 실패 보고가 성공으로 읽힌다
+            "--full",
         ])?;
         result["messages"]
             .as_array()

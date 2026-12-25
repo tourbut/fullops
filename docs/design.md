@@ -1564,6 +1564,7 @@ Orca의 사실 넷이 이 명령의 모양을 정한다(`docs/contracts/orca.md`
    - (a) `orchestration check --run <R> --peek --json`으로 안 읽은 메시지를 표시 없이 받는다. 메시지마다 6단계의 종류별 처리를 하고 `state.json`에 쓴다.
    - (b) (a)가 메시지를 하나라도 돌려줬으면 소비형 `orchestration check --run <R> --json`을 `messages`가 빌 때까지 부른다(최대 10번). 돌려받은 메시지 가운데 (a)에서 보지 못한 것(그 사이에 온 것)도 6단계로 처리한다. 응답에 `deliveryId`가 있으면(읽음 표시를 스스로 하지 않는 옛 Orca) 그 값을 메시지의 `delivery`에 쓰고 `orchestration check --run <R> --ack <deliveryId> --json`을 한 번 부른다.
    - (a)의 기록이 (b)보다 먼저다. 그래서 (b) 뒤에 프로세스가 죽어도 (a)에서 본 메시지는 `state.json`에 있다. (b)에서 처음 본 메시지는 기록 전에 죽으면 Orca에서 이미 읽음이 된다. 그 경우는 X-03의 Orca 조회와 `settle`이 정산과 통합을 다시 맞춘다.
+   - (c) 위의 둘보다 먼저 한 번, 기록 없이 읽음이 된 `worker_done`을 `orchestration inbox --run <R> --full`에서 되찾는다(채팅 방식 세션에 배달된 메일, hook 밖의 날것 `check`). 대상은 `settled`가 없는 배정과, X-03이 Orca 조회만으로 먼저 정산한 배정이다. 뒤의 배정은 다음이 모두 맞을 때만 되찾는다: 하위가 아닌 Build·Fix이고, `settled`가 `done`·`succeeded`인데 `message`가 비었고, 같은 키·역할의 더 늦은 배정이 없고, 보고의 `outcome`이 `succeeded`이고, `worker-show`의 `state`가 `succeeded`이며 `terminal`이 보낸 핸들과 같다. `settled`만으로는 완료로 보지 않는다. `worker-show`에 실패하면 적지 않고 다음 `wait`가 다시 본다.
 6. **종류별 처리.**
    - `heartbeat`·`status`: 센다(`absorbed`). `state.json`의 `messages`에 넣지 않는다. 모델을 깨우지 않는다.
    - `worker_done`: 아래 completion 규칙으로 기록하고 `messages`에 넣는다.
@@ -2178,7 +2179,7 @@ hook 규칙은 더하지 않았다. `fullops.toml` 편집을 hook으로 막는 �
 
 실행 파일은 `ORCA_CLI_COMMAND` → `orca-dev`(`ORCA_DEV_REPO_ROOT`가 있을 때) → `orca-ide`(Linux) → `orca` 순으로 찾는다. 실패해도 다른 실행 파일로 바꾸지 않는다. Windows에서는 셸을 거치지 않고 `orca.exe`를 직접 실행한다. `orca.cmd`는 `orchestration send`·`reply`를 거절하기 때문이다(본문의 줄바꿈을 cmd가 다시 해석한다). 최소 버전은 계약을 확인한 1.4.256이다(`doctor`가 확인한다. 1.4.246에서 같은지는 확인하지 못했다).
 
-모든 호출에 `--json`을 붙이고 `--full`은 붙이지 않는다. 읽는 형태는 셋이다.
+모든 호출에 `--json`을 붙이고 `--full`은 `inbox`에만 붙인다(없으면 본문이 200자로 잘리고 `payload`에 ID만 남아 실패 보고를 가를 수 없다). 읽는 형태는 셋이다.
 
 | 경우 | 형태 |
 |---|---|
@@ -2508,7 +2509,7 @@ pub trait Orca {  // 구현: OrcaCli { program, cwd, timeout }. OrcaCli::new(cwd
     fn send_escalation(&self, dispatch: &DispatchId, task: Option<&str>, subject: &str, body: &str) -> Result<(), ExtError>;
     fn terminals_in(&self, worktree: &Path) -> Result<Vec<String>, ExtError>;   // connected인 터미널의 핸들
     fn run_use(&self, run: &RunId) -> Result<(), ExtError>;
-    fn inbox(&self, run: &RunId) -> Result<Vec<OrcaMessage>, ExtError>;         // 그 Run의 메일 전부(읽은 것 포함). check를 거치지 않고 읽힌 보고를 되찾는다
+    fn inbox(&self, run: &RunId) -> Result<Vec<OrcaMessage>, ExtError>;         // 그 Run의 메일 전부(읽은 것 포함). check를 거치지 않고 읽힌 보고를 되찾는다. `--full`로 부른다
 }
 pub struct StartRequest { pub run: RunId, pub spec: String /* stdin으로 준다 */, pub worktree: PathBuf,
                           pub target: StartTarget, pub ready_timeout: Duration, pub request: String /* --retry-request */ }
