@@ -67,7 +67,7 @@ Orca 안에서 개발이 사람 없이 이어지게 하는 하네스의 **Rust �
 | 실환경 점검 | 끝났습니다. 실제 Claude Code 세션과 Orca에서 돌렸습니다 |
 | 전환 | 끝났습니다. 실사용 레포 둘과 이 레포가 Python 플러그인에서 옮겨 왔습니다 |
 | RSI 모드 | 쓰고 있습니다. 아래에 있습니다 |
-| 릴리스 | 판을 올린 PR이 병합되면 몇 분 안에 태그와 배포본이 나옵니다. 아래에 있습니다 |
+| 릴리스 | 판을 올린 PR이 병합되면 태그와 배포본이 저절로 나옵니다. 아래에 있습니다 |
 | 성능 측정 | 도구(`cargo xtask bench`)와 참고용 첫 측정만 있습니다([docs/bench.md](docs/bench.md)) |
 
 RSI 모드(`fullops-rsi`)는 lead와 따로 도는 RSI 세션이 개선점을 찾아 과제로 넘기는 자기개선 루프입니다.
@@ -78,7 +78,7 @@ RSI 모드(`fullops-rsi`)는 lead와 따로 도는 RSI 세션이 개선점을 �
 
 `PLANS.md` 정리: `fullops plan compact [--days N] [--dry-run]`이 끝난 과제 행·오래된 배정 기록·닫힌 후속 요청을 `.fullops/archive/plans/<날짜>.md`로 옮깁니다. 전후로 `plan ready`·`status` 결과가 같을 때만 씁니다. `merge`는 원 과제가 통합된 후속 요청을 닫고, 파일이 400줄을 넘으면 한 줄로 알립니다.
 
-빠른 릴리스 경로: 판을 올린 PR이 main에 병합되면 ci가 release를 부릅니다. PR에서 같은 트리가 필수 시험(Windows 두 몫과 Linux)을 통과했으면 main에서 다시 시험하지 않고 바로 릴리스해, 병합에서 태그까지 5~6분입니다(전에는 17~28분). Windows 시험은 nextest로 두 러너에 나눠 돕니다. 배포본은 `cargo xtask verify-release v<판>`으로 VERSION과 SHA256SUMS를 확인합니다. 방법은 [docs/build.md](docs/build.md)에 있습니다.
+빠른 릴리스 경로: 판을 올린 PR이 main에 병합되면 ci가 release를 부릅니다. PR에서 같은 트리가 필수 시험(Windows 두 몫과 Linux)을 통과했으면 main에서 다시 시험하지 않고 바로 릴리스해, 병합에서 태그까지 최근 네 판(2.11.2~2.14.0)은 5~76분이었습니다(맥 러너를 기다린 시간 포함). Windows 시험은 nextest로 두 러너에 나눠 돕니다. 배포본은 `cargo xtask verify-release v<판>`으로 VERSION과 SHA256SUMS를 확인합니다. 방법은 [docs/build.md](docs/build.md)에 있습니다.
 
 구현 묶음이 설계의 빈 곳을 어떻게 정했는지는 [docs/design-changes.md](docs/design-changes.md) 7절에, 통합과 검증 뒤 수정에서 바뀐 것은 8절에, 남은 확인과 사람이 정해야 하는 것은 [docs/design.md](docs/design.md) 16·17절에 있습니다.
 

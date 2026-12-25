@@ -61,6 +61,9 @@
 | | `turns.jsonl` | `turns_path()` |
 | | `approval.json`(기본 브랜치 끝 커밋의 `[approval]`. `{"sha","policy"}`이고 끝이 바뀌면 다시 쓴다) | (`fullops::approval`) |
 | | `waiters/<run>.json` | `waiter_path(run)` |
+| | `merges/<작업 ID>.json`(배치·백그라운드 병합의 진행 기록. 설계 8.8절) | (`merge`) |
+| | `usage/<YYYY-MM-DD>.jsonl`(사용량 기록. 설계 6.2.4절) | (`fullops::usage`) |
+| | `rsi/ledger.jsonl`, `rsi/lock`, `rsi/records/`(RSI 레저와 회차 기록. 설계 8.16절) | (`rsi`) |
 | | `py-backup/`(Python판 상태 폴더의 사본. 전환할 때마다 새로 뜬다. 되돌리기 기록 `migrate.json`: `{"v":2,"at","changes":[{"path","before","after_sha"}]}`. `before`는 전환 전 글 전문이고 없던 파일은 null, `after_sha`는 전환이 쓴 글의 sha256이다. v 1의 `blocks`·`gitignore_added`·`removed_inboxes`·`delegation_replaced`는 쓰지 않는다. 설계 13.2·13.3절) | (묶음 F의 `migrate`) |
 | | `requests/<KEY>.md`(비밀값 무늬가 있는 `route --request` 글. 커밋되지 않는다) | `route` |
 | 작업 트리별 Git 디렉터리 | `<git-dir>/fullops/` | `local()` |
@@ -109,6 +112,10 @@
 | `[wait] check_minutes` | 정수 | 선택, 기본 60 | |
 | `[wait] ready_timeout_seconds` | 정수 | 선택, 기본 90 | |
 | `[wait] log_limit` | 정수 | 선택, 기본 30 | |
+| `[integration] auto_merge_on_accept` | 불 | 선택, 기본 `false` | 참이면 lead의 `review check`가 수락을 적은 뒤 그 과제를 백그라운드로 병합한다 |
+| `[rsi]` | 표 | 선택, 기본은 꺼짐 | RSI 모드의 브레이크. 키와 기본값은 설계 6.1.1절, 뜻은 8.16절 |
+| `[wiki] servers`, `search`, `read`, `write` | 글 목록, 글 셋 | 선택, 기본은 꺼짐 | 레포 지식을 두는 위키의 MCP 서버 이름과 도구 이름. fullops는 위키를 부르지 않고 `status`와 RSI 회차에 한 줄로 알린다(`fullops_core::wiki`) |
+| `[models] <역할 또는 reviewer>` | `{ agent, model, effort, about? }` 목록 | 선택 | 모델 후보(설계 6.1.1절). 약하고 싼 것부터 적는다 |
 
 모르는 키는 무시한다. `[roles]`가 없으면 역할 0개다.
 
@@ -308,6 +315,7 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 | `snapshots` | `Snapshot` 목록 | | `review`, S-03 효과 |
 | `decisions` | `Decision` 목록 | | `decision`, `merge`(M-04), `dispatch`(D-07) |
 | `lint_passes` | 목록 | 역할 없이 작업한 체크아웃(PR로 바로 올리는 변경)의 검사 통과. 완료 보고도 리뷰 기록도 아니다. 원소는 `branch`(글 \| null. 분리된 HEAD), `base`·`head`(`Sha`), `test_level`, `at`. 같은 브랜치는 마지막 통과만, 최근 100개만 둔다. 비면 필드가 없다 | `lint` |
+| `merge_gate` | `Hold` | 레포 전체 병합 보류(`hold --all`). 있는 동안 자동 병합이 수락된 보고를 같은 사유로 보류한다. 값이 있을 때만 있는 필드다 | `hold`, `resume` |
 | `next_decision` | 정수 | 다음 결정 ID의 번호. 없으면 1. 결정을 열 때 `PLANS.md`에 적힌 가장 큰 결정 번호(`D` + 숫자 3~4자리) + 1보다 작으면 그 값을 쓴다 | `decision add` |
 
 `Run` (`runs[]`):
@@ -506,6 +514,7 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 | `prompt_fp` | 글 \| null | 프롬프트 이벤트가 없는 호스트(agy)만 쓴다. 마지막으로 본 사용자 입력의 sha256 앞 16자 | `Effect::SetPromptFp` |
 | `dispatch` | `{ "id": DispatchId, "task": 글 \| null, "bound_by": "preamble" \| "terminal" }` \| null | 묶인 dispatch | P-01, 터미널 결합 |
 | `routed` | `TaskKey` 목록 | 이 세션이 분류한 키. 합치기 연산(`Session::add_routed`) | `route` |
+| `routed_at` | 객체(`TaskKey` → 시각) | 그 키를 마지막으로 분류한 시각. X-04가 본다. 비면 적지 않는다 | `route` |
 | `blocks` | 객체(규칙 ID → `{ "fp": 글, "turn": 정수 }`) | 한 번 막기 기록. 새 dispatch가 묶이면 비운다(`Session::bind`) | Stop의 BlockOnce |
 | `noticed` | 글 목록 | 세션당 한 번 낸 안내·경고의 키. 합치기 연산(`Session::notice`) | hook |
 | `waits` | 작업 ID → 시각 | 마지막 Stop에 돌던 결과 대기 명령을 처음 본 시각(`Session::see_waits`). 끝난 작업은 지운다. 비면 적지 않는다 | hook(Stop) |
@@ -570,7 +579,7 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 | 경로 | 내용 |
 |---|---|
 | `bin/fullops[.exe]` | 고정 위치 실행본 |
-| `bin/fullops.old-<시각>[.exe]` | 교체 전 실행본. `install --prune`만 지운다 |
+| `bin/fullops.old-<시각>[.exe]` | 교체 전 실행본. 실행본을 바꿀 때 최근 2개만 남기고 지운다. `install --prune`도 지운다 |
 | `bin/fullops.new-<pid>` | 설치 중의 임시 파일 |
 | `install.json` | `version`, `sha256`, `source`(복사해 온 통합 패키지 폴더의 절대 경로), `at`, `previous`, `pinned`(불. `install --rollback`이 참으로 쓰고 실행본 단계가 기록을 새로 쓰면서 없앤다. 참이면 S-04가 올리지 않는다) |
 | `deps.toml` | 실행본을 복사할 때 통합 패키지에서 함께 복사한 의존 목록(아래) |
@@ -647,6 +656,7 @@ pub fn host_for(arg: &str) -> Option<Box<dyn Host>>;   // 인자만 본다
 | `error` | 글 \| 없음 | `error`(오류 종류 이름. Codex는 StopFailure가 없다) | `error` | `"error"` |
 | `error_details` | 글 \| 없음 | `error_details`(없으면 `last_assistant_message`)의 앞 300자 | `error_details` | 입력의 `error` 글 |
 | `agent_id` | 글 \| 없음 | `agent_id` | `subagentType` | 없다 |
+| `awaiting`, `waits`, `merging` | 불, 작업 ID 목록 둘 | Stop의 진행 중 작업에서 읽는다(하위 에이전트·워크플로가 있는가, 결과를 기다리는 명령, 그 가운데 `fullops merge`). 호스트가 주지 않으면 거짓과 빈 목록 | 거짓, 빈 목록 | 거짓, 빈 목록 |
 
 `ToolCall`(도구 대응 표는 설계 7.2절. 7.4·7.5절은 이것만 본다):
 
@@ -659,6 +669,7 @@ pub fn host_for(arg: &str) -> Option<Box<dyn Host>>;   // 인자만 본다
 | `content` | 글 \| 없음 | `Write`의 전체 내용 |
 | `edits` | `EditOp { old, new, replace_all }` 목록 | `Edit`. 여러 곳 편집은 여러 원소 |
 | `text` | 글 \| 없음 | `SubAgent`의 지시 글(인자가 여럿이면 줄바꿈으로 이은 것) |
+| `agent` | 글 \| 없음 | `SubAgent`의 에이전트 종류 이름. Claude Code만 준다 |
 | `truncated` | 불 | 호스트가 입력을 잘랐다(grok의 `toolInputTruncated`). 참이면 셸 분류는 `Unparsed`이고 편집 대상의 `after`는 `Unknown`이다 |
 | `cards` | `Card { question, options }` 목록 | `Ask`의 질문들. `options`는 선택지 label(적힌 순서). 모양을 읽지 못하면 비어 있다 |
 
@@ -681,20 +692,20 @@ pub fn host_for(arg: &str) -> Option<Box<dyn Host>>;   // 인자만 본다
 | `Scene { root, orca_names, self_install, missing_tools }` | `fullops_core::rules` | 규칙에 넘기는 호출 문맥: 레포 루트, `ORCA_CLI_COMMAND`의 이름, S-04의 조건, PATH에 없는 도구. `rules/call.rs`의 thread-local에 둔다 |
 | `decide_in(scene, input, facts) -> Outcome` | `fullops_core::rules` | 바이너리가 부르는 진입점. 동결된 `decide(input, facts)`는 루트를 `path_exists`로 찾아 이것을 부른다 |
 | `NO_SESSION`(`"no_session"`) | `fullops_core::rules` | `Facts::session()`이 `Unknown(NO_SESSION)`이면 세션 파일이 없다는 뜻이다(읽지 못한 것과 가른다) |
-| `RECORD_PATHS`, `is_record_path`, `is_change_target`, `landing_of` | `fullops_core::derive` | 기록 경로 다섯(설계 6.6절)과 `changed()`·`landing()`의 순수한 부분 |
+| `is_change_target`, `landing_of` | `fullops_core::derive` | `changed()`·`landing()`의 순수한 부분. 기록 경로(설계 6.6절)의 판정은 `fullops_core::layout::is_record`다 |
 | `repo_relative(path, cwd, root, real)` | `fullops_core::patch` | 편집 경로를 레포 루트 기준으로 맞춘다. `real: &mut dyn FnMut(&Path) -> PathBuf`는 실제 경로로 푸는 함수(`Facts::real_path`)이고 `root`는 이미 푼 루트다(검증 뒤 수정 R3-2) |
 | `Facts::real_path(path) -> PathBuf`(기본 구현은 받은 그대로), `Facts::qa_commit_candidates(&CommitScope)`, `CommitScope { tracked, added }`·`takes(index, path)` | `fullops_core::facts` | 검증 뒤 수정에서 바뀐 `Facts`의 둘: 경로 맞추기의 실제 경로(설계 7.4절), T-09가 git이 실제로 담을 항목만 보는 범위(`tracked`는 `commit -a`·`add -u`, `added`는 레포 상대 경로이고 빈 글은 레포 전체. 설계 7.5절). 전에는 `qa_commit_candidates(include_unstaged: bool)`였다 |
 | `Intent::GitAdd { paths, update }` | `fullops_core::model` | `paths`는 적힌 경로(작업 위치 기준) 그대로이고 레포 전체는 `:/` 하나다(`-A`·`--all`·`--pathspec-from-file`·`git -C`·풀리지 않은 확장·경로 없는 add). `update`는 `-u`. `stage`도 같다. `--inject`·`--dry-run` 없는 `orchestration dispatch`는 `OrcaWorkerStart`다(설계 7.4절) |
 | `command_name(token)` | `fullops_core::shell` | 셸 낱말에서 명령 이름을 뽑는다 |
 | `read_trace(repo, sid) -> Vec<TraceLine>` | `fullops_store::trace` | `fullops why`가 읽는다 |
 
-규칙 표(`fullops_core::rules::RULES`. 37개. 표 순서가 평가 순서다)의 타입:
+규칙 표(`fullops_core::rules::RULES`. 표 순서가 평가 순서다. 지금 목록은 `fullops rules`가 낸다)의 타입:
 
 | 타입 | 필드 |
 |---|---|
 | `Rule` | `id`, `event`, `applies: fn(&Actor) -> bool`, `strength`(`Context` \| `Effect` \| `Deny` \| `BlockOnce` \| `BlockAlways`), `on_unknown`(`Pass`), `check: fn(&HookInput, &mut dyn Facts) -> Finding`, `message: MsgId`(값은 규칙 ID), `escapes: &[(경우, 탈출구 문장)]`, `origin`(설계 11.1절의 1.24.0 기능 이름 또는 `없음`) |
 | `Finding` | `None` \| `Unknown` \| `Hit { fp, args, case, always }`. `case`는 걸린 경우(T-05의 `a`~`d`, T-08의 `e`~`g`, X-05의 `a`·`b`. 없으면 빈 글. X-01과 X-03은 경우를 나누지 않고 탈출구 문장 하나가 두 쪽을 함께 적는다), `always`가 참이면 `BlockOnce` 규칙을 이번만 `BlockAlways`로 다룬다(X-01의 dev 직접 작업) |
-| `Effect` | `CreateSession`, `TouchSession`, `BumpTurn`, `BindDispatch { id, task, by }`, `RecordBlock { rule, fp }`, `RecordNotice(글)`, `AppendRouted(TaskKey)`, `RecordTurn(TurnKind)`, `StampCurrent`, `MarkLanded(Vec<MessageId>)`, `MarkSettled(DispatchId)`, `CloseRuns(Vec<RunId>)`, `CloseLostSnapshots`, `GcSessions`, `SelfInstall`, `PeekCompletions { run }`, `SendLimitEscalation { dispatch, task, error }`, `SetPromptFp(글)`, `RecordCards(Vec<(Card, Option<TaskKey>)>)` |
+| `Effect` | `CreateSession`, `TouchSession`, `BumpTurn`, `BindDispatch { id, task, by }`, `RecordBlock { rule, fp }`, `RecordNotice(글)`, `SeeWaits(작업 ID 목록)`, `AppendRouted(TaskKey)`, `RecordTurn(TurnKind, 결정 ID 목록)`, `StampCurrent`, `MarkLanded(Vec<MessageId>)`, `MarkSettled(DispatchId)`, `CloseRuns(Vec<RunId>)`, `CloseLostSnapshots`, `GcSessions`, `SelfInstall`, `PeekCompletions { run }`, `SendLimitEscalation { dispatch, task, error }`, `SetPromptFp(글)`, `UseApproval(DecisionId)`, `RecordCards(Vec<(Card, Option<TaskKey>)>)` |
 
 `Rule::escape(case)`가 경우에 맞는 탈출구를 고른다(그 경우가 없으면 첫 탈출구). 경우가 하나뿐인 규칙의 경우 이름은 빈 글이고 안내·효과 규칙의 `escapes`는 비어 있다. `fullops rules --json`은 `{"ok":true,"rules":[{"id","event","strength","escapes":[{"case","escape"}],"origin"}]}`(`RULES`의 순서 그대로)를, `fullops rules [--markdown]`은 Markdown 표를 낸다. ID·이벤트·강도가 설계 7.5절의 표와 같은지는 `crates/fullops/tests/skeleton.rs`가 대조한다.
 
@@ -702,11 +713,11 @@ pub fn host_for(arg: &str) -> Option<Box<dyn Host>>;   // 인자만 본다
 |---|---|
 | SessionStart | S-00, S-01, S-02, S-03, S-04, S-05, S-06 |
 | UserPromptSubmit | P-00, P-01, P-02, P-03 |
-| PreToolUse | T-00 ~ T-16 |
-| Stop | X-00 ~ X-07 |
+| PreToolUse | T-00 ~ T-22 |
+| Stop | X-00, X-01, X-03 ~ X-07 |
 | StopFailure | F-01 |
 
-CLI의 거절 ID(`Refusal.rule`)는 hook 규칙 ID와 겹치지 않는다: `route`는 RT-01~RT-05, `task`는 H-01~H-04, `dispatch`는 D-01~D-13, `done`은 R-01~R-11, `merge`와 통합 명령은 M-01~M-13, 탐색의 J-01~J-04는 `context`·`find`와 함께 뗐다(J-03과 J-10~J-17, `dispatch`의 D-12, `done`의 R-10, `review`의 RV-10은 2.1.0에서 패킷과 함께 뗐고 번호를 다시 쓰지 않는다), `review`는 RV-00~RV-09(RV-01~RV-09는 `review check`의 실패 항목 번호, RV-00은 그 밖의 거절), `resume`·`completion set-sha`는 HD-01·HD-02, `decision`은 DC-00~DC-05이다(DC-04는 결정을 연 뒤의 사람 턴이 없다. DC-05는 배포·공개·삭제의 승인으로 받을 수 없는 명령이나 답이다). `sync`가 반영하지 못한 역할은 M-11, `hold`의 대상 없음은 M-02로 낸다. 번호 없이 단계 이름을 쓰는 거절도 있다: `publish`·`sync`(`dispatch` 3·4단계), `wait`(열린 Run이 여럿), `LINT`(`lint`의 더러운 작업 트리), `install`(마켓플레이스 출처 충돌), `migrate`(전제 위반), 검증 뒤 수정에서 더한 `reopen`(병합 전 `task reopen`이 기록을 덮어쓰게 되는 경우)과 `init`(Python판 레포의 `init`). `wait`는 남의 Run을 `--run`으로 준 경우에도 쓴다. CLI의 거절 ID는 `fullops rules`의 표에 나오지 않는다(그 표는 hook 규칙 34개다). 정본은 설계 8절의 명령별 절이다.
+CLI의 거절 ID(`Refusal.rule`)는 hook 규칙 ID와 겹치지 않는다: `route`는 RT-01~RT-06, `task`는 H-01~H-04, `dispatch`는 D-01~D-14, `done`은 R-01~R-12, `merge`와 통합 명령은 M-01~M-13, 탐색의 J-01~J-04는 `context`·`find`와 함께 뗐다(J-03과 J-10~J-17, `dispatch`의 D-12, `done`의 R-10, `review`의 RV-10은 2.1.0에서 패킷과 함께 뗐고 번호를 다시 쓰지 않는다), `review`는 RV-00~RV-09(RV-01~RV-09는 `review check`의 실패 항목 번호, RV-00은 그 밖의 거절), `resume`·`completion set-sha`는 HD-01·HD-02, `decision`은 DC-00~DC-05이다(DC-04는 결정을 연 뒤의 사람 턴이 없다. DC-05는 배포·공개·삭제의 승인으로 받을 수 없는 명령이나 답이다). `sync`가 반영하지 못한 역할은 M-11, `hold`의 대상 없음은 M-02로 낸다. 번호 없이 단계 이름을 쓰는 거절도 있다: `publish`·`sync`(`dispatch` 3·4단계), `wait`(열린 Run이 여럿), `LINT`(`lint`의 더러운 작업 트리), `install`(마켓플레이스 출처 충돌), `migrate`(전제 위반), 검증 뒤 수정에서 더한 `reopen`(병합 전 `task reopen`이 기록을 덮어쓰게 되는 경우)과 `init`(Python판 레포의 `init`). `wait`는 남의 Run을 `--run`으로 준 경우에도 쓴다. CLI의 거절 ID는 `fullops rules`의 표에 나오지 않는다(그 표는 hook 규칙만 담는다). 정본은 설계 8절의 명령별 절이다.
 
 검증 뒤 수정에서 바뀐 CLI 꼴(설계 8절): `fullops hold --completion <메시지 ID> --reason … --owner … --resume …`는 KEY 없이 받는다(키 없는 보고. `merge`·`resume`은 KEY가 필요하다). `fullops merge --json`의 성공 출력에 `ungated`(불. 병합 기록 커밋 없이 이미 통합 기준 ref에 들어가 리뷰·lint를 판정하지 못한 SHA)가 있다. `task new`·`task reopen`의 다음 명령 안내는 `fullops dispatch <KEY> --role <R>`(reopen이면 `--purpose fix`)다.
 
@@ -732,7 +743,7 @@ CLI의 거절 ID(`Refusal.rule`)는 hook 규칙 ID와 겹치지 않는다: `rout
 | 세션 핸들 | `cli::session_handle()`: `ORCA_AGENT_SESSION_ID`, 없으면 `ORCA_TERMINAL_HANDLE`. hook(`Facts::session_handle`)과 CLI가 함께 쓴다 |
 | 플러그인 루트 | `cli::plugin_root()`: (1) 자기 실행 파일이 `<X>/bin/` 아래에 있고 `<X>/VERSION`이 있으면 X(`plugin_root_of_exe()`. hook의 추론도 이 함수다) (2) `install.json`의 `source` 폴더에 `VERSION`이 있으면 그 폴더 (3) 없음. CLI는 `--plugin-root` 인자를 받지 않는다 |
 | 상태 쓰기 | `Ctx::update_state(derived, f)`. 잠금 대기 10초. `state_broken`이면 `state.json.broken-<시각>`으로 옮기고 빈 상태로 시작한 뒤 종료 코드 1로 알린다 |
-| 명령 추가 | `cmd/mod.rs`의 `COMMANDS` 표에 모든 명령이 있다(`route`, `task`, `plan`, `dispatch`, `wait`, `done`, `merge`, `hold`·`resume`·`settle`·`completion`, `sync`, `review`, `decision`, `lint`, `doc`, `status`, `why`, `mode`, `upgrade`, `rules`, `init`, `migrate`, `install`, `doctor`). 각 묶음은 자기 `cmd/<이름>.rs`의 `run(ctx, args)`만 채운다. 한 파일이 여러 명령을 맡으면 `ctx.command`로 가른다(`hold.rs`: `hold`·`resume`·`settle`·`completion`) |
+| 명령 추가 | `cmd/mod.rs`의 `COMMANDS` 표에 모든 명령이 있다(`route`, `task`, `plan`, `dispatch`, `wait`, `done`, `merge`, `hold`·`resume`·`settle`·`completion`, `sync`, `review`, `decision`, `lint`, `doc`, `rsi`, `status`, `why`, `mode`, `upgrade`, `rules`, `init`, `migrate`, `install`, `doctor`). 각 묶음은 자기 `cmd/<이름>.rs`의 `run(ctx, args)`만 채운다. 한 파일이 여러 명령을 맡으면 `ctx.command`로 가른다(`hold.rs`: `hold`·`resume`·`settle`·`completion`) |
 
 호출자 판정 `resolve_actor(&ActorInput) -> ResolvedActor`(`fullops_core::facts`. hook과 CLI가 함께 쓴다): 세션 파일의 dispatch 또는 세션 핸들이 같은 미정산 dispatch(예약 기록 제외, 정확히 하나, 같은 워크트리)로 묶고, 좌석은 묶였든 아니든 설계 7.3절 3~6번으로 정한다(리뷰 사본에서는 dispatch가 묶여도 `Reviewer`). `Actor { seat, dispatch, direct_dev, sub }`의 `sub`는 묶인 dispatch가 `state.json`에서 `sub_of`를 가질 때 참이다(`state.json`을 읽지 못하거나 그 dispatch가 없으면 거짓).
 
@@ -788,7 +799,7 @@ spec에 적는 실행 명령은 `fullops_core::messages::spec_command(host: Opti
 | `Orca::run_create(objective)`, `run_use(run)` | `runId`를 읽는다 |
 | `Orca::worker_start(&StartRequest) -> Result<StartOutcome, ExtError>` | `StartRequest { run, spec, worktree, target, ready_timeout, request }`, `StartTarget { NewTerminal { agent, model, effort } \| Existing { terminal } }`. spec은 stdin(`--spec-file -`), 프로세스 제한 시간은 `ready_timeout` + 30초. `StartOutcome::Started(Started { dispatch, task, run, terminal, state, run_created })`: 종료 코드 0. `Failed(StartFailure { dispatch, failed_stage, last_error, next, residual })`: 종료 코드가 0이 아니고 `result`가 있다. `Unknown(글)`: 제한 시간 초과, JSON이 아닌 출력, 필수 필드가 없는 영수증. `Err`는 시작되지 않은 것이 확실한 실패다(실행 파일 없음은 `NotFound`, Orca가 `result` 없이 `error`로 거절한 것은 `Failed`). `dispatch`는 이때 예약 기록을 지우고 종료 코드 4로 끝난다(설계 8.5절 8단계) |
 | `Orca::check(run: Option<&RunId>, mode) -> CheckResult` | `CheckMode { Peek \| Consume \| PeekWait { types, timeout } \| AckLegacy(deliveryId) }`. `CheckResult { messages, delivery_id, timed_out }`. `cancelled`·`connectionLost`는 `Err`다. `id`가 없는 메시지는 `ExtError::Parse`다 |
-| `Orca::worker_show`, `worker_list` | `WorkerView { dispatch, state, stage, outcome, liveness(첫 낱말), terminal }`. `settled()`: `state`가 `succeeded`·`failed`이거나 `stage`가 `settled`·`released`. `failed()`: `state` 또는 `outcome`이 `failed`. `worker_list`는 `nextCursor`를 따라 이어 읽는다 |
+| `Orca::worker_show`, `worker_list` | `WorkerView { dispatch, run, state, stage, outcome, liveness(첫 낱말), terminal }`. `settled()`: `state`가 `succeeded`·`failed`이거나 `stage`가 `settled`·`released`. `failed()`: `state` 또는 `outcome`이 `failed`. `worker_list`는 `nextCursor`를 따라 이어 읽는다 |
 | `Orca::send_escalation`, `terminals_in` | `orchestration send --type escalation …`, `terminal list --worktree path:<경로>`의 `connected`인 핸들 |
 | `find_program(name) -> Option<PathBuf>`, `program_version(name) -> Known<String>` | `find_program`의 정본은 `fullops_ext::proc`이고 `fullops_ext::hosts`가 다시 내보낸다. PATH의 절대 경로 항목만 보고 상대 항목은 보지 않는다. `proc::run`이 이름만 준 실행 파일(git·orca·kill·taskkill)을 이것으로 찾은 전체 경로로 띄운다(검증 뒤 수정 R2-7) |
 | `skill_roots(host) -> Vec<PathBuf>` | 사용자 스킬 폴더(설계 9.5절 표, 그 순서). `claude`: `$CLAUDE_CONFIG_DIR`(없으면 `~/.claude`)의 `skills`. `codex`: `~/.agents/skills`, `$CODEX_HOME`(없으면 `~/.codex`)의 `skills`. `grok`: `~/.agents/skills`, `$GROK_HOME`(없으면 `~/.grok`)의 `skills`. `agy`: `~/.gemini/config/skills`, `~/.gemini/antigravity-cli/skills`, `~/.gemini/skills` |
