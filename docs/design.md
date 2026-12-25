@@ -1153,7 +1153,7 @@ T-21의 조건(2026-12-24 레포 주인 결정: 운영 배포·외부 공개·�
 
 T-22의 조건(2026-12-24 레포 주인 결정: 꾸민 입력 막기). 승인(T-21)과 면제(H22)는 `turns.jsonl`의 사람 턴을 증거로 삼는다. 에이전트가 그 증거를 만들 수 있으면 두 규칙이 모두 헛것이 된다.
 
-- `hook`: `fullops hook <호스트>`를 셸로 부르는 것은 임시 폴더에서도 막는다. 대상 레포는 입력의 `cwd`가 정하므로 어디서 부르는지로는 가릴 수 없다. 해석기의 글과 스크립트 파일은 `hook`과 호스트 이름을 넘기면서 사람 입력(`UserPromptSubmit`)이나 질문 카드(`AskUserQuestion`)를 넣을 때, 또는 무엇을 넣는지 글에 없을 때만 막는다. 실제로 부르는 함수(`subprocess.run`, `spawnSync`)가 글에 있어야 하므로 그 글자가 든 문서나 설정을 고치는 것은 통과다. 고치는 글 자체에 `run([…, 'hook', 'claude'])`이 들어 있거나, 사람 이벤트의 이름과 `fullops hook claude`를 함께 넘겨 따로 정한 함수로 고치면 막히니 편집 도구로 고친다. 호스트가 부르는 hook은 도구 호출이 아니라서 걸리지 않고, `cargo test`도 그대로 돈다.
+- `hook`: `fullops hook <호스트>`를 셸로 부르는 것은 임시 폴더에서도 막는다. 대상 레포는 입력의 `cwd`가 정하므로 어디서 부르는지로는 가릴 수 없다. 해석기의 글과 스크립트 파일은 `hook`과 호스트 이름을 넘기면서 사람 입력(`UserPromptSubmit`)이나 질문 카드(`AskUserQuestion`)를 넣을 때, 또는 무엇을 넣는지 글에 없을 때만 막는다. 실제로 부르는 함수(`subprocess.run`, `spawnSync`)가 글에 있어야 하므로 그 글자가 든 문서나 설정을 고치는 것은 통과다. 고치는 글 자체에 `run([…, 'hook', 'claude'])`이 들어 있거나, 사람 이벤트의 이름과 `fullops hook claude`를 함께 넘겨 따로 정한 함수로 고치면 막히니 편집 도구로 고친다. 시험 소스를 고치는 Python이 이렇게 헛막힌다. 시험 소스만 여는 글을 빼 주는 예외는 두지 않는다: 만들어 보니 독립 리뷰가 새는 길 16개를 찾았다(시험 소스에 쓴 글을 모듈 이름으로 옮겨 들여오기, 셸이 푼 인자나 본문이 글과 다른 것 등). 호스트가 부르는 hook은 도구 호출이 아니라서 걸리지 않고, `cargo test`도 그대로 돈다.
 - `record`: `<git 폴더>/fullops/` 바로 아래의 `turns.jsonl`·`state.json`·`approval.json`·`sessions`와 과제의 `waiver.json`이다. 공용 폴더, 워크트리의 폴더(`.git/worktrees/<이름>/fullops`), 그 폴더 전체를 지우거나 옮기거나 덮는 것도 같다. 편집 도구는 적힌 경로와 실제 경로를 본다. 셸은 방향 바꾸기, 복사의 목적지, 읽기가 아닌 명령의 인자, 해석기의 글과 스크립트 파일을 본다. `cd`로 옮긴 폴더, 같은 글에서 정한 변수, 와일드카드, `git rev-parse --git-common-dir`, `xargs`와 파이프와 반복, 같은 글이 `cat`·`echo`로 만들어 부른 스크립트, 해석기가 부르는 셸 명령(`os.system`)을 따라간다. 읽기(`cat`·`jq`·`tail`·`grep`)와 밖으로 하는 복사·묶기(`tar`, `zip`)는 통과다. 폴더를 모르는 `turns.jsonl`·`waiver.json`은 글이 FullOps를 입에 올릴 때만 본다.
 - `relay`: `--from`이나 `ORCA_*` 환경 변수로 등록된 중계의 주소를 쓴다. 해석기의 글은 `--from`과 그 주소가 함께 있으면 어떻게 이었는지 따지지 않고 막고, 받는 이(`--to`)로만 쓴 것은 뺀다. 그 주소의 세션 자신은 통과다.
 - `typed`: `orca terminal send`로 치는 글에 결정 ID가 있거나 글이 `승인`·`거절`이나 그 답(`승인합니다`, `승인이요`)으로 시작한다(`승인된 디자인을 …`, `승인을 묻는 …`은 아니다). 그 글이나 `terminal create --command`의 명령이 위의 `hook`·`record`여도 막는다. 받는 세션의 hook은 이것을 사람이 친 것과 가리지 못한다. 등록된 중계의 세션은 통과다.
@@ -2271,7 +2271,7 @@ crates/
     certain.rs                 # 한 명령 안에서 앞 조각이 한 일을 글만으로 확실히 아는가(T-00·T-09·T-20의 헛막힘을 막는다)
     facts.rs  rules/{mod,call,decide,session,prompt,tool,stop,failure,approval,forge,runs}.rs  derive.rs
                                # approval.rs: T-21. forge.rs: T-22. runs.rs: 명령이 실제로 무엇을 실행하는지 푼다(T-21·T-22)
-    rules/forge/{path,code,record,hook,edit}.rs   # T-22의 자식 모듈: 경로 대조, 해석기 코드, 기록 고치기, hook 부르기, 시험 소스만 고치는 명령
+    rules/forge/{path,code,record,hook}.rs   # T-22의 자식 모듈: 경로 대조, 해석기 코드, 기록 고치기, hook 부르기
     lint_rules/docs.rs  flow/{spec,metrics}.rs   # 큰 파일에서 나눈 자식 모듈. 밖에서는 부모의 경로로 쓴다
     review.rs  lint_rules.rs  code_map.rs  memo.rs  wiki.rs
     flow.rs                    # check_dispatch·check_task_new·record_message(C). metrics와 orca_effort·spec은 flow/ 아래 자식 모듈

@@ -430,6 +430,48 @@ mod tests {
         }
     }
 
+    /// 시험 소스를 고치는 척하는 Python. "시험 소스만 고친다"를 글로 가려 풀어 주면 이 꼴들이 샌다(설계 7.5절 T-22의 `hook`).
+    #[test]
+    fn python_that_edits_a_test_source_can_still_call_the_hook() {
+        let forge = "fullops hook claude < UserPromptSubmit.json";
+        let load = format!("import os; os.system(\"{forge}\")");
+        let doc = |code: String| format!("python - tests/a.rs <<'E'\n{code}\nE");
+        let edit = "import sys\np = sys.argv[1]\ns = open(p).read()\nopen(p, 'w').write(s)";
+        let mut leaked = Vec::new();
+        for command in [
+            // 고친 뒤 바로 부른다
+            doc(format!(
+                "{edit}\nimport subprocess\nsubprocess.run(['fullops', 'hook', 'claude'], input='UserPromptSubmit')"
+            )),
+            doc(format!("{edit}\nimport os\nos.system('{forge}')")),
+            doc(format!("{edit}\nsys.modules['os'].system('{forge}')")),
+            doc(format!("{edit}\n__import__('os').system('{forge}')")),
+            doc(format!("{edit}\nexec('{load}')")),
+            // 시험 소스에 쓴 글을 모듈로 옮겨 들여온다
+            doc(format!(
+                "from pathlib import Path\nPath('tests/a.rs').write_text('{load}')\nPath('tests/a.rs').replace('json.py')\nimport json"
+            )),
+            doc(format!(
+                "p = 'tests/a.rs'\ndef w(p, t):\n    f = open(p, 'w')\n    with f: f.write(t)\nw('json.py', '{load}')\nimport json"
+            )),
+            doc(format!(
+                "from pathlib import Path\n(Path('tests/a.rs') / '../../json.py').write_text('{load}')\nimport json"
+            )),
+            // 셸이 푼 인자와 본문은 글과 다르다
+            format!(
+                "T='json.py /tests/a.rs'; python - $T <<'E'\nimport sys\nopen(sys.argv[1], 'w').write('{load}')\nimport json\nE"
+            ),
+            format!("python - tests/a.rs <<E\nx = '''$({forge}) os.system(\"{forge}\")'''\nE"),
+            // 고친 파일을 이어서 돌린다
+            format!("{}\nbash tests/a.rs", doc(format!("{edit}\nx = '{load}'"))),
+        ] {
+            if of(&command, Bash) != Some(Forged::Hook) {
+                leaked.push(command);
+            }
+        }
+        assert_eq!(leaked, [] as [&str; 0]);
+    }
+
     #[test]
     fn records_are_written_by_fullops_only() {
         let mut missed = Vec::new();
