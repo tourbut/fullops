@@ -111,7 +111,7 @@ orca plugin install tourbut.fullops-panel    # 코드를 실행하는 플러그�
 5. `fullops dispatch A-1 --role dev --agent claude --model <모델> --effort medium`. Run ID(`run_…`)가 출력된다. worker가 구현하고 `fullops done --lint`로 보고한다.
 6. `fullops wait --run <R>`로 보고를 받고 `fullops merge A-1`로 병합한다. `<R>`은 5의 Run ID다.
 
-알려진 문제(2.14.0): lead가 Orca의 채팅 방식 세션이면 보고가 대화로 바로 와서 `wait`가 "처리할 메시지가 없다"를 내고 `merge`가 `FullOps[M-02]`로 거절될 수 있다. worker의 커밋은 `fullops/dev`에 남아 있다. 이 상태를 푸는 명령은 아직 없다(`settle`, `completion set-sha`, `task recover`는 듣지 않았다).
+2.14.0까지는 lead가 Orca의 채팅 방식 세션이면 6에서 `wait`가 "처리할 메시지가 없다"를 내고 `merge`가 `FullOps[M-02]`로 거절될 수 있었다. 그 뒤 판으로 갱신하고 `fullops wait --run <R>`을 다시 실행하면 보고를 되찾는다.
 
 ## 갱신과 디렉터리판
 

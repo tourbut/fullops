@@ -110,6 +110,8 @@ orca orchestration check [--terminal <handle>] [--run <run_id>] [--ack <delivery
 - `--types`는 `--wait`를 깨우는 조건이다. 돌려주는 전달은 언제나 묶음 전체라서 종류로 걸러지지 않는다. `--peek`와 `--all`만 줄을 거른다. PowerShell에서는 쉼표 목록을 따옴표로 감싼다.
 - **"받은 편지함을 지켜보기만 하는 스크립트는 `--peek`를 써야 하고 `--ack`를 해서는 안 된다. 그렇지 않으면 에이전트가 볼 메일을 가져간다."** 소비형 check는 에이전트 자신의 것이다.
 - 문맥을 잃었을 때는 `orchestration inbox --terminal run:<run_id> --limit <n> --full`로 이미 처리한 메일을 본다.
+- `inbox`는 `--full`이 없으면 본문을 200자로 자르고 `payload`에 ID(`taskId`, `dispatchId`)만 남긴다. `outcome`이 없으므로 실패 보고와 성공 보고를 가를 수 없다. `--full`은 저장된 기록 그대로라 이름이 `from_handle`·`to_handle`이고 `payload`가 JSON **글**이다(HELP `inbox`, 2026-12-25 실제 응답).
+- `worker_done`의 `from_handle`은 그 배정의 `worker-show`가 주는 `terminal`과 같다(터미널 방식 `term_…`, 채팅 방식 `structworker_…`. 2026-12-25에 14건 가운데 13건, 나머지 하나는 `terminal`이 없었다).
 
 응답(CLI `message-agent-views.js`의 `checkView`):
 

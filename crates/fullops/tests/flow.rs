@@ -758,7 +758,7 @@ fn wait_recovers_a_worker_done_read_outside_fullops() {
         "A-1 끝",
         Some("succeeded"),
     );
-    // check에는 더 오지 않고(이미 읽음), 메일함에만 있다. 이미 정산된 배정의 보고는 되찾지 않는다
+    // check에는 더 오지 않고(이미 읽음), 메일함에만 있다. 모르는 배정의 보고는 되찾지 않는다
     let other = orca_shapes::message(
         "msg_x",
         "worker_done",
@@ -777,6 +777,256 @@ fn wait_recovers_a_worker_done_read_outside_fullops() {
     // 다시 불러도 겹쳐 적지 않는다
     sb.cli(&lead, &["wait", "--run", "run_1", "--no-wait", "--json"]);
     assert_eq!(state(sb)["messages"].as_array().map(Vec::len), Some(1));
+}
+
+/// 실제 Orca의 `inbox`처럼 답한다: `--full`이면 온전한 기록(payload는 JSON 글, `from_handle`), 아니면 본문을 200자로 자르고 payload에 ID만 둔다.
+/// `mail`은 보낸 순서의 (메시지, 배정, 보낸 핸들, 결과, 본문)이고 응답은 최신순이다. `check`는 비어 있다(이미 읽음).
+fn read_mail(sb: &Sandbox, mail: &[(&str, &str, &str, &str, &str)]) {
+    let full: Vec<Value> = mail
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(at, (id, dispatch, from, outcome, body))| {
+            let payload = json!({"taskId": "task_1", "dispatchId": dispatch, "outcome": outcome});
+            json!({"id": id, "run_id": "run_1", "type": "worker_done", "from_handle": from, "to_handle": "run:run_1",
+                "subject": "끝", "body": body, "payload": payload.to_string(), "read": 1, "sequence": at})
+        })
+        .collect();
+    let brief: Vec<Value> = mail
+        .iter()
+        .map(|(id, dispatch, from, _, body)| {
+            json!({"id": id, "type": "worker_done", "from": from, "to": "run:run_1", "subject": "끝", "handled": true,
+                "body": body.chars().take(200).collect::<String>(), "payload": {"taskId": "task_1", "dispatchId": dispatch}})
+        })
+        .collect();
+    let reply = |messages: Vec<Value>| json!({"ok": true, "result": {"messages": messages}});
+    sb.orca_rule(json!({"when": ["orchestration", "inbox", "--full"], "stdout": reply(full)}));
+    sb.orca_rule(json!({"when": ["orchestration", "inbox"], "stdout": reply(brief)}));
+}
+
+/// 배정부터 worker의 종료까지. 보고가 읽힌 뒤 X-03이 Orca 조회로 정산을 먼저 적는다(`message`는 비어 있다).
+fn settled_by_the_stop_hook(chat: bool, orca_state: &str) -> Driver {
+    let mut d = Driver::new(&Setup::default());
+    let dispatch = match chat {
+        true => DISPATCH.replace("expect", "chat = true\nexpect"),
+        false => DISPATCH.to_string(),
+    };
+    steps(
+        &mut d,
+        &format!(
+            "{dispatch}[[step]]\nact = \"worker_works\"\nrole = \"dev\"\nkey = \"A-1\"\n{}\
+             [[step]]\nact = \"worker_lints\"\nrole = \"dev\"\nexpect = {{ verdict = \"pass\" }}\n\
+             [[step]]\nact = \"worker_finishes\"\nrole = \"dev\"\nexpect = {{ verdict = \"pass\" }}\n",
+            report("dev")
+        ),
+    );
+    let mut view = orca_shapes::worker("run_1", "ctx_1", "task_1", "worker_1", true, "exited");
+    view["state"] = json!(orca_state);
+    d.sb.orca_rule(
+        json!({"when": ["worker-show", "ctx_1"], "stdout": {"ok": true, "result": view}}),
+    );
+    steps(
+        &mut d,
+        "[[step]]\nact = \"stops\"\nwho = \"dev\"\nexpect = { verdict = \"pass\" }\n",
+    );
+    let settled = &state(&d.sb)["dispatches"][0]["settled"];
+    assert_eq!(settled["how"], "done", "{settled}");
+    assert!(settled["message"].is_null(), "{settled}");
+    d
+}
+
+/// 채팅 방식 lead는 보고가 대화로 배달되는 순간 읽음이 되고, worker의 종료 hook(X-03)이 정산을 먼저 적기도 한다.
+/// 그래도 `wait`가 그 보고를 되찾아 병합할 수 있다. 터미널 방식 lead도 같다.
+#[test]
+fn wait_recovers_a_read_report_after_the_stop_hook_settled_it() {
+    for chat in [true, false] {
+        let mut d = settled_by_the_stop_hook(chat, "succeeded");
+        let lead = d.sb.path("lead");
+        let session = match chat {
+            true => ("ORCA_AGENT_SESSION_ID", "session_lead"),
+            false => ("ORCA_TERMINAL_HANDLE", "term_lead"),
+        };
+        d.sb.orca_rule(
+            json!({"when": ["orchestration", "run-use"], "stdout": orca_shapes::run_created("run_1")}),
+        );
+        let wait = |sb: &Sandbox| {
+            let args = ["wait", "--run", "run_1", "--json"];
+            out(&sb.fullops(&lead, &args, &[session], b""))
+        };
+        // 정산됐다는 것만으로는 완료가 아니다
+        let got = wait(&d.sb);
+        assert_eq!(got["actionable"], json!([]), "{got}");
+        let refused = d.sb.cli(&lead, &["merge", "A-1"]);
+        assert!(
+            refused.stderr.contains("FullOps[M-02]"),
+            "{}",
+            refused.stderr
+        );
+
+        // 보고보다 먼저 배정한 독립 리뷰는 재배정이 아니다
+        let mut st = state(&d.sb);
+        let mut review = st["dispatches"][0].clone();
+        (review["id"], review["task_id"]) = (json!("ctx_r"), json!("task_r"));
+        (review["purpose"], review["reported"]) = (json!("review"), json!(null));
+        st["dispatches"].as_array_mut().unwrap().push(review);
+        std::fs::write(lead.join(".git/fullops/state.json"), st.to_string()).unwrap();
+        read_mail(
+            &d.sb,
+            &[("msg_r", "ctx_1", "worker_1", "succeeded", "A-1 끝")],
+        );
+        let got = wait(&d.sb);
+        assert_eq!(
+            got["actionable"][0]["ack_by"], "merge",
+            "chat {chat}: {got}"
+        );
+        // 다시 불러도 겹쳐 적지 않는다
+        wait(&d.sb);
+        let st = state(&d.sb);
+        assert_eq!(st["messages"].as_array().map(Vec::len), Some(1), "{st}");
+        assert_eq!(st["completions"].as_array().map(Vec::len), Some(1), "{st}");
+        assert_eq!(st["completions"][0]["sha_source"], "done", "{st}");
+        assert_eq!(st["dispatches"][0]["settled"]["message"], "msg_r", "{st}");
+        steps(
+            &mut d,
+            "[[step]]\nact = \"lead_merges\"\nkey = \"A-1\"\nexpect = { verdict = \"pass\" }\n",
+        );
+        // 병합한 보고를 되살리지 않는다
+        let got = wait(&d.sb);
+        assert_eq!(got["actionable"], json!([]), "{got}");
+        assert_eq!(state(&d.sb)["completions"], json!([]));
+    }
+}
+
+/// 되찾지 않는 것: 남이 보낸 보고, 실패 보고, 취소·끊김으로 정산된 배정, 다시 배정된 배정, Orca가 성공이라고 하지 않는 배정.
+#[test]
+fn wait_does_not_recover_reports_that_are_not_a_live_success() {
+    let good = ("msg_r", "ctx_1", "worker_1", "succeeded", "A-1 끝");
+    let as_is = |_: &mut Value| {};
+    let settled = |how: &'static str, outcome: Value| {
+        move |st: &mut Value| {
+            st["dispatches"][0]["settled"]["how"] = json!(how);
+            st["dispatches"][0]["settled"]["outcome"] = outcome.clone();
+        }
+    };
+    let again = |st: &mut Value| {
+        let mut later = st["dispatches"][0].clone();
+        (later["id"], later["task_id"]) = (json!("ctx_2"), json!("task_2"));
+        (later["settled"], later["reported"]) = (json!(null), json!(null));
+        st["dispatches"].as_array_mut().unwrap().push(later);
+    };
+    type Edit = Box<dyn Fn(&mut Value)>;
+    let cases: Vec<(&str, &str, _, Edit)> = vec![
+        (
+            "남이 보냄",
+            "succeeded",
+            ("msg_r", "ctx_1", "worker_9", "succeeded", "A-1 끝"),
+            Box::new(as_is),
+        ),
+        (
+            "다른 배정",
+            "succeeded",
+            ("msg_r", "ctx_9", "worker_1", "succeeded", "A-1 끝"),
+            Box::new(as_is),
+        ),
+        (
+            "실패 보고",
+            "succeeded",
+            ("msg_r", "ctx_1", "worker_1", "failed", "A-1 실패"),
+            Box::new(as_is),
+        ),
+        ("실패한 배정", "failed", good, Box::new(as_is)),
+        ("멈춘 배정", "stopped", good, Box::new(as_is)),
+        (
+            "끊김",
+            "succeeded",
+            good,
+            Box::new(settled("lost", json!(null))),
+        ),
+        (
+            "올려 보냄",
+            "succeeded",
+            good,
+            Box::new(settled("escalated", json!(null))),
+        ),
+        ("재배정", "succeeded", good, Box::new(again)),
+        (
+            "이미 보고함",
+            "succeeded",
+            good,
+            Box::new(|st: &mut Value| st["dispatches"][0]["settled"]["message"] = json!("msg_0")),
+        ),
+        (
+            "리뷰 배정",
+            "succeeded",
+            good,
+            Box::new(|st: &mut Value| st["dispatches"][0]["purpose"] = json!("review")),
+        ),
+        (
+            "하위 배정",
+            "succeeded",
+            good,
+            Box::new(|st: &mut Value| st["dispatches"][0]["sub_of"] = json!("ctx_0")),
+        ),
+    ];
+    for (name, orca_state, mail, edit) in cases {
+        let d = settled_by_the_stop_hook(true, orca_state);
+        let lead = d.sb.path("lead");
+        let mut st = state(&d.sb);
+        edit(&mut st);
+        std::fs::write(lead.join(".git/fullops/state.json"), st.to_string()).unwrap();
+        read_mail(&d.sb, &[mail]);
+        let run =
+            d.sb.cli(&lead, &["wait", "--run", "run_1", "--no-wait", "--json"]);
+        assert_eq!(out(&run)["actionable"], json!([]), "{name}");
+        assert_eq!(state(&d.sb)["completions"], json!([]), "{name}");
+        assert_eq!(state(&d.sb)["dispatches"], st["dispatches"], "{name}");
+        // 성공 보고를 확인하지 못해 버렸으면 까닭을 알린다
+        let told = run.stderr.contains("완료 보고 `msg_r`를 적지 않았다");
+        let unsure = ["남이 보냄", "멈춘 배정"].contains(&name);
+        assert_eq!(told, unsure, "{name}: {}", run.stderr);
+    }
+}
+
+/// 메일함은 최신순이다. 실패를 알린 뒤 성공을 보고했으면 성공이 남는다.
+#[test]
+fn wait_recovers_reports_in_the_order_they_were_sent() {
+    let mut d = Driver::new(&Setup::default());
+    steps(
+        &mut d,
+        &format!("{DISPATCH}[[step]]\nact = \"worker_works\"\nrole = \"dev\"\nkey = \"A-1\"\n"),
+    );
+    let failed = ("msg_1", "ctx_1", "worker_1", "failed", "A-1 실패");
+    let good = ("msg_2", "ctx_1", "worker_1", "succeeded", "A-1 끝");
+    read_mail(&d.sb, &[failed, good]);
+    d.sb.cli(&d.sb.path("lead"), &["wait", "--run", "run_1", "--no-wait"]);
+    let settled = &state(&d.sb)["dispatches"][0]["settled"];
+    assert_eq!(settled["message"], "msg_2", "{settled}");
+    assert_eq!(settled["outcome"], "succeeded", "{settled}");
+}
+
+/// 정산 전에 읽힌 실패 보고를 성공으로 적지 않는다: `--full` 없는 `inbox`에는 결과가 없다.
+#[test]
+fn wait_recovers_a_failed_report_as_failed() {
+    let mut d = Driver::new(&Setup::default());
+    steps(
+        &mut d,
+        &format!("{DISPATCH}[[step]]\nact = \"worker_works\"\nrole = \"dev\"\nkey = \"A-1\"\n"),
+    );
+    let lead = d.sb.path("lead");
+    // 200자 뒤에 적힌 SHA도 읽는다
+    let body = format!(
+        "[실패] A-1 | {} | SHA {}",
+        "사유 ".repeat(80),
+        head(&d.sb, "dev")
+    );
+    read_mail(&d.sb, &[("msg_f", "ctx_1", "worker_1", "failed", &body)]);
+    let got = out(&d
+        .sb
+        .cli(&lead, &["wait", "--run", "run_1", "--no-wait", "--json"]));
+    assert_eq!(got["actionable"][0]["ack_by"], "ack", "{got}");
+    let st = state(&d.sb);
+    assert_eq!(st["completions"][0]["outcome"], "failed", "{st}");
+    assert_eq!(st["completions"][0]["sha_source"], "body", "{st}");
 }
 
 #[test]

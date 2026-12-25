@@ -5,8 +5,8 @@ use super::dispatch::{step_refusal, usage, value};
 use crate::cli::{CliError, Ctx, EXIT_OK, session_handle};
 use fullops_core::flow::{self, body_shas};
 use fullops_core::model::{
-    AckBy, DispatchId, Extra, Known, Landing, MessageId, OrcaMessage, RoleId, Run, RunId, RunOwner,
-    Settled, SettledHow, Sha, State, TaskKey, Waiter, ack_by, orca_wakes,
+    AckBy, Dispatch, DispatchId, Extra, Known, Landing, MessageId, OrcaMessage, RoleId, Run, RunId,
+    RunOwner, Settled, SettledHow, Sha, State, TaskKey, Waiter, WorkOutcome, ack_by, orca_wakes,
 };
 use fullops_ext::{CheckMode, ExtError, Git, GitCli, Orca, OrcaCli};
 use lexopt::prelude::*;
@@ -251,7 +251,23 @@ fn record(
     Ok(())
 }
 
-/// 기록 없이 읽음 처리된 완료 보고(hook 시간 초과 중의 날것 check 등)를 되찾는다: 아직 정산되지 않은 이 Run 배정의 worker_done만
+/// 종료 hook(X-03)이 Orca 조회만으로 먼저 정산한 작업 배정인가: 성공으로 끝났는데 보고 메시지가 기록되지 않았고, 그 작업을 그 역할에 다시 배정하지 않았다(리뷰·조사 배정은 재배정이 아니다).
+fn report_unread(state: &State, at: usize) -> bool {
+    let d = &state.dispatches[at];
+    let done = d.settled.as_ref().is_some_and(|s| {
+        s.how == SettledHow::Done
+            && s.message.is_none()
+            && s.outcome == Some(WorkOutcome::Succeeded)
+    });
+    let again = |later: &Dispatch| {
+        !later.is_sub() && later.is_work() && later.key == d.key && later.role == d.role
+    };
+    done && d.counts() && d.is_work() && !state.dispatches[at + 1..].iter().any(again)
+}
+
+/// 기록 없이 읽음 처리된 완료 보고(채팅 방식 세션에 배달된 메일, hook 시간 초과 중의 날것 check 등)를 되찾는다.
+/// 아직 정산되지 않은 이 Run 배정의 worker_done과, 종료 hook이 먼저 정산한 배정(`report_unread`)의 성공 보고만이다.
+/// 뒤의 것은 Orca가 그 배정을 성공으로 알고 그 배정의 worker가 보낸 것일 때만 받는다. 확인하지 못하면 다음 `wait`가 다시 본다.
 fn record_missed(
     ctx: &Ctx,
     git: &GitCli,
@@ -271,13 +287,38 @@ fn record_missed(
         .filter(|d| &d.run == run && d.settled.is_none())
         .map(|d| &d.id)
         .collect();
+    let unread: BTreeSet<&DispatchId> = (0..state.dispatches.len())
+        .filter(|&at| &state.dispatches[at].run == run && report_unread(&state, at))
+        .map(|at| &state.dispatches[at].id)
+        .collect();
     let missed: Vec<OrcaMessage> = mail
         .into_iter()
         .filter(|m| m.kind == "worker_done")
-        .filter(|m| m.dispatch_id.as_ref().is_some_and(|d| open.contains(d)))
         .filter(|m| !state.messages.iter().any(|known| known.id == m.id))
+        .filter(|m| {
+            m.dispatch_id.as_ref().is_some_and(|d| {
+                open.contains(d) || (unread.contains(d) && sent_by_its_worker(ctx, orca, d, m))
+            })
+        })
         .collect();
     record(ctx, git, run, &missed, received)
+}
+
+/// Orca가 그 배정을 성공으로 알고, 보낸 핸들이 그 배정의 worker인가. 성공 보고를 확인하지 못해 버리면 알린다.
+fn sent_by_its_worker(ctx: &Ctx, orca: &OrcaCli, dispatch: &DispatchId, msg: &OrcaMessage) -> bool {
+    if msg.outcome.as_deref() != Some("succeeded") {
+        return false;
+    }
+    let ok = orca.worker_show(dispatch).is_ok_and(|view| {
+        view.state == "succeeded" && view.terminal.is_some() && view.terminal == msg.from
+    });
+    if !ok {
+        ctx.note(&format!(
+            "배정 `{dispatch}`의 완료 보고 `{}`를 적지 않았다: 그 배정의 worker가 보낸 성공 보고인지 Orca에서 확인하지 못했다. `orca orchestration worker-show --dispatch {dispatch}`로 상태를 본다.",
+            msg.id
+        ));
+    }
+    ok
 }
 
 /// 끊긴 부모가 남긴 하위 배정(`left`)을 정산하고 `(보고 없이 닫은 것, 남긴 것)`을 돌려준다.
