@@ -520,10 +520,14 @@ impl Orca for OrcaCli {
             // 없으면 본문을 200자로 자르고 payload에 ID만 남겨 실패 보고가 성공으로 읽힌다
             "--full",
         ])?;
-        result["messages"]
+        let mut items: Vec<&Value> = result["messages"]
             .as_array()
-            .map(|items| items.iter().map(message).collect())
-            .unwrap_or(Ok(Vec::new()))
+            .into_iter()
+            .flatten()
+            .collect();
+        // Orca는 최신순으로 준다. 보낸 순서로 기록해야 마지막 보고가 이긴다
+        items.sort_by_key(|m| m["sequence"].as_i64());
+        items.into_iter().map(message).collect()
     }
 
     fn worker_show(&self, dispatch: &DispatchId) -> Result<WorkerView, ExtError> {

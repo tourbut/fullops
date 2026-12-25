@@ -1563,8 +1563,8 @@ Orca의 사실 넷이 이 명령의 모양을 정한다(`docs/contracts/orca.md`
 5. **받기.** 다음을 차례로 한다.
    - (a) `orchestration check --run <R> --peek --json`으로 안 읽은 메시지를 표시 없이 받는다. 메시지마다 6단계의 종류별 처리를 하고 `state.json`에 쓴다.
    - (b) (a)가 메시지를 하나라도 돌려줬으면 소비형 `orchestration check --run <R> --json`을 `messages`가 빌 때까지 부른다(최대 10번). 돌려받은 메시지 가운데 (a)에서 보지 못한 것(그 사이에 온 것)도 6단계로 처리한다. 응답에 `deliveryId`가 있으면(읽음 표시를 스스로 하지 않는 옛 Orca) 그 값을 메시지의 `delivery`에 쓰고 `orchestration check --run <R> --ack <deliveryId> --json`을 한 번 부른다.
-   - (a)의 기록이 (b)보다 먼저다. 그래서 (b) 뒤에 프로세스가 죽어도 (a)에서 본 메시지는 `state.json`에 있다. (b)에서 처음 본 메시지는 기록 전에 죽으면 Orca에서 이미 읽음이 된다. 그 경우는 X-03의 Orca 조회와 `settle`이 정산과 통합을 다시 맞춘다.
-   - (c) 위의 둘보다 먼저 한 번, 기록 없이 읽음이 된 `worker_done`을 `orchestration inbox --run <R> --full`에서 되찾는다(채팅 방식 세션에 배달된 메일, hook 밖의 날것 `check`). 대상은 `settled`가 없는 배정과, X-03이 Orca 조회만으로 먼저 정산한 배정이다. 뒤의 배정은 다음이 모두 맞을 때만 되찾는다: 하위가 아닌 Build·Fix이고, `settled`가 `done`·`succeeded`인데 `message`가 비었고, 같은 키·역할의 더 늦은 배정이 없고, 보고의 `outcome`이 `succeeded`이고, `worker-show`의 `state`가 `succeeded`이며 `terminal`이 보낸 핸들과 같다. `settled`만으로는 완료로 보지 않는다. `worker-show`에 실패하면 적지 않고 다음 `wait`가 다시 본다.
+   - (a)의 기록이 (b)보다 먼저다. 그래서 (b) 뒤에 프로세스가 죽어도 (a)에서 본 메시지는 `state.json`에 있다. (b)에서 처음 본 메시지는 기록 전에 죽으면 Orca에서 이미 읽음이 된다. 그 경우는 다음 `wait`가 (c)로 되찾는다.
+   - (c) 위의 둘보다 먼저 한 번, 기록 없이 읽음이 된 `worker_done`을 `orchestration inbox --run <R> --full`에서 되찾는다(채팅 방식 세션에 배달된 메일, hook 밖의 날것 `check`). 대상은 `settled`가 없는 배정과, X-03이 Orca 조회만으로 먼저 정산한 배정이다. 뒤의 배정은 다음이 모두 맞을 때만 되찾는다: 하위가 아닌 Build·Fix이고, `settled`가 `done`·`succeeded`인데 `message`가 비었고, 같은 키·역할의 더 늦은 Build·Fix 배정(예약 포함)이 없고, 보고의 `outcome`이 `succeeded`이고, `worker-show`의 `state`가 `succeeded`이며 `terminal`이 보낸 핸들과 같다. `settled`만으로는 완료로 보지 않는다. 확인하지 못한 성공 보고는 적지 않고 까닭을 알리며 다음 `wait`가 다시 본다. 보고가 여럿이면 보낸 순서(`sequence`)로 기록한다.
 6. **종류별 처리.**
    - `heartbeat`·`status`: 센다(`absorbed`). `state.json`의 `messages`에 넣지 않는다. 모델을 깨우지 않는다.
    - `worker_done`: 아래 completion 규칙으로 기록하고 `messages`에 넣는다.
@@ -1577,7 +1577,7 @@ Orca의 사실 넷이 이 명령의 모양을 정한다(`docs/contracts/orca.md`
 
 **completion 기록 규칙**(T-11의 미리 보기도 같다). `state.json`에 쓴 뒤에만 소비형 `check`를 부른다.
 
-1. 메시지의 `payload.dispatchId`(없으면 `payload.taskId`)로 `state.json`의 dispatch를 찾는다. `payload`가 객체가 아니면(문자열이면) 못 찾은 것으로 본다. 메시지에는 Run이 없으므로 Run은 호출할 때 준 `--run`이다.
+1. 메시지의 `payload.dispatchId`(없으면 `payload.taskId`)로 `state.json`의 dispatch를 찾는다. `payload`가 객체도, 객체로 풀리는 JSON 글(`--full`)도 아니면 못 찾은 것으로 본다. 메시지에는 Run이 없으므로 Run은 호출할 때 준 `--run`이다.
 2. dispatch의 `settled = { how: "done", outcome, message }`를 쓴다. `outcome`은 메시지의 `payload.outcome`이고 없으면 `succeeded`다(`worker_done`은 `--outcome`이 필수라 보통 있다).
 3. dispatch의 목적이 Review·Research면 completion을 만들지 않는다. 하위 배정(`sub_of`가 있다)이면 목적과 무관하게 만들지 않는다(하위 worker의 변경은 부모의 완료 보고에 담긴다).
 4. 과제 키: dispatch의 `key`. dispatch를 못 찾았으면 본문의 `[완료]` 또는 `[설계]` 뒤 첫 토큰이 `TaskKey` 문법에 맞을 때 그것. 그래도 없으면 `key = null`로 기록하고 lead에게 `completion set-sha --key`를 안내한다.
@@ -2194,7 +2194,7 @@ hook 규칙은 더하지 않았다. `fullops.toml` 편집을 hook으로 막는 �
 | T-11 | `orchestration check [--run R] --peek` | 2.5초 | 효과를 건너뛴다 |
 | F-01 | `orchestration send --type escalation --subject … --body … --dispatch-id <id> [--task-id <task>]` | 6초 | 추적에 남긴다 |
 | `dispatch` | `orchestration run-create --objective <글>`, `orchestration worker-start …`(8.5절 8단계) | `ready_timeout_seconds` + 30초 | 종료 코드 4 |
-| `wait` | `orchestration run-use --id R`, `orchestration check --run R --peek`, `orchestration check --run R`(소비형), `orchestration check --run R --peek --wait --types … --timeout-ms …`, `orchestration check --run R --ack <deliveryId>`(옛 Orca가 `deliveryId`를 줬을 때만), `orchestration worker-list --run R` | 호출당 15초(기다림 호출은 `--timeout-ms` + 15초) | `run-use` 뒤 한 번 다시, 그다음 30초 뒤 다시, 세 번이면 종료 코드 4 |
+| `wait` | `orchestration run-use --id R`, `orchestration inbox --run R --limit 500 --full`(되찾기. 실패하면 건너뛴다), `orchestration worker-show --dispatch <ID>`(종료 hook이 먼저 정산한 배정의 보고를 되찾을 때만), `orchestration check --run R --peek`, `orchestration check --run R`(소비형), `orchestration check --run R --peek --wait --types … --timeout-ms …`, `orchestration check --run R --ack <deliveryId>`(옛 Orca가 `deliveryId`를 줬을 때만), `orchestration worker-list --run R` | 호출당 15초(기다림 호출은 `--timeout-ms` + 15초) | `run-use` 뒤 한 번 다시, 그다음 30초 뒤 다시, 세 번이면 종료 코드 4 |
 | `review cleanup` | `terminal list --worktree path:<경로>` | 10초 | 정리하지 않는다 |
 
 값 검사(검증 뒤 수정 R2-1): ID·tuple(agent·model·effort)·터미널 핸들·요청 ID·제목·본문·cursor가 `-`로 시작하면 Orca를 부르지 않고 실패로 돌려준다(`OrcaCli`의 여덟 메서드 모두).

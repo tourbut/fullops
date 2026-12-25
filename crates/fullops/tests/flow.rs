@@ -758,7 +758,7 @@ fn wait_recovers_a_worker_done_read_outside_fullops() {
         "A-1 끝",
         Some("succeeded"),
     );
-    // check에는 더 오지 않고(이미 읽음), 메일함에만 있다. 이미 정산된 배정의 보고는 되찾지 않는다
+    // check에는 더 오지 않고(이미 읽음), 메일함에만 있다. 모르는 배정의 보고는 되찾지 않는다
     let other = orca_shapes::message(
         "msg_x",
         "worker_done",
@@ -780,14 +780,16 @@ fn wait_recovers_a_worker_done_read_outside_fullops() {
 }
 
 /// 실제 Orca의 `inbox`처럼 답한다: `--full`이면 온전한 기록(payload는 JSON 글, `from_handle`), 아니면 본문을 200자로 자르고 payload에 ID만 둔다.
-/// `mail`은 (메시지, 배정, 보낸 핸들, 결과, 본문)이다. `check`는 비어 있다(이미 읽음).
+/// `mail`은 보낸 순서의 (메시지, 배정, 보낸 핸들, 결과, 본문)이고 응답은 최신순이다. `check`는 비어 있다(이미 읽음).
 fn read_mail(sb: &Sandbox, mail: &[(&str, &str, &str, &str, &str)]) {
     let full: Vec<Value> = mail
         .iter()
-        .map(|(id, dispatch, from, outcome, body)| {
+        .enumerate()
+        .rev()
+        .map(|(at, (id, dispatch, from, outcome, body))| {
             let payload = json!({"taskId": "task_1", "dispatchId": dispatch, "outcome": outcome});
             json!({"id": id, "run_id": "run_1", "type": "worker_done", "from_handle": from, "to_handle": "run:run_1",
-                "subject": "끝", "body": body, "payload": payload.to_string(), "read": 1, "sequence": 1})
+                "subject": "끝", "body": body, "payload": payload.to_string(), "read": 1, "sequence": at})
         })
         .collect();
     let brief: Vec<Value> = mail
@@ -861,6 +863,13 @@ fn wait_recovers_a_read_report_after_the_stop_hook_settled_it() {
             refused.stderr
         );
 
+        // 보고보다 먼저 배정한 독립 리뷰는 재배정이 아니다
+        let mut st = state(&d.sb);
+        let mut review = st["dispatches"][0].clone();
+        (review["id"], review["task_id"]) = (json!("ctx_r"), json!("task_r"));
+        (review["purpose"], review["reported"]) = (json!("review"), json!(null));
+        st["dispatches"].as_array_mut().unwrap().push(review);
+        std::fs::write(lead.join(".git/fullops/state.json"), st.to_string()).unwrap();
         read_mail(
             &d.sb,
             &[("msg_r", "ctx_1", "worker_1", "succeeded", "A-1 끝")],
@@ -940,6 +949,24 @@ fn wait_does_not_recover_reports_that_are_not_a_live_success() {
             Box::new(settled("escalated", json!(null))),
         ),
         ("재배정", "succeeded", good, Box::new(again)),
+        (
+            "이미 보고함",
+            "succeeded",
+            good,
+            Box::new(|st: &mut Value| st["dispatches"][0]["settled"]["message"] = json!("msg_0")),
+        ),
+        (
+            "리뷰 배정",
+            "succeeded",
+            good,
+            Box::new(|st: &mut Value| st["dispatches"][0]["purpose"] = json!("review")),
+        ),
+        (
+            "하위 배정",
+            "succeeded",
+            good,
+            Box::new(|st: &mut Value| st["dispatches"][0]["sub_of"] = json!("ctx_0")),
+        ),
     ];
     for (name, orca_state, mail, edit) in cases {
         let d = settled_by_the_stop_hook(true, orca_state);
@@ -953,7 +980,28 @@ fn wait_does_not_recover_reports_that_are_not_a_live_success() {
         assert_eq!(out(&run)["actionable"], json!([]), "{name}");
         assert_eq!(state(&d.sb)["completions"], json!([]), "{name}");
         assert_eq!(state(&d.sb)["dispatches"], st["dispatches"], "{name}");
+        // 성공 보고를 확인하지 못해 버렸으면 까닭을 알린다
+        let told = run.stderr.contains("완료 보고 `msg_r`를 적지 않았다");
+        let unsure = ["남이 보냄", "멈춘 배정"].contains(&name);
+        assert_eq!(told, unsure, "{name}: {}", run.stderr);
     }
+}
+
+/// 메일함은 최신순이다. 실패를 알린 뒤 성공을 보고했으면 성공이 남는다.
+#[test]
+fn wait_recovers_reports_in_the_order_they_were_sent() {
+    let mut d = Driver::new(&Setup::default());
+    steps(
+        &mut d,
+        &format!("{DISPATCH}[[step]]\nact = \"worker_works\"\nrole = \"dev\"\nkey = \"A-1\"\n"),
+    );
+    let failed = ("msg_1", "ctx_1", "worker_1", "failed", "A-1 실패");
+    let good = ("msg_2", "ctx_1", "worker_1", "succeeded", "A-1 끝");
+    read_mail(&d.sb, &[failed, good]);
+    d.sb.cli(&d.sb.path("lead"), &["wait", "--run", "run_1", "--no-wait"]);
+    let settled = &state(&d.sb)["dispatches"][0]["settled"];
+    assert_eq!(settled["message"], "msg_2", "{settled}");
+    assert_eq!(settled["outcome"], "succeeded", "{settled}");
 }
 
 /// 정산 전에 읽힌 실패 보고를 성공으로 적지 않는다: `--full` 없는 `inbox`에는 결과가 없다.

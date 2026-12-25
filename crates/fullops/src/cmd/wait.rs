@@ -251,7 +251,7 @@ fn record(
     Ok(())
 }
 
-/// 종료 hook(X-03)이 Orca 조회만으로 먼저 정산한 작업 배정인가: 성공으로 끝났는데 보고 메시지가 기록되지 않았고, 그 과제를 그 역할에 다시 배정하지 않았다.
+/// 종료 hook(X-03)이 Orca 조회만으로 먼저 정산한 작업 배정인가: 성공으로 끝났는데 보고 메시지가 기록되지 않았고, 그 작업을 그 역할에 다시 배정하지 않았다(리뷰·조사 배정은 재배정이 아니다).
 fn report_unread(state: &State, at: usize) -> bool {
     let d = &state.dispatches[at];
     let done = d.settled.as_ref().is_some_and(|s| {
@@ -259,7 +259,9 @@ fn report_unread(state: &State, at: usize) -> bool {
             && s.message.is_none()
             && s.outcome == Some(WorkOutcome::Succeeded)
     });
-    let again = |later: &Dispatch| !later.is_sub() && later.key == d.key && later.role == d.role;
+    let again = |later: &Dispatch| {
+        !later.is_sub() && later.is_work() && later.key == d.key && later.role == d.role
+    };
     done && d.counts() && d.is_work() && !state.dispatches[at + 1..].iter().any(again)
 }
 
@@ -295,18 +297,28 @@ fn record_missed(
         .filter(|m| !state.messages.iter().any(|known| known.id == m.id))
         .filter(|m| {
             m.dispatch_id.as_ref().is_some_and(|d| {
-                open.contains(d) || (unread.contains(d) && sent_by_its_worker(orca, d, m))
+                open.contains(d) || (unread.contains(d) && sent_by_its_worker(ctx, orca, d, m))
             })
         })
         .collect();
     record(ctx, git, run, &missed, received)
 }
 
-fn sent_by_its_worker(orca: &OrcaCli, dispatch: &DispatchId, msg: &OrcaMessage) -> bool {
-    msg.outcome.as_deref() == Some("succeeded")
-        && orca.worker_show(dispatch).is_ok_and(|view| {
-            view.state == "succeeded" && view.terminal.is_some() && view.terminal == msg.from
-        })
+/// Orca가 그 배정을 성공으로 알고, 보낸 핸들이 그 배정의 worker인가. 성공 보고를 확인하지 못해 버리면 알린다.
+fn sent_by_its_worker(ctx: &Ctx, orca: &OrcaCli, dispatch: &DispatchId, msg: &OrcaMessage) -> bool {
+    if msg.outcome.as_deref() != Some("succeeded") {
+        return false;
+    }
+    let ok = orca.worker_show(dispatch).is_ok_and(|view| {
+        view.state == "succeeded" && view.terminal.is_some() && view.terminal == msg.from
+    });
+    if !ok {
+        ctx.note(&format!(
+            "배정 `{dispatch}`의 완료 보고 `{}`를 적지 않았다: 그 배정의 worker가 보낸 성공 보고인지 Orca에서 확인하지 못했다. `orca orchestration worker-show --dispatch {dispatch}`로 상태를 본다.",
+            msg.id
+        ));
+    }
+    ok
 }
 
 /// 끊긴 부모가 남긴 하위 배정(`left`)을 정산하고 `(보고 없이 닫은 것, 남긴 것)`을 돌려준다.
