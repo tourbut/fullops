@@ -117,6 +117,7 @@ const PROTECTED: &[&str] = &[
     "crates/fullops-core/src/rules/**",
     // T-17·T-18이 명령을 가리는 셸 분류기
     "crates/fullops-core/src/shell.rs",
+    "crates/fullops-core/src/shell/**",
     "crates/fullops/src/cmd/rsi.rs",
     "crates/fullops/src/cmd/rsi/**",
     // 판정이 세는 사용량 기록기와 범위 검사를 강제하는 병합 게이트
