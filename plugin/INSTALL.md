@@ -105,11 +105,13 @@ orca plugin install tourbut.fullops-panel    # 코드를 실행하는 플러그�
 켤 레포의 기본 브랜치에서 한다. 명령은 Claude Code 세션이 부르는 꼴이고, 사람은 `setup-fullops`를 부탁한 뒤 할 일을 말하면 된다.
 
 1. `fullops init --roles coor,dev --kind coor=coordinator`. 만든 파일을 커밋하고 push한다. 역할 브랜치 `fullops/<역할>`은 원격에 생긴다.
-2. Orca에서 `fullops/dev` 브랜치를 체크아웃한 워크트리를 만든다.
+2. Orca에서 `fullops/dev` 브랜치를 체크아웃한 워크트리를 만든다. 레포가 Orca에 없으면 먼저 등록한다: `orca repo add --path <레포>` → `orca worktree create --name <이름> --repo path:<레포> --branch fullops/dev --base-branch origin/fullops/dev --no-parent`.
 3. 새 세션에서 `fullops status`가 `역할: lead`를 내는지 본다.
 4. `fullops route A-1 --request "<요청>" --class direct --role dev --reason "<근거>"` → `fullops task new --role dev --key A-1 --goal "<한 줄>"` → 인박스 본문을 채운다.
-5. `fullops dispatch A-1 --role dev --agent claude --model <모델> --effort medium`. worker가 구현하고 `fullops done --lint`로 보고한다.
-6. `fullops wait --run <R>`로 보고를 받고 `fullops merge A-1`로 병합한다.
+5. `fullops dispatch A-1 --role dev --agent claude --model <모델> --effort medium`. Run ID(`run_…`)가 출력된다. worker가 구현하고 `fullops done --lint`로 보고한다.
+6. `fullops wait --run <R>`로 보고를 받고 `fullops merge A-1`로 병합한다. `<R>`은 5의 Run ID다.
+
+알려진 문제(2.14.0): lead가 Orca의 채팅 방식 세션이면 보고가 대화로 바로 와서 `wait`가 "처리할 메시지가 없다"를 내고 `merge`가 `FullOps[M-02]`로 거절될 수 있다. worker의 커밋은 `fullops/dev`에 남아 있다. 이 상태를 푸는 명령은 아직 없다(`settle`, `completion set-sha`, `task recover`는 듣지 않았다).
 
 ## 갱신과 디렉터리판
 
