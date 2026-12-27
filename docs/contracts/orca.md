@@ -65,6 +65,9 @@ orca orchestration run-use --id <run_id> [--from <handle>] [--takeover-legacy] [
 | `This caller does not coordinate Run <R>, which has no coordinator now. Nothing changed.` | 아무도 맡지 않았다. 부른 쪽이 배정을 받은 세션이 아니면 Orca가 `run-use`를 복구 명령으로 준다 |
 | `This caller is bound to Run <A>, not Run <R>. Nothing changed.` | 부른 세션이 다른 Run에 묶여 있다. `<R>`을 누가 맡았는지는 말하지 않는다(다른 세션이 맡았어도 이 문구다) |
 
+- 묶이지 않은 Run을 `--run`으로 준 `worker-start`도 `consumer_fenced`로 거절한다(코드에서 읽었다).
+- `orchestration run-show --id <run_id> --full`은 맡은 세션을 바꾸지 않고 Run을 읽는다. 응답은 `{ run: { id, coordinator_handle, consumer_generation, … } }`다. 채팅이 맡은 Run의 `coordinator_handle`은 비어 나온다(실제 출력으로 확인). `consumer_generation`은 Run을 묶거나 풀 때마다 1 오른다(1.4.323의 코드에서 읽었다. 실제로 오르는 것은 보지 않았다). 그래서 풀 때의 값과 같으면 그 뒤 아무도 맡지 않은 것이다.
+
 ### 2.3 `orchestration worker-start`
 
 ```

@@ -324,7 +324,7 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 |---|---|---|
 | `id` | `RunId` | |
 | `owner` | `"lead"` \| `"dispatch:<DispatchId>"` | dispatch 받은 세션이 만든 하위 Run은 뒤쪽이다. 타입은 `RunOwner` |
-| `coordinator` | 글 \| null | 그 Run이 Orca에서 묶여 있는 세션의 세션 핸들. `dispatch`가 Run을 만들 때 호출한 세션의 핸들을 쓰고, `wait`가 `run-use`로 다시 묶으면 그 세션의 핸들로 바꾸고, 그 세션의 것으로 적힌 다른 열린 Run은 `null`로 비운다. Orca가 다른 세션이 맡았다고 하면 그 세션의 주소로 바꾼다. Orca가 깨우는 대상이다(X-05) |
+| `coordinator` | 글 \| null | 그 Run이 Orca에서 묶여 있는 세션의 세션 핸들. `dispatch`가 Run을 만들 때 호출한 세션의 핸들을 쓰고, `wait`가 `run-use`로 다시 묶으면 그 세션의 핸들로 바꾸고, 그 세션의 것으로 적힌 다른 열린 Run은 `null`로 비우고 `released`(정수 \| null, 선택)에 풀린 직후 Orca의 `consumer_generation`을 적는다(모르면 `null`. 다시 묶이면 필드를 지운다). Orca가 다른 세션이 맡았다고 하면 그 세션의 주소로 바꾼다. Orca가 깨우는 대상이다(X-05) |
 | `opened_at` | 시각 | |
 | `closed_at` | 시각 \| null | 미정산 dispatch와 미처리 메시지가 없으면 X-05가 닫는다 |
 
@@ -747,7 +747,7 @@ CLI의 거절 ID(`Refusal.rule`)는 hook 규칙 ID와 겹치지 않는다: `rout
 
 호출자 판정 `resolve_actor(&ActorInput) -> ResolvedActor`(`fullops_core::facts`. hook과 CLI가 함께 쓴다): 세션 파일의 dispatch 또는 세션 핸들이 같은 미정산 dispatch(예약 기록 제외, 정확히 하나, 같은 워크트리)로 묶고, 좌석은 묶였든 아니든 설계 7.3절 3~6번으로 정한다(리뷰 사본에서는 dispatch가 묶여도 `Reviewer`). `Actor { seat, dispatch, direct_dev, sub }`의 `sub`는 묶인 dispatch가 `state.json`에서 `sub_of`를 가질 때 참이다(`state.json`을 읽지 못하거나 그 dispatch가 없으면 거짓).
 
-`fullops wait`의 반환(JSON, 설계 8.6절): `run`, `idle_timeout`, `check_minutes`, `actionable[]`(`id`, `delivery`, `type`, `ack_by`(`merge` \| `ack`), `from`, `subject`, `key`, `role`, `sha`, `sha_source`, `outcome`, `body`, `notes[]`), `absorbed`(`heartbeats`, `status`), `lost[]`(`dispatch`, `key`, `role`), `orca_wakes`(불), `next`. 다른 세션이 맡은 Run에 `--ack`만 했으면 `run`, `acked[]`, `held_by`만 낸다. 본문(`body`)과 제목(`subject`)은 이번 호출에서 받은 것만 있고 저장하지 않는다.
+`fullops wait`의 반환(JSON, 설계 8.6절): `run`, `idle_timeout`, `check_minutes`, `actionable[]`(`id`, `delivery`, `type`, `ack_by`(`merge` \| `ack`), `from`, `subject`, `key`, `role`, `sha`, `sha_source`, `outcome`, `body`, `notes[]`), `absorbed`(`heartbeats`, `status`), `lost[]`(`dispatch`, `key`, `role`), `orca_wakes`(불), `next`. 다른 세션이 맡은 Run에 `--ack`만 했으면 `run`, `acked[]`, `held_by`(모르면 `null`)만 낸다. 풀린 Run도 같다. 본문(`body`)과 제목(`subject`)은 이번 호출에서 받은 것만 있고 저장하지 않는다.
 
 묶음 사이에 주고받는 값(`fullops_core::model`):
 

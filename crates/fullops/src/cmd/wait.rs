@@ -93,7 +93,7 @@ pub(super) fn held(config: &Config, run: &RunId, holder: Option<&str>) -> CliErr
                     format!("Run `{run}`은 다른 세션({holder})이 맡고 있어 가져오지 않았다.")
                 }
                 None => format!(
-                    "Run `{run}`은 이 세션이 연 기록이 없다. 다른 세션이 맡고 있을 수 있어 가져오지 않았다."
+                    "Run `{run}`은 이 세션이 맡고 있다는 기록이 없다. 다른 세션이 맡았을 수 있어 가져오지 않았다."
                 ),
             },
             &format!(
@@ -136,28 +136,67 @@ fn fenced(error: &ExtError) -> Option<Fence> {
     })
 }
 
-/// `run-use`에 성공한 것을 적는다. Orca는 그때 이 세션이 맡은 다른 Run을 모두 푼다: 기록도 비워야 X-05와 `dispatch`가
-/// 풀린 Run을 이 세션이 맡은 것으로 보지 않는다.
-fn record_bound(ctx: &Ctx, run: &RunId, handle: &str) -> Result<(), CliError> {
-    let freed = ctx.update_state(None, |s| {
-        let mut freed = Vec::new();
+/// `run-use`로 Run을 이 세션에 묶고 적는다. Orca는 그때 이 세션이 맡은 다른 Run을 모두 푼다: 기록도 풀어야 X-05와
+/// `dispatch`가 풀린 Run을 이 세션이 맡은 것으로 보지 않는다. 핸들이 없는 세션은 적을 것이 없다.
+fn bind(
+    ctx: &Ctx,
+    orca: &OrcaCli,
+    run: &RunId,
+    handle: Option<&str>,
+) -> Result<Result<(), ExtError>, CliError> {
+    let generation = |id: &RunId| orca.run_show(id).ok().and_then(|(_, at)| at);
+    let state = fullops_store::read_state(ctx.repo()?)
+        .yes()
+        .unwrap_or_default();
+    let mine = |r: &&Run| {
+        &r.id != run && r.closed_at.is_none() && orca_wakes(handle, r.coordinator.as_deref())
+    };
+    let others: Vec<_> = state
+        .runs
+        .iter()
+        .filter(mine)
+        .map(|r| (&r.id, generation(&r.id)))
+        .collect();
+    if let Err(e) = orca.run_use(run) {
+        return Ok(Err(e));
+    }
+    let Some(handle) = handle else {
+        return Ok(Ok(()));
+    };
+    // 딱 1 올랐을 때만 이 호출이 푼 것이다. 그 밖에는 이미 남이 맡았거나 그 사이에 맡았을 수 있어 모르는 것으로 둔다
+    let freed: Vec<_> = others
+        .into_iter()
+        .map(|(id, before)| {
+            let after = generation(id);
+            (id, after.filter(|at| before == Some(at - 1)))
+        })
+        .collect();
+    ctx.update_state(None, |s| {
         for r in s.runs.iter_mut() {
             if &r.id == run {
-                r.coordinator = Some(handle.to_string());
-            } else if r.closed_at.is_none() && orca_wakes(Some(handle), r.coordinator.as_deref()) {
-                r.coordinator = None;
-                freed.push(r.id.to_string());
+                r.hold(handle);
+            } else if let Some((_, at)) = freed.iter().find(|(id, _)| **id == r.id) {
+                r.release(*at);
             }
         }
-        freed
     })?;
     if !freed.is_empty() {
+        let ids: Vec<&str> = freed.iter().map(|(id, _)| id.as_str()).collect();
         ctx.note(&format!(
-            "Orca는 한 Run을 이어받은 세션의 다른 Run을 푼다. 풀린 Run: {}. 그 보고는 이 세션을 깨우지 않으니 `fullops wait --run <ID>`로 받는다(그때는 `{run}`이 풀린다).",
-            freed.join(", ")
+            "Orca는 한 Run을 이어받은 세션의 다른 Run을 푼다. 풀린 Run: {}. 그 보고는 이 세션을 깨우지 않는다. `{run}`의 worker가 끝난 뒤 `fullops wait --run <풀린 Run>`으로 받는다.",
+            ids.join(", ")
         ));
     }
-    Ok(())
+    Ok(Ok(()))
+}
+
+/// 맡은 세션이 `holder`라고 적는다.
+fn record_holder(ctx: &Ctx, run: &RunId, holder: &str) -> Result<(), CliError> {
+    ctx.update_state(None, |s| {
+        if let Some(found) = s.runs.iter_mut().find(|r| &r.id == run) {
+            found.hold(holder);
+        }
+    })
 }
 
 /// Orca 호출의 실패 처리(설계 8.6절 10단계): 바로 한 번 다시, 그래도 실패하면 30초 뒤 다시, 세 번이면 종료 코드 4.
@@ -182,14 +221,15 @@ fn retry<T>(
                 };
                 match fenced(&first).filter(|_| !take) {
                     Some(Fence::Held(holder)) => {
-                        ctx.update_state(None, |s| {
-                            if let Some(found) = s.runs.iter_mut().find(|r| &r.id == run) {
-                                found.coordinator = Some(holder.clone());
-                            }
-                        })?;
+                        record_holder(ctx, run, &holder)?;
                         return Err(held(ctx.config()?, run, Some(&holder)));
                     }
                     Some(Fence::Elsewhere(other)) => {
+                        ctx.update_state(None, |s| {
+                            if let Some(found) = s.runs.iter_mut().find(|r| &r.id == run) {
+                                found.release(None);
+                            }
+                        })?;
                         return refuse(
                             format!(
                                 "Orca에서 이 세션은 Run `{other}`에 묶여 있고 Run `{run}`에는 묶여 있지 않다. `{run}`을 누가 맡았는지는 Orca가 말하지 않아 가져오지 않았다."
@@ -206,11 +246,8 @@ fn retry<T>(
                         );
                     }
                     free => {
-                        if (take || free.is_some())
-                            && let Some(handle) = handle
-                            && orca.run_use(run).is_ok()
-                        {
-                            record_bound(ctx, run, handle)?;
+                        if take || free.is_some() {
+                            let _ = bind(ctx, orca, run, handle)?;
                         }
                     }
                 }
@@ -603,18 +640,31 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let known = found.is_some();
     // 끝난 것으로 정산된 전임 worker의 Run은 `--take` 없이 이어받는다
     let inherit = bound && found.is_some_and(|r| r.owner != owner);
-    let elsewhere = !take && !inherit && found.is_none_or(|r| r.held_elsewhere(handle.as_deref()));
+    let released = found.and_then(Run::released).filter(|_| handle.is_some());
+    let elsewhere = !take
+        && !inherit
+        && match released {
+            // 풀린 뒤 아무도 맡지 않았을 때만 다시 묶는다. 처리 표시만 할 때는 묻지 않는다
+            Some(at) if acks.is_empty() => match orca.run_show(&run) {
+                Ok((Some(holder), _)) => {
+                    record_holder(ctx, &run, &holder)?;
+                    coordinator = Some(holder);
+                    !orca_wakes(handle.as_deref(), coordinator.as_deref())
+                }
+                Ok((None, now)) => now.is_none() || now != at,
+                Err(_) => true,
+            },
+            Some(_) => true,
+            None => found.is_none_or(|r| r.held_elsewhere(handle.as_deref())),
+        };
     // 처리 표시는 `state.json`만 쓰므로 Run을 가져오지 않고 한다
     if elsewhere && (acks.is_empty() || !known) {
         return Err(held(config, &run, coordinator.as_deref()));
     }
-    let bind = take || !orca_wakes(handle.as_deref(), coordinator.as_deref());
+    let rebind = take || !orca_wakes(handle.as_deref(), coordinator.as_deref());
     match &handle {
-        Some(handle) if bind && !elsewhere => match orca.run_use(&run) {
-            Ok(()) => {
-                record_bound(ctx, &run, handle)?;
-                coordinator = Some(handle.clone());
-            }
+        Some(handle) if rebind && !elsewhere => match bind(ctx, &orca, &run, Some(handle))? {
+            Ok(()) => coordinator = Some(handle.clone()),
             Err(e) => ctx.note(&format!(
                 "Run `{run}`을 이 세션에 다시 묶지 못했다({e}). 이 세션에서 기다린다."
             )),
@@ -653,12 +703,12 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     }
 
     if elsewhere {
-        let holder = coordinator.unwrap_or_default();
+        let holder = coordinator.as_deref().unwrap_or("모르는 세션");
         ctx.print(
             &format!(
-                "처리 표시를 적었다. Run `{run}`은 {holder}가 맡고 있어 메시지는 받지 않았다."
+                "처리 표시를 적었다. Run `{run}`은 이 세션이 맡고 있지 않아(맡은 세션: {holder}) 메시지는 받지 않았다."
             ),
-            json!({"run": run, "acked": acks, "held_by": holder}),
+            json!({"run": run, "acked": acks, "held_by": coordinator}),
         );
         return Ok(EXIT_OK);
     }

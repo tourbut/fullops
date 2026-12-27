@@ -4202,14 +4202,27 @@ fn a_fence_is_read_by_its_words() {
             "{text}"
         );
         assert_eq!(h.orca_calls("run-use").len(), usize::from(taken), "{text}");
-        assert_eq!(h.state().runs[0].coordinator.as_deref(), Some("term_win"));
+        // 다른 Run에 묶였다고 하면 이 Run은 맡지 않은 것이다. 언제 풀렸는지는 모른다
+        let run = &h.state().runs[0];
+        match message.contains("run_a") {
+            true => assert_eq!((&run.coordinator, run.released()), (&None, Some(None))),
+            false => assert_eq!(run.coordinator.as_deref(), Some("term_win")),
+        }
     }
 }
 
-/// Orca는 `run-use`한 세션의 다른 Run을 푼다. 배정한 Run을 둔 채 앞 lead의 Run을 이어받으면 풀린 Run의 기록을 비워
-/// X-05가 다시 막고, 그 Run은 `--take` 없이 다시 받는다.
+/// `run-show --full`이 그 Run에 대해 차례로 낼 `(coordinator_handle, consumer_generation)`.
+fn shown(h: &Hooks, run: &str, values: &[(Option<&str>, i64)]) {
+    for (holder, generation) in values {
+        h.sb.orca_rule(json!({"when": ["run-show", run], "times": 1, "stdout": {"ok": true,
+            "result": {"run": {"id": run, "coordinator_handle": holder, "consumer_generation": generation}}}}));
+    }
+}
+
+/// worker가 도는 Run 둘 가운데 하나만 깨움을 받을 수 있다. 안내대로 해도 둘을 오가지 않고 끝나며, 맡은 Run이 끝난 뒤에는
+/// 풀린 Run을 한 번 알린다. worker의 종료 hook이 보고 없이 먼저 정산했어도 닫지 않고 알린다.
 #[test]
-fn taking_a_run_releases_the_others_of_this_session() {
+fn a_released_run_waits_for_the_held_one() {
     let h = Hooks::new(&Setup::default());
     let dev = h.sb.path("dev");
     h.set_state(json!({"v": 1,
@@ -4223,34 +4236,151 @@ fn taking_a_run_releases_the_others_of_this_session() {
         orca_shapes::run_created("run_1"),
     );
     h.orca(&["check"], orca_shapes::checked(vec![]));
-    assert!(!reason(&h.stop("lead", "before", &WINDOW)).contains("run_2"));
-    let held = |h: &Hooks| {
-        h.state()
-            .runs
-            .into_iter()
-            .map(|r| r.coordinator)
-            .collect::<Vec<_>>()
-    };
-
+    shown(&h, "run_2", &[(Some("term_win"), 4), (None, 5), (None, 5)]);
+    let stop = || h.stop("lead", "l", &WINDOW);
+    let first = stop();
+    assert!(
+        reason(&first).contains("`fullops wait --run run_1 --take`")
+            && !reason(&first).contains("run_2"),
+        "{first}"
+    );
     let (code, text) = window(&h, &["wait", "--run", "run_1", "--take"]);
     assert!(
-        code == Some(0) && text.contains("풀린 Run: run_2"),
+        code == Some(0)
+            && text.contains("풀린 Run: run_2")
+            && text.contains("`run_1`의 worker가 끝난 뒤"),
         "{text}"
     );
-    assert_eq!(held(&h), [Some("term_win".into()), None]);
-    let stop = h.stop("lead", "after", &WINDOW);
+    let run = |at: usize| h.state().runs[at].clone();
+    assert_eq!(run(0).coordinator.as_deref(), Some("term_win"));
+    assert_eq!(
+        (run(1).coordinator.clone(), run(1).released()),
+        (None, Some(Some(5)))
+    );
+    for _ in 0..3 {
+        assert_eq!(stop(), json!({}));
+    }
+    assert_eq!(h.orca_calls("run-use").len(), 1);
+
+    // 종료 hook이 보고 메시지 없이 정산한다. 맡은 Run의 보고를 받을 차례라 아직 풀린 Run을 권하지 않는다
+    let settle = |at: usize| {
+        let mut state = serde_json::to_value(h.state()).unwrap();
+        state["dispatches"][at]["settled"] =
+            json!({"how": "done", "outcome": "succeeded", "message": null, "at": 20});
+        h.set_state(state);
+    };
+    settle(1);
+    assert_eq!(stop(), json!({}));
+    settle(0);
+    assert_eq!(stop(), json!({}));
+    assert!(run(0).closed_at.is_some() && run(1).closed_at.is_none());
+    let left = stop();
     assert!(
-        reason(&stop).starts_with("FullOps[X-05]")
-            && reason(&stop).contains("`fullops wait --run run_2`")
-            && !reason(&stop).contains("run_1"),
-        "{stop}"
+        reason(&left).starts_with("FullOps[X-05]")
+            && reason(&left).contains("`fullops wait --run run_2`"),
+        "{left}"
     );
     let (code, text) = window(&h, &["wait", "--run", "run_2"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(
+        (run(1).coordinator.as_deref(), run(1).released()),
+        (Some("term_win"), None)
+    );
+    assert_eq!(stop(), json!({}));
+}
+
+/// 풀린 Run은 그 뒤 아무도 맡지 않았음을 확인했을 때만 `--take` 없이 다시 묶는다.
+#[test]
+fn a_released_run_is_taken_back_only_when_nobody_took_it() {
+    let freed = |at: Value| {
+        let h = Hooks::new(&Setup::default());
+        h.set_state(
+            json!({"v": 1, "runs": [{"id": "run_1", "owner": "lead", "coordinator": null,
+            "released": at, "opened_at": 5, "closed_at": null}]}),
+        );
+        h.orca(
+            &["orchestration", "run-use"],
+            orca_shapes::run_created("run_1"),
+        );
+        h.orca(&["check"], orca_shapes::checked(vec![]));
+        h
+    };
+    for (at, now, holder) in [
+        (json!(5), Some((None, 6)), None),
+        (json!(5), Some((Some("term_bot"), 6)), Some("term_bot")),
+        (json!(5), None, None),
+        (json!(null), Some((None, 5)), None),
+    ] {
+        let h = freed(at);
+        shown(&h, "run_1", now.as_slice());
+        let (code, text) = window(&h, &["wait", "--run", "run_1", "--no-wait"]);
+        assert!(
+            code == Some(2) && text.contains("`fullops wait --run run_1 --take`"),
+            "{now:?}: {text}"
+        );
+        assert!(h.orca_calls("run-use").is_empty() && h.orca_calls("check").is_empty());
+        assert_eq!(h.state().runs[0].coordinator.as_deref(), holder);
+        let (code, text) = window(&h, &["wait", "--run", "run_1", "--take"]);
+        assert_eq!(code, Some(0), "{text}");
+        assert_eq!(
+            h.state().runs[0].coordinator.as_deref(),
+            Some("term_win"),
+            "{now:?}"
+        );
+    }
+    let h = freed(json!(5));
+    shown(&h, "run_1", &[(None, 5)]);
+    assert_eq!(window(&h, &["wait", "--run", "run_1"]).0, Some(0));
+    assert_eq!(h.orca_calls("run-use").len(), 1);
+
+    // 처리 표시만 하면 묻지도 묶지도 않는다
+    let h = freed(json!(5));
+    let (code, text) = window(&h, &["wait", "--ack", "msg_1", "--json"]);
     assert!(
-        code == Some(0) && text.contains("풀린 Run: run_1"),
+        code == Some(0) && text.contains("\"held_by\":null"),
         "{text}"
     );
-    assert_eq!(held(&h), [None, Some("term_win".into())]);
+    assert!(h.orca_calls("run-use").is_empty() && h.orca_calls("run-show").is_empty());
+}
+
+/// 이 세션의 것으로 적혔어도 `run-use`가 푼 것이 아니면(그 전에 남이 가져갔다) 풀린 때를 모르는 것으로 적는다.
+#[test]
+fn a_run_lost_before_the_take_is_not_marked_free() {
+    let h = Hooks::new(&Setup::default());
+    h.set_state(json!({"v": 1, "runs": [
+        run_of("run_1", "lead", Some("term_old")), run_of("run_2", "lead", Some("term_win"))]}));
+    h.orca(
+        &["orchestration", "run-use"],
+        orca_shapes::run_created("run_1"),
+    );
+    h.orca(&["check"], orca_shapes::checked(vec![]));
+    shown(&h, "run_2", &[(None, 6), (None, 6), (None, 6)]);
+    let (code, text) = window(&h, &["wait", "--run", "run_1", "--take"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(h.state().runs[1].released(), Some(None));
+    assert_eq!(window(&h, &["wait", "--run", "run_2"]).0, Some(2));
+    assert_eq!(h.orca_calls("run-use").len(), 1);
+}
+
+/// 핸들이 없는 세션의 `--take`도 재시도 앞에서 `run-use`를 부른다. 적을 핸들이 없으니 기록은 그대로다.
+#[test]
+fn take_without_a_handle_still_asks_orca() {
+    let h = Hooks::new(&Setup::default());
+    h.set_state(json!({"v": 1, "runs": [run_of("run_1", "lead", Some("term_old"))]}));
+    h.sb.orca_rule(
+        json!({"when": ["orchestration", "check"], "times": 1, "exit": 1,
+        "stdout": orca_shapes::error("consumer_fenced", "거절")}),
+    );
+    h.orca(&["check"], orca_shapes::checked(vec![]));
+    h.orca(
+        &["orchestration", "run-use"],
+        orca_shapes::run_created("run_1"),
+    );
+    let args = ["wait", "--run", "run_1", "--take", "--no-wait"];
+    let run = h.sb.cli(&h.sb.path("lead"), &args);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(h.orca_calls("run-use").len(), 1);
+    assert_eq!(h.state().runs[0].coordinator.as_deref(), Some("term_old"));
 }
 
 /// 등록된 중계가 맡은 Run의 실행 중인 worker는 다른 세션의 종료를 막지 않는다. 이 세션이 받아 적고 처리하지 않은 메시지는 한 번 막되
@@ -4290,6 +4420,14 @@ fn a_run_held_by_the_relay_is_left_alone() {
         assert_eq!(h.stop("lead", sid, &WINDOW), json!({}), "{holder}");
     }
     assert!(h.orca_calls("run-use").is_empty() && h.orca_calls("check").is_empty());
+    // 권하지는 않지만 `--take`를 주면 이어받는다
+    h.orca(
+        &["orchestration", "run-use"],
+        orca_shapes::run_created("run_1"),
+    );
+    h.orca(&["check"], orca_shapes::checked(vec![]));
+    let (code, text) = window(&h, &["wait", "--run", "run_1", "--take"]);
+    assert_eq!(code, Some(0), "{text}");
     // 이름이 비슷한 다른 세션이 맡은 Run은 전처럼 막는다
     h.set_state(json!({"v": 1,
         "runs": [run_of("run_1", "lead", Some("orca_session_id:kooeo2"))],

@@ -215,6 +215,23 @@ impl Run {
         let holder = self.coordinator.as_deref();
         known(handle) && known(holder) && !super::orca_wakes(handle, holder)
     }
+
+    pub fn hold(&mut self, holder: &str) {
+        self.coordinator = Some(holder.to_string());
+        self.extra.remove("released");
+    }
+
+    /// 이 Run을 맡던 세션이 놓았다. `generation`은 놓은 직후 Orca의 `consumer_generation`이고, 모르면 `None`이다.
+    pub fn release(&mut self, generation: Option<i64>) {
+        self.coordinator = None;
+        self.extra
+            .insert("released".into(), serde_json::json!(generation));
+    }
+
+    /// 놓은 Run이면 그때의 `generation`. 처음부터 맡은 세션을 모르는 Run은 `None`이다.
+    pub fn released(&self) -> Option<Option<i64>> {
+        self.extra.get("released").map(serde_json::Value::as_i64)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
