@@ -25,8 +25,8 @@ const WAITER_FRESH: i64 = 90;
 /// S-06이 읽는 스킬 파일의 한도.
 const SKILL_LIMIT: u64 = 256 * 1024;
 
-/// T-20이 squash 병합을 찾는 데 쓰는 시간과, 훅이 시작한 뒤 그 일을 끝내는 때. PreToolUse의 내부 기한(4초)을 넘기면
-/// 통과가 되므로 프로세스를 끝내는 시간까지 남긴다.
+/// T-20이 squash 병합을 찾는 데 쓰는 시간과, 훅이 시작한 뒤 그 일을 끝내는 때. PreToolUse의 내부 기한(4초) 안에
+/// 판정을 내도록 프로세스를 끝내는 시간까지 남긴다.
 const SQUASH_BUDGET: Duration = Duration::from_millis(1_500);
 const SQUASH_LATEST: Duration = Duration::from_millis(2_500);
 /// T-21이 기본 브랜치의 설정을 읽는 시간. 앞 규칙이 git을 썼으면 `SQUASH_LATEST`까지만 기다린다.
@@ -124,6 +124,7 @@ pub struct RealFacts {
     /// 이 호출이 계산한 통합 위치(SHA → 위치). `status.json`의 유도값으로 넘긴다.
     landings: BTreeMap<String, Landing>,
     squash_until: Option<Instant>,
+    approval_unread: bool,
     started: Instant,
     /// X-03의 Orca 조회가 본 결과가 실패였는가.
     pub settled_failed: bool,
@@ -156,6 +157,7 @@ impl RealFacts {
             bind: None,
             landings: BTreeMap::new(),
             squash_until: None,
+            approval_unread: false,
             started: Instant::now(),
             settled_failed: false,
         }
@@ -330,7 +332,20 @@ impl Facts for RealFacts {
             timeout: APPROVAL_TIMEOUT.min(left),
             ..GitCli::hook(self.repo.root.clone())
         };
-        crate::approval::policy(&self.repo, &config, |sha| crate::approval::show(&git, sha))
+        let read =
+            crate::approval::policy(&self.repo, &config, |sha| crate::approval::show(&git, sha));
+        self.approval_unread = read.unread;
+        read.policy
+    }
+    fn approval_settled(&mut self) -> bool {
+        let config = self.config().cloned();
+        config.map_or(true, |c| crate::approval::settled(&self.repo, &c))
+    }
+    fn approval_unread(&mut self) -> bool {
+        self.approval_unread
+    }
+    fn hold(&mut self, rule: &'static str, reason: Option<String>) {
+        super::hold(rule, reason);
     }
     fn policy_error(&mut self) -> Option<PolicyError> {
         let _ = self.session();
@@ -542,7 +557,7 @@ impl Facts for RealFacts {
             Ok(config) => config.base_ref(),
             Err(_) => return Known::Unknown("policy"),
         };
-        // 이벤트당 한 번의 상한 밖이다: 막기 직전에만 묻는다. 훅이 기한을 넘기면 통과가 되므로 모든 브랜치를 합쳐 시간을 건다
+        // 이벤트당 한 번의 상한 밖이다: 막기 직전에만 묻는다. 훅의 기한 안에 답하도록 모든 브랜치를 합쳐 시간을 건다
         let latest = self.started + SQUASH_LATEST;
         let until = *self
             .squash_until
@@ -722,5 +737,56 @@ impl RealFacts {
             _ => text.clone(),
         };
         Known::Yes(Some(SkillText { path, body }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fullops_core::model::Verdict;
+    use fullops_core::rules::{Scene, decide_in};
+    use fullops_testkit::{Sandbox, Setup};
+
+    /// 기억해 둔 설정으로 건 T-21의 거부는, 끝이 바뀐 기본 브랜치를 git이 답하지 못해도 남는다.
+    #[test]
+    fn a_hold_from_the_remembered_setting_stays() {
+        let sb = Sandbox::with(&Setup::default());
+        let lead = sb.path("lead");
+        let file = lead.join(".fullops/fullops.toml");
+        let plain = std::fs::read_to_string(&file).unwrap();
+        let push = |text: &str| {
+            sb.write(&file, text);
+            sb.git_ok(&lead, &["commit", "-qam", "설정"]);
+            sb.git_ok(&lead, &["push", "-q", "origin", "main"]);
+        };
+        push(&format!(
+            "{plain}\n[approval]\ndeploy = [\"scripts/deploy.sh\"]\n"
+        ));
+        let repo = fullops_store::discover(&lead).unwrap().unwrap();
+        let config = fullops_store::load_config(&repo).unwrap();
+        assert!(crate::approval::current(&repo, &config).is_some());
+        push(&plain);
+
+        let event = serde_json::json!({"hook_event_name": "PreToolUse", "session_id": "s", "cwd": lead,
+            "tool_name": "Bash", "tool_input": {"command": "bash scripts/deploy.sh prod"}});
+        let host = super::super::host_of(HostId::Claude);
+        let input = host.decode(event.to_string().as_bytes(), None).unwrap();
+        let scene = Scene {
+            root: repo.root.clone(),
+            ..Scene::default()
+        };
+        let mut facts = RealFacts::new(repo, HostId::Claude, &input, None);
+        // git에 줄 시간이 남지 않았다
+        facts.started = Instant::now().checked_sub(SQUASH_LATEST).unwrap();
+        let verdict = decide_in(&scene, &input, &mut facts).verdict;
+        assert!(
+            matches!(verdict, Verdict::Deny { rule: "T-21", .. }),
+            "{verdict:?}"
+        );
+        let held = super::super::held();
+        assert!(
+            matches!(held, Some(Verdict::Deny { rule: "T-21", .. })),
+            "{held:?}"
+        );
     }
 }

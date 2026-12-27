@@ -2950,6 +2950,133 @@ fn the_approval_gate_cannot_be_loosened_in_place() {
     );
 }
 
+/// 이 뒤의 git은 `sleep_ms`를 쉬고 실패한다. 돌려준 파일을 지우면 진짜 git으로 돌아간다.
+fn broken_git(h: &Hooks, sleep_ms: u64) -> PathBuf {
+    h.sb.install_fakes(&["git"]);
+    h.sb.host_rule(json!({"when": ["git"], "sleep_ms": sleep_ms, "exit": 128}));
+    let exe = format!("git{}", std::env::consts::EXE_SUFFIX);
+    h.sb.bin_dir.join(exe)
+}
+
+/// 내부 기한이 지난 뒤에야 입력을 받은 hook들: 늦어진 hook을 PC를 바쁘게 하지 않고 흉내 낸다.
+fn late_bash(h: &Hooks, calls: &[(&str, &str, &str)]) -> Vec<Value> {
+    use std::io::Write;
+    use std::process::Stdio;
+    let start = |(who, sid, command): &(&str, &str, &str)| {
+        let input = json!({"hook_event_name": "PreToolUse", "session_id": sid,
+            "cwd": h.sb.path(who), "tool_name": "Bash", "tool_input": {"command": command}});
+        let mut cmd = h.sb.command(fullops_testkit::bin("fullops"), &h.sb.home);
+        cmd.args(["hook", "claude"]);
+        cmd.stdin(Stdio::piped()).stdout(Stdio::piped());
+        (cmd.spawn().unwrap(), input.to_string())
+    };
+    let started: Vec<_> = calls.iter().map(start).collect();
+    std::thread::sleep(std::time::Duration::from_millis(4_200));
+    // 하나씩 깨운다: 서로 CPU를 다투면 유예 안에 명령을 읽지 못한다
+    let feed = |(mut child, input): (std::process::Child, String)| {
+        let mut pipe = child.stdin.take().unwrap();
+        pipe.write_all(input.as_bytes()).unwrap();
+        drop(pipe);
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(0));
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    started.into_iter().map(feed).collect()
+}
+
+/// 막을 명령으로 읽었으면 기한을 넘겨도 통과하지 않는다(T-20, T-21). 그 밖의 명령은 통과하고 세션당 한 번 알린다.
+#[test]
+fn a_late_hook_refuses_only_what_it_read_as_risky() {
+    let h = Hooks::new(&Setup::default());
+    for (who, sid) in [("dev", "s"), ("dev", "n"), ("lead", "s")] {
+        h.claude(who, sid, "SessionStart", json!({"source": "startup"}), &[]);
+    }
+    // 절이 없는 것을 읽어 둔 레포다
+    assert_eq!(h.bash("lead", "s", "npm publish"), json!({}));
+    h.sb.git_ok(&h.sb.path("dev"), &["switch", "-qc", "open"]);
+    h.commit("dev", "src/open.py", "x = 1\n");
+    h.sb.git_ok(&h.sb.path("dev"), &["switch", "-q", "fullops/dev"]);
+    broken_git(&h, 1_500);
+    let refused = |out: &Value, rule: &str| {
+        let ok = reason(out).starts_with(&format!("FullOps[{rule}]"))
+            && reason(out).contains("확인할 시간이 모자라");
+        assert!(ok, "{rule}: {out}");
+    };
+    // 커밋 확인(T-09)도 느린 git을 기다린다
+    let commit = "git add -A && git commit -m x";
+    let forced = format!("{commit} && git push --force");
+    let out = late_bash(
+        &h,
+        &[
+            ("dev", "s", "git branch -D open"),
+            ("dev", "s", &forced),
+            ("dev", "n", commit),
+            ("lead", "s", "git branch -D open"),
+            ("lead", "s", "npm publish"),
+        ],
+    );
+    refused(&out[0], "T-20");
+    refused(&out[1], "T-20");
+    assert!(reason(&out[2]).contains("hook 오류(timeout)"), "{}", out[2]);
+    assert_eq!((&out[3], &out[4]), (&json!({}), &json!({})));
+    let trace = fullops_store::trace::read_trace(&h.repo("dev"), &SessionId::new("s").unwrap());
+    let late: Vec<_> = trace
+        .iter()
+        .filter(|l| l.err.as_deref() == Some("timeout"))
+        .collect();
+    assert_eq!(late.len(), 2);
+    assert!(late.iter().all(|l| l.rules[0].id == "T-20"), "{late:?}");
+
+    // 승인 설정을 읽는 동안 넘겨도 막는다. 알림은 한 번뿐이다
+    std::fs::remove_file(h.repo("lead").shared().join("approval.json")).unwrap();
+    let out = late_bash(&h, &[("lead", "s", "npm publish"), ("dev", "n", commit)]);
+    refused(&out[0], "T-21");
+    assert_eq!(out[1], json!({}));
+    // hook보다 오래 사는 가짜 git이 끝나야 임시 폴더를 지울 수 있다
+    std::thread::sleep(std::time::Duration::from_millis(1_500));
+}
+
+/// T-21: 기본 브랜치의 승인 설정을 git이 답하지 못하면 뻔한 배포·공개·삭제를 막는다. 절이 없거나 기본 브랜치가 없는 레포는 통과다.
+#[test]
+fn an_unread_approval_setting_is_not_an_absent_one() {
+    let h = Hooks::new(&Setup::default());
+    let (lead, release) = (h.sb.path("lead"), "gh release create v1.2.0");
+    let unread = |command: &str| {
+        let out = h.bash("lead", "s", command);
+        reason(&out).starts_with("FullOps[T-21]")
+            && reason(&out).contains("승인 설정을 읽지 못했다")
+            && reason(&out).contains("사람의 승인 기록으로 통과한다")
+    };
+    h.prompt("lead", "s", "시작");
+    let git = broken_git(&h, 0);
+    for command in [release, "npm publish", "gh repo delete o/r"] {
+        assert!(unread(command), "{command}");
+    }
+    for command in ["git status", "npm test", "gh release view v1.2.0"] {
+        assert_eq!(h.bash("lead", "s", command), json!({}), "{command}");
+    }
+    // 계속 읽지 못해도 사람의 승인으로 풀린다
+    approve(&h, "D001", release, &[]);
+    later();
+    h.prompt("lead", "s", "D001 승인");
+    assert_eq!(answer(&h, "D001", "승인").0, Some(0));
+    assert_eq!(h.bash("lead", "s", release), json!({}));
+
+    // 읽을 기본 브랜치가 없다
+    let config = lead.join(".fullops/fullops.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    h.sb.write(&config, &text.replace("base = \"main\"", "base = \"none\""));
+    assert_eq!(h.bash("lead", "s", "npm publish"), json!({}));
+    h.sb.write(&config, &text);
+    assert!(unread("npm publish"));
+
+    // 한 번 읽으면 절이 없는 것을 알고, 그 뒤에는 git이 답하지 못해도 통과다
+    std::fs::remove_file(git).unwrap();
+    assert_eq!(h.bash("lead", "s", "npm publish"), json!({}));
+    broken_git(&h, 0);
+    assert_eq!(h.bash("lead", "s", "npm publish"), json!({}));
+}
+
 /// 2.7.0: 세션은 RSI 브레이크를 풀지 못하고(T-17) 레저와 교훈 파일을 직접 고치지 못한다(T-18). 사람의 터미널이 아니면 CLI도 `resume`을 받지 않는다.
 #[test]
 fn rsi_brakes_and_records_are_out_of_reach() {

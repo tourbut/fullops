@@ -178,6 +178,10 @@ fn evaluate(input: &HookInput, facts: &mut dyn Facts, trace: &mut Vec<RuleTrace>
     let mut policy: Option<Vec<String>> = None;
     let mut briefed = false;
 
+    if input.event == EventKind::PreToolUse {
+        super::tool::hold(facts);
+        super::approval::hold(input, facts);
+    }
     for rule in RULES.iter().filter(|r| r.event == input.event) {
         // X-07은 X-00~X-06에서 Block도 Warn도 없을 때만 평가한다
         if rule.id == "X-07" && !(blocks.is_empty() && warns.is_empty()) {

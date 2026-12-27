@@ -6,6 +6,7 @@ use crate::certain::{Step, before_commit, branch_deletes, joined_from_root, only
 use crate::config::{PolicyKind, is_code};
 use crate::facts::{CommitScope, Facts};
 use crate::frontmatter::{inbox_of, parse_front_matter};
+use crate::messages::hook::late;
 use crate::model::{
     Card, Dialect, HookInput, Intent, Known, Landing, Parallel, RoleId, RouteClass, RunId, TaskKey,
     ToolKind, TurnKind, path_text, same_path,
@@ -726,7 +727,7 @@ fn deletes_own_merged(calls: usize, input: &HookInput, facts: &mut dyn Facts) ->
         }
         at = call::root();
     }
-    // squash 확인은 git에 몇 초를 쓴다. 같은 글의 T-21·T-22 판정을 그 뒤에 두면 긴 글이 훅의 기한을 넘겨 통과가 된다
+    // squash 확인은 git에 몇 초를 쓴다. 같은 글의 T-21·T-22 판정은 그 앞에서 끝낸다
     super::approval::found(input, facts);
     super::forge::found(input, facts);
     found.names.iter().all(|name| {
@@ -736,27 +737,40 @@ fn deletes_own_merged(calls: usize, input: &HookInput, facts: &mut dyn Facts) ->
                 .yes()
                 .is_some_and(|sha| match facts.landing(&sha) {
                     Known::Yes(Landing::Landed) => true,
-                    // git이 답하지 못했다: 더 물으면 훅의 기한을 넘겨 통과가 될 수 있다
+                    // git이 답하지 못했다: 더 물어도 훅의 기한만 쓴다
                     Known::Unknown("git") => false,
                     _ => facts.squashed(&sha) == Known::Yes(true),
                 })
     })
 }
 
+/// 되돌리기 어려운 git 명령들.
+fn risks() -> Vec<String> {
+    let risk = |intent| match intent {
+        Intent::GitRisk { what } => Some(what),
+        _ => None,
+    };
+    call::intents().into_iter().filter_map(risk).collect()
+}
+
+/// 앞 규칙이나 병합 확인이 훅의 기한을 넘겨도 통과하지 않게, 규칙을 보기 전에 T-20의 거부를 걸어 둔다.
+pub(super) fn hold(facts: &mut dyn Facts) {
+    if let Some(what) = risks().first()
+        && call::actor(facts).yes().is_some_and(|a| super::worker(&a))
+    {
+        facts.hold("T-20", Some(late(what)));
+    }
+}
+
 /// T-20: worker가 되돌리기 어려운 git 명령(강제 push, `reset --hard`, 강제 브랜치 삭제)을 부른다. lead의 `merge`가 안에서 부르는 git은 hook을 거치지 않는다.
 /// 이미 병합된 자기 브랜치를 지우는 것은 커밋을 잃지 않으므로 걸리지 않는다.
 pub(super) fn t20(input: &HookInput, facts: &mut dyn Facts) -> Finding {
-    let risks: Vec<String> = call::intents()
-        .into_iter()
-        .filter_map(|intent| match intent {
-            Intent::GitRisk { what } => Some(what),
-            _ => None,
-        })
-        .collect();
+    let risks = risks();
     let Some(what) = risks.first() else {
         return Finding::None;
     };
     if risks.iter().all(|r| r == "git branch -D") && deletes_own_merged(risks.len(), input, facts) {
+        facts.hold("T-20", None);
         return Finding::None;
     }
     hit(what.clone(), vec![format!("`{what}`")])
