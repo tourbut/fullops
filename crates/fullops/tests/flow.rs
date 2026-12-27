@@ -1074,7 +1074,15 @@ fn wait_absorbs_heartbeats_and_only_waits_where_orca_cannot_wake() {
         orca_shapes::worker("run_1", "ctx_1", "task_1", "term_1", false, "exited")]}}}));
     let child = sb
         .command(bin("fullops"), &lead)
-        .args(["wait", "--run", "run_1", "--max-minutes", "0", "--json"])
+        .args([
+            "wait",
+            "--run",
+            "run_1",
+            "--take",
+            "--max-minutes",
+            "0",
+            "--json",
+        ])
         .env("ORCA_TERMINAL_HANDLE", "term_other")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -6190,4 +6198,125 @@ content = "value = 1\n"
     assert!(lead.join("made.cfg").is_file(), "{}", said(&run));
     assert_eq!(run.code, Some(2), "{}", said(&run));
     assert!(run.stderr.contains("R-02"), "{}", said(&run));
+}
+
+/// 이 세션이 맡지 않은 lead Run에는 배정하지 않는다: 다른 세션의 Run은 `--run`으로 줘도 거절하고, 주지 않으면 새 Run을 만든다.
+/// `--run`으로 준 모르는 Run을 Orca가 거절하면 기록에 남기지 않는다.
+#[test]
+fn dispatch_does_not_use_a_run_held_by_another_session() {
+    let mut d = Driver::new(&Setup::default());
+    steps(
+        &mut d,
+        "[[step]]\nact = \"lead_routes\"\nkey = \"A-1\"\nrole = \"dev\"\n[[step]]\nact = \"lead_writes_task\"\nkey = \"A-1\"\nrole = \"dev\"\n",
+    );
+    let sb = &d.sb;
+    let lead = sb.path("lead");
+    let st = json!({"v": 1, "runs": [{"id": "run_old", "owner": "lead", "coordinator": "term_old", "opened_at": 5, "closed_at": null},
+        {"id": "run_freed", "owner": "lead", "coordinator": null, "opened_at": 9, "closed_at": null}]});
+    sb.write(
+        &lead.join(".git/fullops/state.json"),
+        &serde_json::to_string(&st).unwrap(),
+    );
+    sb.orca_rule(json!({"when": ["orchestration", "run-create"], "times": 1, "stdout": orca_shapes::run_created("run_new")}));
+    sb.orca_rule(json!({"when": ["orchestration", "worker-start"], "times": 1, "exit": 1,
+                        "stdout": {"ok": false, "error": {"code": "consumer_fenced", "message": "거절"}}}));
+    sb.orca_rule(json!({"when": ["orchestration", "worker-start"], "times": 1,
+                        "stdout": orca_shapes::worker_started("run_new", "ctx_n", "task_n", Some("term_n"))}));
+    let window = [("ORCA_TERMINAL_HANDLE", "term_win")];
+    let dispatch = ["dispatch", "A-1", "--role", "dev", "--json"];
+    let given = [&dispatch[..], &["--run", "run_old"]].concat();
+    let refused = sb.fullops(&lead, &given, &window, b"");
+    assert!(
+        refused.code == Some(2) && refused.stderr.contains("다른 세션(term_old)"),
+        "{}{}",
+        refused.stdout,
+        refused.stderr
+    );
+    assert!(calls(sb, "worker-start").is_empty() && calls(sb, "run-use").is_empty());
+    let unseen = [&dispatch[..], &["--run", "run_x"]].concat();
+    let refused = sb.fullops(&lead, &unseen, &window, b"");
+    assert!(
+        refused.code != Some(0) && refused.stderr.contains("배정을 거절했다"),
+        "{}",
+        refused.stderr
+    );
+    assert_eq!(state(sb)["runs"].as_array().map(Vec::len), Some(2));
+    out(&sb.fullops(&lead, &dispatch, &window, b""));
+    let starts = calls(sb, "worker-start");
+    assert_eq!(flag(&starts[1], "--run").as_deref(), Some("run_new"));
+    assert_eq!(state(sb)["runs"][0]["coordinator"], "term_old");
+    assert_eq!(state(sb)["runs"][2]["coordinator"], "term_win");
+}
+
+/// 중계가 맡은 Run은 `--run`으로 줘도 거절하고 `--take`를 권하지 않는다. 풀린 Run을 주면 Orca가 거절하고 기록은 그대로다.
+#[test]
+fn dispatch_refuses_a_run_of_the_relay_and_keeps_a_released_one() {
+    let mut d = Driver::new(&Setup::default());
+    let config = d.sb.path("lead").join(".fullops/fullops.toml");
+    let text = read(&config) + "\n[decision]\nrelay = [\"orca_session_id:kooeo\"]\n";
+    d.sb.write(&config, &text);
+    d.sb.git_ok(&d.sb.path("lead"), &["commit", "-qam", "relay"]);
+    steps(
+        &mut d,
+        "[[step]]\nact = \"lead_routes\"\nkey = \"A-1\"\nrole = \"dev\"\n[[step]]\nact = \"lead_writes_task\"\nkey = \"A-1\"\nrole = \"dev\"\n",
+    );
+    let sb = &d.sb;
+    let lead = sb.path("lead");
+    let st = json!({"v": 1, "runs": [
+        {"id": "run_bot", "owner": "lead", "coordinator": "kooeo", "opened_at": 5, "closed_at": null},
+        {"id": "run_freed", "owner": "lead", "coordinator": null, "released": 3, "opened_at": 9, "closed_at": null}]});
+    sb.write(&lead.join(".git/fullops/state.json"), &st.to_string());
+    sb.orca_rule(
+        json!({"when": ["orchestration", "worker-start"], "times": 1, "exit": 1,
+                        "stdout": orca_shapes::error("consumer_fenced", "거절")}),
+    );
+    let window = [("ORCA_TERMINAL_HANDLE", "term_win")];
+    let on = |run: &str| {
+        let args = ["dispatch", "A-1", "--role", "dev", "--run", run];
+        sb.fullops(&lead, &args, &window, b"")
+    };
+    let bot = on("run_bot");
+    assert!(
+        bot.code == Some(2) && bot.stderr.contains("등록된 중계") && !bot.stderr.contains("--take"),
+        "{}",
+        bot.stderr
+    );
+    assert!(calls(sb, "worker-start").is_empty());
+    let freed = on("run_freed");
+    assert!(
+        freed.code == Some(4) && freed.stderr.contains("배정을 거절했다"),
+        "{}",
+        freed.stderr
+    );
+    let runs = &state(sb)["runs"];
+    assert_eq!(runs.as_array().map(Vec::len), Some(2));
+    assert_eq!(runs[1]["released"], 3);
+}
+
+/// 이 세션이 맡은 Run과 더 늦게 연 풀린 Run이 있으면 맡은 Run에 배정한다.
+#[test]
+fn dispatch_uses_the_run_this_session_holds() {
+    let mut d = Driver::new(&Setup::default());
+    steps(
+        &mut d,
+        "[[step]]\nact = \"lead_routes\"\nkey = \"A-1\"\nrole = \"dev\"\n[[step]]\nact = \"lead_writes_task\"\nkey = \"A-1\"\nrole = \"dev\"\n",
+    );
+    let sb = &d.sb;
+    let lead = sb.path("lead");
+    let st = json!({"v": 1, "runs": [
+        {"id": "run_mine", "owner": "lead", "coordinator": "term_win", "opened_at": 5, "closed_at": null},
+        {"id": "run_freed", "owner": "lead", "coordinator": null, "released": 3, "opened_at": 9, "closed_at": null}]});
+    sb.write(&lead.join(".git/fullops/state.json"), &st.to_string());
+    sb.orca_rule(json!({"when": ["orchestration", "worker-start"], "times": 1,
+                        "stdout": orca_shapes::worker_started("run_mine", "ctx_n", "task_n", Some("term_n"))}));
+    let window = [("ORCA_TERMINAL_HANDLE", "term_win")];
+    out(&sb.fullops(
+        &lead,
+        &["dispatch", "A-1", "--role", "dev", "--json"],
+        &window,
+        b"",
+    ));
+    let start = &calls(sb, "worker-start")[0];
+    assert_eq!(flag(start, "--run").as_deref(), Some("run_mine"));
+    assert!(calls(sb, "run-create").is_empty() && calls(sb, "run-use").is_empty());
 }

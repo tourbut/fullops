@@ -11,7 +11,7 @@ use super::approval::{NO, YES};
 use super::runs::{Read, Run, runs};
 use super::{Finding, call, hit_case};
 use crate::facts::Facts;
-use crate::model::{DecisionId, Dialect, HookInput, Known, ToolKind, path_text};
+use crate::model::{DecisionId, Dialect, HookInput, Known, ToolKind, path_text, same_address};
 use crate::shell::command_name;
 use code::quoted;
 use hook::{calls_hook, code_calls_hook};
@@ -277,7 +277,8 @@ fn look(input: &HookInput, facts: &mut dyn Facts) -> Option<Forged> {
         let mine = own
             .as_deref()
             .is_some_and(|own| own.eq_ignore_ascii_case(from));
-        !mine && listed(from)
+        // 막는 쪽은 `orca_session_id:`가 없는 모양도 같은 주소로 본다
+        !mine && relays.iter().any(|r| same_address(r, from))
     };
     let here = Here {
         cwd: &cwd,

@@ -159,7 +159,11 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         Err(CliError::Refused(vec![refusal(rule, args, escape, 2)]))
     };
     if !caller.actor.is_lead() && !super::rsi::stand_in(ctx, Some(raw_key.as_str()), "route")? {
-        return refuse("RT-01", &[], "lead 세션에서 실행한다");
+        let escape = match caller.actor.dispatch {
+            Some(_) => fullops_core::messages::flow::BOUND,
+            None => "lead 세션에서 실행한다",
+        };
+        return refuse("RT-01", &[], escape);
     }
     let Ok(key) = TaskKey::new(raw_key.as_str()) else {
         return refuse(

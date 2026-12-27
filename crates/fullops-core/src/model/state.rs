@@ -208,6 +208,35 @@ impl State {
     }
 }
 
+impl Run {
+    /// 기록상 이 세션(`handle`)이 아닌 세션이 맡고 있는가. 맡은 세션이나 이 세션의 핸들을 모르면 거짓이다.
+    pub fn held_elsewhere(&self, handle: Option<&str>) -> bool {
+        let known = |text: Option<&str>| text.is_some_and(|t| !t.is_empty());
+        let holder = self.coordinator.as_deref();
+        known(handle) && known(holder) && !super::orca_wakes(handle, holder)
+    }
+
+    pub fn hold(&mut self, holder: &str) {
+        self.coordinator = Some(holder.to_string());
+        self.extra.remove("released");
+    }
+
+    /// 이 Run을 맡던 세션이 놓았다. `generation`은 놓은 직후 Orca의 `consumer_generation`이고, 모르면 `None`이다.
+    pub fn release(&mut self, generation: Option<i64>) {
+        self.coordinator = None;
+        self.extra
+            .insert("released".into(), serde_json::json!(generation));
+    }
+
+    /// 놓은 Run이면 그때의 `generation`. 처음부터 맡은 세션을 모르는 Run은 `None`이다.
+    /// 옛 판은 이어받아도 이 필드를 남기므로, 맡은 세션이 적혀 있으면 놓은 Run이 아니다.
+    pub fn released(&self) -> Option<Option<i64>> {
+        let holder = self.coordinator.as_deref().unwrap_or_default();
+        let at = self.extra.get("released").filter(|_| holder.is_empty());
+        at.map(serde_json::Value::as_i64)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Run {
     pub id: RunId,

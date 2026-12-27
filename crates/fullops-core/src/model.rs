@@ -353,15 +353,9 @@ impl Config {
         }
     }
 
-    /// Orca 발신자 주소가 `[decision].relay`에 있는가. 앞의 `dispatch:`는 떼고 대소문자는 가리지 않는다(채팅 머리는 대문자로도 적는다).
+    /// Orca 발신자 주소가 `[decision].relay`에 있는가([`same_address`]로 견준다).
     pub fn relays(&self, from: &str) -> bool {
-        let from = from.trim();
-        let from = from.strip_prefix("dispatch:").unwrap_or(from);
-        !from.is_empty()
-            && self
-                .relay
-                .iter()
-                .any(|r| r.trim().eq_ignore_ascii_case(from))
+        self.relay.iter().any(|r| same_address(r, from))
     }
 
     /// kind가 `design`인 역할. 최대 하나다.
@@ -580,7 +574,21 @@ words!(
 /// X-05의 "Orca가 깨운다": 이 세션이 그 Run에 묶인 조율자인가. 둘 다 있고 같으면 참이다.
 /// `wait`의 깨움 판정과 `dispatch`의 다음 할 일 안내가 같은 함수를 쓴다(미정-M5가 바꾸는 곳은 여기 하나다).
 pub fn orca_wakes(session_handle: Option<&str>, coordinator: Option<&str>) -> bool {
-    matches!((session_handle, coordinator), (Some(a), Some(b)) if !a.is_empty() && a == b)
+    matches!((session_handle, coordinator), (Some(a), Some(b)) if same_address(a, b))
+}
+
+/// 두 Orca 주소가 같은 세션인가. 메시지와 설정은 `orca_session_id:<ID>`, 세션의 환경 변수는 `<ID>`로 적는다.
+/// 앞의 `dispatch:`도 떼고 대소문자는 가리지 않는다(채팅 머리는 대문자로도 적는다). 남은 ID는 전체가 같아야 한다.
+pub fn same_address(a: &str, b: &str) -> bool {
+    let id = |text: &str| {
+        let text = text.trim().to_ascii_lowercase();
+        let text = text.strip_prefix("dispatch:").unwrap_or(&text);
+        text.strip_prefix("orca_session_id:")
+            .unwrap_or(text)
+            .to_string()
+    };
+    let a = id(a);
+    !a.is_empty() && a == id(b)
 }
 
 /// `state.json`만 보고 그 메시지의 처리 표시를 누가 하는지 정한다(설계 8.6절의 `ack_by`).
@@ -628,5 +636,36 @@ pub fn same_path(a: &str, b: &str) -> bool {
         a.eq_ignore_ascii_case(&b)
     } else {
         a == b
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_address;
+
+    #[test]
+    fn an_address_matches_with_or_without_its_prefix() {
+        let id = "356efa77-bb95-49d1-87e9-8f2c8be4d5d0";
+        let full = format!("orca_session_id:{id}");
+        for other in [
+            full.to_uppercase(),
+            id.into(),
+            format!("dispatch:{full}"),
+            format!(" {id} "),
+        ] {
+            assert!(
+                same_address(&full, &other) && same_address(&other, id),
+                "{other}"
+            );
+        }
+        for other in [
+            "",
+            "orca_session_id:",
+            "356efa77",
+            "orca_session_id:356efa77-bb95-49d1-87e9-8f2c8be4d5d1",
+        ] {
+            assert!(!same_address(&full, other), "{other}");
+        }
+        assert!(!same_address("", "") && !same_address("orca_session_id:", "dispatch:"));
     }
 }

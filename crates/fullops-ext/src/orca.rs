@@ -140,6 +140,9 @@ pub trait Orca {
     /// 그 워크트리에서 `connected`인 터미널의 핸들.
     fn terminals_in(&self, worktree: &Path) -> Result<Vec<String>, ExtError>;
     fn run_use(&self, run: &RunId) -> Result<(), ExtError>;
+    /// 맡은 세션을 바꾸지 않고 `(coordinator_handle, consumer_generation)`을 읽는다. 채팅이 맡은 Run의 핸들은 비어 나온다.
+    /// `consumer_generation`은 Orca가 그 Run을 묶거나 풀 때마다 1 오른다(1.4.323의 코드에서 읽었다).
+    fn run_show(&self, run: &RunId) -> Result<(Option<String>, Option<i64>), ExtError>;
 }
 
 /// Orca 실행 파일을 부르는 구현. 시험에서는 `ORCA_CLI_COMMAND`가 fake-orca를 가리킨다.
@@ -614,5 +617,15 @@ impl Orca for OrcaCli {
         plain(&[run.as_str()])?;
         self.ask(&["orchestration", "run-use", "--id", run.as_str()])
             .map(drop)
+    }
+
+    fn run_show(&self, run: &RunId) -> Result<(Option<String>, Option<i64>), ExtError> {
+        plain(&[run.as_str()])?;
+        let shown = self.ask(&["orchestration", "run-show", "--id", run.as_str(), "--full"])?;
+        let run = &shown["run"];
+        Ok((
+            text(run, "coordinator_handle").filter(|h| !h.is_empty()),
+            run["consumer_generation"].as_i64(),
+        ))
     }
 }

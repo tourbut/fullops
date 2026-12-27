@@ -234,7 +234,13 @@ pub fn check_dispatch(req: &DispatchRequest, facts: &mut dyn Facts) -> Vec<Refus
         {
             sub(
                 "b",
-                "다른 역할과 다른 과제는 `fullops done --followup \"<역할>: <글>\"`로 lead에게 넘긴다",
+                match parent {
+                    Some(_) => {
+                        "다른 역할과 다른 과제는 `fullops done --followup \"<역할>: <글>\"`로 lead에게 넘긴다"
+                    }
+                    // `fullops dispatch`가 낸 배정이 아니라 과제 키와 역할이 없다
+                    None => messages::flow::BOUND,
+                },
             );
         }
         if req.brief.as_deref().is_none_or(|b| b.trim().is_empty()) {

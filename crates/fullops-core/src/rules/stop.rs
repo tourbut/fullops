@@ -6,7 +6,8 @@ use crate::facts::Facts;
 use crate::layout;
 use crate::model::{
     AckBy, Actor, Completion, DispatchId, HookInput, Known, Landing, MessageId, Plan, RoleId,
-    RunId, RunOwner, Seat, Sha, State, TaskKey, WorkOutcome, ack_by, orca_wakes,
+    RunId, RunOwner, Seat, Settled, SettledHow, Sha, State, TaskKey, WorkOutcome, ack_by,
+    orca_wakes,
 };
 use crate::model::{DecisionStatus, Purpose};
 use crate::running::WAIT_LIMIT;
@@ -319,13 +320,18 @@ pub(super) fn x04(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
 struct RunView {
     id: RunId,
     coordinator: Option<String>,
+    /// 맡던 세션이 다른 Run을 이어받을 때 풀린 Run이다. 보고가 와도 Orca가 아무도 깨우지 않는다.
+    released: bool,
     /// `fullops merge`가 처리 표시까지 하는 완료 보고: `KEY(메시지 ID)`와 그 기록.
     merge: Vec<(String, Option<Completion>)>,
     /// 리뷰·재작업·결정이 끝나기를 기다리는 보고가 있다. 막지 않지만 Run을 닫지도 않는다.
     waiting: bool,
     /// 처리한 뒤 `wait --ack`로 표시할 메시지 ID.
     ack: Vec<MessageId>,
+    /// 정산되지 않은 배정. 풀린 Run은 아래 `unread`의 배정도 센다: 세지 않으면 보고를 받지 않은 채 Run을 닫는다.
     unsettled: Vec<DispatchId>,
+    /// worker의 종료 hook이 먼저 정산해 보고를 아직 받지 않은 배정이 있다.
+    unread: bool,
 }
 
 /// X-05
@@ -355,17 +361,25 @@ pub(super) fn x05(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
                     ack.push(m.id.clone());
                 }
             }
-            let unsettled = state
-                .dispatches
-                .iter()
-                .filter(|d| d.run == run.id && d.settled.is_none() && !d.is_reservation());
+            let released = run.released().is_some();
+            let (mut unsettled, mut unread) = (Vec::new(), false);
+            for d in state.dispatches.iter().filter(|d| d.run == run.id) {
+                let by_hook = |s: &Settled| s.how == SettledHow::Done && s.message.is_none();
+                let hooked = d.settled.as_ref().is_some_and(by_hook);
+                unread |= hooked;
+                if (d.settled.is_none() || (hooked && released)) && !d.is_reservation() {
+                    unsettled.push(d.id.clone());
+                }
+            }
             RunView {
                 id: run.id.clone(),
                 coordinator: run.coordinator.clone(),
+                released,
                 merge,
                 waiting: false,
                 ack,
-                unsettled: unsettled.map(|d| d.id.clone()).collect(),
+                unsettled,
+                unread,
             }
         })
         .collect();
@@ -396,7 +410,15 @@ pub(super) fn x05(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
     let background = facts.caps().background_wake;
     let (mut fp, mut args, mut close) = (Vec::new(), Vec::new(), Vec::new());
     let mut case = "";
+    // 이 세션이 맡은 Run의 보고를 기다리는 중인가. 그동안 풀린 Run을 다시 받으라고 하면 맡은 Run이 풀려 둘을 끝없이 오간다
+    let busy = runs.iter().any(|r| {
+        orca_wakes(terminal.as_deref(), r.coordinator.as_deref())
+            && (r.unread || !r.unsettled.is_empty())
+    });
     for run in runs {
+        let holder = run.coordinator.as_deref().unwrap_or_default();
+        let mine = orca_wakes(terminal.as_deref(), Some(holder));
+        let relayed = !mine && facts.config().is_ok_and(|c| c.relays(holder));
         if !(run.merge.is_empty() && run.ack.is_empty()) {
             // (a) 미처리 메시지
             case = "a";
@@ -422,6 +444,12 @@ pub(super) fn x05(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
                     ack.join(" --ack ")
                 ));
             }
+            // 이미 읽은 메시지라 중계의 `check`에는 나오지 않는다
+            if relayed {
+                text.push_str(&format!(
+                    " 이 Run은 등록된 중계({holder})가 맡고 있으니 가져오지 말고, 답이 필요하면 그 중계에 알린다."
+                ));
+            }
             args.push(text);
         } else if run.unsettled.is_empty() {
             if !run.waiting {
@@ -429,7 +457,10 @@ pub(super) fn x05(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
             }
         } else {
             // (b) 실행 중인 worker가 있는데 깨움 보장이 없다
-            let woken = orca_wakes(terminal.as_deref(), run.coordinator.as_deref())
+            // 등록된 중계가 맡은 Run의 보고는 그 중계가 받는다
+            let woken = mine
+                || relayed
+                || (run.released && busy)
                 || (background
                     && match facts.waiter_alive(&run.id) {
                         Known::Yes(alive) => alive,
@@ -444,10 +475,21 @@ pub(super) fn x05(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
             }
             let ids: Vec<&str> = run.unsettled.iter().map(|id| id.as_str()).collect();
             fp.push(format!("{}:b:{}", run.id, ids.join(",")));
-            args.push(format!(
-                "Run {}의 worker가 실행 중인데 이 세션을 깨울 수단이 없다(`fullops wait --run {}`).",
-                run.id, run.id
-            ));
+            // 세션 핸들이 없는 세션은 Run을 가져올 수 없고 기다리기만 한다
+            args.push(match terminal.is_some() && !holder.is_empty() {
+                _ if run.released => format!(
+                    "Run {0}은 다른 Run을 이어받을 때 풀려, worker의 보고가 와도 이 세션을 깨우지 않는다. `fullops wait --run {0}`로 받는다.",
+                    run.id
+                ),
+                true => format!(
+                    "Run {0}의 worker가 실행 중이고 다른 세션({holder})이 맡고 있다. 그 세션이 끝났을 때만 `fullops wait --run {0} --take`로 이어받는다. 아직 일하면 그대로 두고 다시 끝낸다.",
+                    run.id
+                ),
+                false => format!(
+                    "Run {}의 worker가 실행 중인데 이 세션을 깨울 수단이 없다(`fullops wait --run {}`).",
+                    run.id, run.id
+                ),
+            });
         }
     }
     if !close.is_empty() {

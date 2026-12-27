@@ -43,6 +43,6 @@ stdout = { ok = true, result = { workers = [] } }
 [[step]]
 act = "runs_fullops"
 session = "third"
-args = ["wait", "--run", "run_1", "--max-minutes", "0"]
+args = ["wait", "--run", "run_1", "--take", "--max-minutes", "0"]
 env = { ORCA_TERMINAL_HANDLE = "term_lead3" }
 expect = { verdict = "pass", escape = "이어 기다린다" }

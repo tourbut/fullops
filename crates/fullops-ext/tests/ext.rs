@@ -404,6 +404,14 @@ fn orca_cli_reads_the_fixture_shapes() {
     );
     assert_eq!(cli.run_use(&run), Ok(()));
     assert!(has(&last_argv(&sb), &["run-use", "--id", run.as_str()]));
+    // 채팅이 맡은 Run의 핸들은 비어 나온다
+    let shown = json!({"ok": true, "result": {"run": {"id": run, "coordinator_handle": null, "consumer_generation": 7}}});
+    reply(&sb, &["orchestration", "run-show"], shown, 0);
+    assert_eq!(cli.run_show(&run), Ok((None, Some(7))));
+    assert!(has(
+        &last_argv(&sb),
+        &["run-show", "--id", run.as_str(), "--full"]
+    ));
 
     // worker-start: 성공 여부는 종료 코드로 본다
     let request = |target, request: &str| StartRequest {
