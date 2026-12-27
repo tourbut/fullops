@@ -4343,6 +4343,30 @@ fn a_released_run_is_taken_back_only_when_nobody_took_it() {
     assert!(h.orca_calls("run-use").is_empty() && h.orca_calls("run-show").is_empty());
 }
 
+/// 옛 판이 풀린 Run을 이어받으면 `coordinator`만 채우고 `released`를 남긴다. 종료 규칙과 `wait`는 맡은 Run으로 본다.
+#[test]
+fn a_run_an_older_version_took_back_is_held() {
+    let h = Hooks::new(&Setup::default());
+    let dev = h.sb.path("dev");
+    h.set_state(json!({"v": 1,
+        "runs": [{"id": "run_1", "owner": "lead", "coordinator": "term_win",
+            "released": 5, "opened_at": 5, "closed_at": null}],
+        "dispatches": [dispatch("ctx_1", "run_1", "term_w", &dev, json!({}))]}));
+    h.orca(&["check"], orca_shapes::checked(vec![]));
+    assert_eq!(h.stop("lead", "l", &WINDOW), json!({}));
+    let (code, text) = window(&h, &["wait", "--run", "run_1"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(h.orca_calls("run-use").is_empty());
+
+    // worker의 종료 hook이 정산하면 맡은 Run처럼 닫는다. 풀린 Run이면 닫지 않는다
+    let mut state = serde_json::to_value(h.state()).unwrap();
+    state["dispatches"][0]["settled"] =
+        json!({"how": "done", "outcome": "succeeded", "message": null, "at": 20});
+    h.set_state(state);
+    assert_eq!(h.stop("lead", "l", &WINDOW), json!({}));
+    assert!(h.state().runs[0].closed_at.is_some());
+}
+
 /// 이 세션의 것으로 적혔어도 `run-use`가 푼 것이 아니면(그 전에 남이 가져갔다) 풀린 때를 모르는 것으로 적는다.
 #[test]
 fn a_run_lost_before_the_take_is_not_marked_free() {

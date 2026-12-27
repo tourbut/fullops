@@ -229,8 +229,11 @@ impl Run {
     }
 
     /// 놓은 Run이면 그때의 `generation`. 처음부터 맡은 세션을 모르는 Run은 `None`이다.
+    /// 옛 판은 이어받아도 이 필드를 남기므로, 맡은 세션이 적혀 있으면 놓은 Run이 아니다.
     pub fn released(&self) -> Option<Option<i64>> {
-        self.extra.get("released").map(serde_json::Value::as_i64)
+        let holder = self.coordinator.as_deref().unwrap_or_default();
+        let at = self.extra.get("released").filter(|_| holder.is_empty());
+        at.map(serde_json::Value::as_i64)
     }
 }
 
