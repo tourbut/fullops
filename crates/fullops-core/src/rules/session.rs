@@ -157,7 +157,7 @@ fn lead_items(facts: &mut dyn Facts, brief: &mut Brief) {
             .collect();
         if !runs.is_empty() {
             brief.tail.push(format!(
-                "열린 Run: {}. 새 세션은 `fullops wait --run <R>`로 Run을 이어받는다.",
+                "열린 Run: {}. `fullops wait --run <R>`로 받는다. 다른 세션이 맡은 Run은 그 세션이 끝났을 때만 `--take`로 이어받는다.",
                 runs.join(", ")
             ));
         }

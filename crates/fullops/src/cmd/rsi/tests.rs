@@ -1273,6 +1273,31 @@ fn chain_break_finds_edited_removed_inserted_and_cut_lines() {
     assert_eq!(gate(&cfg, &broken, 10).unwrap_err().0, "tampered");
 }
 
+/// 풀린 Run은 `coordinator`가 비어 있다. 그 Run이 더 늦게 열렸어도 lead가 맡은 Run의 주소를 쓴다.
+#[test]
+fn lead_address_skips_runs_nobody_holds() {
+    let state = |held: &str| {
+        let runs = json!([
+            {"id": "run_1", "owner": "lead", "coordinator": held,
+                "opened_at": 1, "closed_at": null},
+            {"id": "run_2", "owner": "lead", "coordinator": null, "released": 5,
+                "opened_at": 2, "closed_at": null},
+        ]);
+        State {
+            runs: serde_json::from_value(runs).expect("runs"),
+            ..State::default()
+        }
+    };
+    let fixed = RsiConfig {
+        lead: Some("term_fixed".into()),
+        ..RsiConfig::default()
+    };
+    for (held, want) in [("term_lead", "term_lead"), ("", "term_fixed")] {
+        let to = lead_address(&state(held), &fixed);
+        assert_eq!(to.as_deref(), Some(want));
+    }
+}
+
 #[test]
 fn handoff_goes_to_open_lead_run_then_fixed_address_and_idles_without_either() {
     let fixed = RsiConfig {
