@@ -4362,6 +4362,48 @@ fn a_run_lost_before_the_take_is_not_marked_free() {
     assert_eq!(h.orca_calls("run-use").len(), 1);
 }
 
+/// 맡은 세션이 처음부터 적히지 않은 Run은 `--take`가 있든 없든 이어받고, 그 뒤 풀린 Run과 오가지 않는다.
+/// 이미 맡은 Run에 `--take`를 줘도 다른 Run이 풀린 것을 적는다.
+#[test]
+fn a_run_without_a_holder_is_taken_once() {
+    for more in [&[][..], &["--take"]] {
+        let h = Hooks::new(&Setup::default());
+        let dev = h.sb.path("dev");
+        h.set_state(json!({"v": 1,
+        "runs": [run_of("run_1", "lead", None), run_of("run_2", "lead", Some("term_win"))],
+        "dispatches": [
+            dispatch("ctx_1", "run_1", "term_v", &dev, json!({})),
+            dispatch("ctx_2", "run_2", "term_w", &dev, json!({})),
+        ]}));
+        h.orca(
+            &["orchestration", "run-use"],
+            orca_shapes::run_created("run_1"),
+        );
+        h.orca(&["check"], orca_shapes::checked(vec![]));
+        shown(&h, "run_2", &[(Some("term_win"), 4), (None, 5)]);
+        shown(&h, "run_1", &[(Some("term_win"), 8), (None, 9)]);
+        let stop = || h.stop("lead", "l", &WINDOW);
+        assert!(reason(&stop()).contains("`fullops wait --run run_1`"));
+        let args = [&["wait", "--run", "run_1"][..], more].concat();
+        let (code, text) = window(&h, &args);
+        assert_eq!(code, Some(0), "{text}");
+        assert_eq!(stop(), json!({}));
+        assert_eq!(h.state().runs[1].released(), Some(Some(5)));
+
+        // 둘 다 맡은 것으로 적힌 때(dispatch가 Run을 새로 만들면 그렇다) 맡은 Run에 `--take`를 준다
+        let mut state = h.state();
+        state.runs[1].hold("term_win");
+        h.set_state(serde_json::to_value(state).unwrap());
+        let (code, text) = window(&h, &["wait", "--run", "run_2", "--take"]);
+        assert!(
+            code == Some(0) && text.contains("풀린 Run: run_1"),
+            "{text}"
+        );
+        assert_eq!(h.state().runs[0].released(), Some(Some(9)));
+        assert_eq!(stop(), json!({}));
+    }
+}
+
 /// 핸들이 없는 세션의 `--take`도 재시도 앞에서 `run-use`를 부른다. 적을 핸들이 없으니 기록은 그대로다.
 #[test]
 fn take_without_a_handle_still_asks_orca() {
