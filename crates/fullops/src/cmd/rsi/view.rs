@@ -305,7 +305,7 @@ pub(super) fn outlook(
             t.id,
             t.phase,
             if t.ungated {
-                format!(", {UNGATED}")
+                format!(", {}", t.gate_note.as_deref().unwrap_or(UNGATED))
             } else {
                 String::new()
             },

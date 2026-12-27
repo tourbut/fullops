@@ -140,24 +140,38 @@ pub(super) fn land_sha_cmd(ctx: &Ctx, now: i64, id: String, sha: &str) -> Result
             format!("{id}의 범위 검사를 하지 못했습니다(git diff 실패). 적지 않습니다."),
         );
     };
+    let lint = lint_pass(repo, &v.state, full.as_str());
+    let note = match &lint {
+        Some(head) => with_lint(head),
+        None => UNGATED.into(),
+    };
+    let mut metrics = json!({
+        "sha": c.sha, "base": c.base, "at": landed_at, "violations": c.violations, "ungated": true, "outside": outside,
+    });
+    if let Some(head) = &lint {
+        metrics["lint"] = json!(head);
+    }
     append(
         repo,
         &Line {
             t: now,
             ev: "landed".into(),
             id: Some(id.clone()),
-            note: Some(UNGATED.into()),
-            metrics: Some(json!({
-                "sha": c.sha, "base": c.base, "at": landed_at, "violations": c.violations, "ungated": true, "outside": outside,
-            })),
+            note: Some(note.clone()),
+            metrics: Some(metrics),
             autonomy: (!lead).then(|| "agent".into()),
             ..Line::default()
         },
     )?;
     let mut human = vec![format!(
-        "{id}의 병합을 레저에 적었습니다: {}..{} ({UNGATED}: 리뷰·lint 게이트를 거쳤는지 하네스가 모릅니다). 범위 검사 위반 {}건.",
+        "{id}의 병합을 레저에 적었습니다: {}..{} ({note}: {} 게이트를 거쳤는지 하네스가 모릅니다). 범위 검사 위반 {}건.",
         &c.base[..c.base.len().min(12)],
         &c.sha[..12],
+        if lint.is_some() {
+            "리뷰"
+        } else {
+            "리뷰·lint"
+        },
         c.violations.len()
     )];
     human.extend(c.violations.iter().map(|x| format!("- {x}")));
@@ -175,9 +189,23 @@ pub(super) fn land_sha_cmd(ctx: &Ctx, now: i64, id: String, sha: &str) -> Result
     }
     ctx.print(
         &human.join("\n"),
-        json!({ "id": id, "sha": c.sha, "ungated": true, "outside": outside, "check": c }),
+        json!({ "id": id, "sha": c.sha, "ungated": true, "lint": lint, "outside": outside, "check": c }),
     );
     Ok(EXIT_OK)
+}
+
+/// 병합된 커밋의 lint 통과 기록(`state.json`의 `lint_passes`)이 검사한 커밋: 그 커밋 자신이거나, 그것이 들인 PR 머리.
+/// PR 머리는 병합 결과와 내용(tree)이 같을 때만 인정한다. 병합하면서 달라진 내용은 검사한 적이 없다.
+fn lint_pass(repo: &Repo, state: &State, sha: &str) -> Option<String> {
+    let git = GitCli::cli(repo.root.clone());
+    let passed = |sha: &str| state.lint_passes.iter().any(|p| p.head.as_str() == sha);
+    if passed(sha) {
+        return Some(sha.into());
+    }
+    let resolve = |rev: String| git.rev_parse(&rev).yes().map(|s| s.to_string());
+    let head = resolve(format!("{sha}^2")).filter(|h| passed(h))?;
+    let same = resolve(format!("{sha}^{{tree}}"))? == resolve(format!("{head}^{{tree}}"))?;
+    same.then_some(head)
 }
 
 /// `rsi land --sha`로 적은 뒤 기본 브랜치가 달라져 그 기록으로 채택할 수 없는 이유. 적은 뒤에 올린 같은 과제의 커밋을 놓치지 않는다.

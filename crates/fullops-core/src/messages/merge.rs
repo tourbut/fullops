@@ -42,7 +42,10 @@ fn text(id: &str, case: &str, a: &[&str]) -> Option<(String, String)> {
         ),
         ("M-02", "none") => (
             format!("{}의 통합 대기 완료 보고가 없습니다.", v(0)),
-            "`fullops wait --run <R>`로 보고를 받거나 `fullops status`로 확인합니다.".into(),
+            format!(
+                "`fullops wait --run <R>`로 보고를 받거나 `fullops status`로 확인합니다. 이미 PR이나 git으로 병합한 RSI 과제면 `fullops rsi land {} --sha <병합 커밋>`으로 적습니다.",
+                v(0)
+            ),
         ),
         ("M-02", "held") => (
             format!("{}의 완료 보고가 보류 중입니다.", v(0)),

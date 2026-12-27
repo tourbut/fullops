@@ -17,6 +17,9 @@ pub(super) struct Track {
     /// 완료 보고 없이 병합돼 리뷰·lint 게이트의 기록이 없다(`UNGATED`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(super) ungated: bool,
+    /// 그 병합의 게이트 표시. lint 통과 기록을 찾았으면 그 커밋이 들어 있다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) gate_note: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) judge: Option<Judge>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -113,6 +116,7 @@ pub(super) fn track(item: &Item, v: &Seen, now: i64) -> Track {
         phase,
         landed_at: landed,
         ungated: ungated(item, &v.state).is_some(),
+        gate_note: ungated(item, &v.state).and(v.ledger.gate_notes.get(&item.id).cloned()),
         judge: landed.map(|t| verdict(&v.signals, item, t, now)),
         check: check(&v.repo, &v.config, &v.state, &v.plan_keys, item),
         signal: item.signal.clone(),
