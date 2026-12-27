@@ -1266,14 +1266,14 @@ F-01의 `<오류 글>`은 `HookInput.error`(종류 이름)와 `HookInput.error_d
 | 역할 | 항목 |
 |---|---|
 | dev 주 담당 브랜치에서 배정(dispatch)을 받은 세션 | 그 역할의 worker 안내와 같되 `fullops done`이 R-01로 거절되는 자리다: `fullops done` 없이 preamble의 `worker_done`을 한 번 보낸다(`rules/session.rs`의 `without_done`. 배정문 `spec`도 같다) |
-| dev 주 담당 | 사용자와 직접 기술 계획·구현·검증. 다른 역할에 맡길 일은 `route` → `task new` → `dispatch`. 제품 범위 변경은 사용자에게 확인. 직접 작업은 dispatch·`worker_done` 없이 커밋, lint, `fullops done`. 리뷰 기준을 넘으면(`fullops review need`) 다른 세션의 독립 리뷰 |
+| dev 주 담당 | 사용자와 직접 기술 계획·구현·검증. 다른 역할에 맡길 일은 `route` → `task new` → `dispatch`. 제품 범위 변경은 사용자에게 확인. 직접 작업은 dispatch·`worker_done` 없이 커밋, `fullops done --lint`. 리뷰 기준을 넘으면(`fullops review need`) 다른 세션의 독립 리뷰 |
 | coordinator | 직접 구현하지 않는다. 새 개발 요청은 과제 키를 정해 `fullops route`로 먼저 분류. `direct`는 `task new`와 `dispatch`, `design`은 설계 역할에 배정. 운영 작업(설치·설정 갱신, 워크트리 동기화, 병합)은 분류 없이 직접. worker의 운영 질문은 `orca orchestration reply --id <메시지 ID> --body "<답>"`으로 직접 답하고 설계·범위·공유 계약 질문은 설계 역할에 넘긴다. 묶음 작업은 `docs/planning/intents/<묶음 키>.md`를 쓰고 사용자 승인 뒤 배정 |
 | coordinator(split) | 위와 같되 `direct`의 지시서는 목표·규칙·범위·완료 조건·정본 링크로 짧게 인계하고(기술 계획·분석·구현·테스트는 담당 worker의 같은 과제), `product`만 제품 기획자에게 배정하며, `unresolved`는 근거를 확인해 `--force --class`로 정한다. 제품 규칙·범위 질문만 제품 기획자에게 넘긴다 |
 | 설계 역할 | 설계 문서와 역할별 지시서만 쓰고 코드 파일은 고치지 않는다. 구현은 `fullops task new --role <구현 역할> --key <KEY> --goal …`로 만든 지시서로 넘긴다. 되돌릴 수 있는 디자인·연출·문구·배치 선택과 버그 수정 여부는 사용자 결정으로 올리지 않고 직접 정해 산출물에 선택과 되돌리는 방법을 적는다. 완료 보고 본문의 꼴(`[설계] <KEY> \| … \| 지시서: <경로>`) |
 | 제품 기획자(split의 설계 좌석) | 제품 목표, 규칙·수치, 화면·아트 방향, 우선순위, 사용자 완료 조건과 모호한 공유 제품 기준을 정한다. 기술 계획, 구조·API, 버그 수정 방법은 구현 역할의 책임. 나머지는 설계 역할과 같다 |
 | tester | 검증 범위를 테스트 레벨에 맞춰 확인. 제품 코드는 고치지 않고 테스트 코드·시나리오·검증 증거만 만든다. 도구와 순서는 `fullops-test` 스킬, 결과는 `tasks/<KEY>/qa/report.md`. 실패는 재현 절차와 증거로 보고하고 직접 고치지 않는다 |
 | worker | 인박스의 과제 하나를 완료 기준까지 구현. 되돌릴 수 있는 선택과 버그 수정 여부는 묻지 않고 추천안으로 진행하고 완료 보고에 선택과 되돌리는 방법을 적는다. 설계·범위·공유 계약·되돌릴 수 없는 일은 추측하지 않고 preamble의 `ask`로 묻는다. split이면 코드 파악·짧은 기술 계획·구현·테스트·기술 문서 갱신을 같은 과제에서 하고 제품 규칙 변경·범위 확대·공유 제품 기준이 불명확한 것만 묻는다 |
-| 설계 역할·tester·worker 공통(하위 worker 제외) | 끝나면 커밋하고 `fullops done`이 출력한 본문으로 preamble의 `worker_done`을 한 번 보낸다. 보내지 않고 끝내면 종료가 한 번 막힌다(X-03) |
+| 설계 역할·tester·worker 공통(하위 worker 제외) | 끝나면 커밋하고 `--lint`를 준 `fullops done`이 출력한 본문으로 preamble의 `worker_done`을 한 번 보낸다. 보내지 않고 끝내면 종료가 한 번 막힌다(X-03) |
 
 1.24.0의 항목 가운데 넣지 않은 것: 현황판 단계(`board.json`) 갱신(버린 기능이다. 11.3절), "병합하는 SHA는 독립 리뷰한 SHA다"(`merge`의 M-04가 강제한다), 로그 재독 간격(`wait`가 흡수한다).
 
@@ -1520,7 +1520,7 @@ Handover: <대상 워크트리의 인박스 절대 경로>; Base: <40자>; Test 
 사고 지시는 넣지 않는다.
 
 - `<병렬 문장>`은 `parallel_brief(parallel, host_of_agent(tuple.agent), BriefAt::Spec { command, key, sub })`의 글이다(8.15절). `command`는 아래의 실행 명령, `key`는 이 과제의 키, `sub`는 하위 배정인가다. `dispatch`는 돌려받은 글을 떼거나 바꿔 적지 않는다. Orca의 preamble이 "task가 요구하지 않으면 하위 에이전트나 helper worker를 쓰지 말라"고 지시하므로, 병렬 진행의 요청은 spec(TASK) 안에 있어야 worker에게 유효하다.
-- `<끝 문장>`은 하위 배정이 아니면 "끝나면 <실행 명령> done을 실행하고 출력된 본문으로 preamble의 worker_done을 한 번 보낸다"이고(리뷰 배정만 다르다. 리뷰어는 좌석이 `Reviewer`라 R-01에 걸리므로 8.9절의 끝맺음 "끝나면 Review folder의 `result.json`(모든 파일의 `review_status`, `conclusion`, `findings`)과 `report.md`를 채우고, snapshot 안에서 `<실행 명령> review check <KEY>`가 통과한 뒤 본문 `[리뷰] <KEY> | SHA <head> | 결론 accept|reject | high <n>`으로 preamble의 worker_done을 한 번 보낸다"를 적는다), 하위 배정이면 "커밋·lint·fullops done은 하지 않는다(부모가 한다). 맡은 범위를 끝내면 바꾼 파일 목록과 확인한 것을 본문에 적어 preamble의 worker_done을 한 번 보낸다"다.
+- `<끝 문장>`은 하위 배정이 아니면 "done에는 --lint를 붙인다. 끝나면 <실행 명령> done을 실행하고 출력된 본문으로 preamble의 worker_done을 한 번 보낸다"이고(리뷰 배정만 다르다. 리뷰어는 좌석이 `Reviewer`라 R-01에 걸리므로 8.9절의 끝맺음 "끝나면 Review folder의 `result.json`(모든 파일의 `review_status`, `conclusion`, `findings`)과 `report.md`를 채우고, snapshot 안에서 `<실행 명령> review check <KEY>`가 통과한 뒤 본문 `[리뷰] <KEY> | SHA <head> | 결론 accept|reject | high <n>`으로 preamble의 worker_done을 한 번 보낸다"를 적는다), 하위 배정이면 "커밋·lint·fullops done은 하지 않는다(부모가 한다). 맡은 범위를 끝내면 바꾼 파일 목록과 확인한 것을 본문에 적어 preamble의 worker_done을 한 번 보낸다"다.
 - **실행 명령**은 `messages::spec_command(host_of_agent(tuple.agent), <고정 위치 실행본의 절대 경로>)`가 정한다(A가 완성본을 둔다. 10.2절). 호스트가 `claude`면 `fullops`, 그 밖(모르는 agent 포함)이면 고정 위치 실행본의 절대 경로다(`fullops_store::fixed_bin()`을 `path_text`로 적은 것. `<홈>/.fullops/bin/fullops[.exe]`). 경로에 공백이 있으면 큰따옴표로 감싼다. 이유: Claude Code만 플러그인의 `bin/`을 도구 셸의 PATH에 넣는다(10.3절). 홈을 몰라 고정 위치를 정하지 못하면 `fullops`를 쓴다.
 - spec에서 실행 명령으로 적는 자리는 셋뿐이다: 끝 문장의 `<실행 명령> done`, 병렬 문장 끝의 하위 배정 문장에 든 `<실행 명령> dispatch <KEY> --brief …`와 `<실행 명령> done`(뒤의 둘은 `parallel_brief`가 채운다). 그 밖의 `fullops`(`fullops.toml`, 하위 배정 끝 문장의 "fullops done은 하지 않는다")는 이름이라 바꾸지 않는다. spec의 글을 통째로 찾아 바꾸지 않는다.
 - Windows의 Claude Code에서 맨 이름 `fullops`가 풀리는지는 세션에서 확인하지 못했다(미정-M1. PowerShell의 PATH 찾기는 확인했다. 10.3절). 풀리지 않으면 `spec_command`가 Windows에서 `claude`에도 절대 경로를 돌려주게 고친다(함수 하나).
@@ -1972,7 +1972,7 @@ fullops가 관리하는 세션(lead와 worker)은 나눌 수 있는 일을 서�
 
 - 호스트 서브에이전트에게는 파일 묶음을 겹치지 않게 나눠 주고, 호스트의 worktree 격리(Claude Code 서브에이전트의 격리 옵션, Workflow의 격리된 사본)는 쓰지 않는다. 격리된 사본의 변경은 부모 워크트리에 없어서 `changed()`·lint·`done`에 잡히지 않는다. 서로 다른 워크트리가 필요하면 표의 넷째 줄이다.
 - 같은 종류의 일을 동시에 여럿 돌리려면 역할(워크트리)을 늘린다(예: `dev1`, `dev2`). 역할당 인박스 하나와 과제명 파일을 만들지 않는다는 규칙(T-05, D-10)은 그대로다. 과제명 파일 병렬 배정(0.9.12에서 폐기)은 되살리지 않는다.
-- 리뷰와 테스트는 이 수단으로 늘리지 않는다. 독립 리뷰는 `review need`가 요구할 때 lead가 한 번 배정하고(8.9절) 테스트 범위는 `test_level`이 정한다.
+- 리뷰와 테스트는 이 수단으로 늘리지 않는다. 읽기 전용 리뷰를 맡길 수는 있지만 병합 전 독립 리뷰를 대신하지 않는다. 독립 리뷰는 `review need`가 요구할 때 lead가 한 번 배정하고(8.9절) 테스트 범위는 `test_level`이 정한다.
 
 **안내가 닿는 자리.** 문구는 `messages::parallel_brief(parallel: Parallel, host: Option<HostId>, at: BriefAt) -> String` 하나가 만든다(A가 완성본을 둔다). `BriefAt`은 `Session`(S-01과 `status`)과 `Spec { command, key, sub }`(dispatch의 spec. `command`는 8.5절의 실행 명령, `key`는 과제 키, `sub`는 하위 배정인가) 둘이다.
 

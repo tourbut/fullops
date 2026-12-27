@@ -28,18 +28,6 @@
 
 worker와 검토자는 동일한 규칙·정본 버전을 읽을 수 있어야 한다. 파일이 없거나 버전이 다르면 준비 커밋 또는 명시적인 스냅샷으로 먼저 일치시킨다. 규칙 변경 시 적용 기준을 다시 확인하고 필요한 검토를 수행한다. `fullops review check`는 이 Markdown 묶음의 내용·버전이나 테스트 성공을 자동 검증하지 않으므로 검토자가 보고서에 적용 기준과 근거를 남긴다.
 
-## 보존과 갱신
+## 출처
 
-setup은 없는 파일만 추가하고 기존 규칙·프로젝트 문서·인박스를 보존한다. 기존 레포의 규칙 개정과 연결 문서 갱신은 차이를 검토한 뒤 명시적으로 반영한다. `fullops.toml`의 `applied_version`은 `fullops init`을 다시 실행해도 바뀌지 않으며 이 묶음의 적용 여부를 증명하지 않는다. 실제 파일과 작업 기준 커밋을 확인한다.
-
-## 출처와 변경 범위
-
-원본: [ECC / Affaan Mustafa](https://github.com/affaan-m/ECC/tree/934195f955cf0da847d59fcd6f68856bce112d8b/rules/common), 커밋 `934195f955cf0da847d59fcd6f68856bce112d8b`.
-
-| 원본 파일 | FullOps에서의 변경 |
-|---|---|
-| [coding-style.md](https://github.com/affaan-m/ECC/blob/934195f955cf0da847d59fcd6f68856bce112d8b/rules/common/coding-style.md) | 한국어로 선별 재작성. 불변성·파일 크기·디렉터리 배치의 일률적인 강제를 제거한다. |
-| [testing.md](https://github.com/affaan-m/ECC/blob/934195f955cf0da847d59fcd6f68856bce112d8b/rules/common/testing.md) | 특정 에이전트·언어 예제와 일률적 80% 기준을 제외하고 프로젝트별 검증에 연결한다. |
-| [security.md](https://github.com/affaan-m/ECC/blob/934195f955cf0da847d59fcd6f68856bce112d8b/rules/common/security.md) | 특정 에이전트 호출을 제외하고 웹 전용 항목은 해당 공격 표면이 있는 경우 적용한다. |
-
-이 묶음은 FullOps에서 자체 관리하며 ECC upstream을 실행 시 내려받거나 자동 동기화하지 않는다. 복사·수정·재배포할 때 [ECC의 MIT 저작권·허가 고지](ECC-LICENSE.txt)를 함께 보존한다.
+출처와 바꾼 점, 저작권·허가 고지는 [ECC-LICENSE.txt](ECC-LICENSE.txt)에 있다. 복사·수정·재배포할 때 그 파일을 함께 보존한다.

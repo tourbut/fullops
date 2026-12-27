@@ -98,7 +98,7 @@ pub fn spec(input: &SpecInput) -> String {
         "끝나면 커밋하고 lint를 통과시킨 뒤 fullops done 없이 preamble의 worker_done을 한 번 보낸다(이 체크아웃에서 done은 거절된다)".to_string()
     } else {
         format!(
-            "끝나면 {command} done을 실행하고 출력된 본문으로 preamble의 worker_done을 한 번 보낸다"
+            "done에는 --lint를 붙인다. 끝나면 {command} done을 실행하고 출력된 본문으로 preamble의 worker_done을 한 번 보낸다"
         )
     };
     format!(

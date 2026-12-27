@@ -7,7 +7,7 @@ description: FullOps 레포에서 동작을 검증하거나 테스트 코드·�
 
 활성 레포(`.fullops/fullops.toml`이 있는 레포)에서만 쓴다. 표식이 없으면 `setup-fullops`를 안내한다. 어느 역할이든 동작 검증에 이 문서를 쓴다. tester 역할은 제품 코드를 고치지 않고 테스트 코드, 시나리오, 검증 증거만 만든다.
 
-명령 표기: 이 문서의 `fullops`는 Claude Code 세션에서 그대로 실행된다. Codex·grok·agy 세션에서는 고정 위치 실행본을 전체 경로로 부른다: `~/.fullops/bin/fullops`(Windows는 `%USERPROFILE%\.fullops\bin\fullops.exe`).
+명령 표기: Claude Code가 아니면 `fullops`를 전체 경로로 부른다: `~/.fullops/bin/fullops`(Windows는 `%USERPROFILE%\.fullops\bin\fullops.exe`).
 
 ## 범위
 
