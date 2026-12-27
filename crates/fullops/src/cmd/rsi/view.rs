@@ -107,6 +107,36 @@ pub(super) fn observe_cmd(
     }
 }
 
+/// 기본 브랜치에 이미 들어간 것으로 보이는데 레저에 제안이나 병합 전 진행으로 남은 과제의 알림. 상태는 고치지 않는다.
+fn finished(v: &Seen, tracks: &[Track]) -> Vec<String> {
+    let waiting = |i: &&Item| match i.status.as_str() {
+        "proposed" => true,
+        "started" => tracks.iter().any(|t| t.id == i.id && t.landed_at.is_none()),
+        _ => false,
+    };
+    let open: Vec<&Item> = v.ledger.items.iter().filter(waiting).collect();
+    let keys: Vec<(String, i64)> = open.iter().map(|i| (i.id.clone(), i.added_at)).collect();
+    let found = already_landed(&v.repo, &v.config, &keys);
+    let note = |i: &&Item| {
+        let (id, commit) = (&i.id, found.get(&i.id)?);
+        let next = match i.status.as_str() {
+            "proposed" => format!(
+                "끝난 일이면 `fullops rsi set {id} --status dropped --note \"<어느 커밋으로 끝났는지>\"`"
+            ),
+            _ if reported(&v.state, id) => format!("끝난 일이면 `fullops merge {id}`"),
+            _ => format!(
+                "끝난 일이면 `fullops rsi land {id} --sha {}`",
+                &commit[..12]
+            ),
+        };
+        Some(format!(
+            "{id}는 레저에 {}로 남았지만 기본 브랜치에 그 키의 커밋이 있습니다({commit}). {next}",
+            i.status
+        ))
+    };
+    open.iter().filter_map(note).collect()
+}
+
 /// `observe`·`tick`의 본문: 출력할 글과 JSON. `tick`이면 브레이크에 걸릴 때 멈춤을 돌려준다.
 pub(super) fn outlook(
     ctx: &Ctx,
@@ -207,6 +237,9 @@ pub(super) fn outlook(
         .iter()
         .filter(|i| i.status == "proposed" && i.kind == UPSTREAM)
         .collect();
+    for note in finished(&v, &tracks) {
+        v.signals.notes.push(note);
+    }
     if !reachable {
         v.signals.notes.push(format!("넘기지 않습니다: {NO_LEAD}"));
     }

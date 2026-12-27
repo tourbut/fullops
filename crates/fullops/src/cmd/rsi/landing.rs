@@ -208,6 +208,28 @@ fn lint_pass(repo: &Repo, state: &State, sha: &str) -> Option<String> {
     same.then_some(head)
 }
 
+/// 기본 브랜치에 이미 들어간 과제: 키마다 제목에 그 키가 있는 가장 새 커밋(`<SHA 앞 12자> <제목>`). git 기록만 읽는다.
+/// 가장 새 커밋이 배정·재오픈 준비나 되돌림이면 아직 들어가지 않은 것이다. `since`(유닉스 초)보다 앞선 커밋은 보지 않는다.
+/// shortcut: 제목만 본다(PR 하나만 들어간 과제도 나온다), 그래서 알리기만 하고 상태는 사람이 확인해 고친다
+pub(in crate::cmd) fn already_landed(
+    repo: &Repo,
+    config: &Config,
+    keys: &[(String, i64)],
+) -> BTreeMap<String, String> {
+    if keys.is_empty() {
+        return BTreeMap::new();
+    }
+    let commits = trunk(repo, &base_ref(repo, config)).unwrap_or_default();
+    let find = |(id, since): &(String, i64)| {
+        let commit = commits.iter().find(|c| c.time >= *since && c.titled(id))?;
+        let title = commit.title(id);
+        let open = ["fullops: 배정 준비", "fullops: 재오픈 준비", "Revert "];
+        let landed = !open.iter().any(|p| title.starts_with(p));
+        landed.then(|| (id.clone(), format!("{} {title}", &commit.sha[..12])))
+    };
+    keys.iter().filter_map(find).collect()
+}
+
 /// `rsi land --sha`로 적은 뒤 기본 브랜치가 달라져 그 기록으로 채택할 수 없는 이유. 적은 뒤에 올린 같은 과제의 커밋을 놓치지 않는다.
 pub(super) fn outdated(v: &Seen, id: &str, l: &Landed) -> Option<String> {
     let again = format!("`fullops rsi land {id} --sha <병합 커밋>`으로 다시 적습니다.");
@@ -250,10 +272,16 @@ impl TrunkCommit {
     /// 제목에 과제 키가 있는가. merge 커밋은 본문 첫 줄(GitHub의 PR 제목)도 제목으로 본다.
     /// 본문에서 언급만 한 커밋(릴리스 노트, 후속 과제)은 세지 않는다.
     pub(super) fn titled(&self, id: &str) -> bool {
+        !self.title(id).is_empty()
+    }
+
+    /// 과제 키가 있는 그 제목 줄. 없으면 빈 글이다.
+    fn title(&self, id: &str) -> &str {
         let mut lines = self.message.lines().filter(|l| !l.trim().is_empty());
         let subject = lines.next().unwrap_or_default();
-        names(subject, id)
-            || (subject.starts_with("Merge ") && lines.next().is_some_and(|l| names(l, id)))
+        let body = lines.next().filter(|_| subject.starts_with("Merge "));
+        let mut titles = [Some(subject), body].into_iter().flatten();
+        titles.find(|l| names(l, id)).unwrap_or_default().trim()
     }
 }
 

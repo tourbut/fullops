@@ -2065,7 +2065,7 @@ fullops가 관리하는 세션(lead와 worker)은 나눌 수 있는 일을 서�
 |---|---|---|
 | `rsi gate` | 브레이크를 본다. 넘길 곳(lead 주소, 또는 이 세션이 lead)도 판정할 진행 중 과제도 없으면 `no_lead`로 멈춘다(자동화가 세션을 띄우지 않는다) | 0 진행, 2 멈춤 |
 | `rsi tick [--dream]` | 브레이크를 보고 회차를 하나 적은 뒤 관찰한다. `next`(`judge`·`dream`·`propose`·`stop`), 예산, 진행 중 과제의 자리·판정·검사, 후보, 교훈, 구성요소별 최대 이득, lead 주소, 업스트림 제안(`upstream`). 넘길 곳이 없으면 `propose`를 내지 않고, 판정할 진행 중 과제도 없으면 회차를 적지 않는다(하루 회차 상한을 쓰지 않는다). 진행 중 과제에는 그 과제가 잡은 신호의 창 안 사건 수(`signal`, `count`)와 가설·완료 조건·메모를 붙이고, 현재 시각(`now`)을 함께 낸다(판정하려고 `observe`를 다시 부르지 않게). `--dream`이면 `next`가 `dream`일 때 같은 회차에서 `rsi dream`까지 하고 재료를 `dream.material`에 싣는다 | 0, 2 멈춤 |
-| `rsi observe [--all \| <ID>]` | `tick`과 같은 관찰. 회차를 적지 않는다. `--all`은 닫힌 과제까지, `<ID>`는 닫힌 것을 포함해 그 과제와 사건 줄만 | 0 |
+| `rsi observe [--all \| <ID>]` | `tick`과 같은 관찰. 회차를 적지 않는다. `--all`은 닫힌 과제까지, `<ID>`는 닫힌 것을 포함해 그 과제와 사건 줄만. 제안이나 병합 전 진행으로 남았는데 기본 브랜치에 그 키의 커밋이 있는 과제는 알림으로 낸다(`tick`도 같다. 상태는 고치지 않는다) | 0 |
 | `rsi export [<파일>]` | 기록 폴더(`<git-common-dir>/fullops/rsi`) 안 파일의 원문을 그대로 낸다(기본 `ledger.jsonl`). 폴더 밖은 거절한다. 적지 않는다 |
 | `rsi add --kind improve\|feature\|prune\|upstream --title --hypothesis --done-when [--signal] [--component] [--handoff]` | 레저에 제안 `RSI-<n>`(그대로 과제 키)을 적는다. 반증·악화·무효로 닫힌 가설과 같은 뜻의 글(글자 2-gram 자카드 0.6 이상), 레저가 잡고 있는 신호는 거절. `upstream`은 fullops 업스트림 제안이다: 원인이 실행본에 내장된 자산(지시서 양식, 기본 지침)이라 이 레포에서 고칠 수 없다. `--component`가 내장 양식의 레포 사본(`templates/handover.md`)이면 종류를 `upstream`으로 바꿔 적는다. `--handoff`면 이어서 `rsi handoff`를 한다(`--to`·`--self`·`--why`도 받는다. 업스트림 제안은 적기만 한다). 넘기기가 멈추면 제안은 남고 그 종료 코드다. 보내지 못하면 다시 부를 때 제안이 겹치므로 4가 아니라 1로 끝내고 `rsi handoff <ID>`를 알린다 | 0, 1, 2 |
 | `rsi handoff <ID> [--to <주소>\|--self] [--why "…"]` | lead 세션(열린 lead Run의 세션 핸들, 없으면 `[rsi] lead`)에 `orchestration send --type handoff`로 과제 본문을 보내고 시작으로 적는다. 보내지 못하면 적지 않는다. 주소가 없으면 `no_lead`, 업스트림 제안이면 `upstream`으로 거절한다. `--why`는 선택 근거이고 과제 선택 권한이 켜져 있으면 필수다(없으면 종료 1) | 0, 1, 2, 4 |
@@ -2784,6 +2784,7 @@ Claude Code 등록을 exec form으로 고른 이유는 셋이다. (1) Git Bash�
   | Git Bash | Windows에서 Claude Code 등록이 shell form일 때만(10.4절의 대안) Git Bash의 유무 | 없으면 "hook이 돌지 않는다" |
   | 레포 | `fullops.toml` 검증, `state.json` 읽기, Git 공용 디렉터리가 네트워크·동기화 폴더에 있는지, `.fullops/` 아래에 무시 목록에 있으면서 추적되는 파일이 있는지(`git ls-files -ci --exclude-standard -- .fullops`. 수와 앞의 다섯 개를 내고 `git rm --cached`를 안내한다), `AGENTS.md`·`CLAUDE.md`·`GEMINI.md`에 관리 블록이 한 쌍의 표식으로 있는지(없으면 `init`을, 깨졌으면 표식을 고친 뒤 `init`을 안내한다. 블록의 글이 지금 판과 같은지는 보지 않는다), 옛 자리 레포인지(13.6절. 비활성 레포의 행에 안내를 낸다) | 오류와 알림 |
   | 메모 | 활성 레포에서 메모 위생 세 가지(6.1.6절) | 경고가 있다. 처음 10건과 나머지 건수, `merge`가 정리 과제 행을 더한다는 안내 |
+  | PLANS 행 | 활성 레포에서 대기·진행으로 열린 행 가운데 기준 브랜치에 이미 들어간 것: 제목에 그 키가 있는 가장 새 커밋(배정·재오픈 준비와 되돌림이면 아니다)이나 통합된 완료 보고. 일하고 있거나 결정·배포를 기다리는 과제와 보류한 행은 뺀다 | 있으면 10건까지 보이고 `plan set`을 안내한다. 표는 고치지 않는다 |
   | hook 실행 | 최근 24시간 추적의 오류·시간 초과 수, 추적과 `seen` 표식이 없는 최근 세션 수 | 0이 아니다 |
   | 사용량 기록 | 활성 레포에서 `usage/` 날 파일 수와 처음·마지막 날(6.2.4절) | 알리지 않는다(쌓이는지 보는 줄이다) |
   | 폐쇄망 | `FULLOPS_OFFLINE` 값 | 켜져 있으면 "설치의 네트워크 단계를 건너뛴다" |

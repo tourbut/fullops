@@ -1,14 +1,15 @@
 //! `fullops doctor`: 설치와 레포 상태 점검(설계 10.6절의 표). 네트워크 없이 본다. 활성 레포가 아니어도 설치 항목은 본다.
 //! 호스트 CLI에는 `--version`과 목록 조회만 부르고 호스트의 설정 파일은 읽기만 한다.
 
-use super::install;
+use super::{board, install, rsi};
 use crate::assets;
 use crate::cli::{self, CliError, Ctx, EXIT_OK};
 use fullops_core::deps::ALL_HOSTS;
 use fullops_core::layout;
 use fullops_core::memo::{self, Issue};
 use fullops_core::model::{
-    Config, HostId, Known, Parallel, RoleId, TraceLine, path_text, same_path,
+    ArchiveLine, Config, HostId, Known, Parallel, PlanRow, PlanStatus, RoleId, TaskKey, TraceLine,
+    WorkOutcome, path_text, same_path,
 };
 use fullops_ext::{Git, GitCli, hosts};
 use serde_json::{Value, json};
@@ -16,6 +17,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const DAY: i64 = 24 * 60 * 60;
+/// 한 번에 보이는 낡은 `PLANS.md` 행의 수.
+const PLAN_SHOW: usize = 10;
 
 /// 글에서 처음 나오는 `a.b.c` 버전.
 fn version_of(text: &str) -> Option<(u64, u64, u64)> {
@@ -706,6 +709,75 @@ fn memo_row(report: &mut Report, ctx: &Ctx) {
     report.item("메모", format!("경고 {}건", issues.len()), notes);
 }
 
+/// 이미 기준 브랜치에 들어갔는데 `PLANS.md`에 대기·진행으로 남은 행. 기록과 git만 보고 표는 고치지 않는다.
+/// 결정·배포를 기다리거나 일하고 있는 과제(`board::rows`에 자리가 있는 키)와 보류한 행은 뺀다.
+fn plan_row(report: &mut Report, ctx: &Ctx) {
+    let (Ok(repo), Ok(config)) = (ctx.repo(), ctx.config()) else {
+        return;
+    };
+    let plan = fullops_store::read_plan(repo, assets::PLANS_MD)
+        .yes()
+        .unwrap_or_default();
+    let state = fullops_store::read_state(repo).yes().unwrap_or_default();
+    let archive = fullops_store::read_archive(repo).yes().unwrap_or_default();
+    let busy = board::rows(&state, &plan, &|_| false);
+    let open: Vec<&PlanRow> = plan
+        .rows
+        .iter()
+        .filter(|r| match &r.status {
+            PlanStatus::Ready => true,
+            PlanStatus::Other(_) => !fullops_core::plan::closed(&r.status),
+            _ => false,
+        })
+        .filter(|r| !busy.iter().any(|b| b.key == r.key))
+        .collect();
+    let keys: Vec<(String, i64)> = open.iter().map(|r| (r.key.to_string(), 0)).collect();
+    let commits = rsi::already_landed(repo, config, &keys);
+    let reported = |key: &TaskKey| {
+        let last = state
+            .completions
+            .iter()
+            .filter(|c| c.key.as_ref() == Some(key))
+            .max_by_key(|c| c.received_at);
+        match last {
+            Some(c) => {
+                c.outcome == WorkOutcome::Succeeded
+                    && rsi::landed_time(repo, &config.base, c).is_some()
+            }
+            None => archive.iter().any(
+                |l| matches!(l, ArchiveLine::Task(t) if &t.key == key && t.landed_at.is_some()),
+            ),
+        }
+    };
+    // 옮겨 적은 커밋을 찾는 확인은 느리다: 보일 만큼 찾으면 멈춘다
+    let mut notes: Vec<String> = open
+        .iter()
+        .filter_map(|r| {
+            let commit = commits.get(r.key.as_str()).map(|c| format!("커밋 {c}"));
+            let why = commit.or_else(|| reported(&r.key).then(|| "완료 보고 기록".into()))?;
+            Some(format!("{}({}번째 줄): {why}", r.key, r.line))
+        })
+        .take(PLAN_SHOW)
+        .collect();
+    let detail = format!(
+        "열린 행 {}개, 이미 들어간 것으로 보이는 행 {}개{}",
+        open.len(),
+        notes.len(),
+        if notes.len() == PLAN_SHOW {
+            " 이상"
+        } else {
+            ""
+        }
+    );
+    if !notes.is_empty() {
+        notes.push(
+            "기준 브랜치에 이미 들어간 과제로 보인다. 확인하고 끝났으면 `fullops plan set <KEY> --status 완료`로 고친다(자동으로 고치지 않는다)."
+                .to_string(),
+        );
+    }
+    report.item("PLANS 행", detail, notes);
+}
+
 fn hook_row(report: &mut Report, dirs: &[PathBuf], sessions: &[(PathBuf, Value)]) {
     let since = fullops_store::now() - DAY;
     let mut errors = 0;
@@ -818,6 +890,7 @@ pub fn run(ctx: &Ctx, mut parser: lexopt::Parser) -> Result<u8, CliError> {
     }
     if active {
         memo_row(&mut report, ctx);
+        plan_row(&mut report, ctx);
         hook_row(&mut report, &dirs, &sessions);
     }
     if let Ok(repo) = ctx.repo() {
