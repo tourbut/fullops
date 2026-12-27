@@ -27,14 +27,32 @@ pub fn ref_sha(repo: &Repo, name: &str) -> Option<Sha> {
     })
 }
 
+fn cached(repo: &Repo) -> Option<Cached> {
+    let path = repo.shared().join("approval.json");
+    fullops_store::read_json(&path).yes().flatten()
+}
+
+/// `policy`가 git을 부르지 않는가: 기억해 둔 것이 기본 브랜치의 끝 커밋과 맞거나, 읽을 기본 브랜치가 없다.
+pub fn settled(repo: &Repo, config: &Config) -> bool {
+    let tip = ref_sha(repo, &config.base_ref());
+    tip.is_none_or(|tip| cached(repo).is_some_and(|c| c.sha == tip))
+}
+
+pub struct Merged {
+    pub policy: Option<Policy>,
+    /// git이 기본 브랜치의 설정을 답하지 못했고 기억해 둔 것도 없다.
+    pub unread: bool,
+}
+
 /// 작업 트리와 기본 브랜치의 `[approval]`을 합친 것. 기본 브랜치를 읽지 못하면 마지막으로 읽은 것을 쓰고, 그것도 없으면 `pass`를 듣지 않는다.
+/// git이 답하지 못해 절이 있는지조차 모르면 빈 절이 있는 것으로 본다: 뻔한 명령은 막는다.
 pub fn policy(
     repo: &Repo,
     config: &Config,
     show: impl FnOnce(&Sha) -> Known<Option<String>>,
-) -> Option<Policy> {
-    let path = repo.shared().join("approval.json");
-    let cached = fullops_store::read_json::<Cached>(&path).yes().flatten();
+) -> Merged {
+    let mut unread = false;
+    let cached = cached(repo);
     let tip = ref_sha(repo, &config.base_ref());
     let mut own = config.approval.clone();
     let base = match (cached, tip) {
@@ -45,12 +63,15 @@ pub fn policy(
                     fullops_store::parse_config(&text).ok().map(|c| c.approval)
                 }
                 Known::Yes(None) => Some(None),
-                Known::Unknown(_) => None,
+                Known::Unknown(_) => {
+                    unread = cached.is_none();
+                    None
+                }
             };
             match (read, cached) {
                 (Some(policy), _) => {
                     let now = Cached { sha: tip, policy };
-                    let _ = fullops_store::write_json(&path, &now);
+                    let _ = fullops_store::write_json(&repo.shared().join("approval.json"), &now);
                     now.policy
                 }
                 (None, Some(cached)) => cached.policy,
@@ -62,7 +83,13 @@ pub fn policy(
         }
         (cached, None) => cached.and_then(|c| c.policy),
     };
-    Policy::with_base(own, base)
+    if unread {
+        own.get_or_insert_default();
+    }
+    Merged {
+        policy: Policy::with_base(own, base),
+        unread,
+    }
 }
 
 /// 그 커밋의 `fullops.toml` 글.
@@ -116,7 +143,7 @@ fn candidates(root: &Path) -> Vec<String> {
 /// 지금 듣는 `[approval]`: 작업 트리와 기본 브랜치의 것을 합친 것이다.
 pub fn current(repo: &Repo, config: &Config) -> Option<Policy> {
     let git = GitCli::cli(repo.root.clone());
-    policy(repo, config, |sha| show(&git, sha))
+    policy(repo, config, |sha| show(&git, sha)).policy
 }
 
 /// `[approval]`이 없는 레포에 무엇을 적을지 알린다. 있으면 `None`이다.

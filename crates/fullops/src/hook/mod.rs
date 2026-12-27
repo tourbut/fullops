@@ -1,4 +1,4 @@
-//! hook 진입(설계 7.1절). 종료 코드는 항상 0이고 판정은 stdout JSON으로만 낸다. 죽거나 시간이 넘으면 통과가 된다.
+//! hook 진입(설계 7.1절). 종료 코드는 항상 0이고 판정은 stdout JSON으로만 낸다. 죽거나 시간이 넘으면 통과가 된다(예외는 `HELD`).
 //! `fullops hook`은 프로세스의 작업 디렉터리를 쓰지 않는다. 레포를 찾는 기준은 입력의 `cwd`다.
 
 pub mod changes;
@@ -11,12 +11,13 @@ mod host_grok;
 
 use fullops_core::messages;
 use fullops_core::model::{
-    Caps, Dialect, EditOp, EventKind, HookInput, HostId, Intent, SessionId, ToolCall, ToolKind,
-    TraceLine, Verdict, caps_of,
+    Caps, Dialect, EditOp, EventKind, HookInput, HostId, Intent, RuleTrace, SessionId, ToolCall,
+    ToolKind, TraceLine, Verdict, caps_of,
 };
 use fullops_core::rules::{Outcome, Scene, decide_in, start_skill};
 use fullops_store::Repo;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -52,12 +53,16 @@ pub trait Host {
 
 /// 호스트 인자로 어댑터를 고른다. 인자만 본다(입력 모양으로 가리지 않는다). 그 밖의 값은 `None`이다.
 pub fn host_for(arg: &str) -> Option<Box<dyn Host>> {
-    Some(match HostId::parse(arg)? {
+    HostId::parse(arg).map(host_of)
+}
+
+fn host_of(id: HostId) -> Box<dyn Host> {
+    match id {
         HostId::Claude => Box::new(host_claude::Claude),
         HostId::Codex => Box::new(host_codex::Codex),
         HostId::Grok => Box::new(host_grok::Grok),
         HostId::Agy => Box::new(host_agy::Agy),
-    })
+    }
 }
 
 // ── 어댑터가 함께 쓰는 것 ─────────────────────────────────────
@@ -209,14 +214,21 @@ fn parse_args(args: &[OsString]) -> Option<HookArgs> {
 /// 출력은 한 번만 쓴다. 감시 스레드와 본 흐름 가운데 먼저 쓴 쪽이 이긴다.
 static WRITTEN: Mutex<bool> = Mutex::new(false);
 
-fn emit(text: &str) {
+/// 이번 글을 썼으면 참이다.
+fn emit(text: &str) -> bool {
     let mut written = WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
-    if !*written {
-        let mut stdout = std::io::stdout().lock();
-        let _ = stdout.write_all(text.as_bytes());
-        let _ = stdout.flush();
-        *written = true;
+    if *written {
+        return false;
     }
+    let mut stdout = std::io::stdout().lock();
+    let _ = stdout.write_all(text.as_bytes());
+    let _ = stdout.flush();
+    *written = true;
+    true
+}
+
+fn answered() -> bool {
+    *WRITTEN.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// 내부 기한(밀리초). 이벤트를 알기 전에는 가장 긴 값이다. `--event`가 있으면 stdin을 읽기 전에 그 이벤트의 값으로 낮춘다.
@@ -241,6 +253,7 @@ fn deadline_ms(event: EventKind) -> u64 {
 }
 
 /// 오류와 시간 초과를 추적에 남길 때 필요한 것. 레포를 찾은 뒤에 채운다.
+#[derive(Clone)]
 struct Running {
     repo: Repo,
     sid: SessionId,
@@ -250,6 +263,31 @@ struct Running {
 }
 
 static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
+
+/// 잠금을 쥔 채 파일을 쓰지 않도록 베껴 준다.
+fn running() -> Option<Running> {
+    RUNNING.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// 내부 기한을 넘기면 통과 대신 낼 거부의 사유(규칙별). 막을 명령으로 읽었지만 확인이 끝나지 않은 동안만 있다.
+static HELD: Mutex<BTreeMap<&'static str, String>> = Mutex::new(BTreeMap::new());
+
+fn hold(rule: &'static str, reason: Option<String>) {
+    let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+    match reason {
+        Some(reason) => held.insert(rule, reason),
+        None => held.remove(rule),
+    };
+}
+
+fn held() -> Option<Verdict> {
+    let held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+    let (rule, reason) = held.first_key_value()?;
+    Some(Verdict::Deny {
+        rule,
+        reason: reason.clone(),
+    })
+}
 
 fn trace_line(host: HostId, event: EventKind, started: Instant, err: Option<&str>) -> TraceLine {
     TraceLine {
@@ -268,33 +306,71 @@ fn trace_line(host: HostId, event: EventKind, started: Instant, err: Option<&str
     }
 }
 
-fn trace_error(kind: &str) {
-    let running = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(run) = running.as_ref() {
-        let line = trace_line(run.host, run.event, run.started, Some(kind));
-        fullops_store::append_trace(&run.repo, &run.sid, &line);
+fn trace_error(kind: &str, verdict: Option<&Verdict>) {
+    if let Some(run) = running() {
+        let rules: Vec<RuleTrace> = match verdict {
+            Some(Verdict::Deny { rule, .. }) => vec![RuleTrace {
+                id: rule.to_string(),
+                verdict: "deny".into(),
+                fp: None,
+            }],
+            _ => Vec::new(),
+        };
         crate::usage::hook(
             &run.repo,
             run.host,
             run.event.as_str(),
-            None,
-            &[],
+            verdict,
+            &rules,
             Some(kind),
         );
+        let line = TraceLine {
+            rules,
+            ..trace_line(run.host, run.event, run.started, Some(kind))
+        };
+        fullops_store::append_trace(&run.repo, &run.sid, &line);
     }
 }
 
-/// 감시 스레드: 내부 기한을 넘으면 아직 출력이 없을 때 통과를 쓰고 끝낸다.
-fn watch(pass: &'static str, started: Instant) {
+/// 기한을 넘긴 것을 알리는 글을 기다리는 한도. 세션 잠금(`HOOK_WAIT`)보다 길고, 더해도 등록 타임아웃보다 짧다.
+const NOTICE_WAIT: Duration = Duration::from_millis(400);
+
+/// PreToolUse가 기한을 넘겼을 때 막을 명령인지 마저 읽게 두는 시간.
+const READ_GRACE: Duration = Duration::from_millis(500);
+
+/// 감시 스레드: 내부 기한을 넘으면 아직 출력이 없을 때 걸어 둔 거부를, 없으면 통과를 쓰고 끝낸다.
+fn watch(host: HostId, pass: &'static str, started: Instant) {
     std::thread::spawn(move || {
-        loop {
+        while (started.elapsed().as_millis() as u64) < DEADLINE_MS.load(Ordering::Relaxed) {
             std::thread::sleep(Duration::from_millis(25));
-            if started.elapsed().as_millis() as u64 >= DEADLINE_MS.load(Ordering::Relaxed) {
-                emit(pass);
-                trace_error("timeout");
-                std::process::exit(0);
-            }
         }
+        let mut late = held();
+        // 멈췄다 깨어난 직후면 명령을 아직 읽지 못했을 수 있다. 등록 타임아웃까지 여유가 있는 이벤트에서만 잠깐 더 본다
+        let read_by = Instant::now() + READ_GRACE;
+        while late.is_none()
+            && !answered()
+            && Instant::now() < read_by
+            && running().is_some_and(|run| run.event == EventKind::PreToolUse)
+        {
+            std::thread::sleep(Duration::from_millis(10));
+            late = held();
+        }
+        let mut notice = None;
+        if late.is_none() && !answered() {
+            // 파일이 멈춰도 답이 늦지 않게 따로 쓴다
+            let (done, wait) = std::sync::mpsc::channel();
+            std::thread::spawn(move || done.send(notice_once(host, "timeout")));
+            notice = wait.recv_timeout(NOTICE_WAIT).ok().flatten();
+            late = held();
+        }
+        let wrote = match (&late, notice) {
+            (Some(deny), _) => emit(&host_of(host).encode(EventKind::PreToolUse, deny)),
+            (None, Some(text)) => emit(&text),
+            (None, None) => emit(pass),
+        };
+        // 본 흐름이 먼저 답했으면 걸어 둔 거부는 나가지 않았다
+        trace_error("timeout", late.as_ref().filter(|_| wrote));
+        std::process::exit(0);
     });
 }
 
@@ -566,30 +642,29 @@ fn handle(args: &HookArgs, started: Instant) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// 같은 오류 종류는 세션당 한 번 사용자에게 알린다(낼 수 있는 호스트와 이벤트에서만. 설계 7.8절).
-fn warn_once(args: &HookArgs, kind: &str) {
-    let running = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(run) = running.as_ref() else {
-        return;
-    };
+/// 같은 오류 종류는 세션당 한 번 사용자에게 알린다(낼 수 있는 호스트와 이벤트에서만. 설계 7.8절). 이미 알렸으면 `None`이다.
+fn notice_once(host: HostId, kind: &str) -> Option<String> {
+    let run = running()?;
     let key = format!("hook-error:{kind}");
     let fresh = fullops_store::update_session(&run.repo, &run.sid, fullops_store::HOOK_WAIT, |s| {
         s.notice(&key)
     });
-    if fresh.is_ok_and(|fresh| fresh) {
+    fresh.is_ok_and(|fresh| fresh).then(|| {
         let text = format!("hook 오류({kind})로 이번 판정을 건너뛰었다. `fullops why`로 확인한다");
-        emit(&args.host.encode(run.event, &Verdict::Warn(text)));
-    }
+        host_of(host).encode(run.event, &Verdict::Warn(text))
+    })
 }
 
 fn answer(args: &[OsString], started: Instant) {
     let Some(args) = parse_args(args) else {
-        return emit(EMPTY);
+        emit(EMPTY);
+        return;
     };
     // grok이 다른 호스트의 등록 파일을 읽어 실행한 경우다. grok의 판정은 `hook grok` 등록 하나만 낸다
     let other_host = matches!(args.host.id(), HostId::Claude | HostId::Codex);
     if other_host && std::env::var_os("GROK_HOOK_EVENT").is_some() {
-        return emit(EMPTY);
+        emit(EMPTY);
+        return;
     }
     // stdin을 읽기 전에 정해지므로 감시 스레드, 해석 실패, panic 처리가 같은 글을 쓴다
     let pass = args.host.pass(args.event.as_deref());
@@ -597,7 +672,8 @@ fn answer(args: &[OsString], started: Instant) {
     if let Some(event) = args.event.as_deref().and_then(EventKind::parse) {
         DEADLINE_MS.store(deadline_ms(event), Ordering::Relaxed);
     }
-    watch(pass, started);
+    let host = args.host.id();
+    watch(host, pass, started);
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handle(&args, started)));
     let failed = match result {
         Ok(Ok(())) => None,
@@ -605,8 +681,10 @@ fn answer(args: &[OsString], started: Instant) {
         Err(_) => Some("panic"),
     };
     if let Some(kind) = failed {
-        trace_error(kind);
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| warn_once(&args, kind)));
+        trace_error(kind, None);
+        if let Ok(Some(text)) = std::panic::catch_unwind(|| notice_once(host, kind)) {
+            emit(&text);
+        }
     }
     emit(pass);
 }

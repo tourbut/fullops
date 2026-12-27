@@ -168,10 +168,32 @@ pub struct Sandbox {
 
 impl Drop for Sandbox {
     fn drop(&mut self) {
+        // hook이 시간을 넘겨 낸 답과 규칙의 판정은 출력만으로 가를 수 없다: 떨어진 시험에는 추적을 함께 보인다
+        if std::thread::panicking() {
+            for line in timeouts(&self.root) {
+                eprintln!("시간을 넘긴 hook: {line}");
+            }
+        }
         if std::env::var_os("FULLOPS_TEST_KEEP").is_none() {
             let _ = std::fs::remove_dir_all(&self.root);
         }
     }
+}
+
+/// `dir` 아래 추적 파일(`trace/<세션>.jsonl`)에서 시간을 넘긴 줄.
+fn timeouts(dir: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            found.extend(timeouts(&path));
+        } else if dir.ends_with("trace") {
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            let late = text.lines().filter(|l| l.contains(r#""err":"timeout""#));
+            found.extend(late.map(str::to_string));
+        }
+    }
+    found
 }
 
 impl Sandbox {

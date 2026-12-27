@@ -14,6 +14,20 @@ fn arg(args: &[String], i: usize) -> &str {
     args.get(i).map_or("", String::as_str)
 }
 
+/// 막을 명령으로 읽었지만 기한 안에 확인을 끝내지 못했을 때(T-20, T-21).
+pub fn late(what: &str) -> String {
+    format!(
+        "`{what}`: 확인할 시간이 모자라 막았다. 명령은 실행되지 않았다. 다음: 같은 명령을 다시 실행한다"
+    )
+}
+
+/// T-21: 기본 브랜치의 승인 설정을 읽지 못했을 때의 까닭. `why`는 승인 기록을 본 결과다.
+pub fn unread(why: &str) -> String {
+    format!(
+        "기본 브랜치의 승인 설정을 읽지 못했다. 같은 명령을 먼저 다시 실행하고, 그래도 막히면 사람의 승인 기록으로 통과한다({why})"
+    )
+}
+
 /// 규칙 ID의 사유 문구. 이 파일이 맡지 않는 ID면 `None`이다. `args`는 그 검사가 넘긴 값이다.
 pub fn reason(id: &str, args: &[String]) -> Option<String> {
     let a = |i| arg(args, i);

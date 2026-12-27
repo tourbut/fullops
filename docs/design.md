@@ -8,12 +8,12 @@
 
 ## 1. 요지
 
-1. 실행 파일은 `fullops` 하나다. 호스트 hook과 CLI가 같은 바이너리다. hook은 이벤트당 프로세스 하나이고 종료 코드는 항상 0이며 판정은 stdout JSON으로만 낸다. 죽거나 시간이 넘으면 통과가 된다. 통과의 글은 호스트와 이벤트가 정한다(대부분 `{}`이고 agy의 PreToolUse와 Stop은 `decision`이 든 객체다. 7.2절).
+1. 실행 파일은 `fullops` 하나다. 호스트 hook과 CLI가 같은 바이너리다. hook은 이벤트당 프로세스 하나이고 종료 코드는 항상 0이며 판정은 stdout JSON으로만 낸다. 죽거나 시간이 넘으면 통과가 된다(시간이 넘은 것은 T-20·T-21만 다르다. 7.1절). 통과의 글은 호스트와 이벤트가 정한다(대부분 `{}`이고 agy의 PreToolUse와 Stop은 `decision`이 든 객체다. 7.2절).
 2. 배정·대기·완료 준비·병합은 `fullops` 명령이 Orca와 git을 감싸고, 같은 명령이 상태를 쓴다. hook은 감싼 경로 밖의 배정(날것 `worker-start`, 터미널 주입)만 막는다. worker의 완료 전송은 Orca preamble의 `worker_done` 명령을 그대로 쓴다. 날것 `worker_done`과 날것 `git merge`·`git push`는 인정한다. 조율자를 깨우는 일은 Orca에 맡기고 겹쳐서 폴링하지 않는다(8.6절).
 3. 등록하는 hook은 SessionStart, UserPromptSubmit, PreToolUse, Stop, StopFailure 다섯이다. StopFailure는 Claude Code와 grok에만 있고, agy는 UserPromptSubmit과 StopFailure가 없어 셋만 등록한다(7.2절). PostToolUse·PostToolUseFailure·SessionEnd와 agy의 PreInvocation·PostInvocation은 등록하지 않는다. 도구 호출당 `fullops` 프로세스는 최대 1개다. 호스트가 hook 명령을 실행하려고 스스로 띄우는 셸(Codex의 `cmd.exe /C`와 로그인 셸, agy의 `cmd /c`와 `sh -c`)은 호스트의 일이라 이 수에 넣지 않는다(2.2절과 12.4절의 측정도 `fullops` 프로세스 기준이다). Claude Code와 grok의 hook은 셸을 거치지 않고 바이너리를 직접 실행한다(10.4절).
 4. 사람이 읽고 고치는 레포 문서(`PLANS.md`, 인박스, 규칙, 산출물)는 1.24.0의 자리와 어휘를 유지한다. 기계 상태는 Git 공용 디렉터리의 JSON 파일 하나(`state.json`)에 잠금과 원자 교체로 쓴다. 과제 단계와 통합 여부는 저장하지 않고 계산한다.
 5. 활성 표식은 `.fullops/fullops.toml`이다(2.1.0부터. 2.0.x까지는 `.fullops-squad/fullops.toml`이었고 `fullops migrate --layout`이 옮긴다. 13.6절). Python판(`.fullops-squad/fullops.json`)과 표식이 달라 한 PC에 두 플러그인이 함께 있어도 서로 간섭하지 않는다. 전환은 레포 단위다.
-6. 판정 규칙은 정적 표 하나가 정본이다(7.5절). 모르는 사실은 통과다. 막는 예외는 정책 오류 하나다.
+6. 판정 규칙은 정적 표 하나가 정본이다(7.5절). 모르는 사실은 통과다. 막는 예외는 정책 오류와, 막을 명령으로 읽었지만 확인을 끝내지 못한 T-20·T-21이다(7.8절).
 7. v1에서 빼는 것: 이슈 자동 모드, 섀도 판정, 긴 출력 줄이기, `lint_tune`, HTML 현황판, 웹·Unity 조작 테스트 도구, OCR CLI와 그 delegate 스킬, `session_cache`.
 8. 호스트는 넷이다: Claude Code, Codex, Grok Build(`grok`), Antigravity CLI(`agy`). 네 호스트 모두 hook이 돈다. 계약이 달라 어댑터와 등록 파일이 호스트마다 따로 있고, 호스트가 못 하는 것(grok은 세션 시작과 프롬프트 때 모델에게 글을 줄 수 없다. agy는 프롬프트 이벤트가 없다)은 능력 표 `Caps`로 나타내 닿지 않는 안내를 내지 않는다(7.2절). `fullops install` 하나가 PATH에 있는 호스트마다 fullops 플러그인과 hook을 등록하고 의존 플러그인·스킬을 설치한다(10.3절). 문서와 설치본으로만 확인하고 세션에서 보지 못한 것은 미정-M10·M11이다.
 9. 의존 목록은 패키지에 실린 선언 파일 `deps.toml` 하나다(10.7절). 목록이 바뀌면 이 파일만 바뀐다.
@@ -28,7 +28,7 @@
 | # | 목표 | 확인 방법 |
 |---|---|---|
 | G1 | 1.24.0과 같은 상황에서 같은 판정(통과·안내·경고·거부·차단)을 내고, 흐름이 사람 없이 같거나 더 멀리 이어진다 | 12절 비교 |
-| G2 | hook 오류·시간 초과·잠금 실패·Orca 장애가 작업을 막지 않는다 | 장애 주입 시나리오 |
+| G2 | hook 오류·시간 초과·잠금 실패·Orca 장애가 작업을 막지 않는다(예외는 7.8절) | 장애 주입 시나리오 |
 | G3 | 무관한 도구 호출은 git·Orca 프로세스 0개, 파일 쓰기 0회로 끝난다. 예외는 셋이다: 세션에서 그 이벤트의 첫 호출이 남기는 실행 표식 하나, 프롬프트 이벤트가 없는 호스트(agy)에서 사용자 입력이 바뀐 뒤 첫 호출이 쓰는 세션 파일 한 번(7.5절 "프롬프트 이벤트가 없는 호스트"), 사용량 기록 한 줄(6.2.4절. 읽지 않고 `O_APPEND` 한 번) | `cargo xtask bench`의 프로세스 수 |
 | G4 | hook과 흐름 명령이 실행 중 Python·Node를 쓰지 않는다. 예외는 둘이다: `fullops install`의 사용자 스킬 설치 단계가 부르는 `npx`, 그리고 `fullops-motion` 스킬의 `render.mjs`(영상을 렌더할 때 사람이나 에이전트가 `node`로 직접 실행한다. hook과 CLI는 부르지 않는다)(14절) | 배포본의 `.py`·`.js`·`.cjs`·`.mjs`가 `skills/fullops-motion/render.mjs` 하나뿐이다(Orca 패널 제외). `xtask dist`가 검사한다 |
 | G5 | 어떤 차단이든 규칙 ID와 탈출구가 문구에 있고, 사후에 `fullops why`로 확인할 수 있다 | 시나리오 단언 |
@@ -745,7 +745,7 @@ for f in sorted(glob.glob(sys.argv[1] + '/fullops/usage/*.jsonl')):  # 인자: g
 - `fullops`를 인자 없이 실행하면 stdout에 아무것도 쓰지 않고 사용법을 stderr에 낸 뒤 종료 코드 0으로 끝낸다. 이유: 등록 파일의 `args`를 이해하지 못하는 호스트가 실행 파일만 부르는 경우에도 빈 출력과 종료 코드 0(모든 확인된 호스트에서 통과)이 되게 한다.
 
 ```
-1. 감시 스레드를 띄운다. 내부 기한을 넘으면 아직 출력이 없을 때 통과를 쓰고 exit(0) 한다.
+1. 감시 스레드를 띄운다. 내부 기한을 넘으면 아직 출력이 없을 때 걸어 둔 거부를, 없으면 통과를 쓰고 exit(0) 한다.
 2. stdin(최대 8MB)을 읽어 host::decode 한다. 실패하면 통과를 낸다.
 3. cwd에서 위로 올라가며 ".git"(디렉터리 또는 "gitdir:" 파일)과 ".fullops/fullops.toml"을 찾는다.
    git 프로세스는 띄우지 않는다. 표식이 없으면 통과를 내고 끝낸다(추적도 쓰지 않는다).
@@ -777,6 +777,7 @@ for f in sorted(glob.glob(sys.argv[1] + '/fullops/usage/*.jsonl')):  # 인자: g
 
 **구현 묶음이 정한 것**(2026-11-14. 건별 근거는 `docs/design-changes.md` 7절).
 
+- **걸어 둔 거부**(`Facts::hold`). 규칙을 보기 전에 명령의 글이 T-20이나 T-21에 걸리면 "확인할 시간이 모자라 막았다. 같은 명령을 다시 실행한다"는 거부를 걸고, 병합된 자기 브랜치이거나 승인 설정에 걸리지 않는 것으로 확인되면 거둔다. PreToolUse가 기한을 넘겼는데 걸린 것이 없으면 0.5초까지 더 보고 통과를 낸다. 통과를 낼 때는 7.8절의 `Warn`을 싣는다. 이 파일 쓰기는 0.4초까지만 기다린다.
 - 감시 스레드의 기한은 이벤트를 알기 전(stdin을 읽는 동안)에는 가장 긴 12초다. 이벤트를 안 뒤에 그 이벤트의 기한으로 줄인다. 예외: `--event`로 이벤트를 미리 받는 호스트(agy)는 stdin을 읽기 전부터 그 이벤트의 기한을 쓴다(검증 보고 R3-6. agy PreToolUse 4초 < 등록 8초). `--event`가 없는 호스트(claude·codex·grok)는 stdin을 해석하기 전까지 12초 그대로이고, stdin이 멈추면 등록 타임아웃(PreToolUse 8초, UserPromptSubmit 5초)이 먼저 온다(호스트가 통과로 다룬다).
 - SessionStart를 받지 못한 세션에 UserPromptSubmit이나 Stop이 오면, 세션 파일을 쓰는 효과(P-00, P-01, 한 번 막기의 `blocks`, 터미널 결합)가 있을 때 어느 호스트든 S-02와 같은 내용으로 세션 파일을 먼저 만든다. 만들지 않으면 `blocks`를 쓰지 못해 한 번 막기가 늘 경고로 떨어진다.
 - 규칙에 넘기는 호출 문맥은 `rules::Scene { root, orca_names, self_install, missing_tools }`이고 바이너리가 `rules::decide_in(scene, input, facts)`로 넘긴다(10.2절). 세션 파일이 없다는 사실은 `Facts::session()`의 `Unknown("no_session")`(`rules::NO_SESSION`)으로 전한다.
@@ -1094,8 +1095,8 @@ P-02의 분류. 프롬프트의 앞 공백과 줄바꿈을 뗀 글을 P라 한�
 | T-17 | 전체 | 셸 명령에 `fullops … rsi … resume`이 있다(아래) | Deny | 통과(명령을 나누지 못했다) | 멈춘 이유를 사용자에게 알리고 회차를 끝낸다. 브레이크는 사람이 터미널에서 직접 `fullops rsi resume`으로 푼다 |
 | T-18 | 전체 | 편집 도구의 대상이나, 읽기 전용이 아닌 셸 명령이 가리킨 경로가 RSI 기록 폴더(`…/fullops/rsi`) 아래다(아래) | Deny | 통과 | `fullops rsi add\|set\|lesson\|dream\|pause`로 적는다. 읽기는 `fullops rsi observe`, 스크립트로 셀 때는 `fullops rsi export <파일>`의 출력을 파이프로 넘긴다 |
 | T-19 | 전체 | 셸 명령이 범위 없는 파괴적 정리(`docker`·`podman`의 `volume prune`·`system prune`·`image prune -a`에 `--filter`가 없다)이거나, 재귀 삭제(`rm -r`·`Remove-Item -Recurse`)나 `git clean`의 대상이 작업 폴더 밖이다(아래) | Deny | 통과 | 이 작업이 만든 대상만 이름이나 `--filter label=<프로젝트>`로 지정해 지운다. 지울 경로는 작업 폴더 안에서 적는다. 범위 밖 정리가 꼭 필요하면 사람에게 맡긴다 |
-| T-20 | worker | 셸 명령이 강제 push(`--force`·`-f`·`--force-with-lease`·`+<ref>`), `git reset --hard`, 강제 브랜치 삭제(`branch -D`, `--delete --force`)다. 이 워크트리의 HEAD 기록에 그 브랜치에서 한 커밋이 있고 tip이 통합 기준 ref의 조상이거나, 갈라진 뒤 바꾼 내용이 기준 ref의 커밋 하나와 똑같은(squash 병합. 줄 번호는 견주지 않고, 그 커밋에 브랜치를 합쳐도 바뀌는 것이 없는지 `merge-tree`로 한 번 더 본다) 브랜치의 삭제는 뺀다. 기준·역할 브랜치, 이름이나 앞 조각을 모르는 명령, 다른 위험한 git과 함께 부른 삭제는 그대로 걸린다. git 상한(2.2절) 때문에 조상인지는 한 번에 하나만 확인하고, squash는 상한 밖에서 모두 합쳐 1.5초까지 찾는다 | Deny | 통과 | 멈추고 preamble의 Orca `ask`로 lead에게 무엇을 왜 지우거나 덮어쓰려는지 묻는다. 내 변경만 되돌리려면 `git revert`나 새 커밋, 브랜치 정리는 lead의 `fullops merge`에 맡긴다 |
-| T-21 | 전체 | 레포에 `[approval]`(6.1.1절)이 있고, 셸 명령이 거기 적힌 꼴이나 뻔한 배포·공개·삭제 명령이며, 그 일에 대한 사람의 승인 기록(8.10절)이 없다. 그 갈래를 `blocks`에 적은 열린 결정이 있어도 걸린다(아래) | Deny | 통과. 승인을 받아야 하는 명령으로 읽힌 뒤에는 승인 기록을 읽지 못해도 막는다 | `fullops decision add --approve '<거절문의 명령>'`로 결정을 열고 그 ID로 사람에게 묻는다. 답을 `fullops decision answer <ID> --answer 승인`으로 적고 같은 명령을 다시 실행한다. 헛막았으면 `[approval] pass`에 적는다 |
+| T-20 | worker | 셸 명령이 강제 push(`--force`·`-f`·`--force-with-lease`·`+<ref>`), `git reset --hard`, 강제 브랜치 삭제(`branch -D`, `--delete --force`)다. 이 워크트리의 HEAD 기록에 그 브랜치에서 한 커밋이 있고 tip이 통합 기준 ref의 조상이거나, 갈라진 뒤 바꾼 내용이 기준 ref의 커밋 하나와 똑같은(squash 병합. 줄 번호는 견주지 않고, 그 커밋에 브랜치를 합쳐도 바뀌는 것이 없는지 `merge-tree`로 한 번 더 본다) 브랜치의 삭제는 뺀다. 기준·역할 브랜치, 이름이나 앞 조각을 모르는 명령, 다른 위험한 git과 함께 부른 삭제는 그대로 걸린다. git 상한(2.2절) 때문에 조상인지는 한 번에 하나만 확인하고, squash는 상한 밖에서 모두 합쳐 1.5초까지 찾는다 | Deny | 통과. 막을 명령으로 읽힌 뒤에는 병합을 확인하지 못하거나 훅의 기한을 넘겨도 막는다(7.8절) | 멈추고 preamble의 Orca `ask`로 lead에게 무엇을 왜 지우거나 덮어쓰려는지 묻는다. 내 변경만 되돌리려면 `git revert`나 새 커밋, 브랜치 정리는 lead의 `fullops merge`에 맡긴다 |
+| T-21 | 전체 | 레포에 `[approval]`(6.1.1절)이 있고, 셸 명령이 거기 적힌 꼴이나 뻔한 배포·공개·삭제 명령이며, 그 일에 대한 사람의 승인 기록(8.10절)이 없다. 그 갈래를 `blocks`에 적은 열린 결정이 있어도 걸린다(아래) | Deny | 통과. 승인을 받아야 하는 명령으로 읽힌 뒤에는 승인 기록을 읽지 못하거나 훅의 기한을 넘겨도 막는다. 기본 브랜치의 설정을 git이 답하지 못했으면 뻔한 명령을 막는다(7.8절) | `fullops decision add --approve '<거절문의 명령>'`로 결정을 열고 그 ID로 사람에게 묻는다. 답을 `fullops decision answer <ID> --answer 승인`으로 적고 같은 명령을 다시 실행한다. 헛막았으면 `[approval] pass`에 적는다 |
 | T-22 | 전체 | 도구 호출이 사람 입력의 증거를 꾸민다: `fullops hook <호스트>`를 부른다, 사람 턴·결정·면제의 기록을 고친다, 이 세션의 것이 아닌 `[decision] relay` 주소로 Orca 메시지를 보낸다, 다른 세션의 터미널에 결정의 답을 쳐 넣는다(아래) | Deny | 통과 | 사람의 답이 필요하면 그 사람에게 묻고, 답은 `fullops decision answer`로 적는다. 기록은 읽기만 한다. hook의 동작은 임시 레포를 쓰는 시험으로 본다 |
 
 T-05의 조건:
@@ -1143,7 +1144,7 @@ RSI 기록과 브레이크(T-17·T-18. 2.7.0. 8.16절). 가변 하네스가 자�
 
 T-21의 조건(2026-12-24 레포 주인 결정: 운영 배포·외부 공개·데이터 삭제는 승인 없이 막는다):
 
-- 켜기. `[approval]` 절이 있는 레포에서만 돈다. 절이 비어 있어도 뻔한 것은 막는다: `gh release create`(초안 제외)·`gh release edit --draft=false`·`gh repo create --public`·`gh repo edit --visibility public`, `npm`·`pnpm`·`yarn`·`bun`·`cargo`·`uv`·`poetry`·`vsce`의 `publish`, `twine upload`, `gem push`, `dotnet nuget push`, `vercel --prod`, `netlify deploy --prod`, `gh repo delete`, `gh release delete`, `npm unpublish`(목록은 `rules/approval.rs`의 `OBVIOUS`). 뻔한 것은 하위 명령이 제자리에 있을 때만 건다: `cargo test publish`와 `vercel build --prod`는 걸리지 않는다. 절이 없는 레포는 전과 같고 `doctor`와 `upgrade`가 무엇을 적을지 알린다(10.6절).
+- 켜기. `[approval]` 절이 있는 레포에서만 돈다. 절이 비어 있어도 뻔한 것은 막는다: `gh release create`(초안 제외)·`gh release edit --draft=false`·`gh repo create --public`·`gh repo edit --visibility public`, `npm`·`pnpm`·`yarn`·`bun`·`cargo`·`uv`·`poetry`·`vsce`의 `publish`, `twine upload`, `gem push`, `dotnet nuget push`, `vercel --prod`, `netlify deploy --prod`, `gh repo delete`, `gh release delete`, `npm unpublish`(목록은 `rules/approval.rs`의 `OBVIOUS`). 뻔한 것은 하위 명령이 제자리에 있을 때만 건다: `cargo test publish`와 `vercel build --prod`는 걸리지 않는다. 절이 없는 레포는 전과 같다. 다만 절이 없는지를 아직 한 번도 읽지 못했고 이번에도 git이 답하지 못했으면 빈 절이 있는 것으로 보고 막는다. 다시 실행해 읽으면 풀리고, 계속 읽지 못하면 사람의 승인 기록으로 통과한다. 기본 브랜치가 없는 레포는 해당하지 않는다. `doctor`와 `upgrade`가 무엇을 적을지 알린다(10.6절).
 - 설정은 작업 트리와 기본 브랜치 끝 커밋(`base_ref`)의 것을 합친다. 막는 꼴은 어느 쪽에 있어도 막고 `pass`는 둘 다에 있어야 듣는다. 그래서 막는 꼴을 지우거나 통과를 늘린 변경은 기본 브랜치에 들어간 뒤에 듣는다. 기본 브랜치의 것은 `<git-common-dir>/fullops/approval.json`에 끝 커밋 SHA와 함께 두고, 끝이 바뀐 첫 호출에서만 git을 한 번 부른다. 이 한 번은 이벤트의 git 상한 밖이다(앞 규칙이 상한을 다 쓴 호출에서도 읽어야 한다). 1초까지, 훅이 시작한 뒤로는 2.5초까지만 기다린다. 읽지 못하면(시간을 넘김, 해석하지 못하는 toml) 마지막으로 읽은 것을 쓰고, 그것도 없으면 작업 트리의 `pass`를 듣지 않는다. 막지 못하는 것: 작업 트리의 `fullops.toml`을 지우거나 `[git] base`를 절이 없는 다른 브랜치로 바꾸는 것, 기본 브랜치의 그 파일이 이 PC에 없거나(부분 클론) UTF-8이 아닌 것.
 - 명령 읽기(`rules/runs.rs`). 앞붙이 명령(`env`, `sudo`, `nice` 등), `bash -c`·`pwsh -Command`·`cmd /c`, `ssh <호스트> '…'`, 셸에 먹인 here-doc·`<<<`와 `echo … | bash`, `npx`·`uv run`·`python -m`의 속, 바로 부른 셸 스크립트 파일의 속까지 본다. 스크립트 속에서 걸리면 승인은 그 스크립트를 부른 명령에 받는다. 스크립트 하나가 공개도 하고 삭제도 하면 두 갈래를 다 적은 승인 하나를 받는다. 대신 부르는 도구와 해석기는 떼고 견주되, 값이 있는 옵션(`uv run --env-file=prod.env`)이 있으면 승인 글에 남긴다: 설정이 다르면 다른 일이다. 바깥에서 정한 환경 변수(`export`, PowerShell의 `$env:NAME=…`, cmd의 `set`)와 그 앞부분은 안쪽 셸·스크립트의 명령에도 붙는다. 치환에는 그 자리까지 정한 환경 변수와 폴더가 붙고, `ssh`로 넘긴 명령에는 붙지 않는다(이 PC의 환경 변수는 건너가지 않는다). 스크립트는 한 호출에서 모두 256KB까지 읽고, 없는 파일도 4KB로 센다. 비밀 값 자리(`NPM_TOKEN=`, `--otp`, 주소 속의 비밀번호)는 승인 글에 `…`로 적는다. 주소의 계정은 대상을 가르므로 남기되, `http`·`https`는 그 자리가 토큰일 수 있어 함께 줄인다(계정만 다른 `http` 주소는 같은 승인이 된다). `ssh`로 부르는 것은 꼴에도 호스트와 안쪽 명령을 적는다(`ssh prod psql 'drop database'`). 글에 적힌 명령(`echo`, `git commit -m`, 파일에 쓰는 here-doc)은 도는 것이 아니다.
 - 견주기. 막는 꼴은 넓게(명령이 맞고 나머지 낱말이 순서대로 나온다. 경로는 뒤쪽 마디만 적어도 맞는다), `pass`와 승인은 좁게(명령 전체) 견준다. `--dry-run`, `--help`, `-WhatIf`, `dry_run=true`, `bash -n`, `make -n`, `ansible-playbook --check`, 초안 릴리스는 걸리지 않는다. `DRY_RUN=1`은 레포가 적은 꼴에만 듣는다(`npm publish`는 이 변수를 보지 않는다).
@@ -1167,7 +1168,7 @@ T-22의 조건(2026-12-24 레포 주인 결정: 꾸민 입력 막기). 승인(T-
 - 임시 폴더에서 도는 스크립트가 대상 레포를 다른 길(환경 변수, 파일)로 받는다.
 - 다른 세션의 터미널에 결정 ID가 없고 `승인`·`거절`로 시작하지 않는 글(`네`, `네, 승인합니다`)이나 치환(`"$(cat x)"`)을 쳐 넣는다. 화면을 조작하는 도구(`orca computer`)로 친다.
 - `[decision] relay`에 자기 주소를 더한다. 사람이 시킨 등록과 글로는 가릴 수 없다.
-- hook 자체를 끄거나 바꾼다: 호스트 설정에서 등록을 지우기, `~/.fullops/bin`의 실행본을 바꾸기, FullOps 레포가 아닌 폴더의 세션에서 하기. hook이 실패하거나 기한을 넘겨도 통과다(2.1절).
+- hook 자체를 끄거나 바꾼다: 호스트 설정에서 등록을 지우기, `~/.fullops/bin`의 실행본을 바꾸기, FullOps 레포가 아닌 폴더의 세션에서 하기. hook이 실패하거나 기한을 넘겨도 통과다(2.1절. 기한의 예외는 7.8절).
 
 그래서 `turns.jsonl`은 에이전트가 무심코 또는 손쉽게 꾸미지 못한다는 것까지만 보증한다. 원격의 main은 깃허브 규칙이 따로 지킨다: 2026-12-25에 강제 push와 삭제를 막았다. PR 필수와 필수 검사는 아직 걸지 않았다(`docs/proposals/main-protection.md`).
 
@@ -1295,14 +1296,16 @@ F-01의 `<오류 글>`은 `HookInput.error`(종류 이름)와 `HookInput.error_d
 | 활성 표식 없음 | `{}`. SessionStart에서 S-06의 조건이 맞으면 caveman 글의 `Context`(7.1절) | "활성 레포가 아닙니다", 종료 코드 2 (`init`·`install`·`doctor`·`migrate`·`rules` 제외) |
 | stdin 해석 실패, 모르는 이벤트, 모르는 도구, 모르는 호스트 인자 | 통과의 글(7.1절), 추적. 모르는 호스트 인자는 `{}` | - |
 | hook 프로세스를 띄우지 못함(실행 파일 없음, 셸 없음) | 호스트가 정한다. Claude Code는 등록의 `"onFailure": "continue"`로 진행한다. Codex는 PreToolUse의 오류·시간 초과가 도구를 막지 않는다. grok은 실패를 통과로 처리한다(문서). agy는 미정-M11이다. 막는 것으로 확인되면 agy 패키지에서 `hooks.json`을 뺀다(10.4절) | - |
-| panic, 입출력 오류, 내부 기한 초과 | 통과의 글, 추적. 같은 오류 종류는 세션당 한 번 `Warn`(사용자에게만 보인다. 낼 수 있는 호스트와 이벤트에서만. 7.2절) | 종료 코드 1 |
+| 내부 기한 초과, 명령을 T-20·T-21이 막을 것으로 읽은 뒤 | **막는다**: 다시 실행하라는 거부(7.1절), 추적(`err`는 `timeout`) | - |
+| git이 기본 브랜치의 승인 설정을 답하지 못했고 기억해 둔 것도 없음 | 뻔한 배포·공개·삭제 명령을 **막는다**(T-21) | `decision add --approve`는 받는다 |
+| panic, 입출력 오류, 그 밖의 내부 기한 초과 | 통과의 글, 추적. 같은 오류 종류는 세션당 한 번 `Warn`(사용자에게만 보인다. 낼 수 있는 호스트와 이벤트에서만. 7.2절) | 종료 코드 1 |
 | 잠금 실패 | 쓰기를 건너뛴다. 7.6절 | 10초 뒤 종료 코드 1 |
 | git·Orca 호출 실패·시간 초과·상한 초과 | 그 사실은 `Unknown` → 규칙 통과 | 종료 코드 4. 상태를 쓰지 않거나 다시 실행해도 안전한 상태로 둔다 |
 | `state.json` 파손, `v`가 더 큼 | `Unknown` → 통과. lead에게 세션당 한 번 알림(SessionStart면 S-01의 글에 넣어 모델이 보고, 그 밖에는 lead의 Stop에서 `Warn`으로 사용자가 본다) | 6.5절 |
 | `PLANS.md`·인박스 문법 오류 | 그 행·파일을 판정에서 뺀다. 세션당 한 번 알림(위와 같은 방법) | `plan check`가 보고 |
 | **정책 오류**: `fullops.toml`이 TOML로 읽히지 않거나 6.1.1의 검증을 어긴다. 또는 세션의 `mode_at_start`가 현재 값과 다르다 | **막는다**: S-00 안내, P-03 안내, T-00 거부, X-00 한 번 차단 | 종료 코드 2. `doctor`·`mode`·`init`·`migrate`·`upgrade`·`status`·`why`·`install`·`rules`만 받는다(T-00의 통과 목록과 같다) |
 
-막는 예외는 정책 오류 하나다. "hook이 돌았는가"는 `sessions/<sid>.seen/`의 표식으로 안다. `fullops why --session <sid>`가 이벤트별로 `실행됨`·`오류`·`기록 없음`을 낸다. 기록 없음은 정상이 아니라 확인 불가로 표시한다.
+막는 예외는 정책 오류와 위 표의 T-20·T-21 두 줄이다(2026-12-27 레포 주인 결정). "hook이 돌았는가"는 `sessions/<sid>.seen/`의 표식으로 안다. `fullops why --session <sid>`가 이벤트별로 `실행됨`·`오류`·`기록 없음`을 낸다. 기록 없음은 정상이 아니라 확인 불가로 표시한다.
 
 ## 8. CLI
 

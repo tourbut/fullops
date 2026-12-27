@@ -4,6 +4,7 @@
 use super::runs::{Read, Run, options, runs};
 use super::{Effect, Finding, call, hit_case};
 use crate::facts::Facts;
+use crate::messages::hook::{late, unread};
 use crate::model::{
     Decision, DecisionId, DecisionStatus, Dialect, HookInput, Known, SessionId, Sha, State,
     ToolKind, path_text, words,
@@ -767,14 +768,48 @@ pub(super) fn found(input: &HookInput, facts: &mut dyn Facts) -> Vec<Gated> {
     list
 }
 
+/// 규칙을 보기 전에 T-21의 거부를 걸어 둔다: 앞 규칙이 훅의 기한을 넘겨도 승인받을 명령이 통과하지 않는다.
+pub(super) fn hold(input: &HookInput, facts: &mut dyn Facts) {
+    if facts.approval_settled() {
+        found(input, facts);
+    } else {
+        suspect(input, facts);
+    }
+}
+
+/// 기본 브랜치의 설정을 git에 묻기 전에, 이미 아는 꼴에 걸리는 명령이면 거부를 걸어 둔다.
+fn suspect(input: &HookInput, facts: &mut dyn Facts) {
+    let Ok(own) = facts.config().map(|c| c.approval.clone()) else {
+        return;
+    };
+    let own = Policy {
+        pass: Vec::new(),
+        ..own.unwrap_or_default()
+    };
+    arm(&gated_by(&own, input, facts), facts);
+}
+
+fn arm(list: &[Gated], facts: &mut dyn Facts) {
+    facts.hold("T-21", list.first().map(|gated| late(&gated.key)));
+}
+
 fn scan(input: &HookInput, facts: &mut dyn Facts) -> Vec<Gated> {
+    if !facts.approval_settled() {
+        suspect(input, facts);
+    }
+    let list = match facts.approval() {
+        Some(policy) => gated_by(&policy, input, facts),
+        None => Vec::new(),
+    };
+    arm(&list, facts);
+    list
+}
+
+fn gated_by(policy: &Policy, input: &HookInput, facts: &mut dyn Facts) -> Vec<Gated> {
     let Some(tool) = input.tool.as_ref().filter(|t| !t.truncated) else {
         return Vec::new();
     };
     let (ToolKind::Shell(dialect), Some(command)) = (tool.kind, &tool.command) else {
-        return Vec::new();
-    };
-    let Some(policy) = facts.approval() else {
         return Vec::new();
     };
     let root = call::root();
@@ -810,6 +845,11 @@ pub(super) fn t21(input: &HookInput, facts: &mut dyn Facts) -> Finding {
         match judged {
             Judged::Go(id) => used.extend(id),
             Judged::Stop(why) => {
+                let why = if facts.approval_unread() {
+                    unread(&why)
+                } else {
+                    why
+                };
                 let args = vec![gated.key.clone(), Act::labels(&gated.acts), why];
                 return hit_case(gated.key.clone(), args, "");
             }

@@ -21,6 +21,16 @@ pub trait Facts {
     fn approval(&mut self) -> Option<Policy> {
         self.config().ok().and_then(|c| c.approval.clone())
     }
+    /// git을 부르지 않고 `approval`에 답할 수 있는가.
+    fn approval_settled(&mut self) -> bool {
+        true
+    }
+    /// 기본 브랜치의 설정을 읽지 못했고 기억해 둔 것도 없다. 절이 없는 것과 다르다.
+    fn approval_unread(&mut self) -> bool {
+        false
+    }
+    /// hook의 기한을 넘기면 통과 대신 낼 거부의 사유를 건다. `None`이면 거둔다.
+    fn hold(&mut self, _rule: &'static str, _reason: Option<String>) {}
     /// 설정 오류 또는 세션 중 모드 변경.
     fn policy_error(&mut self) -> Option<PolicyError>;
     fn actor(&mut self) -> Known<Actor>;
