@@ -324,7 +324,7 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 |---|---|---|
 | `id` | `RunId` | |
 | `owner` | `"lead"` \| `"dispatch:<DispatchId>"` | dispatch 받은 세션이 만든 하위 Run은 뒤쪽이다. 타입은 `RunOwner` |
-| `coordinator` | 글 \| null | 그 Run이 Orca에서 묶여 있는 세션의 세션 핸들. `dispatch`가 Run을 만들 때 호출한 세션의 핸들을 쓰고, `wait`가 `run-use`로 다시 묶으면 그 세션의 핸들로 바꾼다. Orca가 다른 세션이 맡았다고 하면 그 세션의 주소로 바꾼다. Orca가 깨우는 대상이다(X-05) |
+| `coordinator` | 글 \| null | 그 Run이 Orca에서 묶여 있는 세션의 세션 핸들. `dispatch`가 Run을 만들 때 호출한 세션의 핸들을 쓰고, `wait`가 `run-use`로 다시 묶으면 그 세션의 핸들로 바꾸고, 그 세션의 것으로 적힌 다른 열린 Run은 `null`로 비운다. Orca가 다른 세션이 맡았다고 하면 그 세션의 주소로 바꾼다. Orca가 깨우는 대상이다(X-05) |
 | `opened_at` | 시각 | |
 | `closed_at` | 시각 \| null | 미정산 dispatch와 미처리 메시지가 없으면 X-05가 닫는다 |
 

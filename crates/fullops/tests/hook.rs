@@ -4134,10 +4134,16 @@ fn a_run_held_elsewhere_is_taken_only_on_request() {
         assert_eq!(code, Some(0), "{text}");
     }
     assert_eq!(h.orca_calls("run-use").len(), 2);
-    let held = |r: &fullops_core::model::Run| r.coordinator.as_deref() == Some("term_win");
-    assert!(h.state().runs.len() == 2 && h.state().runs.iter().all(held));
+    // Orca는 한 Run을 이어받은 세션의 다른 Run을 푼다
+    let state = h.state();
+    let held: Vec<_> = state
+        .runs
+        .iter()
+        .map(|r| r.coordinator.as_deref())
+        .collect();
+    assert_eq!(held, [None, Some("term_win")]);
     // 이어받은 뒤에는 `--take` 없이 받고 다시 묶지 않는다
-    assert_eq!(window(&h, &["wait", "--run", "run_1"]).0, Some(0));
+    assert_eq!(window(&h, &["wait", "--run", "run_unknown"]).0, Some(0));
     assert_eq!(h.orca_calls("run-use").len(), 2);
 }
 
@@ -4146,7 +4152,7 @@ fn a_run_held_elsewhere_is_taken_only_on_request() {
 fn a_retry_does_not_take_a_run_back() {
     let h = Hooks::new(&Setup::default());
     h.set_state(json!({"v": 1, "runs": [run_of("run_1", "lead", Some("term_win"))]}));
-    h.sb.orca_rule(json!({"when": ["orchestration", "check"], "times": 1, "code": 1,
+    h.sb.orca_rule(json!({"when": ["orchestration", "check"], "times": 1, "exit": 1,
         "stdout": {"ok": false, "error": {"code": "consumer_fenced",
             "message": "This caller is not bound to Run run_1, which is bound to term_old. Nothing changed."}}}));
     h.orca(&["check"], orca_shapes::checked(vec![]));
@@ -4160,7 +4166,95 @@ fn a_retry_does_not_take_a_run_back() {
     assert_eq!(h.state().runs[0].coordinator.as_deref(), Some("term_old"));
 }
 
-/// 등록된 중계가 맡은 Run은 다른 세션의 종료를 막지 않고 `--take`도 권하지 않는다. 주소는 앞부분이 있든 없든 같다.
+/// 같은 `consumer_fenced`라도 문구대로 한다: 아무도 맡지 않은 이 세션의 Run은 다시 묶고, 이 세션이 다른 Run에 묶였다는 말과
+/// 모르는 문구는 남이 맡았다고 하지 않고 그대로 알린다.
+#[test]
+fn a_fence_is_read_by_its_words() {
+    for (message, taken, said) in [
+        (
+            "This caller does not coordinate Run run_1, which has no coordinator now. Nothing changed.",
+            true,
+            "처리할 메시지가 없다",
+        ),
+        (
+            "This caller is bound to Run run_a, not Run run_1. Nothing changed.",
+            false,
+            "이 세션은 Run `run_a`에 묶여 있고 Run `run_1`에는 묶여 있지 않다",
+        ),
+        ("A new sentence.", false, "consumer_fenced: A new sentence."),
+    ] {
+        let h = Hooks::new(&Setup::default());
+        h.set_state(json!({"v": 1, "runs": [run_of("run_1", "lead", Some("term_win"))]}));
+        h.sb.orca_rule(
+            json!({"when": ["orchestration", "check"], "times": 1, "exit": 1,
+            "stdout": {"ok": false, "error": {"code": "consumer_fenced", "message": message}}}),
+        );
+        h.orca(&["check"], orca_shapes::checked(vec![]));
+        h.orca(
+            &["orchestration", "run-use"],
+            orca_shapes::run_created("run_1"),
+        );
+        let (code, text) = window(&h, &["wait", "--run", "run_1"]);
+        assert_eq!(code, Some(if taken { 0 } else { 2 }), "{text}");
+        assert!(text.contains(said), "{text}");
+        assert!(
+            !text.contains("기록이 없다") && !text.contains("다른 세션("),
+            "{text}"
+        );
+        assert_eq!(h.orca_calls("run-use").len(), usize::from(taken), "{text}");
+        assert_eq!(h.state().runs[0].coordinator.as_deref(), Some("term_win"));
+    }
+}
+
+/// Orca는 `run-use`한 세션의 다른 Run을 푼다. 배정한 Run을 둔 채 앞 lead의 Run을 이어받으면 풀린 Run의 기록을 비워
+/// X-05가 다시 막고, 그 Run은 `--take` 없이 다시 받는다.
+#[test]
+fn taking_a_run_releases_the_others_of_this_session() {
+    let h = Hooks::new(&Setup::default());
+    let dev = h.sb.path("dev");
+    h.set_state(json!({"v": 1,
+    "runs": [run_of("run_1", "lead", Some("term_old")), run_of("run_2", "lead", Some("term_win"))],
+    "dispatches": [
+        dispatch("ctx_1", "run_1", "term_v", &dev, json!({})),
+        dispatch("ctx_2", "run_2", "term_w", &dev, json!({})),
+    ]}));
+    h.orca(
+        &["orchestration", "run-use"],
+        orca_shapes::run_created("run_1"),
+    );
+    h.orca(&["check"], orca_shapes::checked(vec![]));
+    assert!(!reason(&h.stop("lead", "before", &WINDOW)).contains("run_2"));
+    let held = |h: &Hooks| {
+        h.state()
+            .runs
+            .into_iter()
+            .map(|r| r.coordinator)
+            .collect::<Vec<_>>()
+    };
+
+    let (code, text) = window(&h, &["wait", "--run", "run_1", "--take"]);
+    assert!(
+        code == Some(0) && text.contains("풀린 Run: run_2"),
+        "{text}"
+    );
+    assert_eq!(held(&h), [Some("term_win".into()), None]);
+    let stop = h.stop("lead", "after", &WINDOW);
+    assert!(
+        reason(&stop).starts_with("FullOps[X-05]")
+            && reason(&stop).contains("`fullops wait --run run_2`")
+            && !reason(&stop).contains("run_1"),
+        "{stop}"
+    );
+    let (code, text) = window(&h, &["wait", "--run", "run_2"]);
+    assert!(
+        code == Some(0) && text.contains("풀린 Run: run_1"),
+        "{text}"
+    );
+    assert_eq!(held(&h), [None, Some("term_win".into())]);
+}
+
+/// 등록된 중계가 맡은 Run의 실행 중인 worker는 다른 세션의 종료를 막지 않는다. 이 세션이 받아 적고 처리하지 않은 메시지는 한 번 막되
+/// Run을 가져오라고 하지 않는다. 주소는 앞부분이 있든 없든 같다.
 #[test]
 fn a_run_held_by_the_relay_is_left_alone() {
     let h = with_relay();
@@ -4168,12 +4262,22 @@ fn a_run_held_by_the_relay_is_left_alone() {
     let message = json!({"id": "msg_1", "delivery": null, "run": "run_1", "type": "escalation",
         "dispatch": "ctx_1", "received_at": 20, "acked_at": null});
     for (sid, holder) in [("a", "orca_session_id:kooeo"), ("b", "kooeo")] {
-        for messages in [json!([]), json!([message])] {
+        let state = |messages: Value| {
             h.set_state(json!({"v": 1, "messages": messages,
                 "runs": [run_of("run_1", "lead", Some(holder))],
-                "dispatches": [dispatch("ctx_1", "run_1", "term_w", &dev, json!({}))]}));
-            assert_eq!(h.stop("lead", sid, &WINDOW), json!({}), "{holder}");
-        }
+                "dispatches": [dispatch("ctx_1", "run_1", "term_w", &dev, json!({}))]}))
+        };
+        state(json!([]));
+        assert_eq!(h.stop("lead", sid, &WINDOW), json!({}), "{holder}");
+        state(json!([message]));
+        let stop = h.stop("lead", sid, &WINDOW);
+        assert!(
+            reason(&stop).starts_with("FullOps[X-05]")
+                && reason(&stop).contains("--ack msg_1 --no-wait")
+                && reason(&stop).contains("가져오지 말고")
+                && !reason(&stop).contains("--take"),
+            "{stop}"
+        );
         let (code, text) = window(&h, &["wait", "--run", "run_1"]);
         assert!(
             code == Some(2) && text.contains("등록된 중계") && !text.contains("--take"),
@@ -4183,6 +4287,7 @@ fn a_run_held_by_the_relay_is_left_alone() {
         let (code, text) = window(&h, &["wait", "--run", "run_1", "--ack", "msg_1", "--json"]);
         assert!(code == Some(0) && text.contains("held_by"), "{text}");
         assert!(h.state().messages[0].acked_at.is_some());
+        assert_eq!(h.stop("lead", sid, &WINDOW), json!({}), "{holder}");
     }
     assert!(h.orca_calls("run-use").is_empty() && h.orca_calls("check").is_empty());
     // 이름이 비슷한 다른 세션이 맡은 Run은 전처럼 막는다
@@ -4224,7 +4329,11 @@ fn a_relay_answer_closes_only_the_decision_it_names() {
         err
     };
     chat("예");
-    assert!(refused("D001").contains("이 결정 ID를 적은 것만"));
+    let err = refused("D001");
+    assert!(
+        err.contains("이 결정 ID를 적은 것만") && err.contains("나눠 답합니다"),
+        "{err}"
+    );
     refused("D002");
     chat("D001 예");
     refused("D002");

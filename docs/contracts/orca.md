@@ -56,7 +56,14 @@ orca orchestration run-use --id <run_id> [--from <handle>] [--takeover-legacy] [
 ```
 
 - 응답: `{ runId, objective, legacy? }`. worker는 자기 Run이나 조상 Run을 묶을 수 없다(HELP).
-- 앞 조율자가 살아 있어도 Run을 옮긴다. 옮긴 뒤 앞 조율자가 그 Run에 `check` 등을 부르면 `consumer_fenced`로 실패하고 아무것도 바뀌지 않는다. 문구는 `This caller is not bound to Run <R>, which is bound to <주소>. Nothing changed.`이다(1.4.323의 도움말과 코드에서 읽었다. 실제 Run으로 내 보지는 않았다).
+- 앞 조율자가 살아 있어도 Run을 옮긴다. 그리고 부른 세션이 맡은 **다른 Run을 모두 푼다**(HELP: "unbinds you from every other Run you coordinate"). `run-create`는 풀지 않는다. 닫힌 채팅이 맡던 Run도 풀린다.
+- 묶이지 않은 Run에 `check` 등을 부르면 `consumer_fenced`로 실패하고 아무것도 바뀌지 않는다. 코드는 하나이고 까닭은 문구로만 갈린다. 아래 셋 말고도 있다(1.4.323의 도움말과 코드에서 읽었다. 실제 Run으로 내 보지는 않았다):
+
+| 문구 | 뜻 |
+|---|---|
+| `This caller is not bound to Run <R>, which is bound to <주소>. Nothing changed.` | 다른 세션이 맡았다 |
+| `This caller does not coordinate Run <R>, which has no coordinator now. Nothing changed.` | 아무도 맡지 않았다. 부른 쪽이 배정을 받은 세션이 아니면 Orca가 `run-use`를 복구 명령으로 준다 |
+| `This caller is bound to Run <A>, not Run <R>. Nothing changed.` | 부른 세션이 다른 Run에 묶여 있다. `<R>`을 누가 맡았는지는 말하지 않는다(다른 세션이 맡았어도 이 문구다) |
 
 ### 2.3 `orchestration worker-start`
 

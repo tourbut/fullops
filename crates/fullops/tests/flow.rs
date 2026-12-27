@@ -6200,7 +6200,8 @@ content = "value = 1\n"
     assert!(run.stderr.contains("R-02"), "{}", said(&run));
 }
 
-/// 다른 세션이 맡은 lead Run에는 배정하지 않는다: `--run`으로 줘도 거절하고, 주지 않으면 새 Run을 만든다.
+/// 이 세션이 맡지 않은 lead Run에는 배정하지 않는다: 다른 세션의 Run은 `--run`으로 줘도 거절하고, 주지 않으면 새 Run을 만든다.
+/// `--run`으로 준 모르는 Run을 Orca가 거절하면 기록에 남기지 않는다.
 #[test]
 fn dispatch_does_not_use_a_run_held_by_another_session() {
     let mut d = Driver::new(&Setup::default());
@@ -6210,12 +6211,15 @@ fn dispatch_does_not_use_a_run_held_by_another_session() {
     );
     let sb = &d.sb;
     let lead = sb.path("lead");
-    let st = json!({"v": 1, "runs": [{"id": "run_old", "owner": "lead", "coordinator": "term_old", "opened_at": 5, "closed_at": null}]});
+    let st = json!({"v": 1, "runs": [{"id": "run_old", "owner": "lead", "coordinator": "term_old", "opened_at": 5, "closed_at": null},
+        {"id": "run_freed", "owner": "lead", "coordinator": null, "opened_at": 9, "closed_at": null}]});
     sb.write(
         &lead.join(".git/fullops/state.json"),
         &serde_json::to_string(&st).unwrap(),
     );
     sb.orca_rule(json!({"when": ["orchestration", "run-create"], "times": 1, "stdout": orca_shapes::run_created("run_new")}));
+    sb.orca_rule(json!({"when": ["orchestration", "worker-start"], "times": 1, "exit": 1,
+                        "stdout": {"ok": false, "error": {"code": "consumer_fenced", "message": "거절"}}}));
     sb.orca_rule(json!({"when": ["orchestration", "worker-start"], "times": 1,
                         "stdout": orca_shapes::worker_started("run_new", "ctx_n", "task_n", Some("term_n"))}));
     let window = [("ORCA_TERMINAL_HANDLE", "term_win")];
@@ -6229,9 +6233,17 @@ fn dispatch_does_not_use_a_run_held_by_another_session() {
         refused.stderr
     );
     assert!(calls(sb, "worker-start").is_empty() && calls(sb, "run-use").is_empty());
+    let unseen = [&dispatch[..], &["--run", "run_x"]].concat();
+    let refused = sb.fullops(&lead, &unseen, &window, b"");
+    assert!(
+        refused.code != Some(0) && refused.stderr.contains("배정을 거절했다"),
+        "{}",
+        refused.stderr
+    );
+    assert_eq!(state(sb)["runs"].as_array().map(Vec::len), Some(2));
     out(&sb.fullops(&lead, &dispatch, &window, b""));
     let starts = calls(sb, "worker-start");
-    assert_eq!(flag(&starts[0], "--run").as_deref(), Some("run_new"));
+    assert_eq!(flag(&starts[1], "--run").as_deref(), Some("run_new"));
     assert_eq!(state(sb)["runs"][0]["coordinator"], "term_old");
-    assert_eq!(state(sb)["runs"][1]["coordinator"], "term_win");
+    assert_eq!(state(sb)["runs"][2]["coordinator"], "term_win");
 }

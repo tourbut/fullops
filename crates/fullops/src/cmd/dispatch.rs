@@ -614,12 +614,14 @@ pub fn run(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
         .runs
         .iter()
         .filter(|r| r.closed_at.is_none() && r.owner == owner)
-        // 다른 세션이 맡은 Run에는 배정하지 않는다: 보고가 그 세션으로 간다
-        .filter(|r| !r.held_elsewhere(handle.as_deref()))
+        // 이 세션이 맡은 Run에만 배정한다: 다른 세션의 Run이면 보고가 그 세션으로 가고, 풀린 Run이면 Orca가 거절한다
+        .filter(|r| handle.is_none() || orca_wakes(handle.as_deref(), r.coordinator.as_deref()))
         .max_by_key(|r| r.opened_at)
         .map(|r| r.id.clone());
-    let given = |r: &&Run| Some(&r.id) == req.run.as_ref();
-    if let Some(found) = state.runs.iter().find(given)
+    let given = state.runs.iter().find(|r| Some(&r.id) == req.run.as_ref());
+    // 기록에 없는 Run을 받았다: Orca가 거절하면 이 세션의 Run으로 남기지 않는다
+    let unseen = req.run.is_some() && given.is_none();
+    if let Some(found) = given
         && found.held_elsewhere(handle.as_deref())
     {
         let holder = found.coordinator.as_deref();
@@ -802,6 +804,12 @@ pub fn run(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
         }
         Err(ExtError::Failed { stderr, .. }) => {
             drop_reservation(ctx)?;
+            if unseen {
+                ctx.update_state(None, |s| {
+                    let used = s.dispatches.iter().any(|d| d.run == run);
+                    s.runs.retain(|r| r.id != run || used);
+                })?;
+            }
             return Err(CliError::External(format!(
                 "Orca가 배정을 거절했다: {}",
                 stderr.trim()

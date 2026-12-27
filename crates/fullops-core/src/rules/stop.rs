@@ -399,11 +399,7 @@ pub(super) fn x05(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
     for run in runs {
         let holder = run.coordinator.as_deref().unwrap_or_default();
         let mine = orca_wakes(terminal.as_deref(), Some(holder));
-        let done = run.merge.is_empty() && run.ack.is_empty() && run.unsettled.is_empty();
-        // 등록된 중계가 맡은 Run의 보고는 그 중계가 받는다. 이 세션이 가져가게 하지 않는다
-        if !done && !mine && facts.config().is_ok_and(|c| c.relays(holder)) {
-            continue;
-        }
+        let relayed = !mine && facts.config().is_ok_and(|c| c.relays(holder));
         if !(run.merge.is_empty() && run.ack.is_empty()) {
             // (a) 미처리 메시지
             case = "a";
@@ -429,6 +425,12 @@ pub(super) fn x05(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
                     ack.join(" --ack ")
                 ));
             }
+            // 이미 읽은 메시지라 중계의 `check`에는 나오지 않는다
+            if relayed {
+                text.push_str(&format!(
+                    " 이 Run은 등록된 중계({holder})가 맡고 있으니 가져오지 말고, 답이 필요하면 그 중계에 알린다."
+                ));
+            }
             args.push(text);
         } else if run.unsettled.is_empty() {
             if !run.waiting {
@@ -436,7 +438,9 @@ pub(super) fn x05(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
             }
         } else {
             // (b) 실행 중인 worker가 있는데 깨움 보장이 없다
+            // 등록된 중계가 맡은 Run의 보고는 그 중계가 받는다
             let woken = mine
+                || relayed
                 || (background
                     && match facts.waiter_alive(&run.id) {
                         Known::Yes(alive) => alive,
