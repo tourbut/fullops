@@ -86,11 +86,12 @@ pub(super) fn action(l: &Line) -> Option<String> {
         ),
         ("waive", _) => format!("- 위반 면제 {id}{}", because("결정", l.note.clone())),
         ("landed", _) => format!(
-            "- 병합 기록 {id}{by}: {} ({UNGATED}, 위반 {}건)",
+            "- 병합 기록 {id}{by}: {} ({}, 위반 {}건)",
             l.metrics
                 .as_ref()
                 .and_then(|m| m["sha"].as_str())
                 .map_or("", |s| &s[..s.len().min(12)]),
+            l.note.as_deref().unwrap_or(UNGATED),
             l.metrics
                 .as_ref()
                 .and_then(|m| m["violations"].as_array())

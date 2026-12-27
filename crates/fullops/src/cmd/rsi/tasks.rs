@@ -764,7 +764,7 @@ pub(super) fn set_cmd(
         &format!(
             "{id}를 {status}로 적었습니다.{}",
             match &t {
-                Some(t) if t.ungated => format!(" ({UNGATED})"),
+                Some(t) if t.ungated => format!(" ({})", t.gate_note.as_deref().unwrap_or(UNGATED)),
                 _ => String::new(),
             }
         ),
