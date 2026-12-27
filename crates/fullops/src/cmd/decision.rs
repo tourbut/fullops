@@ -120,8 +120,9 @@ pub(super) fn expired(decision: &Decision, now: i64) -> bool {
 /// 에이전트가 사람 결정을 스스로 답하지 못하게 한다. `None`은 턴 기록이 없는 환경(hook이 돌지 않는다)이라 가릴 수 없다는 뜻이다.
 /// 중계 턴(`human-relay`)은 SHA 없는 결정에만 센다: Orca 발신자 주소는 부르는 쪽이 정하는 값이라(`--from`,
 /// `ORCA_AGENT_SESSION_ID`) 다른 에이전트가 꾸밀 수 있다. 리뷰 면제(SHA 고정 결정)는 lead 터미널의 사람 입력만 받는다(H22).
-/// 배포·공개·삭제의 승인은 커밋에 묶였어도 중계를 센다(주인 결정 2026-12-24). 대신 어느 결정의 답인지 가린다: 중계는 다른 일로도
-/// 메시지를 보내므로 그 결정 ID를 적은 것만, 사람 입력은 다른 결정 ID만 적은 것이 아니면 센다.
+/// 배포·공개·삭제의 승인은 커밋에 묶였어도 중계를 센다(주인 결정 2026-12-24).
+/// 중계는 다른 일로도 메시지를 보내므로 어느 결정이든 그 ID를 적은 것만 센다(주인 결정 2026-12-27).
+/// 승인에는 사람 입력도 다른 결정 ID만 적은 것이면 세지 않는다.
 fn human_turn(ctx: &Ctx, state: &State, decision: &Decision) -> Result<Option<bool>, CliError> {
     let turns = fullops_store::read_turns(ctx.repo()?)
         .yes()
@@ -133,8 +134,7 @@ fn human_turn(ctx: &Ctx, state: &State, decision: &Decision) -> Result<Option<bo
         t.at > decision.asked_at
             && match t.kind {
                 TurnKind::Human => !approval || named(t) || !other(t),
-                TurnKind::HumanRelay if approval => named(t),
-                TurnKind::HumanRelay => decision.sha.is_none(),
+                TurnKind::HumanRelay => named(t) && (approval || decision.sha.is_none()),
                 _ => false,
             }
     };
@@ -359,9 +359,18 @@ fn close(ctx: &Ctx, mut args: lexopt::Parser, drop: bool) -> Result<u8, CliError
         let card = decision.sha.is_none()
             && approval.is_none()
             && decision.extra.get("card") == Some(&json!(true));
+        // 배정을 받은 세션에 온 답은 턴으로 적히지 않는다(P-02·T-11은 lead만): 답할 창을 알려 준다
+        let bound = ctx.caller().is_ok_and(|c| c.actor.dispatch.is_some());
         match human_turn(ctx, &state, decision)? {
             Some(true) => verified = true,
             _ if approval.is_some() && text == NO => {}
+            Some(false) if bound && !card => {
+                let case = match decision.sha.is_some() && approval.is_none() {
+                    true => "bound_sha",
+                    false => "bound",
+                };
+                return Err(refused("DC-04", case, &[&id]));
+            }
             found if approval.is_some() => {
                 let case = if found.is_none() { "approval_blind" } else { "approval" };
                 return Err(refused("DC-04", case, &[&id]));

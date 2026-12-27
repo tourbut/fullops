@@ -45,12 +45,12 @@ fullops dispatch <KEY> [--role <역할>] [--purpose build|fix|review|research] [
 ## 대기
 
 ```
-fullops wait [--run <ID>] [--ack <메시지 ID>]... [--max-minutes <N>] [--no-wait]
+fullops wait [--run <ID>] [--take] [--ack <메시지 ID>]... [--max-minutes <N>] [--no-wait]
 ```
 
 - worker가 실행 중이면 턴을 끝낸다. Orca가 메일이 올 때 lead를 깨운다. 깨어나면 `fullops wait --run <R>`로 받는다. Orca가 깨우는 세션에서는 이 명령이 기다리지 않고 받은 것만 돌려준다.
 - Orca가 깨울 수 없는 세션(세션 핸들이 없는 세션)은 턴을 끝내기 전에 `fullops wait --run <R>`를 백그라운드로 한 번 걸어 둔다. 백그라운드 명령이 세션을 깨우지 않는 호스트는 포그라운드로 기다린다. 대기 없이 턴을 끝내면 종료가 막힌다(X-05).
-- 새 lead 세션은 `fullops wait --run <R>`로 이전 세션이 연 Run을 이어받는다. 열린 Run은 `fullops status`에 나온다.
+- 새 lead 세션은 이전 lead가 끝났을 때만 `fullops wait --run <R> --take`로 그 Run을 이어받는다. `--take`가 없으면 `wait`는 다른 세션이 맡은 Run을 가져오지 않고 누가 맡았는지 알린다. 앞 세션이 아직 일하거나 등록된 중계가 맡았으면 그대로 둔다. 열린 Run은 `fullops status`에 나온다.
 - lead 세션을 바꾸기 전에 외부에 약속한 것을 `.fullops/PLANS.md`에 적는다. 새 세션은 `fullops status`와 `fullops status --summary`로 진행 중 과제와 담당, 리뷰, 병합 대기, 결정, 열린 Run을 본다.
 - 반환값의 `actionable`이 처리할 메시지이고 `next`가 다음 할 일이다.
 - `ack_by`가 `merge`인 완료 보고는 `fullops merge <KEY>`가 처리 표시까지 한다. 그 밖(리뷰 보고, 실패 보고, 질문, escalation)은 처리한 뒤 `fullops wait --run <R> --ack <메시지 ID> --no-wait`로 표시한다. 표시하지 않은 메시지가 남으면 종료가 막힌다.

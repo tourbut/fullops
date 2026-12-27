@@ -34,7 +34,7 @@ fullops dispatch <KEY> --reason <원인> --wait-until \"<리셋 시각>\"",
     ),
     (
         "wait",
-        "fullops wait [--run <ID>] [--ack <메시지 ID>]... [--max-minutes <N>] [--no-wait]",
+        "fullops wait [--run <ID>] [--take] [--ack <메시지 ID>]... [--max-minutes <N>] [--no-wait]",
     ),
     (
         "done",

@@ -56,6 +56,7 @@ orca orchestration run-use --id <run_id> [--from <handle>] [--takeover-legacy] [
 ```
 
 - 응답: `{ runId, objective, legacy? }`. worker는 자기 Run이나 조상 Run을 묶을 수 없다(HELP).
+- 앞 조율자가 살아 있어도 Run을 옮긴다. 옮긴 뒤 앞 조율자가 그 Run에 `check` 등을 부르면 `consumer_fenced`로 실패하고 아무것도 바뀌지 않는다. 문구는 `This caller is not bound to Run <R>, which is bound to <주소>. Nothing changed.`이다(1.4.323의 도움말과 코드에서 읽었다. 실제 Run으로 내 보지는 않았다).
 
 ### 2.3 `orchestration worker-start`
 

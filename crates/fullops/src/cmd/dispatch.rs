@@ -614,8 +614,17 @@ pub fn run(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
         .runs
         .iter()
         .filter(|r| r.closed_at.is_none() && r.owner == owner)
+        // 다른 세션이 맡은 Run에는 배정하지 않는다: 보고가 그 세션으로 간다
+        .filter(|r| !r.held_elsewhere(handle.as_deref()))
         .max_by_key(|r| r.opened_at)
         .map(|r| r.id.clone());
+    let given = |r: &&Run| Some(&r.id) == req.run.as_ref();
+    if let Some(found) = state.runs.iter().find(given)
+        && found.held_elsewhere(handle.as_deref())
+    {
+        let holder = found.coordinator.as_deref();
+        return Err(super::wait::held(config, &found.id, holder));
+    }
     let run = match req.run.clone().or(own_run) {
         Some(run) => run,
         None => {

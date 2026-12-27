@@ -56,9 +56,15 @@ fullops decision list [--open]
 relay = ["orca_session_id:<조율자 세션 ID>"]
 ```
 
-- 그 발신자의 Orca 메시지는 `human-relay` 턴으로 남는다(채팅 세션은 메시지 머리, 터미널 세션은 `orca orchestration check`·`fullops wait`가 메시지를 읽을 때). `decision answer`는 SHA 없는 결정에 이 턴을 사람 답으로 받는다.
+- 그 발신자의 Orca 메시지는 `human-relay` 턴으로 남는다(채팅 세션은 메시지 머리, 터미널 세션은 `orca orchestration check`·`fullops wait`가 메시지를 읽을 때). `decision answer`는 SHA 없는 결정에 이 턴을 사람 답으로 받는다. 글에 그 결정 ID(`D001`)를 적은 답만 센다.
 - SHA를 고정한 결정(리뷰 생략)은 중계 답으로 닫히지 않는다. Orca 발신자 주소는 부르는 쪽이 정하는 값이라 다른 에이전트가 꾸밀 수 있다. 사용자가 lead 터미널에 직접 입력해야 한다.
 - 마지막 입력이 사람 입력이 아닌 lead(중계로 도는 lead)의 질문 카드는 hook이 거부한다(카드가 lead와 Orca 메시지를 멈춘다). `fullops decision add --question "<질문>" --option "<1안 (추천)>" --option …`로 적고 결정 ID와 함께 `orca orchestration send`로 중계에 보낸다. 되돌릴 수 있는 선택은 묻지 않고 추천안으로 진행한다.
+
+조율자는 기본 브랜치 체크아웃에 일을 배정하지 않는다. 배정을 받은 세션은 그 일이 끝난 뒤에도 lead가 아니라서 분류·리뷰 배정·병합이 거절되고, 그 세션에 온 답은 세지 않는다. 순서는 이렇다:
+
+1. 기본 브랜치 체크아웃에 배정 없는 창(lead) 하나를 열고 요청을 메시지로 보낸다.
+2. lead가 `route`, `task new`, `dispatch`로 역할 worker에게 맡기고, 리뷰를 받아 `merge`한다.
+3. lead는 결정 ID를 붙여 묻고, 조율자는 그 ID를 적어 lead에게 답한다. SHA를 고정한 결정은 사용자가 lead 창에 직접 입력한다.
 
 ### 운영 배포
 

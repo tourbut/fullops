@@ -30,6 +30,9 @@ pub fn human(rule: &str, case: &str, args: &[&str]) -> String {
     super::refusal(rule, &reason, &escape)
 }
 
+/// 배정을 받은 세션이 lead의 일을 하려 할 때 갈 곳.
+const BOUND: &str = "이 세션은 Orca 배정을 받아 lead가 아닙니다. 기본 브랜치 체크아웃에서 배정 없이 연 창(lead)에 맡깁니다.";
+
 /// (사유, 탈출구).
 fn text(id: &str, case: &str, a: &[&str]) -> Option<(String, String)> {
     let v = |i: usize| a.get(i).copied().unwrap_or_default();
@@ -38,7 +41,10 @@ fn text(id: &str, case: &str, a: &[&str]) -> Option<(String, String)> {
     let (reason, escape) = match (id, case) {
         ("M-01", _) => (
             format!("`fullops merge`는 lead만 실행합니다(호출자: {}). 과제 선택 권한(`autonomy = agent`)이 듣는 레포의 RSI 과제는 worker도 대신 병합합니다.", v(0)),
-            "lead 세션에서 다시 실행합니다.".to_string(),
+            match v(0).contains('+') {
+                true => format!("{BOUND} 구현한 세션은 자기 일을 병합하지 않습니다."),
+                false => "lead 세션에서 다시 실행합니다.".to_string(),
+            },
         ),
         ("M-02", "none") => (
             format!("{}의 통합 대기 완료 보고가 없습니다.", v(0)),
@@ -243,12 +249,19 @@ fn text(id: &str, case: &str, a: &[&str]) -> Option<(String, String)> {
                 v(0)
             ),
             match (case, v(1)) {
+                ("bound", _) => format!(
+                    "{BOUND} 사람이 그 창에 직접 답하거나 등록된 중계가 그 창에 `{0}`를 적어 답하게 한 뒤 다시 실행합니다. 이 세션에 온 답은 세지 않습니다.",
+                    v(0)
+                ),
+                ("bound_sha", _) => format!(
+                    "{BOUND} SHA에 고정된 결정이라 사람이 그 창에 직접 답한 뒤 다시 실행합니다. 이 세션에 온 답과 중계의 답은 세지 않습니다."
+                ),
                 ("approval", _) => "사람에게 결정 ID로 물어 답을 받은 뒤 다시 실행합니다. 사람이 lead 세션에 직접 입력하거나, `[decision] relay`에 등록된 중계가 이 결정 ID를 적어 답해야 합니다. 질문 카드에서 고른 것만으로는 닫히지 않으니 채팅에 한 줄을 입력받습니다. 다른 결정 ID만 적은 답은 그 결정에만 씁니다.".into(),
                 ("approval_blind", _) => "이 레포에는 사람 입력 기록(`turns.jsonl`)이 없어 누구의 답인지 알 수 없습니다. lead 세션에서 FullOps hook이 도는지 `fullops doctor`로 본 뒤 사람의 답을 다시 받습니다.".into(),
                 ("sha", _) => "사용자에게 물어 lead 세션에서 직접 답을 받은 뒤 다시 실행합니다. SHA에 고정된 결정은 중계 채팅의 답으로 닫히지 않습니다.".into(),
                 (_, "") => "사용자에게 물어 답을 받은 뒤 다시 실행합니다.".into(),
                 (_, relay) => format!(
-                    "사용자에게 물어 답을 받은 뒤 다시 실행합니다. 중계 채팅의 답을 이미 받았는데도 이 거절이 나오면 `.fullops/fullops.toml`의 `[decision] relay`에 등록된 주소({relay})가 옛것일 수 있습니다. 지금 중계 채팅의 주소와 다르면 사용자에게 고쳐 달라고 합니다."
+                    "사용자에게 물어 답을 받은 뒤 다시 실행합니다. 중계 채팅의 답은 이 결정 ID를 적은 것만 셉니다. ID를 적은 중계 답을 이미 받았는데도 이 거절이 나오면 `.fullops/fullops.toml`의 `[decision] relay`에 등록된 주소({relay})가 옛것일 수 있습니다. 지금 중계 채팅의 주소와 다르면 사용자에게 고쳐 달라고 합니다."
                 ),
             },
         ),

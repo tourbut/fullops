@@ -397,6 +397,13 @@ pub(super) fn x05(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
     let (mut fp, mut args, mut close) = (Vec::new(), Vec::new(), Vec::new());
     let mut case = "";
     for run in runs {
+        let holder = run.coordinator.as_deref().unwrap_or_default();
+        let mine = orca_wakes(terminal.as_deref(), Some(holder));
+        let done = run.merge.is_empty() && run.ack.is_empty() && run.unsettled.is_empty();
+        // 등록된 중계가 맡은 Run의 보고는 그 중계가 받는다. 이 세션이 가져가게 하지 않는다
+        if !done && !mine && facts.config().is_ok_and(|c| c.relays(holder)) {
+            continue;
+        }
         if !(run.merge.is_empty() && run.ack.is_empty()) {
             // (a) 미처리 메시지
             case = "a";
@@ -429,7 +436,7 @@ pub(super) fn x05(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
             }
         } else {
             // (b) 실행 중인 worker가 있는데 깨움 보장이 없다
-            let woken = orca_wakes(terminal.as_deref(), run.coordinator.as_deref())
+            let woken = mine
                 || (background
                     && match facts.waiter_alive(&run.id) {
                         Known::Yes(alive) => alive,
@@ -444,10 +451,17 @@ pub(super) fn x05(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
             }
             let ids: Vec<&str> = run.unsettled.iter().map(|id| id.as_str()).collect();
             fp.push(format!("{}:b:{}", run.id, ids.join(",")));
-            args.push(format!(
-                "Run {}의 worker가 실행 중인데 이 세션을 깨울 수단이 없다(`fullops wait --run {}`).",
-                run.id, run.id
-            ));
+            // 세션 핸들이 없는 세션은 Run을 가져올 수 없고 기다리기만 한다
+            args.push(match terminal.is_some() && !holder.is_empty() {
+                true => format!(
+                    "Run {0}의 worker가 실행 중이고 다른 세션({holder})이 맡고 있다. 그 세션이 끝났을 때만 `fullops wait --run {0} --take`로 이어받는다. 아직 일하면 그대로 두고 다시 끝낸다.",
+                    run.id
+                ),
+                false => format!(
+                    "Run {}의 worker가 실행 중인데 이 세션을 깨울 수단이 없다(`fullops wait --run {}`).",
+                    run.id, run.id
+                ),
+            });
         }
     }
     if !close.is_empty() {

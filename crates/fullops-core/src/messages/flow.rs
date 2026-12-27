@@ -1,5 +1,8 @@
 //! 흐름 명령(`route`의 RT, `task`의 H, `dispatch`의 D, `done`의 R, `wait`, `status`)의 문구. 묶음 C가 채운다. 다른 묶음은 이 파일을 고치지 않는다(설계 18.2절).
 
+/// 배정을 받은 세션이 lead의 일을 하려 할 때 갈 곳.
+pub const BOUND: &str = "이 세션은 Orca 배정을 받아 lead가 아니다. 기본 브랜치 체크아웃에서 배정 없이 연 창(lead)에 맡긴다";
+
 /// 규칙 ID의 사유 문구. 이 파일이 맡지 않는 ID면 `None`이다. `args`는 그 검사가 넘긴 값이다.
 /// 경우가 여럿인 규칙은 `args[0]`이 경우의 이름이다.
 pub fn reason(id: &str, args: &[String]) -> Option<String> {

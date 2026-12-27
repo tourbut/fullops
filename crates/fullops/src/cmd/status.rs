@@ -195,7 +195,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                 "없음".into()
             } else {
                 format!(
-                    "{} (`fullops wait --run <R>`로 이어받는다)",
+                    "{} (`fullops wait --run <R>`로 받는다. 다른 세션이 맡은 Run은 그 세션이 끝났을 때만 `--take`로 이어받는다)",
                     runs.join(", ")
                 )
             }

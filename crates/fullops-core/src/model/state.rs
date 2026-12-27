@@ -208,6 +208,15 @@ impl State {
     }
 }
 
+impl Run {
+    /// 기록상 이 세션(`handle`)이 아닌 세션이 맡고 있는가. 맡은 세션이나 이 세션의 핸들을 모르면 거짓이다.
+    pub fn held_elsewhere(&self, handle: Option<&str>) -> bool {
+        let known = |text: Option<&str>| text.is_some_and(|t| !t.is_empty());
+        let holder = self.coordinator.as_deref();
+        known(handle) && known(holder) && !super::orca_wakes(handle, holder)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Run {
     pub id: RunId,
