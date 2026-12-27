@@ -2972,22 +2972,16 @@ fn late_bash(h: &Hooks, calls: &[(&str, &str, &str)]) -> Vec<Value> {
     };
     let started: Vec<_> = calls.iter().map(start).collect();
     std::thread::sleep(std::time::Duration::from_millis(4_200));
+    // 하나씩 깨운다: 서로 CPU를 다투면 유예 안에 명령을 읽지 못한다
     let feed = |(mut child, input): (std::process::Child, String)| {
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(input.as_bytes())
-            .unwrap();
-        child
-    };
-    let fed: Vec<_> = started.into_iter().map(feed).collect();
-    let end = |child: std::process::Child| {
+        let mut pipe = child.stdin.take().unwrap();
+        pipe.write_all(input.as_bytes()).unwrap();
+        drop(pipe);
         let out = child.wait_with_output().unwrap();
         assert_eq!(out.status.code(), Some(0));
         serde_json::from_slice(&out.stdout).unwrap()
     };
-    fed.into_iter().map(end).collect()
+    started.into_iter().map(feed).collect()
 }
 
 /// 막을 명령으로 읽었으면 기한을 넘겨도 통과하지 않는다(T-20, T-21). 그 밖의 명령은 통과하고 세션당 한 번 알린다.

@@ -23,7 +23,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 /// stdin을 읽는 한도.
@@ -234,6 +234,15 @@ fn answered() -> bool {
 /// 내부 기한(밀리초). 이벤트를 알기 전에는 가장 긴 값이다. `--event`가 있으면 stdin을 읽기 전에 그 이벤트의 값으로 낮춘다.
 static DEADLINE_MS: AtomicU64 = AtomicU64::new(12_000);
 
+/// PreToolUse인 것을 안다. 레포를 찾기 전에도 감시 스레드가 유예를 줄지 가른다.
+static PRE_TOOL_USE: AtomicBool = AtomicBool::new(false);
+
+/// 이벤트의 기한으로 줄인다. 감시 스레드가 새 기한을 보면 이벤트도 보이게 기한을 나중에 쓴다.
+fn set_event(event: EventKind) {
+    PRE_TOOL_USE.store(event == EventKind::PreToolUse, Ordering::Relaxed);
+    DEADLINE_MS.store(deadline_ms(event), Ordering::Release);
+}
+
 /// S-04를 싣는 SessionStart의 내부 기한. 등록 타임아웃(`deps::HOOK_TIMEOUTS`의 SessionStart 10초)보다 짧아야 한다.
 const SELF_INSTALL_DEADLINE_MS: u64 = 9_000;
 const _: () = {
@@ -341,7 +350,7 @@ const READ_GRACE: Duration = Duration::from_millis(500);
 /// 감시 스레드: 내부 기한을 넘으면 아직 출력이 없을 때 걸어 둔 거부를, 없으면 통과를 쓰고 끝낸다.
 fn watch(host: HostId, pass: &'static str, started: Instant) {
     std::thread::spawn(move || {
-        while (started.elapsed().as_millis() as u64) < DEADLINE_MS.load(Ordering::Relaxed) {
+        while (started.elapsed().as_millis() as u64) < DEADLINE_MS.load(Ordering::Acquire) {
             std::thread::sleep(Duration::from_millis(25));
         }
         let mut late = held();
@@ -350,7 +359,7 @@ fn watch(host: HostId, pass: &'static str, started: Instant) {
         while late.is_none()
             && !answered()
             && Instant::now() < read_by
-            && running().is_some_and(|run| run.event == EventKind::PreToolUse)
+            && PRE_TOOL_USE.load(Ordering::Relaxed)
         {
             std::thread::sleep(Duration::from_millis(10));
             late = held();
@@ -509,7 +518,7 @@ fn handle(args: &HookArgs, started: Instant) -> Result<(), &'static str> {
     // agy의 오류로 끝난 Stop은 StopFailure로 옮겨지지만 내부 기한은 등록한 이벤트(Stop)의 것이다
     let registered = args.event.as_deref().and_then(EventKind::parse);
     let timed = registered.unwrap_or(input.event);
-    DEADLINE_MS.store(deadline_ms(timed), Ordering::Relaxed);
+    set_event(timed);
     let host = args.host.id();
     // 활성 표식이 없으면 통과하고 끝낸다(추적도 쓰지 않는다). 새 세션의 caveman 주입(S-06)만은 레포를 가리지 않는다
     let Some(repo) = fullops_store::discover(&input.cwd).map_err(|_| "io")? else {
@@ -670,7 +679,7 @@ fn answer(args: &[OsString], started: Instant) {
     let pass = args.host.pass(args.event.as_deref());
     // 등록 문자열이 이벤트를 알려 주면(agy) stdin이 멈춰도 등록 타임아웃보다 먼저 통과를 낸다
     if let Some(event) = args.event.as_deref().and_then(EventKind::parse) {
-        DEADLINE_MS.store(deadline_ms(event), Ordering::Relaxed);
+        set_event(event);
     }
     let host = args.host.id();
     watch(host, pass, started);

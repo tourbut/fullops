@@ -739,3 +739,54 @@ impl RealFacts {
         Known::Yes(Some(SkillText { path, body }))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fullops_core::model::Verdict;
+    use fullops_core::rules::{Scene, decide_in};
+    use fullops_testkit::{Sandbox, Setup};
+
+    /// 기억해 둔 설정으로 건 T-21의 거부는, 끝이 바뀐 기본 브랜치를 git이 답하지 못해도 남는다.
+    #[test]
+    fn a_hold_from_the_remembered_setting_stays() {
+        let sb = Sandbox::with(&Setup::default());
+        let lead = sb.path("lead");
+        let file = lead.join(".fullops/fullops.toml");
+        let plain = std::fs::read_to_string(&file).unwrap();
+        let push = |text: &str| {
+            sb.write(&file, text);
+            sb.git_ok(&lead, &["commit", "-qam", "설정"]);
+            sb.git_ok(&lead, &["push", "-q", "origin", "main"]);
+        };
+        push(&format!(
+            "{plain}\n[approval]\ndeploy = [\"scripts/deploy.sh\"]\n"
+        ));
+        let repo = fullops_store::discover(&lead).unwrap().unwrap();
+        let config = fullops_store::load_config(&repo).unwrap();
+        assert!(crate::approval::current(&repo, &config).is_some());
+        push(&plain);
+
+        let event = serde_json::json!({"hook_event_name": "PreToolUse", "session_id": "s", "cwd": lead,
+            "tool_name": "Bash", "tool_input": {"command": "bash scripts/deploy.sh prod"}});
+        let host = super::super::host_of(HostId::Claude);
+        let input = host.decode(event.to_string().as_bytes(), None).unwrap();
+        let scene = Scene {
+            root: repo.root.clone(),
+            ..Scene::default()
+        };
+        let mut facts = RealFacts::new(repo, HostId::Claude, &input, None);
+        // git에 줄 시간이 남지 않았다
+        facts.started = Instant::now().checked_sub(SQUASH_LATEST).unwrap();
+        let verdict = decide_in(&scene, &input, &mut facts).verdict;
+        assert!(
+            matches!(verdict, Verdict::Deny { rule: "T-21", .. }),
+            "{verdict:?}"
+        );
+        let held = super::super::held();
+        assert!(
+            matches!(held, Some(Verdict::Deny { rule: "T-21", .. })),
+            "{held:?}"
+        );
+    }
+}

@@ -770,6 +770,10 @@ pub(super) fn found(input: &HookInput, facts: &mut dyn Facts) -> Vec<Gated> {
 
 /// 규칙을 보기 전에 T-21의 거부를 걸어 둔다: 앞 규칙이 훅의 기한을 넘겨도 승인받을 명령이 통과하지 않는다.
 pub(super) fn hold(input: &HookInput, facts: &mut dyn Facts) {
+    if call::with(|call| call.gated.is_some()) {
+        // 이미 판정해 걸었다. 작업 트리의 꼴만 보고 거두지 않는다
+        return;
+    }
     if facts.approval_settled() {
         found(input, facts);
     } else {
