@@ -17,7 +17,7 @@ fullops wait --run <R> --ack <질문 메시지 ID> --no-wait
 2. 설계·범위·공유 계약·지시서 해석 문제는 lead가 직접 답하지 않고 설계 역할에 넘긴다(`routing = "split"`이면 제품 규칙·범위·공유 제품 기준 질문만 제품 기획 역할에 넘기고, 기술 질문은 구현 담당이 스스로 정하게 돌려준다). 설계 역할이 없는 레포에서는 lead가 답한다.
    - 질문마다 새 키로 설계 과제를 분류하고 배정한다. 요청 글에 질문 원문, 질문 메시지 ID, 과제 키, 지시서 경로를 넣는다:
      `fullops route <KEY>-Q<번호> --request "<질문 원문 | 메시지 ID | 과제 키 | 지시서 경로>" --class design --role <설계 역할> --reason "worker 질문 전달" --agent <CLI> --model <모델> --effort <effort>`(split이면 `--class product`) 뒤 `fullops dispatch <KEY>-Q<번호> --role <설계 역할>`.
-   - 설계 역할은 답을 `fullops done`이 출력한 본문 뒤에 이어 적어 `worker_done`으로 보낸다. 지시서를 고쳤으면 커밋하고 경로를 함께 적는다.
+   - 설계 역할은 답을 `fullops done --lint`가 출력한 본문 뒤에 이어 적어 `worker_done`으로 보낸다. 지시서를 고쳤으면 커밋하고 경로를 함께 적는다.
    - lead는 그 보고를 `fullops merge <KEY>-Q<번호>`로 처리하고, 답을 줄이거나 해석하지 않고 원래 질문의 메시지 ID로 `reply`한 뒤 질문을 `--ack`로 표시한다. 답이 지시서 변경을 담고 있으면 worker에게 병합된 SHA를 반영하라고 적는다.
 3. 되돌릴 수 있는 디자인·연출·문구·배치 선택과 버그 수정 여부는 사용자에게 올리지 않는다. 설계 역할이 추천안으로 정하고, worker 자기 과제 안의 선택은 worker가 정해 완료 보고에 선택과 되돌리는 방법을 적는다.
 4. 사용자만 정할 수 있는 것(제품 규칙·범위, 항상 사람 승인인 네 가지)은 결정을 열고 사용자에게 묻는다: `fullops decision add --question "<질문>" --key <KEY> --blocks <KEY> --blocks <질문 메시지 ID>`. 질문 메시지는 `--ack`로 표시해 두고(답할 곳은 결정의 `blocks`에 남는다), 사용자에게는 같은 질문 글의 질문 카드로 묻는다(아래 "사용자 결정 기록". 같은 글이면 hook이 이 결정을 다시 쓴다). 사용자가 답하면 `fullops decision answer <ID> --answer "<답>"`으로 닫은 뒤 그 메시지 ID로 `reply`한다. 답을 받기 전에 추정으로 `reply`하지 않는다.
@@ -44,7 +44,6 @@ fullops decision list [--open]
 - worker는 질문 카드를 쓰지 않는다(Claude Code에서는 hook이 거부한다). preamble의 `ask`로 lead에게 묻는다.
 - 열린 결정은 `blocks`에 적힌 과제만 멈추고 나머지 과제는 계속한다.
 - 항상 사용자 승인을 받는 것은 넷이다: 운영 배포, 운영 부하 테스트, backfill, 운영 데이터 정리. `PLANS.md`에는 `대기(사람: <무엇>)` 행으로 둔다.
-- 되돌릴 수 있는 선택과 버그 수정 여부는 사용자에게 올리지 않는다.
 - SHA를 고정한 결정은 24시간 뒤 만료되고 다시 묻는다. 카드의 답만으로는 닫히지 않는다: 사용자가 채팅에 답을 입력한 뒤 `decision answer`에 그 SHA를 주어 닫는다.
 - `merge`가 연 결정(리뷰 진행·생략)을 카드로 물을 때는 새 결정을 열지 않는다: 질문 글에 그 결정 ID(`D060`)를 적으면 hook이 그 결정을 다시 쓴다.
 

@@ -7,7 +7,7 @@ description: FullOps 레포에서 UI/UX 설계·화면 구현·디자인 비평�
 
 활성 레포(`.fullops/fullops.toml`이 있는 레포)에서 UI를 바꾸는 작업에만 쓴다. 표식이 없으면 `setup-fullops`를 안내한다. UI 변경이 없는 작업에는 이 절차를 적용하지 않는다.
 
-명령 표기: 이 문서의 `fullops`는 Claude Code 세션에서 그대로 실행된다. Codex·grok·agy 세션에서는 고정 위치 실행본을 전체 경로로 부른다: `~/.fullops/bin/fullops`(Windows는 `%USERPROFILE%\.fullops\bin\fullops.exe`).
+명령 표기: Claude Code가 아니면 `fullops`를 전체 경로로 부른다: `~/.fullops/bin/fullops`(Windows는 `%USERPROFILE%\.fullops\bin\fullops.exe`).
 
 ## 1. 범위와 선택
 
@@ -51,9 +51,9 @@ UI 파일(`.tsx`·`.jsx`·`.vue`·`.svelte`·`.css`·`.scss`·`.less`·`.html`)�
 ## 3. 구현·비평·검증
 
 - 구현은 `fullops-work`의 작업과 완료 순서를 따른다. 토큰과 공용 컴포넌트를 먼저 쓰고 정본에 없는 값을 새로 만들면 근거를 완료 보고에 적는다.
-- 비평과 다듬기는 주 스킬의 절차대로 하고 결과를 인박스에 반영한다. 되돌릴 수 있는 디자인·문구·배치 선택은 묻지 않고 추천안으로 정한다.
+- 비평과 다듬기는 주 스킬의 절차대로 하고 결과를 인박스에 반영한다.
 - 검증은 `fullops-test`의 범위와 증거 규칙을 따른다. 레벨이 요구하지 않는 폭·테마의 캡처를 더하지 않는다. 디자인 lint 규칙이 레포에 있으면 `fullops lint`가 함께 돌린다.
 
 ## 4. 완료
 
-완료 보고에 `디자인 스킬:` 줄(부른 스킬과 단계), 바꾼 화면, 따른 디자인 정본, 정본과 달라진 판단과 되돌리는 방법, 실행한 검증과 못 한 검증을 적고 `fullops done`으로 끝낸다. 디자인 정본을 바꿨으면 `fullops-deliverables`로 해당 산출물 문서를 갱신한다.
+`fullops-work`의 완료 순서를 따르고, 완료 보고에 `디자인 스킬:` 줄과 바꾼 화면, 따른 디자인 정본, 정본과 달라진 판단을 더한다. 디자인 정본을 바꿨으면 `fullops-deliverables`로 해당 산출물 문서를 갱신한다.

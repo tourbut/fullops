@@ -97,7 +97,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         Some(Seat::Lead) => "역할: lead(coordinator). 분류·배정·병합을 책임진다".into(),
         Some(Seat::Role { id, kind }) => {
             inbox_role = Some(id.clone());
-            format!("역할: {id}({kind}). 현재 과제는 인박스 하나이고 끝나면 `fullops done`")
+            format!("역할: {id}({kind}). 현재 과제는 인박스 하나이고 끝나면 `fullops done`을 `--lint`로 부른다")
         }
         Some(Seat::Reviewer) => "역할: 읽기 전용 리뷰 사본이다".into(),
         Some(Seat::Other) if actor.is_some_and(|a| a.dispatch.is_some()) => {

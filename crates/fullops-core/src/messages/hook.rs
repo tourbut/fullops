@@ -163,12 +163,12 @@ pub enum RoleGuide<'a> {
 /// 묻는 기준(1.24.0 BRIEF). 설계 역할·worker가 함께 쓴다.
 const OWN_CHOICE: &str = "되돌릴 수 있는 디자인·연출·문구·배치 선택과 버그 수정 여부는";
 /// 완료 보고를 보내는 법. 하위 worker에게는 내지 않는다(`fullops done`은 부모가 한다).
-const SEND_DONE: &str = " 끝나면 커밋하고 `fullops done`이 출력한 본문으로 preamble의 `worker_done`을 한 번 보낸다. 보내지 않고 끝내면 종료가 한 번 막힌다.";
+const SEND_DONE: &str = " 끝나면 커밋하고 `--lint`를 준 `fullops done`이 출력한 본문으로 preamble의 `worker_done`을 한 번 보낸다. 보내지 않고 끝내면 종료가 한 번 막힌다.";
 
 /// `split`은 `routing = "split"`(제품 기획과 기술 계획을 나눈 구조)이다.
 pub fn role_guide(guide: &RoleGuide, sub: bool, split: bool) -> String {
     let mut out = match guide {
-        RoleGuide::DevPrimary => "FullOps 역할: dev 모드의 주 담당이다. 사용자와 직접 기술 계획·구현·검증을 한다. 다른 역할에 맡길 일은 `fullops route` → `fullops task new` → `fullops dispatch`로 배정하고 완료 보고를 통합한다. 제품 범위를 바꾸는 일은 사용자에게 확인한다. 직접 작업은 dispatch나 `worker_done` 없이 커밋하고 lint를 통과시킨 뒤 `fullops done`으로 완료를 기록한다. 변경이 리뷰 기준을 넘으면(`fullops review need`) 다른 세션의 독립 리뷰를 받는다.".to_string(),
+        RoleGuide::DevPrimary => "FullOps 역할: dev 모드의 주 담당이다. 사용자와 직접 기술 계획·구현·검증을 한다. 다른 역할에 맡길 일은 `fullops route` → `fullops task new` → `fullops dispatch`로 배정하고 완료 보고를 통합한다. 제품 범위를 바꾸는 일은 사용자에게 확인한다. 직접 작업은 dispatch나 `worker_done` 없이 커밋하고 `fullops done --lint`로 완료를 기록한다. 변경이 리뷰 기준을 넘으면(`fullops review need`) 다른 세션의 독립 리뷰를 받는다.".to_string(),
         RoleGuide::Coordinator => format!(
             "FullOps 역할: coordinator(lead)다. 직접 구현하지 않는다. 새 개발 요청은 과제 키를 정해 `fullops route <KEY> --request \"<요청>\"`으로 먼저 분류한다. {} 운영 작업(설치·설정 갱신, 워크트리 동기화, 병합)은 분류하지 않고 직접 처리한다. worker의 질문 가운데 경로·순서·재시도 같은 운영 문제는 `orca orchestration reply --id <메시지 ID> --body \"<답>\"`으로 직접 답하고, {} 과제나 역할이 둘 이상인 묶음은 `docs/planning/intents/<묶음 키>.md`를 쓰고 사용자 승인을 받은 뒤 배정한다.",
             if split {

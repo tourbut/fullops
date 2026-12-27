@@ -56,4 +56,4 @@ ffmpeg -i renders/v01/clip.mp4 -map 0:a:0 -acodec pcm_s16le qa/v01/final-audio.w
 - 대표 프레임, 검수 결과, 확인하지 못한 항목
 - 이전 버전과 실패한 렌더의 보존 위치, 다음 담당과 재개 조건
 
-worker의 완료와 사용자의 최종 수락은 별개다. 수정 요청은 같은 과제의 새 출력 버전(`v02`)으로 반영하고 이전 성공 파일을 지우지 않는다. 활성 레포의 worker는 `fullops done`으로 끝낸다(`fullops-work` 스킬).
+worker의 완료와 사용자의 최종 수락은 별개다. 수정 요청은 같은 과제의 새 출력 버전(`v02`)으로 반영하고 이전 성공 파일을 지우지 않는다. 활성 레포의 worker는 `fullops done --lint`로 끝낸다(`fullops-work` 스킬).

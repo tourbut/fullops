@@ -5484,6 +5484,57 @@ fn a_landed_merge_names_the_lint_pass_of_its_pr_head() {
     assert_eq!(land("RSI-3", &head(&sb, "lead"))["lint"], Value::Null);
 }
 
+/// lint 통과를 찾은 과제는 `rsi set`의 출력과 회차 기록에도 그 통과를 적고, 못 찾은 과제는 전처럼 게이트 기록이 없다고 적는다.
+#[test]
+fn a_found_lint_pass_reaches_the_verdict_and_the_cycle_record() {
+    let sb = rsi_repo(2, false);
+    let lead = sb.path("lead");
+    let rsi = |args: &[&str]| {
+        let run = sb.cli(&lead, &[&["rsi"], args].concat());
+        assert_eq!(run.code, Some(0), "{}", said(&run));
+        run.stdout
+    };
+    rsi(&["tick"]);
+    let bare = trunk_commit(&sb, "src/a.py", "RSI-2: 검사 없음");
+    sb.git_ok(&lead, &["push", "-q", "origin", "HEAD"]);
+    // 역할 없는 자리의 PR 브랜치에서 lint를 통과시키고 빨리 감기로 합친다
+    let dev = sb.path("dev");
+    sb.git_ok(&dev, &["fetch", "-q"]);
+    sb.git_ok(&dev, &["checkout", "-q", "-B", "pr", "origin/main"]);
+    sb.write(&dev.join("src/b.py"), "print(1)\n");
+    sb.git_ok(&dev, &["add", "-A"]);
+    sb.git_ok(&dev, &["commit", "-qm", "RSI-1: 검사함"]);
+    let run = sb.cli(&dev, &["lint", "--from", "origin/main"]);
+    assert_eq!(run.code, Some(0), "{}", said(&run));
+    let passed = head(&sb, "dev");
+    sb.git_ok(&lead, &["merge", "-q", "--ff-only", "pr"]);
+    sb.git_ok(&lead, &["push", "-q", "origin", "HEAD"]);
+    rsi(&["land", "RSI-1", "--sha", &passed]);
+    rsi(&["land", "RSI-2", "--sha", &bare]);
+    let set = |id: &str| rsi(&["set", id, "--status", "adopted", "--evidence", "확인함"]);
+    let mark = format!("리뷰 기록 없음, lint 통과 {}", &passed[..12]);
+    let one = set("RSI-1");
+    assert!(
+        one.contains(&mark) && !one.contains("게이트 기록 없음"),
+        "{one}"
+    );
+    assert!(set("RSI-2").contains("(게이트 기록 없음)"));
+    let args = [
+        "record",
+        "--summary",
+        "s",
+        "--next",
+        "n",
+        "--end",
+        "e",
+        "--json",
+    ];
+    let made: Value = serde_json::from_str(&rsi(&args)).unwrap();
+    let text = read(&lead.join(made["path"].as_str().unwrap()));
+    assert!(text.contains(&format!("({mark}, 위반 0건)")), "{text}");
+    assert!(text.contains("(게이트 기록 없음, 위반 0건)"), "{text}");
+}
+
 /// 이미 기준 브랜치에 들어갔는데 레저와 PLANS에 열려 있는 과제를 알리기만 한다. 배정 준비 커밋과 되돌린 것은 세지 않는다.
 #[test]
 fn work_already_on_the_base_is_pointed_out_but_not_changed() {

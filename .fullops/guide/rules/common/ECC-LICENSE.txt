@@ -19,3 +19,17 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+---
+
+## 출처와 변경 범위
+
+원본: [ECC / Affaan Mustafa](https://github.com/affaan-m/ECC/tree/934195f955cf0da847d59fcd6f68856bce112d8b/rules/common), 커밋 `934195f955cf0da847d59fcd6f68856bce112d8b`.
+
+| 원본 파일 | FullOps에서의 변경 |
+|---|---|
+| [coding-style.md](https://github.com/affaan-m/ECC/blob/934195f955cf0da847d59fcd6f68856bce112d8b/rules/common/coding-style.md) | 한국어로 선별 재작성. 불변성·파일 크기·디렉터리 배치의 일률적인 강제를 제거한다. |
+| [testing.md](https://github.com/affaan-m/ECC/blob/934195f955cf0da847d59fcd6f68856bce112d8b/rules/common/testing.md) | 특정 에이전트·언어 예제와 일률적 80% 기준을 제외하고 프로젝트별 검증에 연결한다. |
+| [security.md](https://github.com/affaan-m/ECC/blob/934195f955cf0da847d59fcd6f68856bce112d8b/rules/common/security.md) | 특정 에이전트 호출을 제외하고 웹 전용 항목은 해당 공격 표면이 있는 경우 적용한다. |
+
+이 묶음은 FullOps에서 자체 관리하며 ECC upstream을 실행 시 내려받거나 자동 동기화하지 않는다. 복사·수정·재배포할 때 위의 MIT 저작권·허가 고지를 함께 보존한다.
