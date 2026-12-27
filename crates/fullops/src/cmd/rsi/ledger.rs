@@ -3,7 +3,7 @@
 use super::*;
 
 /// 레저의 사건 한 줄. `ev`: `cycle`·`add`·`set`·`pause`·`resume`·`check`·`waive`·`dream`·`lesson`·`grant`·`record`·`release`·`landed`.
-/// `landed` 줄은 완료 보고 없이 병합된 과제의 병합 기록이다: `metrics`의 `sha`·`base`·`at`(커밋 시각)·`violations`, `note`(`UNGATED`).
+/// `landed` 줄은 완료 보고 없이 병합된 과제의 병합 기록이다: `metrics`의 `sha`·`base`·`at`(커밋 시각)·`violations`·`lint`(찾았으면 lint를 통과한 커밋), `note`(`UNGATED`나 `with_lint`).
 /// `release` 줄은 과제를 병합한 뒤 낸 릴리스다: `metrics`의 `version`(판)·`tag`, 사람 승인 없이 냈으면 `autonomy`.
 /// `record` 줄은 회차 기록을 쓴 표시다: `note`(파일 이름), `metrics`의 `cycle`(그 회차 줄의 `t`).
 /// `grant` 줄은 사람이 터미널에서 적은 과제 선택 권한 승인이다: `status`(`agent`), `metrics`의 `base`(기본 브랜치)·`sha`(그때의 끝 커밋).
@@ -104,6 +104,11 @@ pub(super) struct Landed {
 /// `rsi land <ID> --sha`로 적은 병합의 표시. 그 커밋이 리뷰·lint 게이트를 거쳤다는 증거가 하네스에 없다.
 pub(super) const UNGATED: &str = "게이트 기록 없음";
 
+/// 그 병합의 lint 통과 기록은 찾았을 때의 표시. `head`는 통과한 커밋이다. 리뷰 기록은 여전히 없다.
+pub(super) fn with_lint(head: &str) -> String {
+    format!("리뷰 기록 없음, lint 통과 {}", &head[..head.len().min(12)])
+}
+
 /// 사람이 터미널에서 적은 과제 선택 권한 승인(`grant` 줄).
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Grant {
@@ -138,6 +143,8 @@ pub(super) struct Ledger {
     pub(super) recorded: BTreeSet<i64>,
     /// 마지막 회차를 연 세션(`cycle` 줄의 `note`). 옛 줄과 세션 핸들 없는 실행은 없다.
     pub(super) cycle_owner: Option<String>,
+    /// 완료 보고 없이 병합된 과제의 게이트 표시(`UNGATED`나 `with_lint`). 키는 과제 ID다.
+    pub(super) gate_notes: BTreeMap<String, String>,
     /// 기준표와 점수.
     pub(super) scores: score::Scores,
 }
@@ -268,6 +275,8 @@ impl Ledger {
                     if let Some(item) = l.items.iter_mut().find(|i| Some(&i.id) == line.id.as_ref())
                     {
                         item.landed = landed;
+                        let note = line.note.clone().unwrap_or(UNGATED.into());
+                        l.gate_notes.insert(item.id.clone(), note);
                     }
                 }
                 "release" => {

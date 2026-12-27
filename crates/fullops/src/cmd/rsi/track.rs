@@ -17,6 +17,9 @@ pub(super) struct Track {
     /// 완료 보고 없이 병합돼 리뷰·lint 게이트의 기록이 없다(`UNGATED`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(super) ungated: bool,
+    /// 그 병합의 게이트 표시. lint 통과 기록을 찾았으면 그 커밋이 들어 있다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) gate_note: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) judge: Option<Judge>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -46,7 +49,7 @@ pub(super) fn held(signal: Option<&str>, s: &Signals, now: i64) -> String {
 /// 완료 SHA가 원격 기본 브랜치(없으면 로컬)의 조상이거나, push 전 rebase로 SHA가 바뀌었어도 같은 패치가 그 브랜치에 있으면
 /// 들어간 것으로 보고 보고 시각을 쓴다.
 /// shortcut: 직접 작업의 실제 병합 시각 대신 보고 시각을 쓴다(보통 몇 시간 안이다), 판정 창이 어긋나 보이면 병합 커밋 시각을 찾는다
-pub(super) fn landed_time(repo: &Repo, base: &str, c: &Completion) -> Option<i64> {
+pub(in crate::cmd) fn landed_time(repo: &Repo, base: &str, c: &Completion) -> Option<i64> {
     // 보류 중이거나 병합하지 않고 닫은 보고(`completion close`)는 병합이 아니다
     if c.hold.is_some() || c.extra.contains_key("closed") {
         return None;
@@ -59,11 +62,13 @@ pub(super) fn landed_time(repo: &Repo, base: &str, c: &Completion) -> Option<i64
             Some(_) => remote,
             None => format!("refs/heads/{base}"),
         };
-        match (
-            git.is_ancestor(sha, &target).yes(),
-            git.has_patch(&target, sha).yes(),
-        ) {
-            (Some(true), _) | (_, Some(true)) => Some(true),
+        let ancestor = git.is_ancestor(sha, &target).yes();
+        if ancestor == Some(true) {
+            // 같은 패치 찾기는 느리다. 답이 났으면 부르지 않는다
+            return Some(true);
+        }
+        match (ancestor, git.has_patch(&target, sha).yes()) {
+            (_, Some(true)) => Some(true),
             (Some(false), Some(false)) => Some(false),
             _ => None,
         }
@@ -113,6 +118,7 @@ pub(super) fn track(item: &Item, v: &Seen, now: i64) -> Track {
         phase,
         landed_at: landed,
         ungated: ungated(item, &v.state).is_some(),
+        gate_note: ungated(item, &v.state).and(v.ledger.gate_notes.get(&item.id).cloned()),
         judge: landed.map(|t| verdict(&v.signals, item, t, now)),
         check: check(&v.repo, &v.config, &v.state, &v.plan_keys, item),
         signal: item.signal.clone(),

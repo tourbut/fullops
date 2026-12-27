@@ -140,24 +140,38 @@ pub(super) fn land_sha_cmd(ctx: &Ctx, now: i64, id: String, sha: &str) -> Result
             format!("{id}의 범위 검사를 하지 못했습니다(git diff 실패). 적지 않습니다."),
         );
     };
+    let lint = lint_pass(repo, &v.state, full.as_str());
+    let note = match &lint {
+        Some(head) => with_lint(head),
+        None => UNGATED.into(),
+    };
+    let mut metrics = json!({
+        "sha": c.sha, "base": c.base, "at": landed_at, "violations": c.violations, "ungated": true, "outside": outside,
+    });
+    if let Some(head) = &lint {
+        metrics["lint"] = json!(head);
+    }
     append(
         repo,
         &Line {
             t: now,
             ev: "landed".into(),
             id: Some(id.clone()),
-            note: Some(UNGATED.into()),
-            metrics: Some(json!({
-                "sha": c.sha, "base": c.base, "at": landed_at, "violations": c.violations, "ungated": true, "outside": outside,
-            })),
+            note: Some(note.clone()),
+            metrics: Some(metrics),
             autonomy: (!lead).then(|| "agent".into()),
             ..Line::default()
         },
     )?;
     let mut human = vec![format!(
-        "{id}의 병합을 레저에 적었습니다: {}..{} ({UNGATED}: 리뷰·lint 게이트를 거쳤는지 하네스가 모릅니다). 범위 검사 위반 {}건.",
+        "{id}의 병합을 레저에 적었습니다: {}..{} ({note}: {} 게이트를 거쳤는지 하네스가 모릅니다). 범위 검사 위반 {}건.",
         &c.base[..c.base.len().min(12)],
         &c.sha[..12],
+        if lint.is_some() {
+            "리뷰"
+        } else {
+            "리뷰·lint"
+        },
         c.violations.len()
     )];
     human.extend(c.violations.iter().map(|x| format!("- {x}")));
@@ -175,9 +189,45 @@ pub(super) fn land_sha_cmd(ctx: &Ctx, now: i64, id: String, sha: &str) -> Result
     }
     ctx.print(
         &human.join("\n"),
-        json!({ "id": id, "sha": c.sha, "ungated": true, "outside": outside, "check": c }),
+        json!({ "id": id, "sha": c.sha, "ungated": true, "lint": lint, "outside": outside, "check": c }),
     );
     Ok(EXIT_OK)
+}
+
+/// 병합된 커밋의 lint 통과 기록(`state.json`의 `lint_passes`)이 검사한 커밋: 그 커밋 자신이거나, 그것이 들인 PR 머리.
+/// PR 머리는 병합 결과와 내용(tree)이 같을 때만 인정한다. 병합하면서 달라진 내용은 검사한 적이 없다.
+fn lint_pass(repo: &Repo, state: &State, sha: &str) -> Option<String> {
+    let git = GitCli::cli(repo.root.clone());
+    let passed = |sha: &str| state.lint_passes.iter().any(|p| p.head.as_str() == sha);
+    if passed(sha) {
+        return Some(sha.into());
+    }
+    let resolve = |rev: String| git.rev_parse(&rev).yes().map(|s| s.to_string());
+    let head = resolve(format!("{sha}^2")).filter(|h| passed(h))?;
+    let same = resolve(format!("{sha}^{{tree}}"))? == resolve(format!("{head}^{{tree}}"))?;
+    same.then_some(head)
+}
+
+/// 기본 브랜치에 이미 들어간 과제: 키마다 제목에 그 키가 있는 가장 새 커밋(`<SHA 앞 12자> <제목>`). git 기록만 읽는다.
+/// 가장 새 커밋이 배정·재오픈 준비나 되돌림이면 아직 들어가지 않은 것이다. `since`(유닉스 초)보다 앞선 커밋은 보지 않는다.
+/// shortcut: 제목만 본다(PR 하나만 들어간 과제도 나온다), 그래서 알리기만 하고 상태는 사람이 확인해 고친다
+pub(in crate::cmd) fn already_landed(
+    repo: &Repo,
+    config: &Config,
+    keys: &[(String, i64)],
+) -> BTreeMap<String, String> {
+    if keys.is_empty() {
+        return BTreeMap::new();
+    }
+    let commits = trunk(repo, &base_ref(repo, config)).unwrap_or_default();
+    let find = |(id, since): &(String, i64)| {
+        let commit = commits.iter().find(|c| c.time >= *since && c.titled(id))?;
+        let title = commit.title(id);
+        let open = ["fullops: 배정 준비", "fullops: 재오픈 준비", "Revert "];
+        let landed = !open.iter().any(|p| title.starts_with(p));
+        landed.then(|| (id.clone(), format!("{} {title}", &commit.sha[..12])))
+    };
+    keys.iter().filter_map(find).collect()
 }
 
 /// `rsi land --sha`로 적은 뒤 기본 브랜치가 달라져 그 기록으로 채택할 수 없는 이유. 적은 뒤에 올린 같은 과제의 커밋을 놓치지 않는다.
@@ -222,10 +272,16 @@ impl TrunkCommit {
     /// 제목에 과제 키가 있는가. merge 커밋은 본문 첫 줄(GitHub의 PR 제목)도 제목으로 본다.
     /// 본문에서 언급만 한 커밋(릴리스 노트, 후속 과제)은 세지 않는다.
     pub(super) fn titled(&self, id: &str) -> bool {
+        !self.title(id).is_empty()
+    }
+
+    /// 과제 키가 있는 그 제목 줄. 없으면 빈 글이다.
+    fn title(&self, id: &str) -> &str {
         let mut lines = self.message.lines().filter(|l| !l.trim().is_empty());
         let subject = lines.next().unwrap_or_default();
-        names(subject, id)
-            || (subject.starts_with("Merge ") && lines.next().is_some_and(|l| names(l, id)))
+        let body = lines.next().filter(|_| subject.starts_with("Merge "));
+        let mut titles = [Some(subject), body].into_iter().flatten();
+        titles.find(|l| names(l, id)).unwrap_or_default().trim()
     }
 }
 

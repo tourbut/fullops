@@ -5432,6 +5432,112 @@ fn a_merge_without_a_report_is_recorded_as_ungated() {
     assert_eq!(landed.unwrap()["note"], "게이트 기록 없음");
 }
 
+/// 병합 커밋이 들인 PR 머리의 lint 통과를 찾아 적는다. 병합하면서 내용이 달라졌거나 squash면 인정하지 않는다.
+#[test]
+fn a_landed_merge_names_the_lint_pass_of_its_pr_head() {
+    let sb = rsi_repo(3, false);
+    let (lead, dev) = (sb.path("lead"), sb.path("dev"));
+    let land = |id: &str, sha: &str| {
+        let run = sb.cli(&lead, &["rsi", "land", id, "--sha", sha, "--json"]);
+        assert_eq!(run.code, Some(0), "{}", said(&run));
+        out(&run)
+    };
+    // PR 브랜치: 역할 없는 자리에서 커밋하고 lint를 통과시킨다
+    let pr = |name: &str| {
+        sb.git_ok(&lead, &["push", "-q", "origin", "HEAD"]);
+        sb.git_ok(&dev, &["fetch", "-q"]);
+        sb.git_ok(&dev, &["checkout", "-q", "-B", name, "origin/main"]);
+        sb.write(&dev.join(format!("src/{name}.py")), "print(1)\n");
+        sb.git_ok(&dev, &["add", "-A"]);
+        sb.git_ok(&dev, &["commit", "-qm", "기능"]);
+        let run = sb.cli(&dev, &["lint", "--from", "origin/main"]);
+        assert_eq!(run.code, Some(0), "{}", said(&run));
+        head(&sb, "dev")
+    };
+
+    let passed = pr("one");
+    sb.git_ok(
+        &lead,
+        &["merge", "-q", "--no-ff", "-m", "RSI-1: 하나", "one"],
+    );
+    sb.git_ok(&lead, &["push", "-q", "origin", "HEAD"]);
+    let got = land("RSI-1", &head(&sb, "lead"));
+    assert_eq!(
+        (&got["lint"], &got["ungated"]),
+        (&json!(passed), &json!(true))
+    );
+    let text = sb.cli(&lead, &["rsi", "observe"]).stdout;
+    let mark = format!("landed, 리뷰 기록 없음, lint 통과 {}", &passed[..12]);
+    assert!(text.contains(&mark), "{text}");
+
+    // 그 사이 기본 브랜치가 나아가 병합 결과의 내용이 다르다
+    pr("two");
+    trunk_commit(&sb, "src/other.py", "다른 변경");
+    sb.git_ok(&lead, &["merge", "-q", "--no-ff", "-m", "RSI-2: 둘", "two"]);
+    sb.git_ok(&lead, &["push", "-q", "origin", "HEAD"]);
+    assert_eq!(land("RSI-2", &head(&sb, "lead"))["lint"], Value::Null);
+
+    pr("three");
+    sb.git_ok(&lead, &["merge", "-q", "--squash", "three"]);
+    sb.git_ok(&lead, &["commit", "-qm", "RSI-3: 셋"]);
+    sb.git_ok(&lead, &["push", "-q", "origin", "HEAD"]);
+    assert_eq!(land("RSI-3", &head(&sb, "lead"))["lint"], Value::Null);
+}
+
+/// 이미 기준 브랜치에 들어갔는데 레저와 PLANS에 열려 있는 과제를 알리기만 한다. 배정 준비 커밋과 되돌린 것은 세지 않는다.
+#[test]
+fn work_already_on_the_base_is_pointed_out_but_not_changed() {
+    let sb = rsi_repo(1, false);
+    let lead = sb.path("lead");
+    let add = "rsi add --kind improve --title 제안 --hypothesis 다른가설 --done-when d";
+    let run = sb.cli(&lead, &add.split(' ').collect::<Vec<_>>());
+    assert_eq!(run.code, Some(0), "{}", said(&run));
+    for key in ["A-1", "A-2", "A-3", "A-4"] {
+        let row = [
+            "plan", "add", key, "--role", "dev", "--goal", "g", "--source", "s",
+        ];
+        let run = sb.cli(&lead, &row);
+        assert_eq!(run.code, Some(0), "{}", said(&run));
+    }
+    let notes = || {
+        let seen = sb.cli(&lead, &["rsi", "observe", "--json"]);
+        let doctor = sb
+            .fullops(&lead, &["doctor"], &[("FULLOPS_OFFLINE", "1")], b"")
+            .stdout;
+        (out(&seen)["notes"].to_string(), doctor)
+    };
+    let (rsi, doctor) = notes();
+    assert!(!rsi.contains("기본 브랜치에 그 키의 커밋"), "{rsi}");
+    assert!(
+        doctor.contains("열린 행 4개, 이미 들어간 것으로 보이는 행 0개"),
+        "{doctor}"
+    );
+
+    let started = trunk_commit(&sb, "src/a.py", "RSI-1: 시작한 과제");
+    let proposed = trunk_commit(&sb, "src/b.py", "RSI-2: 제안");
+    trunk_commit(&sb, "src/c.py", "A-1: 끝난 일");
+    trunk_commit(&sb, "src/d.py", "fullops: 배정 준비 A-2");
+    trunk_commit(&sb, "src/e.py", "A-3: 되돌릴 일");
+    trunk_commit(&sb, "src/f.py", "Revert \"A-3: 되돌릴 일\"");
+    let plans = read(&lead.join(".fullops/PLANS.md"));
+    let ledger = read(&lead.join(".git/fullops/rsi/ledger.jsonl"));
+    let (rsi, doctor) = notes();
+    let land = format!("fullops rsi land RSI-1 --sha {}", &started[..12]);
+    assert!(rsi.contains(&land), "{rsi}");
+    let drop = "fullops rsi set RSI-2 --status dropped --note";
+    assert!(rsi.contains(drop) && rsi.contains(&proposed[..12]), "{rsi}");
+    assert!(
+        doctor.contains("이미 들어간 것으로 보이는 행 1개"),
+        "{doctor}"
+    );
+    assert!(
+        doctor.contains("A-1(") && !doctor.contains("A-2("),
+        "{doctor}"
+    );
+    assert_eq!(plans, read(&lead.join(".fullops/PLANS.md")));
+    assert_eq!(ledger, read(&lead.join(".git/fullops/rsi/ledger.jsonl")));
+}
+
 /// 위반이 있으면 적은 뒤에도 채택하지 않는다. 여러 커밋을 fast-forward로 올렸으면 과제 키가 있는 앞 커밋의 위반도 본다.
 #[test]
 fn an_ungated_merge_with_a_violation_is_not_adopted() {

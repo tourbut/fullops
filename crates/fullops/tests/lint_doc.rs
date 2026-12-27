@@ -240,6 +240,31 @@ fn a_pass_without_a_role_is_kept_in_the_shared_state() {
     assert_eq!(kept["completions"], Value::Array(Vec::new()));
 }
 
+/// 문서 머리글 오류가 있으면 등록한 명령을 돌리지 않고 바로 미통과로 알린다. 고치면 명령이 돈다.
+#[test]
+fn a_front_matter_error_is_told_before_the_commands_run() {
+    let sb = Sandbox::with(&Setup::default());
+    let lead = sb.path("lead");
+    let config = r#"{"schema_version": 1, "commands": [{"name": "build", "kind": "build", "run": ["git", "--version"]}, {"name": "unit", "kind": "test", "required": true, "run": ["git", "--version"]}]}"#;
+    sb.write(&lead.join(".fullops/config/lint.json"), config);
+    let base = commit(&sb, &lead, "기준");
+    let doc = lead.join(".fullops/docs/x.md");
+    let lint = |text: &str| {
+        sb.write(&doc, text);
+        commit(&sb, &lead, "문서");
+        let run = sb.cli(&lead, &["lint", "--from", &base, "--json"]);
+        let result = stdout_json(&run);
+        let status = |i: usize| result["commands"][i]["status"].clone();
+        (run.code, result["errors"].clone(), [status(0), status(1)])
+    };
+    let skipped = [json!("skipped"), json!("skipped")];
+    assert_eq!(lint("# 머리글 없음\n"), (Some(2), json!(1), skipped));
+    let good =
+        "---\ntitle: x\nstatus: draft\nupdated: 2026-12-27\nowner: dev\nsummary: x\n---\n\n# x\n";
+    let passed = [json!("passed"), json!("passed")];
+    assert_eq!(lint(good), (Some(0), json!(0), passed));
+}
+
 #[test]
 fn lint_keeps_logs_and_reports_setup_problems() {
     let sb = Sandbox::with(&Setup {

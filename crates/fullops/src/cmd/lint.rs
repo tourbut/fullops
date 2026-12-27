@@ -477,11 +477,16 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     }
 
     // 6~8. 명령 선택과 실행
+    // 문서 머리글 오류는 어차피 미통과다: 오래 걸리는 명령을 돌리지 않고 바로 알린다
+    let bad_docs = findings
+        .iter()
+        .any(|f| f.severity == Severity::Error && matches!(f.code.as_str(), "DOC-002" | "DOC-003"));
     let mut results: Vec<Option<LintCommandResult>> = config
         .commands
         .iter()
         .map(|command| {
             rules::skip_reason(command, level, &changed, code_changed)
+                .or_else(|| bad_docs.then(|| msg::SKIP_DOCS.into()))
                 .map(|reason| entry(command, LintStatus::Skipped, reason))
         })
         .collect();

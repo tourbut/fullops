@@ -92,3 +92,4 @@ pub fn suggestion(id: &str, args: &[String]) -> String {
 pub const SKIP_PATHS: &str = "바뀐 파일이 명령의 paths와 맞지 않음";
 pub const SKIP_NO_CODE: &str = "코드 파일 변경 없음";
 pub const SKIP_EARLIER: &str = "앞 단계 명령이 실패해 실행하지 않음";
+pub const SKIP_DOCS: &str = "문서 머리글 오류(DOC-002·DOC-003)를 먼저 고치도록 실행하지 않음";
