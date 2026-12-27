@@ -3626,7 +3626,7 @@ fn x03_without_a_role_points_to_worker_done() {
         json!({"when": ["worker-show"], "stdout": {"ok": true, "result": live("ctx_9")}}),
     );
     let direct = "`fullops done` 없이 preamble의 `worker_done`을 바로 보낸다";
-    let own = "`fullops done`을 실행하고 출력된 본문으로";
+    let own = "`fullops done --lint`를 실행하고 출력된 본문으로";
     h.prompt("dev", "role", PREAMBLE);
     let out = h.stop("dev", "role", &[]);
     assert!(

@@ -148,12 +148,17 @@ pub(super) fn idle(reachable: bool, ledger: &Ledger) -> bool {
     !reachable && !ledger.items.iter().any(|i| i.status == "started")
 }
 
-/// lead 세션의 Orca 주소: 열린 lead Run 가운데 가장 최근 것의 세션 핸들, 없으면 `[rsi] lead`의 고정 주소.
+/// lead 세션의 Orca 주소: 맡은 세션이 있는 열린 lead Run 가운데 가장 최근 것의 세션 핸들, 없으면 `[rsi] lead`의 고정 주소.
 pub(super) fn lead_address(state: &State, cfg: &RsiConfig) -> Option<String> {
     let handle = state
         .runs
         .iter()
         .filter(|r| r.owner == RunOwner::Lead && r.closed_at.is_none())
+        .filter(|r| {
+            r.coordinator
+                .as_deref()
+                .is_some_and(|c| !c.trim().is_empty())
+        })
         .max_by_key(|r| r.opened_at)
         .and_then(|r| r.coordinator.clone())
         .or_else(|| cfg.lead.clone())

@@ -855,7 +855,9 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         next.push(if orca_wakes(session_handle().as_deref(), coordinator) {
             "기다릴 것이 남았으면 턴을 끝낸다. Orca가 깨운다".to_string()
         } else {
-            format!("`fullops wait --run {run_text}`로 이어 기다린다")
+            format!(
+                "`fullops wait --run {run_text}`로 이어 기다린다. 다른 세션이 맡은 Run은 그 세션이 끝났을 때만 `--take`로 이어받는다"
+            )
         });
     }
     let next = next.join(". ");
