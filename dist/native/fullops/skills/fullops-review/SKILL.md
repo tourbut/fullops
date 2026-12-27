@@ -7,7 +7,7 @@ description: FullOps 레포에서 병합 전 독립 리뷰를 준비하거나 �
 
 리뷰는 위험 기반이다. 대규모 변경에만 하고, 모든 변경을 리뷰하지 않는다. 판정과 기록 검사는 `fullops review`가 하고, 수락 판단은 검토자와 병합 책임자가 한다.
 
-명령 표기: 이 문서의 `fullops`는 Claude Code 세션에서 그대로 실행된다. Codex·grok·agy 세션에서는 고정 위치 실행본을 전체 경로로 부른다: `~/.fullops/bin/fullops`(Windows는 `%USERPROFILE%\.fullops\bin\fullops.exe`).
+명령 표기: Claude Code가 아니면 `fullops`를 전체 경로로 부른다: `~/.fullops/bin/fullops`(Windows는 `%USERPROFILE%\.fullops\bin\fullops.exe`).
 
 ## 리뷰 필요 판정
 

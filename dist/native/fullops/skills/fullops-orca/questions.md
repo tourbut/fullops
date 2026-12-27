@@ -17,7 +17,7 @@ fullops wait --run <R> --ack <질문 메시지 ID> --no-wait
 2. 설계·범위·공유 계약·지시서 해석 문제는 lead가 직접 답하지 않고 설계 역할에 넘긴다(`routing = "split"`이면 제품 규칙·범위·공유 제품 기준 질문만 제품 기획 역할에 넘기고, 기술 질문은 구현 담당이 스스로 정하게 돌려준다). 설계 역할이 없는 레포에서는 lead가 답한다.
    - 질문마다 새 키로 설계 과제를 분류하고 배정한다. 요청 글에 질문 원문, 질문 메시지 ID, 과제 키, 지시서 경로를 넣는다:
      `fullops route <KEY>-Q<번호> --request "<질문 원문 | 메시지 ID | 과제 키 | 지시서 경로>" --class design --role <설계 역할> --reason "worker 질문 전달" --agent <CLI> --model <모델> --effort <effort>`(split이면 `--class product`) 뒤 `fullops dispatch <KEY>-Q<번호> --role <설계 역할>`.
-   - 설계 역할은 답을 `fullops done`이 출력한 본문 뒤에 이어 적어 `worker_done`으로 보낸다. 지시서를 고쳤으면 커밋하고 경로를 함께 적는다.
+   - 설계 역할은 답을 `fullops done --lint`가 출력한 본문 뒤에 이어 적어 `worker_done`으로 보낸다. 지시서를 고쳤으면 커밋하고 경로를 함께 적는다.
    - lead는 그 보고를 `fullops merge <KEY>-Q<번호>`로 처리하고, 답을 줄이거나 해석하지 않고 원래 질문의 메시지 ID로 `reply`한 뒤 질문을 `--ack`로 표시한다. 답이 지시서 변경을 담고 있으면 worker에게 병합된 SHA를 반영하라고 적는다.
 3. 되돌릴 수 있는 디자인·연출·문구·배치 선택과 버그 수정 여부는 사용자에게 올리지 않는다. 설계 역할이 추천안으로 정하고, worker 자기 과제 안의 선택은 worker가 정해 완료 보고에 선택과 되돌리는 방법을 적는다.
 4. 사용자만 정할 수 있는 것(제품 규칙·범위, 항상 사람 승인인 네 가지)은 결정을 열고 사용자에게 묻는다: `fullops decision add --question "<질문>" --key <KEY> --blocks <KEY> --blocks <질문 메시지 ID>`. 질문 메시지는 `--ack`로 표시해 두고(답할 곳은 결정의 `blocks`에 남는다), 사용자에게는 같은 질문 글의 질문 카드로 묻는다(아래 "사용자 결정 기록". 같은 글이면 hook이 이 결정을 다시 쓴다). 사용자가 답하면 `fullops decision answer <ID> --answer "<답>"`으로 닫은 뒤 그 메시지 ID로 `reply`한다. 답을 받기 전에 추정으로 `reply`하지 않는다.
@@ -44,7 +44,6 @@ fullops decision list [--open]
 - worker는 질문 카드를 쓰지 않는다(Claude Code에서는 hook이 거부한다). preamble의 `ask`로 lead에게 묻는다.
 - 열린 결정은 `blocks`에 적힌 과제만 멈추고 나머지 과제는 계속한다.
 - 항상 사용자 승인을 받는 것은 넷이다: 운영 배포, 운영 부하 테스트, backfill, 운영 데이터 정리. `PLANS.md`에는 `대기(사람: <무엇>)` 행으로 둔다.
-- 되돌릴 수 있는 선택과 버그 수정 여부는 사용자에게 올리지 않는다.
 - SHA를 고정한 결정은 24시간 뒤 만료되고 다시 묻는다. 카드의 답만으로는 닫히지 않는다: 사용자가 채팅에 답을 입력한 뒤 `decision answer`에 그 SHA를 주어 닫는다.
 - `merge`가 연 결정(리뷰 진행·생략)을 카드로 물을 때는 새 결정을 열지 않는다: 질문 글에 그 결정 ID(`D060`)를 적으면 hook이 그 결정을 다시 쓴다.
 
@@ -57,9 +56,15 @@ fullops decision list [--open]
 relay = ["orca_session_id:<조율자 세션 ID>"]
 ```
 
-- 그 발신자의 Orca 메시지는 `human-relay` 턴으로 남는다(채팅 세션은 메시지 머리, 터미널 세션은 `orca orchestration check`·`fullops wait`가 메시지를 읽을 때). `decision answer`는 SHA 없는 결정에 이 턴을 사람 답으로 받는다.
+- 그 발신자의 Orca 메시지는 `human-relay` 턴으로 남는다(채팅 세션은 메시지 머리, 터미널 세션은 `orca orchestration check`·`fullops wait`가 메시지를 읽을 때). `decision answer`는 SHA 없는 결정에 이 턴을 사람 답으로 받는다. 글에 그 결정 ID(`D001`)를 적은 답만 센다.
 - SHA를 고정한 결정(리뷰 생략)은 중계 답으로 닫히지 않는다. Orca 발신자 주소는 부르는 쪽이 정하는 값이라 다른 에이전트가 꾸밀 수 있다. 사용자가 lead 터미널에 직접 입력해야 한다.
 - 마지막 입력이 사람 입력이 아닌 lead(중계로 도는 lead)의 질문 카드는 hook이 거부한다(카드가 lead와 Orca 메시지를 멈춘다). `fullops decision add --question "<질문>" --option "<1안 (추천)>" --option …`로 적고 결정 ID와 함께 `orca orchestration send`로 중계에 보낸다. 되돌릴 수 있는 선택은 묻지 않고 추천안으로 진행한다.
+
+조율자는 기본 브랜치 체크아웃에 일을 배정하지 않는다. 배정을 받은 세션은 그 일이 끝난 뒤에도 lead가 아니라서 분류·리뷰 배정·병합이 거절되고, 그 세션에 온 답은 세지 않는다. 순서는 이렇다:
+
+1. 기본 브랜치 체크아웃에 배정 없는 창(lead) 하나를 열고 요청을 메시지로 보낸다.
+2. lead가 `route`, `task new`, `dispatch`로 역할 worker에게 맡기고, 리뷰를 받아 `merge`한다.
+3. lead는 결정 ID를 붙여 묻고, 조율자는 그 ID를 적어 lead에게 답한다. SHA를 고정한 결정은 사용자가 lead 창에 직접 입력한다.
 
 ### 운영 배포
 
