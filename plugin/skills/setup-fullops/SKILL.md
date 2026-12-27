@@ -44,16 +44,16 @@ fullops init --roles <역할,…> [--kind <역할>=<worker|design|tester|coordin
 1. `.fullops/guide/FULLOPS.md`와 `.fullops/guide/rules/common/README.md`, 거기 연결된 세 규칙을 읽고 프로젝트 정본을 `.fullops/guide/project.md`에 연결한다.
 2. `.fullops/guide/lint.md`의 순서로 스택·패키지 매니저·기존 설정·CI를 확인해 `.fullops/config/lint.json`의 `commands`를 구성한다. 기존 사용자 설정은 보존한다.
 3. `.fullops/config/review.json`에 제품별 리뷰 대상과 제외, 경로별 규칙 문장을 적는다.
-4. 역할마다 책임을 `.fullops/fullops.toml`의 `[roles.<역할>]` `about`에, 쓸 수 있는 모델을 `[models]`에 적는다. 병합 전 독립 리뷰 세션의 모델은 `reviewer` 키로 적는다. 역할마다 약하고 싼 후보부터 강한 후보 순으로 적고, `about`에 어떤 작업에 쓰는지 적는다. `agent`는 Orca 에이전트 ID(`claude`·`codex`·`grok`·`antigravity`)이고 `model`은 그 CLI가 받는 값이다. 사용자와 정한 후보만 적는다.
+4. 역할마다 책임을 `.fullops/fullops.toml`의 `[roles.<역할>]` `about`에, 쓸 수 있는 모델을 `[models]`에 적는다. 병합 전 독립 리뷰 세션의 모델은 `reviewer` 키로 적는다. 역할마다 약하고 싼 후보부터 강한 후보 순으로 적고, `about`에 어떤 작업에 쓰는지 적는다. `agent`는 Orca 에이전트 ID(`claude`·`codex`·`grok`·`antigravity`)이고 `model`은 그 CLI가 받는 값이다. 사용자와 정한 후보만 적는다. 아래 두 Claude 모델은 Claude Code 2.1.354 이상이 있어야 한다(낮으면 `claude update`).
 
    ```toml
    [models]
    dev = [
-     { agent = "claude", model = "claude-sonnet-5-5", effort = "medium", about = "기존 패턴을 따르는 일반 구현" },
-     { agent = "claude", model = "claude-opus-5-5", effort = "high", about = "설계 판단이 섞이거나 여러 모듈에 걸친 구현" },
+     { agent = "claude", model = "claude-sonnet-5-6", effort = "medium", about = "기존 패턴을 따르는 일반 구현" },
+     { agent = "claude", model = "claude-opus-5-6", effort = "high", about = "설계 판단이 섞이거나 여러 모듈에 걸친 구현" },
    ]
    reviewer = [
-     { agent = "claude", model = "claude-opus-5-5", effort = "high", about = "병합 전 고정 SHA 독립 리뷰" },
+     { agent = "claude", model = "claude-opus-5-6", effort = "high", about = "병합 전 고정 SHA 독립 리뷰" },
    ]
    ```
 

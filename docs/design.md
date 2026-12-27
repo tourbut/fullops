@@ -281,11 +281,11 @@ log_limit = 30
 
 [models]                      # 역할(또는 reviewer)마다 모델 후보. 약하고 싼 것부터. 생략 가능(2.2.0)
 dev = [
-  { agent = "claude", model = "claude-sonnet-5-5", effort = "medium", about = "기존 패턴을 따르는 일반 구현" },
-  { agent = "claude", model = "claude-opus-5-5", effort = "high", about = "여러 모듈에 걸친 구현" },
+  { agent = "claude", model = "claude-sonnet-5-6", effort = "medium", about = "기존 패턴을 따르는 일반 구현" },
+  { agent = "claude", model = "claude-opus-5-6", effort = "high", about = "여러 모듈에 걸친 구현" },
 ]
 reviewer = [
-  { agent = "claude", model = "claude-opus-5-5", effort = "high" },
+  { agent = "claude", model = "claude-opus-5-6", effort = "high" },
 ]
 ```
 
