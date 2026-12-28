@@ -3350,7 +3350,9 @@ fn review_reject_reopens_and_the_fix_round_merges() {
     assert!(Path::new(handover).is_file(), "{handover}");
 
     // worker의 done이 R-04·R-06을 거쳐 새 차수의 완료 기록을 남긴다
-    let waited = steps(&mut d, &round(401, "msg_r1")).pop().unwrap();
+    let checked = "[[step]]\nact = \"edits_file\"\nwho = \"dev\"\npath = \".fullops/inbox/to_dev.md\"\nold = \"- [ ] 경계 검사를\"\nnew = \"- [x] 경계 검사를\"\n";
+    let fix = format!("{checked}{}", round(401, "msg_r1"));
+    let waited = steps(&mut d, &fix).pop().unwrap();
     let new = head(&d.sb, "dev");
     assert_eq!(
         d.sb.git_ok(&dev, &["log", "-1", "--format=%s"]),
@@ -3628,6 +3630,106 @@ fn done_wants_the_design_skill_line_for_ui_files() {
              {finish}expect = {{ verdict = \"pass\" }}\n"
         ),
     );
+}
+
+/// R-13: 할 일을 다 확인하지 않은 과제는 다른 거절과 함께 한 번에 돌아오고, 문구대로 고치면 다음 `done`이 통과한다.
+#[test]
+fn done_returns_unchecked_items_once_with_the_other_refusals() {
+    let mut d = Driver::new(&Setup {
+        mode: "dev".into(),
+        primary_role: Some("dev".into()),
+        ..Setup::default()
+    });
+    steps(
+        &mut d,
+        r#"[[step]]
+act = "runs_fullops"
+args = ["task", "new", "--role", "dev", "--key", "A-1", "--goal", "직접 구현"]
+expect = { verdict = "pass" }
+[[step]]
+act = "file"
+path = "src/a.py"
+content = "value = 1\n"
+"#,
+    );
+    let sb = &d.sb;
+    let lead = sb.path("lead");
+    let inbox = lead.join(".fullops/inbox/to_dev.md");
+    let placeholder = "- [ ] 구체적 작업과 수정할 파일\n";
+    let todo = "- [x] 끝낸 일\n- [ ] 저장한 값을 다시 읽어\n  화면에 보인다\n- [ ] 둘째\n- [ ] 셋째\n- [ ] 넷째\n- [ ] 다섯째\n- [ ] 여섯째\n\n```\n- [ ] 보기 글\n```\n";
+    let fresh = read(&inbox);
+    assert!(fresh.contains(placeholder), "{fresh}");
+    let asked = fresh
+        .replacen(placeholder, &format!("{placeholder}{todo}"), 1)
+        .replacen(
+            "## 제약·협업·후속\n",
+            "## 제약·협업·후속\n\n- [ ] 다른 절의 줄\n",
+            1,
+        );
+    let commit = |text: &str| {
+        sb.write(&inbox, text);
+        sb.git_ok(&lead, &["add", "-A"]);
+        sb.git_ok(&lead, &["commit", "-qm", "인박스"]);
+    };
+    commit(&asked);
+
+    // lint 기록도 완료 보고도 없다: 셋이 한 번에 나온다
+    let refused = sb.cli(&lead, &["done"]);
+    assert_eq!(refused.code, Some(2), "{}", said(&refused));
+    for want in [
+        "FullOps[R-03]",
+        "FullOps[R-04]",
+        "FullOps[R-13]",
+        "항목이 6개",
+        "저장한 값을 다시 읽어 화면에 보인다",
+        "다섯째 외 1개",
+        "`- [x]`",
+        "`못 함: <까닭>`",
+    ] {
+        assert!(refused.stderr.contains(want), "{want}: {}", said(&refused));
+    }
+    for other in ["끝낸 일", "여섯째", "보기 글", "다른 절", "구체적 작업"] {
+        assert!(
+            !refused.stderr.contains(other),
+            "{other}: {}",
+            said(&refused)
+        );
+    }
+    // 사용량 기록에는 규칙 ID만 남는다
+    let usage: String = std::fs::read_dir(lead.join(".git/fullops/usage"))
+        .unwrap()
+        .map(|e| read(&e.unwrap().path()))
+        .collect();
+    assert!(usage.contains("\"R-03+R-04+R-13\""), "{usage}");
+    assert!(!usage.contains("다섯째"), "{usage}");
+
+    // 실패 보고는 그대로 나간다
+    let failed = sb.cli(&lead, &["done", "--failed", "막혔다"]);
+    assert_eq!(failed.code, Some(0), "{}", said(&failed));
+    assert_eq!(read(&inbox), asked);
+
+    // 문구대로 한 번 고치면 통과한다. 양식의 자리표시 줄과 다른 절의 줄은 그대로 둔다
+    let mut answered = asked
+        .replacen(
+            "화면에 보인다\n",
+            "화면에 보인다 — 못 함: 화면이 아직 없다\n",
+            1,
+        )
+        .replacen(
+            "## 완료 보고\n",
+            "## 완료 보고\n\n마쳤다.\n- [ ] 후속 요청\n",
+            1,
+        );
+    for item in ["둘째", "셋째", "넷째", "다섯째", "여섯째"] {
+        answered = answered.replacen(&format!("- [ ] {item}"), &format!("- [x] {item}"), 1);
+    }
+    commit(&answered);
+    let passed = sb.cli(&lead, &["done", "--lint"]);
+    assert_eq!(passed.code, Some(0), "{}", said(&passed));
+    assert!(!inbox.exists());
+    // 인박스가 없으면 볼 것이 없다
+    let again = sb.cli(&lead, &["done"]);
+    assert_eq!(again.code, Some(0), "{}", said(&again));
 }
 
 /// R4-5: 읽을 수 없는 인박스를 '없음'으로 보고 R-04·R-06을 건너뛰지 않는다.

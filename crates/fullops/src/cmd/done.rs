@@ -29,6 +29,50 @@ fn report_lines(text: &str) -> Vec<&str> {
         .collect()
 }
 
+/// `## 해야 할 일` 절의 `- [ ]` 항목 가운데 `못 함: <까닭>`이 없는 것(R-13). 코드 블록 안의 글은 뺀다.
+/// 여러 줄로 쓴 항목은 빈 줄까지 한 항목이라 까닭이 이어진 줄에 있어도 된다.
+fn open_items(text: &str) -> Vec<String> {
+    let mut items: Vec<String> = Vec::new();
+    let (mut inside, mut open) = (false, false);
+    let mut fence: Option<&str> = None;
+    for line in text.lines() {
+        let bare = line.trim();
+        if let Some(mark) = fence {
+            // 여는 표시와 같은 글자가 그만큼 이어져야 닫힌다
+            if bare.starts_with(mark) && bare.trim_start_matches(&mark[..1]).is_empty() {
+                fence = None;
+            }
+            continue;
+        }
+        fence = ['`', '~']
+            .map(|c| bare.split_at(bare.len() - bare.trim_start_matches(c).len()))
+            .into_iter()
+            .find(|(mark, info)| mark.len() >= 3 && !info.contains('`'))
+            .map(|(mark, _)| mark);
+        if fence.is_some() {
+            continue;
+        }
+        if line.starts_with("# ") || line.starts_with("## ") {
+            (inside, open) = (line.starts_with("## 해야 할 일"), false);
+        } else if let Some(item) = bare.strip_prefix("- [ ]").filter(|_| inside) {
+            items.push(item.trim().to_string());
+            open = true;
+        } else if bare.is_empty() || line.starts_with("- ") {
+            open = false;
+        } else if let Some(item) = items.last_mut().filter(|_| open) {
+            item.push(' ');
+            item.push_str(bare);
+        }
+    }
+    let excused = |item: &str| {
+        item.split_once("못 함:")
+            .map(|(_, why)| why.trim())
+            .is_some_and(|why| !why.is_empty() && !why.starts_with("<까닭>"))
+    };
+    items.retain(|item| !item.is_empty() && !excused(item));
+    items
+}
+
 /// R-12가 디자인 스킬 사용 기록을 요구하는 UI 파일 확장자. 코드 확장자(`[code]`)를 거친 변경 파일에만 댄다.
 const UI_EXTENSIONS: [&str; 8] = [
     ".tsx", ".jsx", ".vue", ".svelte", ".css", ".scss", ".less", ".html",
@@ -289,6 +333,22 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                         2,
                     ));
                 }
+                // R-13: 할 일을 다 확인했다(체크하거나 못 한 까닭을 적었다). 양식의 자리표시 줄은 할 일이 아니다
+                let stock = open_items(HANDOVER_TEMPLATE);
+                let items = open_items(&text);
+                let left: Vec<&str> = items
+                    .iter()
+                    .filter(|item| !stock.contains(item))
+                    .map(String::as_str)
+                    .collect();
+                if !left.is_empty() {
+                    refused.push(refusal(
+                        "R-13",
+                        &left,
+                        "항목마다 원래 요구와 결과를 맞춰 본다. 했으면 `- [x]`로 체크하고, 못 했으면 그 줄 끝에 `못 함: <까닭>`을 적은 뒤 커밋한다",
+                        2,
+                    ));
+                }
                 // R-12: UI를 바꾼 과제는 어느 디자인 스킬을 어느 단계에서 불렀는지 남긴다(안 썼으면 없음과 사유)
                 if ui > 0
                     && !report_lines(&text)
@@ -505,5 +565,38 @@ fn written_inboxes(repo: &Repo, config: &Config, role: &RoleId) -> String {
         "없음".into()
     } else {
         paths.join(", ")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HANDOVER_TEMPLATE, open_items};
+
+    #[test]
+    fn open_items_are_only_unchecked_todo_lines_without_a_reason() {
+        let todo = |body: &str| open_items(&format!("## 해야 할 일과 파일 소유권\n\n{body}\n"));
+        let none = Vec::<String>::new();
+        assert_eq!(todo("- [ ] 가\n- [x] 나\n  - [ ] 다"), ["가", "다"]);
+        assert_eq!(open_items("## 해야 할 일\r\n- [ ] 가\r\n"), ["가"]);
+        // 까닭: 같은 줄이나 이어진 줄. 빈 까닭은 까닭이 아니고, 다음 항목의 까닭은 제 것이 아니다
+        assert_eq!(todo("- [ ] 가 — 못 함: 권한이 없다"), none);
+        assert_eq!(todo("- [ ] 가\n  이어진 줄 못 함: 권한이 없다"), none);
+        assert_eq!(todo("- [ ] 가 못 함:"), ["가 못 함:"]);
+        assert_eq!(todo("- [ ] 가 못 함: <까닭>"), ["가 못 함: <까닭>"]);
+        assert_eq!(todo("- [ ] 가\n- [ ] 나 못 함: 까닭"), ["가"]);
+        assert_eq!(todo("- [ ] 가\n- 나 못 함: 까닭"), ["가"]);
+        // 절이나 목록이 없는 옛 지시서, 다른 절의 줄
+        assert_eq!(open_items("# A-1\n\n- [ ] 가\n"), none);
+        assert_eq!(todo("1. 가를 고친다\n- 나를 고친다\n- [ ]"), none);
+        assert_eq!(todo("### 가\n\n## 완료 보고\n\n- [ ] 후속"), none);
+        // 코드 블록: 안의 글과 제목은 읽지 않고, 닫힌 뒤는 다시 읽는다
+        for (open, close) in [("```md", "```"), ("~~~", "~~~~"), ("  ````", "  ````")] {
+            let text = format!("{open}\n- [ ] 보기\n## 제목\n{close}\n- [ ] 가");
+            assert_eq!(todo(&text), ["가"], "{open}");
+        }
+        assert_eq!(todo("````\n```\n- [ ] 보기\n```\n- [ ] 보기\n````"), none);
+        assert_eq!(todo("```x``` 한 줄\n- [ ] 가"), ["가"]);
+        // 양식의 자리표시 줄 하나를 `done`이 할 일에서 뺀다
+        assert_eq!(open_items(HANDOVER_TEMPLATE).len(), 1);
     }
 }

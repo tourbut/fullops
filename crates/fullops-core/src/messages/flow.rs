@@ -135,6 +135,20 @@ pub fn reason(id: &str, args: &[String]) -> Option<String> {
             "UI 파일 {}건을 바꿨는데 완료 보고에 `디자인 스킬:` 줄이 없다.",
             a(0)
         ),
+        // `args`는 남은 항목 전부다. 앞의 다섯만 보인다
+        ("R-13", _) => {
+            let shown = args.iter().take(5);
+            let shown: Vec<String> = shown.map(|i| i.chars().take(80).collect()).collect();
+            let more = match args.len() - shown.len() {
+                0 => String::new(),
+                n => format!(" 외 {n}개"),
+            };
+            format!(
+                "인박스의 `해야 할 일`에 확인하지 않은 항목이 {}개 있다: {}{more}.",
+                args.len(),
+                shown.join(" / ")
+            )
+        }
         _ => return None,
     })
 }
