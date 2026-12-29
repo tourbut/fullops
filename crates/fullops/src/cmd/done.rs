@@ -314,6 +314,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let mut under: Option<Sha> = None;
     // 화면을 크게 바꿨는데 전후를 재지 않았다
     let mut unmeasured = false;
+    let mut todo: Vec<String> = Vec::new();
     if failed.is_none() {
         // R-02
         let dirty = git.status(None).yes().map_or(1, |entries| entries.len());
@@ -503,22 +504,30 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                     if require {
                         refused.push(refusal);
                     } else {
-                        ctx.note(&format!("{} {}", refusal.reason, refusal.escape));
+                        todo.push(format!("{} {}", refusal.reason, refusal.escape));
                     }
                 }
                 // 화면을 크게 바꾼 과제는 전후를 재어 견준다. 아직 막지 않고 알린다
                 if ui_lines >= BIG_UI_LINES {
                     let record = layout::qa_report(&key).replace("report.md", "ui.json");
                     let recorded = repo.root.join(record).is_file();
+                    let mut left = Vec::new();
                     if !device_written(repo) {
-                        ctx.note(&format!(
-                            "화면 파일을 {ui_lines}줄 바꿨는데 화면설계서(D04)에 레포 전체의 `쓰는 기기` 값이 없다. `fullops-frontend`의 `compare.md`대로 적는다."
-                        ));
+                        left.push(
+                            "화면설계서(D04)에 레포 전체의 `쓰는 기기` 값이 없다. 적는다"
+                                .to_string(),
+                        );
                     }
                     if let Some(gap) = compare_gap(&report_lines(&text), &template, recorded) {
                         unmeasured = true;
-                        ctx.note(&format!(
-                            "화면 파일을 {ui_lines}줄 바꿨는데 {gap}. `fullops-frontend`의 `compare.md`대로 전후를 재거나 `화면 견주기: 못 잼(<까닭>)`을 적는다."
+                        left.push(format!(
+                            "{gap}. 전후를 재거나 `화면 견주기: 못 잼(<까닭>)`을 적는다"
+                        ));
+                    }
+                    if !left.is_empty() {
+                        todo.push(format!(
+                            "화면 파일을 {ui_lines}줄 바꿨는데 {}(`fullops-frontend`의 `compare.md`).",
+                            left.join(". ")
                         ));
                     }
                 }
@@ -549,13 +558,13 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                     );
                     match gate {
                         Some((_, true)) => refused.push(missing),
-                        Some((from, false)) => ctx.note(&format!(
+                        Some((from, false)) => todo.push(format!(
                             "{} {}. {}부터는 막는다(R-15).",
                             missing.reason,
                             missing.escape,
                             super::task::date_of(from)
                         )),
-                        None => ctx.note(&format!(
+                        None => todo.push(format!(
                             "{} {}. 이 규칙을 적용한 날(`fullops.toml`의 `evidence_since`)을 읽지 못해 막지 않는다. `fullops upgrade --verify`가 적는다(R-15).",
                             missing.reason, missing.escape
                         )),
@@ -579,6 +588,16 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                     2,
                 ));
             }
+        }
+        // 막지 않는 것은 한 번에 보인다
+        match todo.as_slice() {
+            [] => {}
+            [one] => ctx.note(one),
+            all => ctx.note(&format!(
+                "막지는 않지만 고칠 것이 {}가지다:\n- {}",
+                all.len(),
+                all.join("\n- ")
+            )),
         }
         if !refused.is_empty() {
             return Err(CliError::Refused(refused));

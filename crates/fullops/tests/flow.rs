@@ -6559,3 +6559,94 @@ fn notices_reach_the_lead_for_gathered_and_auto_merged_tasks() {
         d.sb.git_ok(&lead, &["ls-tree", "-r", "--name-only", "origin/main"]);
     assert!(main.contains("web/c.css") && !main.contains("web/app.css"));
 }
+
+/// `take_next`: 두 역할의 과제를 함께 병합하면 미리 써 둔 다음 과제가 역할마다 한 번씩 배정된다. 배정이 실패해도 병합은 끝난 것이다.
+#[test]
+fn next_briefs_start_once_per_landed_task_and_never_fail_the_merge() {
+    let mut d = Driver::new(&roles(&[("dev", "worker"), ("app", "worker")]));
+    let lead = d.sb.path("lead");
+    let config = lead.join(".fullops/fullops.toml");
+    let text = format!("{}\n[integration]\ntake_next = true\n", read(&config));
+    d.sb.write(&config, &text);
+    let save = |sb: &Sandbox, message: &str| {
+        sb.git_ok(&lead, &["add", "-A"]);
+        sb.git_ok(&lead, &["commit", "-qm", message]);
+        sb.git_ok(&lead, &["push", "-q", "origin", "main"]);
+    };
+    save(&d.sb, "설정");
+    let report = |key: &str, role: &str| {
+        format!(
+            "[[step]]\nact = \"worker_reports\"\nkey = \"{key}\"\nrole = \"{role}\"\nexpect = {{ verdict = \"pass\" }}\n"
+        )
+    };
+    let dispatch = DISPATCH.replace("\"dev\"", "\"app\"").replace("A-1", "B-1");
+    steps(&mut d, &format!("{DISPATCH}{dispatch}"));
+    // 두 역할이 일하는 동안 다음 지시서를 써 둔다
+    for (key, role) in [("C-1", "dev"), ("D-1", "app")] {
+        steps(
+            &mut d,
+            &format!("[[step]]\nact = \"lead_routes\"\nkey = \"{key}\"\nrole = \"{role}\"\n"),
+        );
+        let new = [
+            "task",
+            "new",
+            "--role",
+            role,
+            "--key",
+            key,
+            "--goal",
+            "다음 일",
+        ];
+        let run = d.sb.cli(&lead, &new);
+        assert_eq!(run.code, Some(0), "{}", said(&run));
+        let add = [
+            "plan",
+            "add",
+            key,
+            "--goal",
+            "다음 일",
+            "--source",
+            "시험",
+            "--role",
+            role,
+        ];
+        let run = d.sb.cli(&lead, &add);
+        assert_eq!(run.code, Some(0), "{}", said(&run));
+        let file = lead.join(format!(".fullops/tasks/{key}/{role}.next.md"));
+        let mut brief = read(&file).replace("구체적 작업과 수정할 파일", "src/next.py를 고친다");
+        for name in ["목표 숫자:", "확인 명령:", "낮추지 않을 조건:", "멈출 때:"]
+        {
+            brief = brief.replace(name, &format!("{name} `python -V`"));
+        }
+        d.sb.write(&file, &brief);
+    }
+    save(&d.sb, "다음 지시서");
+    steps(
+        &mut d,
+        &format!("{}{}", report("A-1", "dev"), report("B-1", "app")),
+    );
+
+    let sb = &d.sb;
+    let before = calls(sb, "worker-start").len();
+    sb.orca_rule(json!({"when": ["orchestration", "worker-start"], "times": 1,
+                        "stdout": orca_shapes::worker_started("run_1", "ctx_next", "task_next", Some("term_next"))}));
+    sb.orca_rule(
+        json!({"when": ["orchestration", "worker-start"], "times": 1, "exit": 1,
+                        "stdout": orca_shapes::error("runtime_error", "시작하지 못했다")}),
+    );
+    let run = sb.cli(&lead, &["merge", "A-1", "B-1", "--foreground"]);
+    assert_eq!(run.code, Some(0), "{}", said(&run));
+    assert!(
+        run.stderr.contains("다음 일을 배정하지 못했습니다"),
+        "{}",
+        said(&run)
+    );
+    let starts = calls(sb, "worker-start").split_off(before);
+    assert_eq!(starts.len(), 2, "{starts:?}");
+    let st = state(sb);
+    let landed: Vec<_> = st["completions"].as_array().into_iter().flatten().collect();
+    assert!(landed.is_empty(), "{landed:?}");
+    let next = st["dispatches"].as_array().unwrap().iter();
+    let next: Vec<_> = next.filter(|d| d["id"] == "ctx_next").collect();
+    assert_eq!(next.len(), 1);
+}
