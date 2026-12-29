@@ -4,6 +4,7 @@ use super::dispatch::{usage, value};
 use crate::assets::HANDOVER_TEMPLATE;
 use crate::cli::{CliError, Ctx, EXIT_OK};
 use crate::hook::changes::{self, GitGate};
+use fullops_core::deliverables;
 use fullops_core::flow::refusal;
 use fullops_core::layout;
 use fullops_core::messages;
@@ -232,6 +233,9 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let mut evidence = None;
     // 이번 변경 가운데 UI 파일 수(R-12)
     let mut ui = 0;
+    // 고치지도 까닭을 적지도 않은 산출물(R-14)
+    let mut undone: Vec<String> = Vec::new();
+    let mut from = None;
     if failed.is_none() {
         // R-02
         let dirty = git.status(None).yes().map_or(1, |entries| entries.len());
@@ -264,6 +268,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             );
             match found.yes().map(|found| (found.set.start, found.set.code)) {
                 Some((start, code)) => {
+                    from = Some(start.clone());
                     ui = code
                         .iter()
                         .filter(|path| {
@@ -361,6 +366,45 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                         "`## 완료 보고`에 `디자인 스킬: <스킬>(<단계>), …` 한 줄을 적고 커밋한다(`fullops-frontend` 표). 쓰지 않았으면 `디자인 스킬: 없음(<사유>)`",
                         2,
                     ));
+                }
+                // R-14: 실제 바뀐 파일에서 영향받는 산출물과 지시서에 고치기로 적은 산출물을 처리했다
+                let hits = from.as_ref().map(|start| {
+                    super::doc::sync::for_task(&git, start.as_str(), &text, HANDOVER_TEMPLATE)
+                });
+                match hits {
+                    Some(Ok(hits)) => {
+                        let report: Vec<&str> = report_lines(&text)
+                            .into_iter()
+                            .filter(|line| !template.contains(line))
+                            .collect();
+                        undone = hits
+                            .iter()
+                            .filter(|h| h.sure && !h.fixed && !deliverables::excused(h, &report))
+                            .map(|h| format!("{}: {}", h.label(), h.why))
+                            .collect();
+                    }
+                    Some(Err(_)) => ctx.note("영향받는 산출물을 계산하지 못했다."),
+                    None => {}
+                }
+                if !undone.is_empty() {
+                    let require = from.as_ref().is_some_and(|start| {
+                        let item = [(start.to_string(), layout::config_toml().to_string())];
+                        let blob = git.show_blobs(&item).yes().and_then(|mut b| b.pop()?);
+                        let toml = blob.and_then(|b| String::from_utf8(b).ok());
+                        fullops_store::baseline(toml.as_deref()).require_deliverables
+                    });
+                    let args: Vec<&str> = undone.iter().map(String::as_str).collect();
+                    let refusal = refusal(
+                        "R-14",
+                        &args,
+                        "본문을 고친다(머리글·날짜만 바꾼 것은 치지 않는다). 고칠 것이 없으면 `## 완료 보고`에 `산출물: <ID나 파일 이름> 고칠 필요 없음 — <까닭>`을 적는다. 커밋한다",
+                        2,
+                    );
+                    if require {
+                        refused.push(refusal);
+                    } else {
+                        ctx.note(&format!("{} {}", refusal.reason, refusal.escape));
+                    }
                 }
             }
             // R-11
@@ -522,6 +566,11 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                 "[{}] {key} | 브랜치 {branch} | SHA {sha} | 검증: {check} | 후속: {follow}",
                 if design { "설계" } else { "완료" }
             );
+            if !undone.is_empty() {
+                let names = undone.iter().filter_map(|u| Some(u.split_once(": ")?.0));
+                let names: Vec<&str> = names.collect();
+                body.push_str(&format!(" | 산출물 확인 필요: {}", names.join(", ")));
+            }
             if design {
                 body.push_str(&format!(
                     " | 지시서: {}",

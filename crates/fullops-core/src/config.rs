@@ -96,6 +96,22 @@ pub struct RawConfig {
     pub wiki: WikiConfig,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval: Option<Policy>,
+    #[serde(default, skip_serializing_if = "RawDeliverables::is_default")]
+    pub deliverables: RawDeliverables,
+}
+
+/// `[deliverables]`. 생략하면 `done`이 알리기만 한다.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RawDeliverables {
+    /// 참이면 `done`이 처리하지 않은 산출물이 있는 과제를 거절한다(R-14).
+    #[serde(default)]
+    pub require: bool,
+}
+
+impl RawDeliverables {
+    fn is_default(&self) -> bool {
+        !self.require
+    }
 }
 
 /// `[rsi] autonomy`: RSI 과제를 고르고 배정하고 버리는 판단을 누가 하는가(설계 8.16절 "과제 선택 권한").
@@ -437,6 +453,7 @@ pub fn validate(raw: RawConfig) -> Result<Config, PolicyError> {
         rsi: raw.rsi,
         wiki: raw.wiki,
         approval: raw.approval,
+        require_deliverables: raw.deliverables.require,
         roles: raw.roles,
         review: raw.review,
         code: raw.code,
@@ -457,12 +474,14 @@ pub fn baseline(parsed: Option<Result<Config, PolicyError>>) -> Baseline {
             review: config.review,
             code: config.code,
             test_level: config.test_level,
+            require_deliverables: config.require_deliverables,
             fell_back: false,
         },
         other => Baseline {
             review: ReviewPolicy::default(),
             code: CodeDef::default(),
             test_level: DEFAULT_TEST_LEVEL,
+            require_deliverables: false,
             fell_back: other.is_some(),
         },
     }

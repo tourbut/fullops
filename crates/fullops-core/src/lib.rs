@@ -3,6 +3,7 @@
 mod certain;
 pub mod code_map;
 pub mod config;
+pub mod deliverables;
 pub mod deps;
 pub mod derive;
 pub mod explore;

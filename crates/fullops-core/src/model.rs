@@ -325,6 +325,8 @@ pub struct Config {
     pub wiki: crate::config::WikiConfig,
     /// `[approval]`. 없으면 T-21이 꺼져 있다.
     pub approval: Option<crate::rules::approval::Policy>,
+    /// `[deliverables].require`. 참이면 `done`이 처리하지 않은 산출물을 거절한다(R-14).
+    pub require_deliverables: bool,
     pub roles: BTreeMap<RoleId, Role>,
     pub review: ReviewPolicy,
     pub code: CodeDef,
@@ -547,6 +549,7 @@ pub struct Baseline {
     pub review: ReviewPolicy,
     pub code: CodeDef,
     pub test_level: TestLevel,
+    pub require_deliverables: bool,
     /// 그 커밋의 설정을 읽지 못해 내장 기본값을 썼다. `lint`·`review need`·`merge`가 한 줄 알린다.
     pub fell_back: bool,
 }

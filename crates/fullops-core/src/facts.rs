@@ -241,6 +241,7 @@ mod tests {
             rsi: Default::default(),
             wiki: Default::default(),
             approval: None,
+            require_deliverables: false,
             roles: [RoleKind::Worker, RoleKind::Design, RoleKind::Coordinator]
                 .map(|kind| (RoleId::new(kind.as_str()).unwrap(), role(kind)))
                 .into(),

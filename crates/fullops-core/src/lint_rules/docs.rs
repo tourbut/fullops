@@ -7,9 +7,9 @@ use super::*;
 /// 문서 상태 어휘(설계 8.12절).
 pub const DOC_STATUSES: [&str; 3] = ["draft", "review", "approved"];
 const DOC_REQUIRED: [&str; 6] = ["id", "title", "status", "updated", "owner", "summary"];
-const DOC_LISTS: [&str; 3] = ["tasks", "upstream", "downstream"];
+const DOC_LISTS: [&str; 4] = ["tasks", "upstream", "downstream", "describes"];
 /// front matter를 쓰는 순서. 모르는 키는 그 뒤에 이름순이다.
-const DOC_ORDER: [&str; 10] = [
+const DOC_ORDER: [&str; 11] = [
     "id",
     "title",
     "status",
@@ -19,6 +19,7 @@ const DOC_ORDER: [&str; 10] = [
     "tasks",
     "upstream",
     "downstream",
+    "describes",
     "summary",
 ];
 fn value<'a>(fm: &'a FrontMatter, name: &str) -> Option<&'a FmValue> {

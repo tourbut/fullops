@@ -35,7 +35,7 @@ fn tenths(elapsed: Duration) -> f64 {
 }
 
 /// `--from`이 없을 때의 시작점: `changed()`의 시작점과 같은 함수다(설계 6.6절 1~3번).
-fn default_start(ctx: &Ctx, head: &Sha) -> Result<Sha, CliError> {
+pub(super) fn default_start(ctx: &Ctx, head: &Sha) -> Result<Sha, CliError> {
     use crate::hook::changes::{GitGate, start_candidate, start_point};
     let (repo, config) = (ctx.repo()?, ctx.config()?);
     let caller = ctx.caller()?;
