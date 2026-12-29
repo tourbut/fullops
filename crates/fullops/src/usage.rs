@@ -28,6 +28,7 @@ const SUBS: &[&str] = &[
     "compact",
     "need",
     "snapshot",
+    "batch",
     "waive",
     "cleanup",
     "supersede",

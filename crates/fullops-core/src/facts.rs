@@ -238,6 +238,7 @@ mod tests {
             push_role_branch: false,
             relay: Vec::new(),
             auto_merge_on_accept: false,
+            integration_setup: Vec::new(),
             rsi: Default::default(),
             wiki: Default::default(),
             approval: None,

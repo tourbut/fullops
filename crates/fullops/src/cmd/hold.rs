@@ -105,17 +105,31 @@ pub(super) fn pick(
             && c.landed_at.is_none()
             && id.is_none_or(|id| c.id.as_str() == id)
     };
-    let (wanted, other): (Vec<&Completion>, Vec<&Completion>) = state
+    // 묶음 리뷰를 기다리는 보고는 사람이 미룬 것이 아니다: 병합·보류가 고를 수 있다. 다른 통합 대기가 있으면 그것이 먼저다
+    let by_hand = |c: &Completion| c.hold.is_some() && c.gathered().is_none();
+    let (mut wanted, other): (Vec<&Completion>, Vec<&Completion>) = state
         .completions
         .iter()
         .filter(open)
-        .partition(|c| c.hold.is_some() == held);
+        .partition(|c| by_hand(c) == held);
+    if wanted.iter().any(|c| c.is_pending()) {
+        wanted.retain(|c| c.is_pending());
+    }
     let key = key.map_or(id.unwrap_or_default(), |key| key.as_str());
     match (wanted.as_slice(), held) {
         ([one], _) => Ok((*one).clone()),
         ([], true) => Err(refused("HD-01", "", &[key])),
         ([], false) if !other.is_empty() => Err(refused("M-02", "held", &[key])),
         ([], false) => Err(refused("M-02", "none", &[key])),
+        // 같은 역할이 고쳐서 다시 보고했으면 가장 늦은 것이다. 앞의 보고는 병합한 SHA에 담긴 것만 M-10이 닫는다
+        (many, false)
+            if many
+                .iter()
+                .all(|c| c.role.is_some() && c.role == many[0].role) =>
+        {
+            let last = many.iter().max_by_key(|c| c.received_at);
+            Ok((**last.expect("비어 있지 않다")).clone())
+        }
         (many, _) => {
             let ids: Vec<&str> = many.iter().map(|c| c.id.as_str()).collect();
             Err(refused("M-02", "many", &[key, &ids.join(", ")]))
@@ -543,7 +557,7 @@ fn resume_all(ctx: &Ctx, merge: bool) -> Result<u8, CliError> {
         for c in state
             .completions
             .iter_mut()
-            .filter(|c| c.hold.is_some() && c.landed_at.is_none())
+            .filter(|c| c.hold.is_some() && c.gathered().is_none() && c.landed_at.is_none())
         {
             c.released_hold = c.hold.take();
             if let Some(key) = c.key.clone().filter(|k| !keys.contains(k)) {
@@ -564,7 +578,7 @@ fn resume_all(ctx: &Ctx, merge: bool) -> Result<u8, CliError> {
     let next = match list.as_slice() {
         [] => "보류된 보고가 없습니다.".to_string(),
         keys => format!(
-            "통합 대기로 돌아갔습니다: {}. 다음: `fullops merge {} --background`",
+            "통합 대기로 돌아갔습니다: {}. 다음: `fullops merge {}`",
             keys.join(", "),
             keys.join(" ")
         ),

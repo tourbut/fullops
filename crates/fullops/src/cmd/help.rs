@@ -42,8 +42,8 @@ fullops dispatch <KEY> --reason <원인> --wait-until \"<리셋 시각>\"",
     ),
     (
         "merge",
-        "fullops merge <KEY> [--completion <메시지 ID>] [--accept-missing-lint \"<사유>\"] [--no-push] [--continue | --abort]
-fullops merge <KEY> <KEY>… [--background] [--accept-missing-lint \"<사유>\"] [--no-push]
+        "fullops merge <KEY> [--completion <메시지 ID>] [--accept-missing-lint \"<사유>\"] [--no-push] [--foreground] [--alone] [--continue | --abort]   # --alone: 모으지 않고 이 과제만 리뷰한다
+fullops merge <KEY> <KEY>… [--background | --foreground] [--accept-missing-lint \"<사유>\"] [--no-push]   # 모은 커밋에서 검사를 한 번 돌린다. 검사가 길면 뒤에서 돌고 끝나면 알린다
 fullops merge --status\n(--job <ID>는 --background 작업의 하위 프로세스만 쓴다)",
     ),
     (
@@ -65,6 +65,7 @@ fullops hold --all --reason \"<사유>\" --owner \"<담당>\" --resume \"<재개
     (
         "review",
         "fullops review need [<KEY>] [--from <ref>] [--to <ref>]   # 키가 없으면 기준 브랜치와 HEAD의 갈림점부터 HEAD까지. 키와 함께 준 범위는 그 과제의 기본값(완료 보고의 SHA)을 대신한다
+fullops review batch   # 모은 과제의 리뷰를 지금 시작하거나, 연 묶음의 다음 할 일을 알린다
 fullops review snapshot <KEY> [--sha <SHA>] [--implementer-session <ID>]
 fullops review check <KEY> [--sha <SHA>]
 fullops review waive <KEY> --decision <ID> --reason \"<사용자 지시 요지>\"

@@ -273,12 +273,18 @@ pub fn check_dispatch(req: &DispatchRequest, facts: &mut dyn Facts) -> Vec<Refus
     let class = route.as_ref().map(|r| r.class);
     match &found.role {
         None => out.push(refusal("D-05", &["none"], "`--role <역할>`", 2)),
-        Some(role) if !config.roles.contains_key(role) => out.push(refusal(
-            "D-05",
-            &["role", role.as_str()],
-            "`fullops.toml`의 `[roles]`에 등록된 역할을 준다",
-            2,
-        )),
+        // 묶음 리뷰는 역할 워크트리가 아니라 리뷰 사본에서 돈다: 등록된 역할이 아니어도 된다
+        Some(role)
+            if !config.roles.contains_key(role)
+                && !(review && role.as_str() == crate::batch::REVIEWER) =>
+        {
+            out.push(refusal(
+                "D-05",
+                &["role", role.as_str()],
+                "`fullops.toml`의 `[roles]`에 등록된 역할을 준다",
+                2,
+            ))
+        }
         Some(role) => {
             if let (Some(RouteClass::Direct), Some(Some(routed))) =
                 (class, route.as_ref().map(|r| r.role.as_ref()))
@@ -328,9 +334,11 @@ pub fn check_dispatch(req: &DispatchRequest, facts: &mut dyn Facts) -> Vec<Refus
         }
     }
 
-    // D-03: 다른 키의 통합 대기
+    // D-03: 다른 키의 통합 대기. 뒤에서 도는 병합이 맡은 보고는 기다리지 않는다: 끝나면 알리고, 실패하면 다시 대기로 돌아온다
+    let now = facts.now();
     let others: Vec<&Completion> = state
         .pending()
+        .filter(|c| !c.merging(now))
         .filter(|c| c.key.as_ref() != Some(&req.key))
         .collect();
     if let Some(first) = others.first() {

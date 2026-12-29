@@ -1,6 +1,9 @@
 //! `fullops merge`: 리뷰 판정, 병합, lint, push, 기록, 동기화(설계 8.8절).
 //! 어느 단계에서 끊겨도 다시 실행하면 이어 간다: 병합 기록 커밋이 있으면 M-04~M-08을 건너뛴다.
+//! 여러 과제와 백그라운드 병합은 `merge/group.rs`가 한 번에 검사해 넣는다.
 //! 기록 커밋 없이 기본 브랜치에 들어와 있는 SHA(날것 `git merge`)는 push 전이면 M-04·M-05를 다시 판정한다.
+
+pub(super) mod group;
 
 use super::decision::{self, Ask};
 use super::hold::{
@@ -50,10 +53,14 @@ fn review_gate(
         Evidence::Accepted | Evidence::Waived => return Ok(()),
         Evidence::Rejected => return Err(refused("M-04", "rejected", &[k, short, role, design])),
         Evidence::Unfinished => return Err(refused("M-04", "unfinished", &[k, short])),
-        Evidence::None => {}
+        Evidence::None | Evidence::Recheck | Evidence::Batched(_) => {}
     }
     // 과제 선택 권한이 켜진 RSI 과제는 사람을 기다리지 않고 리뷰를 받는다. 리뷰 면제(waive)는 그때도 사람만 한다
-    if need.action == NeedAction::Review || super::rsi::agent_task(ctx, k) {
+    // 묶음에서 이미 물은 과제의 재리뷰도 다시 묻지 않는다
+    if need.action == NeedAction::Review
+        || super::rsi::agent_task(ctx, k)
+        || review::batch::reviewed(repo, key)
+    {
         // 안내 경로(리뷰를 받으라는 첫 거절)는 사유를 갈라 RSI 후보에서 뺀다
         crate::usage::set_reason("M-04:auto".into());
         return Err(refused("M-04", "auto", &[k, short, &need.reason]));
@@ -111,6 +118,126 @@ fn review_gate(
             Err(ask(&id))
         }
     }
+}
+
+/// 병합 전 판정(M-04, M-05)의 결과.
+pub(super) enum Gated {
+    /// 병합 기록에 적을 줄과 지도 줄.
+    Pass { body: Vec<String>, map: Vec<String> },
+    /// 묶음 리뷰를 기다린다. 거절이 아니다.
+    Wait,
+}
+
+/// 판정할 과제 하나.
+pub(super) struct Candidate<'a> {
+    pub key: &'a TaskKey,
+    pub sha: &'a Sha,
+    pub completion: &'a Completion,
+    /// 병합할 변경의 시작.
+    pub mb: &'a Sha,
+    pub accept_lint: Option<&'a str>,
+    /// 모으지 않고 이 과제만 리뷰한다.
+    pub alone: bool,
+}
+
+/// M-04와 M-05. 리뷰가 필요한데 함께 리뷰할 다른 일이 있으면 모아 둔다.
+pub(super) fn gate(
+    ctx: &Ctx,
+    git: &GitCli,
+    state: &State,
+    worktrees: &[Worktree],
+    c: &Candidate,
+) -> Result<Gated, CliError> {
+    let (repo, config, k) = (ctx.repo()?, ctx.config()?, c.key.as_str());
+    let role = c.completion.role.as_ref();
+    let design = review::design_class(repo, config, c.key, role).unwrap_or_default();
+    // RSI 과제는 범위 검사를 통과해야 한다(설계 8.16절). 레저에 없는 과제는 그대로 지나간다
+    super::rsi::merge_gate(ctx, state, k, c.mb.as_str(), c.sha.as_str())?;
+    let (need, fell_back) = review::need_for(git, c.mb, c.sha)?;
+    if fell_back {
+        ctx.note("기준 시점 설정을 읽지 못해 기본값을 썼습니다.");
+    }
+    let need = review::incremental(repo, git, c.key, need)?;
+    if need.required {
+        let evidence = review::evidence(repo, c.key, &need.base, &need.head);
+        // 이미 그 SHA로 사람에게 물었으면 그 결정의 흐름을 끝까지 간다
+        let asked = || {
+            let bound =
+                |d: &Decision| d.sha.as_ref() == Some(c.sha) && d.status != DecisionStatus::Dropped;
+            state.decisions.iter().any(bound)
+        };
+        let gathers = match evidence {
+            Evidence::Batched(_) => return Ok(Gated::Wait),
+            Evidence::Recheck => !c.alone,
+            Evidence::None => {
+                !c.alone && !asked() && review::batch::gathers(state, git, c.key, &need)
+            }
+            _ => false,
+        };
+        if gathers {
+            review::batch::gather(ctx, git, c.completion, c.key, &need)?;
+            return Ok(Gated::Wait);
+        }
+        review_gate(
+            ctx,
+            state,
+            c.key,
+            &need,
+            role.map_or("", |r| r.as_str()),
+            &design,
+        )?;
+    }
+    let mut body = vec![format!("리뷰 판정: {}", need.reason)];
+    let map = review::map_lines(&repo.root, git, c.mb.as_str(), c.sha.as_str());
+    body.extend(map.iter().cloned());
+    match c.accept_lint {
+        Some(reason) => body.push(format!("lint 증거 없이 병합: {reason}")),
+        None if need.code_files > 0
+            && !lint_ok(git, state, worktrees, c.completion, c.mb, c.sha) =>
+        {
+            return Err(refused("M-05", "", &[k, c.sha.short(7)]));
+        }
+        None => {}
+    }
+    Ok(Gated::Pass { body, map })
+}
+
+/// 모은 과제를 리뷰할 때가 됐으면 묶음을 열고, 아니면 기다린다고 알린다. 돌려준 글은 아직 출력하지 않은 것이다.
+pub(super) fn gathered(
+    ctx: &Ctx,
+    git: &GitCli,
+) -> Result<Option<(String, serde_json::Value)>, CliError> {
+    let state = load_state(ctx)?;
+    let due = review::batch::due(ctx, git, &state);
+    if due.is_some() || fullops_core::batch::open(&state).is_some() {
+        if let Some(why) = due {
+            ctx.note(&format!("{why}. 모은 과제의 리뷰를 시작합니다."));
+        }
+        return review::batch::start(ctx, git);
+    }
+    let waiting = fullops_core::batch::waiting(&state);
+    let keys: Vec<&TaskKey> = waiting.iter().filter_map(|c| c.key.as_ref()).collect();
+    let list: Vec<&str> = keys.iter().map(|k| k.as_str()).collect();
+    Ok(Some((
+        format!(
+            "리뷰를 모으는 중: {}. 병합하지 않았습니다. 다른 과제가 끝나거나 상한이 차면 한 번에 리뷰합니다. 기다릴 것이 남았으면 턴을 끝냅니다. 지금 리뷰하려면 `fullops review batch`",
+            list.join(", ")
+        ),
+        json!({ "gathered": true, "waiting": keys }),
+    )))
+}
+
+/// 기본 워크트리에 커밋을 넣는 동안의 잠금. `dispatch`의 준비 커밋과 병합이 서로의 커밋을 되돌리지 않게 한다.
+pub(super) fn landing_lock(
+    repo: &fullops_store::Repo,
+    wait: Duration,
+) -> Result<fullops_store::LockGuard, CliError> {
+    fullops_store::lock::acquire(&repo.shared().join("landing.lock"), wait).map_err(|e| match e {
+        fullops_store::StoreError::LockBusy => CliError::External(
+            "기본 워크트리에서 다른 병합의 검사가 도는 중입니다. 끝난 뒤 다시 실행합니다.".into(),
+        ),
+        other => other.into(),
+    })
 }
 
 /// lint 결과에 닿지 않는 `.fullops/` 기록 파일인가: `PLANS.md`, 인박스, RSI 기록, 과제 폴더 바로 아래 파일(회차 기록·route·요청).
@@ -407,7 +534,23 @@ fn record(
             }
         }
     }
-    let paths = [layout::plans().to_string(), reviews.clone()];
+    let mut paths = vec![layout::plans().to_string(), reviews.clone()];
+    let mut body = body.to_vec();
+    if let Some((folder, line)) = review::batch::landed_line(ctx.repo()?, base, key, sha) {
+        body.push(line);
+        // 묶음 기록은 남은 과제의 증거이기도 하다: 같은 글을 기본 워크트리에도 두고 lead 쪽은 아래에서 함께 치운다
+        if !same_path(&path_text(lead), &path_text(&base.repo_root)) {
+            for entry in known(GitCli::cli(lead.clone()).status(Some(&folder)), "묶음 기록")? {
+                let (from, to) = (lead.join(&entry.path), base.repo_root.join(&entry.path));
+                if from.is_file() {
+                    std::fs::create_dir_all(to.parent().unwrap_or(&base.repo_root))?;
+                    std::fs::copy(&from, &to)?;
+                    moved.push(from);
+                }
+            }
+        }
+        paths.push(folder);
+    }
     let message = format!("fullops: 병합 기록 {key}\n\n{}", body.join("\n"));
     base.commit_only(&paths, &message)
         .map_err(|e| CliError::Internal(format!("병합 기록 커밋을 만들지 못했습니다: {e}")))?;
@@ -423,10 +566,257 @@ fn record(
     Ok(())
 }
 
+/// 충돌한 채 남은 파일.
+fn unmerged(base: &GitCli) -> String {
+    let entries = base.status(None).yes().unwrap_or_default();
+    let conflicted = entries.into_iter().filter(|e| {
+        matches!(
+            (e.index, e.worktree),
+            ('U', _) | (_, 'U') | ('A', 'A') | ('D', 'D')
+        )
+    });
+    conflicted.map(|e| e.path).collect::<Vec<_>>().join(", ")
+}
+
+/// M-03: 기본 워크트리가 깨끗한지 보고 원격의 변경을 받는다. 원격이 먼저 나아가 통합 기준 ref를 합쳤으면 합치기 전의 로컬 tip을 돌려준다.
+fn prepare(
+    ctx: &Ctx,
+    git: &GitCli,
+    base: &GitCli,
+    config: &fullops_core::model::Config,
+    k: &str,
+) -> Result<Option<Sha>, CliError> {
+    let (base_root, upstream) = (base.repo_root.clone(), config.base_ref());
+    // 기록 경로의 미커밋 변경(리뷰 파일, PLANS.md)은 병합 기록 커밋이 담으므로 더러운 것으로 세지 않는다
+    let dirty: Vec<String> = known(base.status(None), "기본 워크트리 상태")?
+        .into_iter()
+        .map(|e| e.path)
+        .filter(|p| !is_record(p))
+        .take(5)
+        .collect();
+    if !dirty.is_empty() {
+        let path = base_root.to_string_lossy();
+        return Err(refused("M-03", "dirty", &[&path, &dirty.join(", ")]));
+    }
+    fetch(ctx, git, config)?;
+    if config.remote.is_some()
+        && git.rev_parse(&upstream).yes().is_some()
+        && let Err(e) = base.merge(&base_root, &upstream, MergeMode::FfOnly)
+    {
+        // 로컬에 push하지 못한 커밋이 있는데 원격이 먼저 나아갔다: 통합 기준 ref를 병합해 잇는다
+        let local = known(base.rev_parse("HEAD"), "기본 브랜치 tip")?;
+        match base.merge(&base_root, &upstream, MergeMode::NoEdit) {
+            Ok(MergeOutcome::Done) => return Ok(Some(local)),
+            Ok(MergeOutcome::Conflict) => {
+                return Err(CliError::Human {
+                    decision: None,
+                    message: msg::human("M-03", "diverged", &[k, &upstream, &unmerged(base)]),
+                });
+            }
+            Err(_) => {
+                return Err(CliError::External(format!(
+                    "기본 브랜치를 {upstream}로 fast-forward하지 못했습니다: {e}"
+                )));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// M-10: 원격까지 들어갔으면 그 과제의 보고를 닫는다.
+fn close(
+    ctx: &Ctx,
+    git: &GitCli,
+    state: &State,
+    key: &TaskKey,
+    completion: &Completion,
+    sha: &Sha,
+) -> Result<Landing, CliError> {
+    let (repo, config) = (ctx.repo()?, ctx.config()?);
+    let place = known(landing(git, config, sha), "통합 위치")?;
+    let now = fullops_store::now();
+    if place == Landing::Landed {
+        // 같은 과제의 앞선 보고(병합 전 수정 배정 앞의 SHA)도 병합한 SHA에 담겼으면 함께 닫는다. 남기면 D-03이 다음 배정을 막는다
+        let earlier: Vec<_> = super::hold::recompute(repo, git, config, &load_state(ctx)?)
+            .0
+            .into_iter()
+            .filter(|(id, _)| {
+                let same = |c: &&Completion| &c.id == id && c.key.as_ref() == Some(key);
+                state.completions.iter().any(|c| same(&c))
+            })
+            .collect();
+        ctx.update_state(None, |state| {
+            mark_landed(state, &completion.id, None, now);
+            for (id, drift) in &earlier {
+                mark_landed(state, id, *drift, now);
+            }
+            // 병합이 끝났으면 그 과제의 리뷰 보고와 앞선 실패 보고도 처리된 것이다
+            let of_task = |d: &Dispatch| &d.key == key;
+            let ours: Vec<DispatchId> = state
+                .dispatches
+                .iter()
+                .filter(|d| of_task(d))
+                .map(|d| d.id.clone())
+                .collect();
+            ack(state, now, |m| {
+                m.kind == "worker_done" && m.dispatch.as_ref().is_some_and(|d| ours.contains(d))
+            });
+            sweep_old(repo, state, now);
+            archive_done(repo, state);
+        })?;
+    }
+    Ok(place)
+}
+
+/// 병합 뒤의 정리(M-11~M-13)와 다음 할 일.
+struct After {
+    synced: SyncReport,
+    unacked: Vec<String>,
+    working: Vec<String>,
+    ready: Vec<TaskKey>,
+    next: String,
+}
+
+fn after(
+    ctx: &Ctx,
+    git: &GitCli,
+    state: &State,
+    merged: &[(&TaskKey, &Completion, Landing)],
+    // 이번 병합에서 빠진 과제. 까닭을 따로 알리므로 다시 병합하라고 하지 않는다
+    dropped: &[TaskKey],
+) -> Result<After, CliError> {
+    let (repo, config, caller) = (ctx.repo()?, ctx.config()?, ctx.caller()?);
+    let now = fullops_store::now();
+    let mut derived = Derived::default();
+    for (_, completion, place) in merged {
+        if *place != Landing::Landed {
+            derived.landing.insert(completion.id.to_string(), *place);
+        }
+    }
+    // M-11. 동기화하지 못한 역할은 예약만 남기고 계속한다
+    let synced = sync::sync_roles(ctx, git, None).unwrap_or_else(|e| {
+        ctx.note(&format!("역할 워크트리를 동기화하지 못했습니다: {e:?}"));
+        SyncReport::default()
+    });
+
+    // M-12
+    for (key, ..) in merged {
+        review::sweep(ctx, git, Some(key.as_str()));
+    }
+    review::batch::tidy(ctx, git)?;
+
+    // M-13
+    let plan = fullops_store::read_plan(repo, assets::PLANS_MD)
+        .yes()
+        .unwrap_or_default();
+    let archive = fullops_store::archive_keys(repo).yes().unwrap_or_default();
+    let inbox = |role: &fullops_core::model::RoleId| repo.inbox_path(role).exists();
+    let after = load_state(ctx)?;
+    let ready = fullops_core::ready(&plan, &after, &archive, &inbox);
+    let mut metrics = fullops_core::metrics(
+        &fullops_store::read_turns(repo).yes().unwrap_or_default(),
+        &after,
+        &fullops_store::read_archive(repo).yes().unwrap_or_default(),
+    );
+    metrics.at = now;
+    derived.ready = Some(ready.clone());
+    derived.metrics = Some(metrics);
+    ctx.update_state(Some(&derived), |_| ())?;
+
+    let runs: Vec<fullops_core::model::RunId> = merged
+        .iter()
+        .filter_map(|(_, completion, _)| {
+            let dispatch = completion.dispatch.as_ref();
+            let sent = dispatch.and_then(|id| state.dispatch(id));
+            sent.map(|d| d.run.clone()).or_else(|| {
+                let report = state.messages.iter().find(|m| m.id == completion.id);
+                report.map(|m| m.run.clone())
+            })
+        })
+        .collect();
+    let run = runs.first();
+    let in_run = |r: &fullops_core::model::RunId| runs.contains(r);
+    let unacked: Vec<&str> = after
+        .messages
+        .iter()
+        .filter(|m| in_run(&m.run) && m.acked_at.is_none())
+        .map(|m| m.id.as_str())
+        .collect();
+    let working: Vec<String> = after
+        .dispatches
+        .iter()
+        .filter(|d| in_run(&d.run) && d.settled.is_none() && !d.is_reservation())
+        .map(|d| format!("{}({})", d.key, d.role))
+        .collect();
+    let run_text = run.as_ref().map_or("<R>", |r| r.as_str());
+    let mut next = Vec::new();
+    for (key, _, place) in merged {
+        if *place != Landing::Landed {
+            next.push(format!(
+                "push가 남았습니다: `fullops merge {key}`를 다시 실행합니다"
+            ));
+        }
+    }
+    let by_merge = |id: &&str| {
+        let id = fullops_core::model::MessageId::new(*id);
+        id.is_ok_and(|id| ack_by(&after, &id) == AckBy::Merge)
+    };
+    let (to_merge, to_ack): (Vec<&str>, Vec<&str>) = unacked.iter().copied().partition(by_merge);
+    for id in to_merge {
+        let report = after.completions.iter().find(|c| c.id.as_str() == id);
+        let key = report.and_then(|c| c.key.as_ref());
+        if let Some(key) = key.filter(|k| !dropped.contains(k)) {
+            next.push(format!("`fullops merge {key}`(처리 표시까지 한다)"));
+        }
+    }
+    if !to_ack.is_empty() {
+        let acks: Vec<String> = to_ack.iter().map(|id| format!("--ack {id}")).collect();
+        next.push(format!(
+            "그 밖의 메시지는 처리한 뒤 `fullops wait --run {run_text} {} --no-wait`",
+            acks.join(" ")
+        ));
+    }
+    if !ready.is_empty() {
+        next.push("준비된 행은 `fullops task new` → `fullops dispatch`".to_string());
+    }
+    // 표에 없어도 이어 갈 일: 병합으로 들어온 지시서(설계 완료 뒤의 구현 지시서)와 실패한 채 남은 과제
+    let left = super::dispatch::leftover(repo, config, &after, &caller.actor);
+    if !left.is_empty() {
+        next.push(format!("이어서 할 일: {}", left.join(", ")));
+    }
+    if !working.is_empty() {
+        let coordinator = after
+            .runs
+            .iter()
+            .find(|r| in_run(&r.id))
+            .and_then(|r| r.coordinator.as_deref());
+        next.push(if orca_wakes(session_handle().as_deref(), coordinator) {
+            "기다릴 것이 남았으면 턴을 끝낸다. Orca가 깨운다".to_string()
+        } else {
+            format!(
+                "`fullops wait --run {run_text}`로 이어 기다린다. 다른 세션이 맡은 Run은 그 세션이 끝났을 때만 `--take`로 이어받는다"
+            )
+        });
+    }
+    if let Some(why) = review::batch::due(ctx, git, &after) {
+        next.push(format!(
+            "{why}: 모은 과제의 리뷰를 `fullops review batch`로 시작한다"
+        ));
+    }
+    Ok(After {
+        synced,
+        unacked: unacked.iter().map(|id| id.to_string()).collect(),
+        working,
+        ready,
+        next: next.join(". "),
+    })
+}
+
 pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let (mut keys, mut id, mut accept_lint, mut job) = (Vec::new(), None, None, None);
     let (mut no_push, mut resume, mut abort) = (false, false, false);
     let (mut background, mut status) = (false, false);
+    let (mut foreground, mut alone) = (false, false);
     while let Some(arg) = args.next()? {
         match arg {
             Long("completion") => id = Some(value(&mut args)?),
@@ -435,7 +825,10 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             Long("continue") => resume = true,
             Long("abort") => abort = true,
             Long("background") => background = true,
+            Long("foreground") => foreground = true,
             Long("status") => status = true,
+            // 모으지 않고 이 과제만 리뷰한다. `review batch`가 과제 하나만 남았을 때도 쓴다
+            Long("alone") => alone = true,
             // 백그라운드 작업의 하위 프로세스만 쓴다
             Long("job") => job = Some(value(&mut args)?),
             Value(v) => keys.push(task_key(Some(v.string()?))?),
@@ -465,9 +858,10 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             no_push,
             accept_lint,
         };
-        return match background {
-            true => merge_jobs::start(ctx, keys, &opts),
-            false => merge_jobs::batch(ctx, keys, job, &opts),
+        return match (background, &job) {
+            (true, _) => merge_jobs::start(ctx, keys, &opts),
+            (false, Some(_)) => merge_jobs::batch(ctx, keys, job, &opts),
+            (false, None) => merge_jobs::several(ctx, keys, &opts, foreground),
         };
     }
     let key = task_key(keys.pop().map(|k| k.to_string()))?;
@@ -495,6 +889,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let design =
         review::design_class(repo, config, &key, completion.role.as_ref()).unwrap_or_default();
     // M-03
+    let landing_guard = landing_lock(repo, fullops_store::CLI_WAIT)?;
     let git = GitCli::cli(repo.root.clone());
     let worktrees = known(git.worktrees(), "워크트리 목록")?;
     let on_base = |w: &&Worktree| w.branch.as_deref() == Some(config.base.as_str());
@@ -505,16 +900,6 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let merge_head = base.rev_parse("MERGE_HEAD").yes();
     let merging = merge_head.is_some();
     let upstream = config.base_ref();
-    let unmerged = || -> String {
-        let entries = base.status(None).yes().unwrap_or_default();
-        let conflicted = entries.into_iter().filter(|e| {
-            matches!(
-                (e.index, e.worktree),
-                ('U', _) | (_, 'U') | ('A', 'A') | ('D', 'D')
-            )
-        });
-        conflicted.map(|e| e.path).collect::<Vec<_>>().join(", ")
-    };
     // 충돌을 푼 병합을 끝낸다(`--continue`)
     let finish = || {
         let argv = ["commit", "--no-edit", "--quiet"];
@@ -557,39 +942,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             }
         }
     } else {
-        // 기록 경로의 미커밋 변경(리뷰 파일, PLANS.md)은 병합 기록 커밋이 담으므로 더러운 것으로 세지 않는다
-        let dirty: Vec<String> = known(base.status(None), "기본 워크트리 상태")?
-            .into_iter()
-            .map(|e| e.path)
-            .filter(|p| !is_record(p))
-            .take(5)
-            .collect();
-        if !dirty.is_empty() {
-            let path = base_wt.to_string_lossy();
-            return Err(refused("M-03", "dirty", &[&path, &dirty.join(", ")]));
-        }
-        fetch(ctx, &git, config)?;
-        if config.remote.is_some()
-            && git.rev_parse(&upstream).yes().is_some()
-            && let Err(e) = base.merge(&base_wt, &upstream, MergeMode::FfOnly)
-        {
-            // 로컬에 push하지 못한 커밋이 있는데 원격이 먼저 나아갔다: 통합 기준 ref를 병합해 잇는다
-            let local = known(base.rev_parse("HEAD"), "기본 브랜치 tip")?;
-            match base.merge(&base_wt, &upstream, MergeMode::NoEdit) {
-                Ok(MergeOutcome::Done) => rejoined = Some(local),
-                Ok(MergeOutcome::Conflict) => {
-                    return Err(CliError::Human {
-                        decision: None,
-                        message: msg::human("M-03", "diverged", &[k, &upstream, &unmerged()]),
-                    });
-                }
-                Err(_) => {
-                    return Err(CliError::External(format!(
-                        "기본 브랜치를 {upstream}로 fast-forward하지 못했습니다: {e}"
-                    )));
-                }
-            }
-        }
+        rejoined = prepare(ctx, &git, &base, config, k)?;
     }
 
     let before = known(base.rev_parse("HEAD"), "기본 브랜치 tip")?;
@@ -622,28 +975,42 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         }
         let from = if merged { &upstream } else { before.as_str() };
         let mb = known(git.merge_base(from, sha.as_str()), "merge-base")?;
-        // RSI 과제는 범위 검사를 통과해야 한다(설계 8.16절). 레저에 없는 과제는 그대로 지나간다
-        super::rsi::merge_gate(ctx, &state, k, mb.as_str(), sha.as_str())?;
-        let (need, fell_back) = review::need_for(&git, &mb, &sha)?;
-        if fell_back {
-            ctx.note("기준 시점 설정을 읽지 못해 기본값을 썼습니다.");
-        }
-        let need = review::incremental(ctx.repo()?, &git, &key, need)?;
-        if need.required {
-            review_gate(ctx, &state, &key, &need, role, &design)?;
-        }
-        body.push(format!("리뷰 판정: {}", need.reason));
-        map = review::map_lines(&repo.root, &git, mb.as_str(), sha.as_str());
-        body.extend(map.iter().cloned());
-        // M-05
-        match &accept_lint {
-            Some(reason) => body.push(format!("lint 증거 없이 병합: {reason}")),
-            None if need.code_files > 0
-                && !lint_ok(&git, &state, &worktrees, &completion, &mb, &sha) =>
-            {
-                return Err(refused("M-05", "", &[k, sha.short(7)]));
+        let candidate = Candidate {
+            key: &key,
+            sha: &sha,
+            completion: &completion,
+            mb: &mb,
+            accept_lint: accept_lint.as_deref(),
+            alone,
+        };
+        match gate(ctx, &git, &state, &worktrees, &candidate)? {
+            Gated::Pass {
+                body: lines,
+                map: m,
+            } => (body, map) = (lines, m),
+            Gated::Wait => {
+                drop(landing_guard);
+                if let Some((text, json)) = gathered(ctx, &git)? {
+                    ctx.print(&text, json);
+                }
+                return Ok(EXIT_OK);
             }
-            None => {}
+        }
+        // 병합 뒤 검사가 오래 도는 병합은 뒤로 보낸다: lead는 그동안 배정과 다른 일을 이어 간다
+        if !foreground
+            && !merged
+            && !merging
+            && id.is_none()
+            && rejoined.is_none()
+            && merge_jobs::lead_address().is_some()
+            && group::heavy(&git, &before, &sha)?
+        {
+            drop(landing_guard);
+            let opts = merge_jobs::Options {
+                no_push,
+                accept_lint,
+            };
+            return merge_jobs::start(ctx, vec![key], &opts);
         }
         // M-06
         if ours {
@@ -653,7 +1020,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         {
             return Err(CliError::Human {
                 decision: None,
-                message: msg::human("M-06", "", &[k, &unmerged()]),
+                message: msg::human("M-06", "", &[k, &unmerged(&base)]),
             });
         }
     }
@@ -728,139 +1095,15 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     };
 
     // M-10
-    let place = known(landing(&git, config, &sha), "통합 위치")?;
-    let now = fullops_store::now();
-    let mut derived = Derived::default();
-    if place == Landing::Landed {
-        // 같은 과제의 앞선 보고(병합 전 수정 배정 앞의 SHA)도 병합한 SHA에 담겼으면 함께 닫는다. 남기면 D-03이 다음 배정을 막는다
-        let earlier: Vec<_> = super::hold::recompute(repo, &git, config, &load_state(ctx)?)
-            .0
-            .into_iter()
-            .filter(|(id, _)| {
-                let same = |c: &&Completion| &c.id == id && c.key.as_ref() == Some(&key);
-                state.completions.iter().any(|c| same(&c))
-            })
-            .collect();
-        ctx.update_state(None, |state| {
-            mark_landed(state, &completion.id, None, now);
-            for (id, drift) in &earlier {
-                mark_landed(state, id, *drift, now);
-            }
-            // 병합이 끝났으면 그 과제의 리뷰 보고와 앞선 실패 보고도 처리된 것이다
-            let of_task = |d: &Dispatch| d.key == key;
-            let ours: Vec<DispatchId> = state
-                .dispatches
-                .iter()
-                .filter(|d| of_task(d))
-                .map(|d| d.id.clone())
-                .collect();
-            ack(state, now, |m| {
-                m.kind == "worker_done" && m.dispatch.as_ref().is_some_and(|d| ours.contains(d))
-            });
-            sweep_old(repo, state, now);
-            archive_done(repo, state);
-        })?;
-    } else {
-        derived.landing.insert(completion.id.to_string(), place);
-    }
-
-    // M-11. 동기화하지 못한 역할은 예약만 남기고 계속한다
-    let synced = sync::sync_roles(ctx, &git, None).unwrap_or_else(|e| {
-        ctx.note(&format!("역할 워크트리를 동기화하지 못했습니다: {e:?}"));
-        SyncReport::default()
-    });
-
-    // M-12
-    review::sweep(ctx, &git, Some(k));
-
-    // M-13
-    let plan = fullops_store::read_plan(repo, assets::PLANS_MD)
-        .yes()
-        .unwrap_or_default();
-    let archive = fullops_store::archive_keys(repo).yes().unwrap_or_default();
-    let inbox = |role: &fullops_core::model::RoleId| repo.inbox_path(role).exists();
-    let after = load_state(ctx)?;
-    let ready = fullops_core::ready(&plan, &after, &archive, &inbox);
-    let mut metrics = fullops_core::metrics(
-        &fullops_store::read_turns(repo).yes().unwrap_or_default(),
-        &after,
-        &fullops_store::read_archive(repo).yes().unwrap_or_default(),
-    );
-    metrics.at = now;
-    derived.ready = Some(ready.clone());
-    derived.metrics = Some(metrics);
-    ctx.update_state(Some(&derived), |_| ())?;
-
-    let run = completion
-        .dispatch
-        .as_ref()
-        .and_then(|id| state.dispatch(id))
-        .map(|d| d.run.clone())
-        .or_else(|| {
-            let report = state.messages.iter().find(|m| m.id == completion.id);
-            report.map(|m| m.run.clone())
-        });
-    let in_run = |r: &fullops_core::model::RunId| Some(r) == run.as_ref();
-    let unacked: Vec<&str> = after
-        .messages
-        .iter()
-        .filter(|m| in_run(&m.run) && m.acked_at.is_none())
-        .map(|m| m.id.as_str())
-        .collect();
-    let working: Vec<String> = after
-        .dispatches
-        .iter()
-        .filter(|d| in_run(&d.run) && d.settled.is_none() && !d.is_reservation())
-        .map(|d| format!("{}({})", d.key, d.role))
-        .collect();
-    let run_text = run.as_ref().map_or("<R>", |r| r.as_str());
-    let mut next = Vec::new();
-    if place != Landing::Landed {
-        next.push(format!(
-            "push가 남았습니다: `fullops merge {key}`를 다시 실행합니다"
-        ));
-    }
-    let by_merge = |id: &&str| {
-        let id = fullops_core::model::MessageId::new(*id);
-        id.is_ok_and(|id| ack_by(&after, &id) == AckBy::Merge)
-    };
-    let (to_merge, to_ack): (Vec<&str>, Vec<&str>) = unacked.iter().copied().partition(by_merge);
-    for id in to_merge {
-        let report = after.completions.iter().find(|c| c.id.as_str() == id);
-        if let Some(key) = report.and_then(|c| c.key.as_ref()) {
-            next.push(format!("`fullops merge {key}`(처리 표시까지 한다)"));
-        }
-    }
-    if !to_ack.is_empty() {
-        let acks: Vec<String> = to_ack.iter().map(|id| format!("--ack {id}")).collect();
-        next.push(format!(
-            "그 밖의 메시지는 처리한 뒤 `fullops wait --run {run_text} {} --no-wait`",
-            acks.join(" ")
-        ));
-    }
-    if !ready.is_empty() {
-        next.push("준비된 행은 `fullops task new` → `fullops dispatch`".to_string());
-    }
-    // 표에 없어도 이어 갈 일: 병합으로 들어온 지시서(설계 완료 뒤의 구현 지시서)와 실패한 채 남은 과제
-    let left = super::dispatch::leftover(repo, config, &after, &caller.actor);
-    if !left.is_empty() {
-        next.push(format!("이어서 할 일: {}", left.join(", ")));
-    }
-    if !working.is_empty() {
-        let coordinator = after
-            .runs
-            .iter()
-            .find(|r| in_run(&r.id))
-            .and_then(|r| r.coordinator.as_deref());
-        next.push(if orca_wakes(session_handle().as_deref(), coordinator) {
-            "기다릴 것이 남았으면 턴을 끝낸다. Orca가 깨운다".to_string()
-        } else {
-            format!(
-                "`fullops wait --run {run_text}`로 이어 기다린다. 다른 세션이 맡은 Run은 그 세션이 끝났을 때만 `--take`로 이어받는다"
-            )
-        });
-    }
-    let next = next.join(". ");
+    let place = close(ctx, &git, &state, &key, &completion, &sha)?;
+    drop(landing_guard);
+    let After {
+        synced,
+        unacked,
+        working,
+        ready,
+        next,
+    } = after(ctx, &git, &state, &[(&key, &completion, place)], &[])?;
     let done: Vec<&str> = synced.done.iter().map(|r| r.as_str()).collect();
     let ready_text: Vec<&str> = ready.iter().map(TaskKey::as_str).collect();
     let list = |items: &[&str]| match items {
@@ -868,6 +1111,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         items => items.join(", "),
     };
     let left = synced.left();
+    let unacked_text: Vec<&str> = unacked.iter().map(String::as_str).collect();
     let working_text: Vec<&str> = working.iter().map(String::as_str).collect();
     let left_text: Vec<&str> = left.iter().map(String::as_str).collect();
     ctx.print(
@@ -882,7 +1126,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             map.iter().map(|l| format!("\n{l}")).collect::<String>(),
             list(&done),
             list(&left_text),
-            list(&unacked),
+            list(&unacked_text),
             list(&working_text),
             list(&ready_text),
             if next.is_empty() { "없음" } else { &next }

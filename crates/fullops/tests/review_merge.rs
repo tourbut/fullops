@@ -2208,3 +2208,394 @@ fn merge_adds_one_memo_tidy_row_owned_by_a_configured_role() {
     assert_eq!(subjects(&w, "lead")[0], "fullops: 병합 기록 B-2");
     assert_eq!(tidy_rows(&w), rows);
 }
+
+// 묶음 리뷰와 묶음 병합
+
+impl World {
+    /// 기본 브랜치에서 갈라져 나온 과제 하나: 파일을 쓰고, lint 결과를 남기고, 완료 보고를 낸다. 브랜치는 과제마다 따로다.
+    fn task(&mut self, key: &str, files: &[(&str, usize)]) -> Sha {
+        self.git("dev", &["checkout", "-q", "--detach", "main"]);
+        self.on(key, files)
+    }
+
+    /// 지금 체크아웃된 커밋 위에서 이어 한다.
+    fn on(&mut self, key: &str, files: &[(&str, usize)]) -> Sha {
+        let mut sha = None;
+        for (path, lines) in files {
+            sha = Some(self.work(path, *lines));
+        }
+        let sha = sha.unwrap();
+        self.lint_result(&sha);
+        self.report(key, &sha);
+        sha
+    }
+
+    /// 아직 도는 과제의 배정. 끝낼 때는 `finish`.
+    fn running(&mut self, key: &str) {
+        let sha = Sha::new(self.git("lead", &["rev-parse", "main"])).unwrap();
+        self.dispatched(key, Purpose::Build, &sha, false);
+    }
+
+    fn finish(&self, key: &str) {
+        self.edit(|state| {
+            state
+                .dispatches
+                .retain(|d| d.key.as_str() != key || d.settled.is_some())
+        });
+    }
+
+    /// 리뷰어가 묶음의 `result.json`을 채운다. `rejects`는 (과제, 파일)의 미해결 high다.
+    fn review_batch(&self, key: &str, rejects: &[(&str, &str)]) -> Value {
+        let l = self.batch(key);
+        let sha = Sha::new(l["head"].as_str().unwrap()).unwrap();
+        self.review(key, &sha, "sid-reviewer", None);
+        let path = self.review_dir(key, &sha).join("result.json");
+        let mut result: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        if !rejects.is_empty() {
+            result["conclusion"] = json!("reject");
+            result["findings"] = rejects
+                .iter()
+                .map(|(task, file)| {
+                    json!({ "path": file, "content": "경계 검사 없음", "task": task,
+                    "severity": "high", "resolved": false, "start_line": 1, "end_line": 2 })
+                })
+                .collect();
+        }
+        fullops_store::write_json(&path, &result).unwrap();
+        let run = self.cli(&["review", "check", key, "--sha", sha.as_str(), "--json"]);
+        expect(&run, 0, &[]);
+        out(&run)
+    }
+
+    fn batch(&self, key: &str) -> Value {
+        let root = self.lead().join(format!(".fullops/tasks/{key}/reviews"));
+        let dir = std::fs::read_dir(root).unwrap().next().unwrap().unwrap();
+        let text = std::fs::read_to_string(dir.path().join("batch.json")).unwrap();
+        serde_json::from_str(&text).unwrap()
+    }
+
+    fn targets(&self, key: &str) -> Vec<String> {
+        let sha = Sha::new(self.batch(key)["head"].as_str().unwrap()).unwrap();
+        let text = std::fs::read_to_string(self.review_dir(key, &sha).join("targets.json"));
+        let targets: Value = serde_json::from_str(&text.unwrap()).unwrap();
+        let files = targets["files"].as_array().unwrap().iter();
+        files
+            .map(|f| f["path"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    /// 리뷰를 사람에게 묻지 않는 레포로 둔다.
+    fn auto_review(&self) {
+        let path = self.lead().join(".fullops/fullops.toml");
+        let text = std::fs::read_to_string(&path).unwrap();
+        self.commit(
+            "lead",
+            ".fullops/fullops.toml",
+            &format!("{text}\n[review]\nauto = true\n"),
+        );
+        self.git("lead", &["push", "-q", "origin", "main"]);
+    }
+}
+
+/// 세 과제를 모아 리뷰 한 번으로 넣는다. 묻는 것도 한 번이고, 도는 과제가 있는 동안은 모으기만 한다.
+#[test]
+fn three_tasks_are_reviewed_once_and_land_together() {
+    let mut w = World::new();
+    w.running("C-1");
+    let a = w.task("A-1", &[("src/a.py", 400)]);
+    let run = w.cli(&["merge", "A-1", "--json"]);
+    expect(&run, 0, &[]);
+    assert_eq!(out(&run)["gathered"], json!(true));
+    // 모은 보고는 처리한 것으로 적혀 배정(D-03)과 Stop을 막지 않는다
+    assert_eq!(w.state().pending().count(), 0);
+    let b = w.task("B-1", &[("src/b.py", 450)]);
+    expect(
+        &w.cli(&["merge", "B-1"]),
+        0,
+        &["리뷰를 모으는 중: A-1, B-1"],
+    );
+    expect(&w.cli(&["status"]), 0, &["리뷰를 모으는 중 | A-1, B-1"]);
+    // 작은 과제는 기다리지 않고 바로 들어간다
+    let small = w.task("S-1", &[("src/s.py", 3)]);
+    expect(&w.cli(&["merge", "S-1"]), 0, &[]);
+    assert!(w.contains(small.as_str(), "origin/main"));
+
+    w.finish("C-1");
+    let c = w.task("C-1", &[("src/c.py", 500)]);
+    expect(
+        &w.cli(&["merge", "C-1"]),
+        3,
+        &["FullOps[M-04]", "REVIEW-BATCH-1", "D001"],
+    );
+    let head = w.batch("REVIEW-BATCH-1")["head"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for sha in [&a, &b, &c] {
+        assert!(w.contains(sha.as_str(), &head));
+        assert!(!w.contains(sha.as_str(), "main"));
+    }
+    // 어느 과제로 다시 불러도 같은 결정이다. 새 결정이나 새 묶음을 열지 않는다
+    expect(&w.cli(&["merge", "A-1"]), 3, &["D001"]);
+    let answer = [
+        "decision", "answer", "D001", "--answer", "진행", "--sha", &head,
+    ];
+    expect(&w.cli(&answer), 0, &[]);
+    // 세션이 바뀌어도 기록만으로 다음 할 일을 안다
+    let next = format!("fullops dispatch REVIEW-BATCH-1 --purpose review --sha {head}");
+    expect(&w.cli(&["review", "batch"]), 0, &[&next]);
+    expect(&w.cli(&["status"]), 0, &["묶음 리뷰 REVIEW-BATCH-1", &next]);
+    assert_eq!(
+        w.targets("REVIEW-BATCH-1"),
+        ["src/a.py", "src/b.py", "src/c.py"]
+    );
+
+    // 리뷰가 도는 동안의 검사는 거절이 아니라 기다림이다
+    let head = Sha::new(head).unwrap();
+    w.dispatched("REVIEW-BATCH-1", Purpose::Review, &head, false);
+    let run = w.cli(&[
+        "review",
+        "check",
+        "REVIEW-BATCH-1",
+        "--sha",
+        head.as_str(),
+        "--json",
+    ]);
+    expect(&run, 0, &[]);
+    assert_eq!(out(&run)["waiting"], json!(true));
+    expect(&w.cli(&["review", "batch"]), 0, &["턴을 끝낸다"]);
+    w.edit(|state| {
+        state.dispatches.last_mut().unwrap().settled = Some(Settled {
+            how: SettledHow::Done,
+            outcome: Some(WorkOutcome::Succeeded),
+            message: None,
+            at: 1,
+            extra: Default::default(),
+        })
+    });
+
+    let checked = w.review_batch("REVIEW-BATCH-1", &[]);
+    assert_eq!(checked["verdict"]["passed"], json!(["A-1", "B-1", "C-1"]));
+    w.no_terminals();
+    let run = w.cli(&["merge", "A-1", "B-1", "C-1", "--json"]);
+    expect(&run, 0, &[]);
+    for sha in [&a, &b, &c] {
+        assert!(w.contains(sha.as_str(), "origin/main"));
+    }
+    let body = w.git("lead", &["log", "-3", "--format=%B"]);
+    assert!(
+        body.matches("묶음 리뷰: REVIEW-BATCH-1").count() == 3
+            && body.contains("A-1, B-1, C-1을 모은 커밋에서 한 번 실행했다"),
+        "{body}"
+    );
+    // 리뷰 사본, 묶음 ref, 묶음 배정 기록이 남지 않는다
+    let state = w.state();
+    assert!(
+        state
+            .dispatches
+            .iter()
+            .all(|d| d.key.as_str() == "C-1" || d.settled.is_some())
+    );
+    assert!(
+        !state
+            .dispatches
+            .iter()
+            .any(|d| d.key.as_str() == "REVIEW-BATCH-1")
+    );
+    assert_eq!(w.git("lead", &["for-each-ref", "refs/fullops/"]), "");
+    assert!(w.git("lead", &["ls-files"]).contains("REVIEW-BATCH-1"));
+    assert_eq!(state.decisions.len(), 1);
+}
+
+/// 거절된 과제만 빠지고 나머지는 나간다. 고친 뒤에는 달라진 파일만 다시 리뷰하고 다시 묻지 않는다.
+#[test]
+fn a_rejected_task_leaves_the_batch_and_only_its_fix_is_reviewed_again() {
+    let mut w = World::new();
+    w.auto_review();
+    w.running("X-1");
+    let a = w.task("A-1", &[("src/a.py", 400), ("src/a2.py", 300)]);
+    expect(&w.cli(&["merge", "A-1"]), 0, &[]);
+    let b = w.task("B-1", &[("src/b.py", 450)]);
+    expect(&w.cli(&["merge", "B-1"]), 0, &[]);
+    // 거절된 과제와 같은 파일을 고친 과제는 그 파일만 다시 본다
+    w.finish("X-1");
+    let c = w.task("C-1", &[("src/c.py", 420), ("src/a2.py", 300)]);
+    expect(
+        &w.cli(&["merge", "C-1"]),
+        0,
+        &["REVIEW-BATCH-1", "--purpose review"],
+    );
+    let run = w.review_batch("REVIEW-BATCH-1", &[("A-1", "src/a.py")]);
+    assert_eq!(
+        (
+            &run["verdict"]["passed"],
+            &run["verdict"]["blocked"],
+            &run["verdict"]["recheck"]
+        ),
+        (&json!(["B-1"]), &json!(["A-1"]), &json!(["C-1"]))
+    );
+    expect(
+        &w.cli(&["merge", "A-1"]),
+        2,
+        &["FullOps[M-04]", "fullops task reopen"],
+    );
+    w.no_terminals();
+    expect(&w.cli(&["merge", "B-1"]), 0, &[]);
+    assert!(w.contains(b.as_str(), "origin/main") && !w.contains(a.as_str(), "origin/main"));
+
+    // 고친 차수: a.py만 바꿨다
+    w.git("dev", &["checkout", "-q", "--detach", a.as_str()]);
+    let fixed = w.on("A-1", &[("src/a.py", 410)]);
+    let run = w.cli(&["merge", "A-1"]);
+    expect(&run, 0, &["REVIEW-BATCH-2", "A-1", "C-1"]);
+    assert_eq!(w.state().decisions.len(), 0);
+    assert_eq!(w.targets("REVIEW-BATCH-2"), ["src/a.py"]);
+    let head = Sha::new(w.batch("REVIEW-BATCH-2")["head"].as_str().unwrap()).unwrap();
+    let result = std::fs::read_to_string(w.review_dir("REVIEW-BATCH-2", &head).join("result.json"));
+    assert!(
+        result.unwrap().contains("경계 검사 없음"),
+        "앞선 지적을 이어받는다"
+    );
+    let run = w.review_batch("REVIEW-BATCH-2", &[]);
+    assert_eq!(run["verdict"]["passed"], json!(["C-1", "A-1"]));
+    expect(&w.cli(&["merge", "A-1", "C-1"]), 0, &[]);
+    assert!(w.contains(fixed.as_str(), "origin/main") && w.contains(c.as_str(), "origin/main"));
+}
+
+/// 버린 묶음의 과제는 다시 모인다. 하나만 남으면 묶지 않고 지금처럼 그 과제를 리뷰한다.
+#[test]
+fn an_abandoned_batch_gathers_again_and_a_lone_task_goes_alone() {
+    let mut w = World::new();
+    w.auto_review();
+    w.running("X-1");
+    w.task("A-1", &[("src/a.py", 400)]);
+    expect(&w.cli(&["merge", "A-1"]), 0, &["리뷰를 모으는 중"]);
+    w.finish("X-1");
+    w.task("B-1", &[("src/b.py", 450)]);
+    expect(&w.cli(&["merge", "B-1"]), 0, &["REVIEW-BATCH-1"]);
+    w.no_terminals();
+    let abandon = [
+        "review",
+        "cleanup",
+        "REVIEW-BATCH-1",
+        "--abandon",
+        "--reason",
+        "다시 묶는다",
+    ];
+    expect(&w.cli(&abandon), 0, &[]);
+    expect(&w.cli(&["status"]), 0, &["리뷰를 모으는 중 | A-1, B-1"]);
+    let hold = [
+        "hold",
+        "B-1",
+        "--reason",
+        "나중에",
+        "--owner",
+        "lead",
+        "--resume",
+        "다음 주",
+    ];
+    expect(&w.cli(&hold), 0, &[]);
+    expect(
+        &w.cli(&["review", "batch"]),
+        2,
+        &["FullOps[M-04]", "fullops review snapshot A-1"],
+    );
+    assert_eq!(w.state().pending().count(), 1);
+}
+
+/// 다섯을 한 번에 넣으면 검사는 한 번이다. 하나가 검사에 걸리면 그 과제만 빠진다.
+#[test]
+fn grouped_merge_lints_once_and_drops_only_the_culprit() {
+    let mut w = World::new();
+    // 검사가 돈 횟수를 레포 밖에 적고, `src/bad.py`가 있으면 실패한다
+    let log = w.sb.path("lint-runs.txt");
+    let script = format!(
+        "import os,sys\nopen(r'{}','a').write('x')\nsys.exit(os.path.exists('src/bad.py'))\n",
+        log.display()
+    );
+    w.commit("lead", "tools/check.py", &script);
+    let lint = r#"{"schema_version":1,"commands":[{"name":"check","run":["python","tools/check.py"]}],"exclude":[],"rules":[]}"#;
+    w.commit("lead", ".fullops/config/lint.json", lint);
+    w.git("lead", &["push", "-q", "origin", "main"]);
+    let runs = || std::fs::read_to_string(&log).map_or(0, |t| t.len());
+    let keys = ["A-1", "A-2", "A-3", "A-4", "A-5"];
+    for key in keys {
+        w.task(key, &[(&format!("src/{key}.py"), 3)]);
+    }
+    let args: Vec<&str> = ["merge"].into_iter().chain(keys).collect();
+    expect(&w.cli(&args), 0, &["병합"]);
+    assert_eq!(runs(), 1);
+    assert_eq!(w.state().pending().count(), 0);
+
+    let good = w.task("B-1", &[("src/good.py", 3)]);
+    let bad = w.task("B-2", &[("src/bad.py", 3)]);
+    let last = w.task("B-3", &[("src/last.py", 3)]);
+    let run = w.cli(&["merge", "B-1", "B-2", "B-3"]);
+    expect(&run, 2, &["B-2: 검사 실패(뺌) M-07", "수정 배정"]);
+    assert!(
+        !format!("{}{}", run.stdout, run.stderr).contains("fullops merge B-2"),
+        "실패한 과제를 다시 병합하라고 하지 않는다"
+    );
+    let on_main = |sha: &Sha| w.contains(sha.as_str(), "origin/main");
+    assert!(on_main(&good) && on_main(&last) && !on_main(&bad));
+    // 기본 워크트리는 깨끗하고, 막힌 과제만 통합 대기로 남았다
+    assert_eq!(w.git("lead", &["status", "--porcelain"]), "");
+    let left: Vec<_> = w.state().pending().map(|c| c.sha.clone()).collect();
+    assert_eq!(left, [Some(bad)]);
+}
+
+/// 오래 걸리는 검사는 뒤에서 돈다. 그동안 기본 워크트리는 잠기지 않고, 나중에 넣은 병합까지 끝내고 한 번 알린다.
+#[test]
+fn a_heavy_merge_runs_behind_and_tells_the_lead_once() {
+    let mut w = World::new();
+    let (log, gate) = (w.sb.path("lint-runs.txt"), w.sb.path("go"));
+    let script = format!(
+        "import os,time\nopen(r'{}','a').write('x')\nend=time.time()+60\nwhile not os.path.exists(r'{}') and time.time()<end: time.sleep(0.1)\n",
+        log.display(),
+        gate.display()
+    );
+    w.commit("lead", "tools/check.py", &script);
+    let lint = r#"{"schema_version":1,"commands":[{"name":"check","run":["python","tools/check.py"]}],"exclude":[],"rules":[]}"#;
+    w.commit("lead", ".fullops/config/lint.json", lint);
+    w.git("lead", &["push", "-q", "origin", "main"]);
+    let runs = || std::fs::read_to_string(&log).map_or(0, |t| t.len());
+    let until = |what: &str, done: &dyn Fn() -> bool| {
+        let from = std::time::Instant::now();
+        while !done() {
+            assert!(from.elapsed().as_secs() < 90, "{what}을 기다리다 끝났다");
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    };
+    for key in ["A-1", "A-2", "A-3"] {
+        w.task(key, &[(&format!("src/{key}.py"), 3)]);
+    }
+    let lead = [("ORCA_AGENT_SESSION_ID", "lead-session")];
+    w.no_terminals();
+    let merge = |args: &[&str]| w.sb.fullops(&w.lead(), args, &lead, b"");
+    expect(&merge(&["merge", "A-1", "A-2"]), 0, &["merge_"]);
+    until("검사 시작", &|| runs() == 1);
+    // 도는 보고는 배정(D-03)과 종료(X-06)를 막지 않고, 준비 커밋을 할 수 있다
+    let lock = w.repo().shared().join("landing.lock");
+    drop(fullops_store::lock::acquire(&lock, std::time::Duration::from_secs(5)).unwrap());
+    w.commit("lead", ".fullops/inbox/to_dev.md", "다음 과제\n");
+    let state = w.state();
+    let now = fullops_store::now();
+    let merging: Vec<_> = state.pending().filter(|c| c.merging(now)).collect();
+    assert_eq!(merging.len(), 2);
+    expect(&merge(&["merge", "A-3", "--background"]), 0, &["merge_"]);
+    std::fs::write(&gate, "").unwrap();
+    until("병합", &|| w.state().pending().count() == 0);
+    let sent = || {
+        let calls = w.sb.orca_calls();
+        let ready = calls
+            .iter()
+            .filter(|c| c.to_string().contains("merge_ready"));
+        ready.count()
+    };
+    until("알림", &|| sent() > 0);
+    until("작업 끝", &|| {
+        !w.cli(&["merge", "--status"]).stdout.contains("진행 중")
+    });
+    assert!(sent() <= 2 && w.git("lead", &["status", "--porcelain"]).is_empty());
+}

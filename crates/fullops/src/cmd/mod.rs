@@ -98,7 +98,7 @@ pub static COMMANDS: &[Command] = &[
     ),
     command(
         "merge",
-        "리뷰 판정, 병합, lint, push, 기록, 동기화. 여러 과제는 차례로, --background는 lead 턴 밖에서, --status는 작업 조회",
+        "리뷰 판정, 병합, lint, push, 기록, 동기화. 여러 과제는 한 번에 검사해, 긴 검사는 뒤에서, --status는 작업 조회",
         merge::run,
     ),
     command("hold", "통합 보류", hold::run),
@@ -108,7 +108,7 @@ pub static COMMANDS: &[Command] = &[
     command("sync", "예약된 워크트리 동기화", sync::run),
     command(
         "review",
-        "리뷰(need, snapshot, check, waive, cleanup, supersede, prune)",
+        "리뷰(need, batch, snapshot, check, waive, cleanup, supersede, prune)",
         review::run,
     ),
     command(

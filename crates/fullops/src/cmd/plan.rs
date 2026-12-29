@@ -359,10 +359,9 @@ fn view(
     let ready = fullops_core::ready(plan, state, &archive, &|role| {
         repo.inbox_path(role).exists()
     });
+    let batches = super::review::batch::all(repo);
     let accepted = |c: &fullops_core::model::Completion| match (&c.key, &c.sha) {
-        (Some(key), Some(sha)) => {
-            super::review::accepted(&repo.review_dir(key, sha)).is_some_and(|a| &a.head == sha)
-        }
+        (Some(key), Some(sha)) => super::review::passed(repo, &batches, key, sha),
         _ => false,
     };
     let board = super::board::rows(state, plan, &accepted);

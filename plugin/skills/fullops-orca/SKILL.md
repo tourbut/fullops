@@ -68,11 +68,11 @@ worker의 완료 보고는 `fullops done`이 출력한 본문으로 Orca preambl
 ## merge: 병합 책임자
 
 ```
-fullops merge <KEY> [--completion <메시지 ID>] [--accept-missing-lint "<사유>"] [--no-push] [--continue | --abort]
+fullops merge <KEY> [<KEY>…] [--completion <메시지 ID>] [--accept-missing-lint "<사유>"] [--no-push] [--continue | --abort]
 ```
 
-1. 완료 보고마다 `fullops merge <KEY>`로 바로 처리한다. 리뷰 판정, lint 증거 확인, 병합, 병합 뒤 lint(트리가 달라졌을 때만), 병합 기록 커밋, push, 처리 표시, 역할 워크트리 동기화, 리뷰 snapshot 정리를 차례로 한다.
-2. 종료 코드 3은 사람 손이 필요하다는 뜻이다. 대규모 변경이면 리뷰 결정이 열린다(`fullops-review`). 충돌이면 기본 워크트리에서 해결한 뒤 `fullops merge <KEY> --continue`, 포기는 `--abort`다.
+1. 완료 보고마다 `fullops merge <KEY>`로 바로 처리한다. 보고가 여럿이면 키를 한 번에 준다: 병합 검사가 한 번만 돌고, 실패하면 원인 과제만 빠진다. 리뷰가 필요한 과제는 모아 두고(`fullops-review`), 나머지는 바로 병합한다. 오래 걸리는 검사는 뒤에서 돌고 끝나면 메시지가 온다. 상태를 되풀이해 묻지 않고 다음 배정을 이어 간다.
+2. 종료 코드 3은 사람 손이 필요하다는 뜻이다. 리뷰 결정이 열렸거나(`fullops-review`) 충돌이다. 충돌이면 기본 워크트리에서 해결한 뒤 `fullops merge <KEY> --continue`, 포기는 `--abort`다.
 3. 종료 코드 4(fetch·push 실패)는 다시 실행하면 남은 단계만 한다.
 4. 병합 뒤 lint가 실패하면 병합이 되돌려진다. 수정 배정(`fullops task reopen` 뒤 `fullops dispatch <KEY> --purpose fix`)이나 보류로 간다. 등록 명령이 이 PC에서 시작조차 못 한 것(`LINT-ENV`: 실행 파일 없음, 종료 127)은 코드 실패가 아니라 병합을 되돌리지 않는다. 환경을 고칠 때까지 `fullops hold`로 미루고 `fullops doctor`로 실행 파일을 확인한다.
 5. 지금 병합하지 않을 보고는 `fullops hold <KEY> --reason "<사유>" --owner "<담당>" --resume "<재개 조건>"`으로 보류한다. 재개는 `fullops resume <KEY>`다. 보류는 병합 완료가 아니다. 보고 전의 worker에게 기다리라고 할 때도 같은 명령이다: 적어 두면 그 worker의 종료가 막히지 않는다. 풀 때 `resume`하고 이어 가라고 알린다. 레포 정책으로 병합을 한동안 미뤄야 하면 `fullops hold --all --reason … --owner … --resume …`로 레포 전체를 보류하고, 풀 때 `fullops resume --all --merge`로 한꺼번에 백그라운드 병합한다. `fullops.toml`의 `[integration] auto_merge_on_accept = true`면 lead의 `fullops review check`가 수락 뒤 바로 백그라운드 병합을 띄운다(기본 꺼짐).

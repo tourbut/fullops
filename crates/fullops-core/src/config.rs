@@ -211,6 +211,9 @@ pub struct RawIntegration {
     /// 참이면 lead의 `review check`가 수락 기록을 쓴 뒤 그 과제를 백그라운드로 병합한다.
     #[serde(default)]
     pub auto_merge_on_accept: bool,
+    /// 병합 검사를 돌리는 통합 워크트리에 의존성을 까는 명령(셸 없이 실행한다). 만들 때와 의존성 파일이 바뀐 때 돈다.
+    #[serde(default)]
+    pub setup: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -434,6 +437,7 @@ pub fn validate(raw: RawConfig) -> Result<Config, PolicyError> {
         push_role_branch: raw.git.push_role_branch,
         relay: raw.decision.relay,
         auto_merge_on_accept: raw.integration.auto_merge_on_accept,
+        integration_setup: raw.integration.setup,
         rsi: raw.rsi,
         wiki: raw.wiki,
         approval: raw.approval,

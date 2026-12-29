@@ -1,6 +1,7 @@
 //! `fullops review`: 리뷰 필요 판정, snapshot, 기록 검사, 면제, 정리(설계 8.9절).
 //! 리뷰 대상과 규칙은 여기서 계산한다(OCR CLI를 쓰지 않는다). 순수 판정은 `fullops_core::review`에 있다.
 
+pub(super) mod batch;
 mod cleanup;
 
 #[cfg(test)]
@@ -20,8 +21,8 @@ use fullops_core::model::{
     WorkOutcome, path_text, same_path, sha256_hex,
 };
 use fullops_core::review::{
-    ReviewResult, RuleFile, Targets, check_lint, check_result, result_skeleton, review_need,
-    target_file,
+    ReviewResult, RuleFile, TargetFile, Targets, check_lint, check_result, result_skeleton,
+    review_need, target_file,
 };
 use fullops_ext::{Git, GitCli, Orca, OrcaCli};
 use fullops_store::Repo;
@@ -121,21 +122,22 @@ pub(super) fn incremental(
         .into_iter()
         .flatten()
         .flatten()
-        .filter_map(|entry| accepted(&entry.path()))
-        .filter(|a| a.head != need.head)
-        .filter(|a| git.is_ancestor(a.head.as_str(), need.head.as_str()).yes() == Some(true))
-        .max_by_key(|a| a.at);
-    let Some(last) = last else {
+        .filter_map(|entry| accepted(&entry.path()).map(|a| (a.head, a.at)))
+        .chain(batch::passed_heads(repo, key))
+        .filter(|(head, _)| head != &need.head)
+        .filter(|(head, _)| git.is_ancestor(head.as_str(), need.head.as_str()).yes() == Some(true))
+        .max_by_key(|(_, at)| *at);
+    let Some((last, _)) = last else {
         return Ok(need);
     };
-    let (delta, _) = need_for(git, &last.head, &need.head)?;
+    let (delta, _) = need_for(git, &last, &need.head)?;
     if delta.required {
         return Ok(need);
     }
     Ok(Need {
         required: false,
         action: NeedAction::Skip,
-        reason: format!("incremental after {}: {}", last.head.short(7), delta.reason),
+        reason: format!("incremental after {}: {}", last.short(7), delta.reason),
         ..need
     })
 }
@@ -249,6 +251,18 @@ fn find_lint(git: &GitCli, head: &Sha) -> Option<Vec<u8>> {
     })
 }
 
+/// 그 head를 덮는 lint 결과를 리뷰 폴더에 한 번만 옮긴다. worker가 다음 과제를 lint하면 워크트리의 결과는 덮인다.
+fn keep_lint(git: &GitCli, dir: &Path, head: &Sha) -> Result<(), CliError> {
+    let path = dir.join("lint.json");
+    if !path.exists()
+        && let Some(bytes) = find_lint(git, head)
+    {
+        std::fs::create_dir_all(dir)?;
+        std::fs::write(&path, bytes)?;
+    }
+    Ok(())
+}
+
 /// 유효한 `accepted.json`: 두 해시가 지금 파일과 같다.
 pub fn accepted(dir: &Path) -> Option<Accepted> {
     let record: Accepted = read(&dir.join("accepted.json"))?;
@@ -266,6 +280,10 @@ pub(super) enum Evidence {
     Rejected,
     /// 기록은 있는데 수락되지 않았다.
     Unfinished,
+    /// 묶음에 들어 리뷰가 끝나지 않았다.
+    Batched(TaskKey),
+    /// 거절된 과제와 겹친 파일만 다시 보면 된다.
+    Recheck,
     None,
 }
 
@@ -279,7 +297,15 @@ pub(super) fn evidence(repo: &Repo, key: &TaskKey, base: &Sha, head: &Sha) -> Ev
         return Evidence::Waived;
     }
     if !dir.join("result.json").exists() {
-        return Evidence::None;
+        let all = batch::all(repo);
+        return match batch::standing(&all, key, head) {
+            Some((_, batch::Standing::Passed)) => Evidence::Accepted,
+            Some((_, batch::Standing::Waived)) => Evidence::Waived,
+            Some((_, batch::Standing::Blocked)) => Evidence::Rejected,
+            Some((_, batch::Standing::Recheck)) => Evidence::Recheck,
+            Some((l, batch::Standing::Open)) => Evidence::Batched(l.batch.key.clone()),
+            None => Evidence::None,
+        };
     }
     if rejected(repo, key, head) {
         Evidence::Rejected
@@ -290,8 +316,18 @@ pub(super) fn evidence(repo: &Repo, key: &TaskKey, base: &Sha, head: &Sha) -> Ev
 
 /// 그 SHA의 리뷰 결론이 reject이거나 미해결 critical·high가 있다.
 pub(super) fn rejected(repo: &Repo, key: &TaskKey, head: &Sha) -> bool {
-    read::<ReviewResult>(&repo.review_dir(key, head).join("result.json"))
-        .is_some_and(|r| r.conclusion.as_deref() == Some("reject") || r.blocking())
+    let own = read::<ReviewResult>(&repo.review_dir(key, head).join("result.json"));
+    match own {
+        Some(r) => r.conclusion.as_deref() == Some("reject") || r.blocking(),
+        None => batch::standing(&batch::all(repo), key, head)
+            .is_some_and(|(_, how)| how == batch::Standing::Blocked),
+    }
+}
+
+/// 그 SHA의 리뷰가 통과했는가: 과제의 수락 기록이나 묶음 리뷰의 통과. `all`은 [`batch::all`]의 값이다.
+pub(super) fn passed(repo: &Repo, all: &[batch::Loaded], key: &TaskKey, sha: &Sha) -> bool {
+    accepted(&repo.review_dir(key, sha)).is_some_and(|a| &a.head == sha)
+        || batch::standing(all, key, sha).is_some_and(|(_, how)| how == batch::Standing::Passed)
 }
 
 /// 그 역할이 인박스 없이 받는 설계 역할이면 그 과제의 route class(수정 배정 안내가 설계 역할 재배정이 된다).
@@ -312,12 +348,14 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         Some(Value(v)) => v.string()?,
         _ => {
             return Err(CliError::Usage(
-                "사용법: fullops review need|snapshot|check|waive|cleanup|supersede|prune".into(),
+                "사용법: fullops review need|batch|snapshot|check|waive|cleanup|supersede|prune"
+                    .into(),
             ));
         }
     };
     match verb.as_str() {
         "need" => need(ctx, args),
+        "batch" => batch::command(ctx, args),
         "snapshot" => snapshot(ctx, args),
         "check" => check(ctx, args),
         "waive" => waive(ctx, args),
@@ -454,8 +492,102 @@ fn snapshot(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
         completion,
         ..
     } = subject(ctx, &git, &state, &key, parsed.get("sha"))?;
+    let caller = ctx.caller()?;
+    let own = || {
+        caller
+            .sid
+            .as_ref()
+            .filter(|_| caller.actor.direct_dev)
+            .map(|s| s.to_string())
+    };
+    let implementer = parsed
+        .get("implementer-session")
+        .map(str::to_string)
+        .or_else(|| implementer_of(&state, &key, completion.as_ref()))
+        .or_else(own)
+        .filter(|s| !s.trim().is_empty());
+    // 구현자를 모르면 check가 독립 검토인지 가릴 수 없다(RV-04)
+    if implementer.is_none() {
+        let sid = caller.sid.as_ref().map_or("", |s| s.as_str());
+        let args = [key.as_str(), head.short(12), sid];
+        return Err(refused("RV-00", "implementer", &args));
+    }
+    let mb = known(git.merge_base(base.as_str(), head.as_str()), "merge-base")?;
+    let changed = known(git.diff_names(mb.as_str(), head.as_str()), "바뀐 파일")?;
+    let before = batch::previous(repo, &git, &key, &head);
+    let note = before.as_ref().map_or(String::new(), |p| {
+        format!(
+            "\n앞선 리뷰 {} 뒤 달라진 파일과 남은 지적만 대상이다.\n",
+            p.head.short(12)
+        )
+    });
+    let (dir, record, review) = make_snapshot(
+        ctx,
+        &git,
+        &state,
+        NewSnapshot {
+            key: &key,
+            base: &base,
+            head: &head,
+            implementer,
+            owners: &[(changed.as_slice(), before.as_ref())],
+            note: &note,
+        },
+    )?;
+    let folder = rel(repo, dir);
+    ctx.print(
+        &format!(
+            "리뷰 snapshot을 만들었습니다: {}\n리뷰 폴더: {folder}\n다음: `fullops dispatch {key} --purpose review --sha {head}`, 리뷰 뒤 `fullops review check {key}`",
+            record.path
+        ),
+        json!({ "review": review, "snapshot": record.path, "folder": folder, "base": base, "head": head }),
+    );
+    Ok(EXIT_OK)
+}
+
+/// 그 과제를 구현한 세션: 보고를 낸 배정, 없으면 가장 늦은 구현 배정의 세션.
+fn implementer_of(state: &State, key: &TaskKey, completion: Option<&Completion>) -> Option<String> {
+    let reported = || state.dispatch(completion?.dispatch.as_ref()?);
+    // 보고가 없는 SHA(`--sha`)는 그 과제의 가장 늦은 구현 배정이 만든 것으로 본다
+    let work = |d: &&fullops_core::model::Dispatch| &d.key == key && d.counts() && d.is_work();
+    let latest = || {
+        let ours = state.dispatches.iter().filter(work);
+        ours.max_by_key(|d| d.started_at)
+    };
+    let session = reported().or_else(latest)?.bound_session.as_ref()?;
+    Some(session.to_string())
+}
+
+/// 만들 리뷰: 과제 하나 또는 묶음.
+struct NewSnapshot<'a> {
+    key: &'a TaskKey,
+    base: &'a Sha,
+    head: &'a Sha,
+    implementer: Option<String>,
+    /// (과제의 파일, 그 과제의 앞선 리뷰). 앞서 읽고 그대로인 파일은 대상에서 뺀다.
+    owners: &'a [(&'a [String], Option<&'a batch::Previous>)],
+    /// `report.md`에 넣을 안내.
+    note: &'a str,
+}
+
+/// 리뷰 사본과 기록 뼈대를 만든다. 기록 폴더, snapshot 기록, 리뷰 이름을 돌려준다.
+fn make_snapshot(
+    ctx: &Ctx,
+    git: &GitCli,
+    state: &State,
+    new: NewSnapshot,
+) -> Result<(PathBuf, Snapshot, String), CliError> {
+    let repo = ctx.repo()?;
+    let NewSnapshot {
+        key,
+        base,
+        head,
+        implementer,
+        owners,
+        note,
+    } = new;
     let review = format!("{key}@{}", head.short(12));
-    let dir = repo.review_dir(&key, &head);
+    let dir = repo.review_dir(key, head);
     let live = |s: &&Snapshot| {
         s.review == review && matches!(s.state, SnapshotState::Creating | SnapshotState::Active)
     };
@@ -487,44 +619,6 @@ fn snapshot(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
         }
     };
     let caller = ctx.caller()?;
-    let reporter = || {
-        let reported = || state.dispatch(completion.as_ref()?.dispatch.as_ref()?);
-        // 보고가 없는 SHA(`--sha`)는 그 과제의 가장 늦은 구현 배정이 만든 것으로 본다
-        let work = |d: &&fullops_core::model::Dispatch| d.key == key && d.counts() && d.is_work();
-        let latest = || {
-            state
-                .dispatches
-                .iter()
-                .filter(work)
-                .max_by_key(|d| d.started_at)
-        };
-        Some(
-            reported()
-                .or_else(latest)?
-                .bound_session
-                .as_ref()?
-                .to_string(),
-        )
-    };
-    let own = || {
-        caller
-            .sid
-            .as_ref()
-            .filter(|_| caller.actor.direct_dev)
-            .map(|s| s.to_string())
-    };
-    let implementer = parsed
-        .get("implementer-session")
-        .map(str::to_string)
-        .or_else(reporter)
-        .or_else(own)
-        .filter(|s| !s.trim().is_empty());
-    // 구현자를 모르면 check가 독립 검토인지 가릴 수 없다(RV-04)
-    if implementer.is_none() {
-        let sid = caller.sid.as_ref().map_or("", |s| s.as_str());
-        let args = [key.as_str(), head.short(12), sid];
-        return Err(refused("RV-00", "implementer", &args));
-    }
     let record = Snapshot {
         review: review.clone(),
         path: path_text(&path),
@@ -552,6 +646,11 @@ fn snapshot(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
     if !dir.join("targets.json").exists() {
         let (rule_file, policy_sha256) = rules(repo);
         let changed = known(git.name_status(base.as_str(), head.as_str()), "바뀐 파일")?;
+        let files = changed
+            .iter()
+            .map(|c| target_file(&c.path, c.status, &rule_file))
+            .collect();
+        let (files, carried) = batch::narrow(git, head, files, owners);
         let targets = Targets {
             v: 1,
             key: key.clone(),
@@ -559,23 +658,17 @@ fn snapshot(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
             merge_base: base.clone(),
             head: head.clone(),
             policy_sha256,
-            files: changed
-                .iter()
-                .map(|c| target_file(&c.path, c.status, &rule_file))
-                .collect(),
+            files,
         };
-        fullops_store::write_json(
-            &dir.join("result.json"),
-            &result_skeleton(&targets, implementer, &record.path),
-        )?;
+        let mut skeleton = result_skeleton(&targets, implementer, &record.path);
+        skeleton.findings = carried;
+        fullops_store::write_json(&dir.join("result.json"), &skeleton)?;
         let report = format!(
-            "# {key} 리뷰 보고\n\n- base: {base}\n- head: {head}\n- snapshot: {}\n\n## 요약\n\n## 발견 사항\n\n## 결론\n",
+            "# {key} 리뷰 보고\n\n- base: {base}\n- head: {head}\n- snapshot: {}\n{note}\n## 요약\n\n## 발견 사항\n\n## 결론\n",
             record.path
         );
         std::fs::write(dir.join("report.md"), report)?;
-        if let Some(lint) = find_lint(&git, &head) {
-            std::fs::write(dir.join("lint.json"), lint)?;
-        }
+        keep_lint(git, &dir, head)?;
         // targets.json을 마지막에 쓴다: 이 파일이 있으면 기록이 다 쓰인 것이다
         fullops_store::write_json(&dir.join("targets.json"), &targets)?;
     }
@@ -584,15 +677,7 @@ fn snapshot(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
             snapshot.state = SnapshotState::Active;
         }
     })?;
-    let folder = rel(repo, dir);
-    ctx.print(
-        &format!(
-            "리뷰 snapshot을 만들었습니다: {}\n리뷰 폴더: {folder}\n다음: `fullops dispatch {key} --purpose review --sha {head}`, 리뷰 뒤 `fullops review check {key}`",
-            record.path
-        ),
-        json!({ "review": review, "snapshot": record.path, "folder": folder, "base": base, "head": head }),
-    );
-    Ok(EXIT_OK)
+    Ok((dir, record, review))
 }
 
 /// 그 리뷰의 기록 폴더가 있는 체크아웃. 기록은 snapshot을 만든 lead 체크아웃에만 있다(병합 전에는 커밋되지 않는다).
@@ -607,6 +692,34 @@ fn record_home(repo: &Repo, git: &GitCli, key: &TaskKey, head: &Sha) -> Repo {
         .iter()
         .find_map(|w| fullops_store::discover(&w.path).ok().flatten().filter(has));
     found.unwrap_or_else(|| repo.clone())
+}
+
+/// 리뷰 폴더의 `lint.json`이 그 범위의 증거가 되지 못하는 까닭(9번).
+fn lint_problem(git: &GitCli, dir: &Path, base: &Sha, head: &Sha) -> Option<String> {
+    let Some(lint) = read::<LintResult>(&dir.join("lint.json")) else {
+        return Some("lint.json이 없습니다. worker 워크트리에서 `fullops lint`를 돌립니다.".into());
+    };
+    if !covers(git, &lint.head, head) {
+        return Some("lint.json의 head가 리뷰 head를 덮지 못합니다.".into());
+    }
+    // 검사한 범위가 리뷰 범위를 덮어야 한다. `lint --from HEAD`처럼 좁힌 결과는 받지 않는다
+    let from = lint.merge_base.as_str();
+    if &lint.merge_base != base && git.is_ancestor(from, base.as_str()).yes() != Some(true) {
+        return Some("lint가 리뷰 base부터 검사하지 않았습니다(lint.json의 merge_base가 리뷰 base나 그 조상이 아니다).".into());
+    }
+    let at = blobs(git, base, &[layout::lint_json().into()]);
+    if lint.config_sha256 != config_sha256(at[0].as_deref(), assets::LINT_JSON) {
+        return Some("lint가 기준 시점 설정으로 돌지 않았습니다(lint.json의 config_sha256이 리뷰 base의 설정과 다르다).".into());
+    }
+    let config = text(&at[0]).unwrap_or_else(|| assets::LINT_JSON.to_string());
+    let config: serde_json::Value = serde_json::from_str(&config).unwrap_or_default();
+    let registered: Vec<String> = config["commands"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| c["name"].as_str().map(str::to_string))
+        .collect();
+    check_lint(&lint, &registered)
 }
 
 fn check(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
@@ -630,6 +743,24 @@ fn check(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
             &[&rel(repo, dir), key.as_str()],
         ));
     };
+    // 리뷰어가 아직 쓰는 중이면 거절이 아니라 기다림이다. 수락 기록은 쓰지 않으므로 병합은 그대로 막혀 있다
+    let reviewing = |d: &&fullops_core::model::Dispatch| {
+        d.key == key && d.purpose == Purpose::Review && d.settled.is_none() && !d.is_reservation()
+    };
+    let running = state.dispatches.iter().find(reviewing);
+    if result.conclusion.is_none()
+        && let Some(running) = running
+        && ctx.caller()?.actor.dispatch.as_ref() != Some(&running.id)
+    {
+        ctx.print(
+            &format!("{key}의 리뷰가 아직 도는 중입니다. 턴을 끝냅니다. 리뷰어의 보고가 온 뒤 검사합니다."),
+            json!({ "waiting": true, "accepted": false }),
+        );
+        return Ok(EXIT_OK);
+    }
+    let batch = fullops_core::batch::is_batch(&key)
+        .then(|| batch::load(dir.clone()))
+        .flatten();
     let mut failed: Vec<Refusal> = Vec::new();
     let mut fail = |item: usize, why: &str| {
         failed.push(msg::refusal(
@@ -638,7 +769,9 @@ fn check(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
             &[why],
         ))
     };
-    if targets.base != subject.base || targets.head != subject.head || subject.stale {
+    // 묶음의 base는 연 때의 기본 브랜치다. 그 뒤 통과한 과제가 들어가면 merge-base가 움직인다
+    let base = batch.as_ref().map_or(&subject.base, |l| &l.batch.base);
+    if &targets.base != base || targets.head != subject.head || subject.stale {
         fail(1, "targets.json의 base·head가 지금 리뷰할 것과 다릅니다.");
     }
     let review = format!("{key}@{}", subject.head.short(12));
@@ -693,55 +826,39 @@ fn check(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
     if rules(repo).1 != targets.policy_sha256 {
         fail(8, "config/review.json이 snapshot을 만든 뒤 바뀌었습니다.");
     }
-    let lint_path = dir.join("lint.json");
-    if !lint_path.exists()
-        && let Some(bytes) = find_lint(&git, &subject.head)
-    {
-        std::fs::write(&lint_path, bytes)?;
-    }
-    match read::<LintResult>(&lint_path) {
-        None => fail(
-            9,
-            "lint.json이 없습니다. worker 워크트리에서 `fullops lint`를 돌립니다.",
-        ),
-        Some(lint) if !covers(&git, &lint.head, &subject.head) => {
-            fail(9, "lint.json의 head가 리뷰 head를 덮지 못합니다.")
+    if let Some(batch) = &batch {
+        let reviewer = result.reviewer_session.as_deref().unwrap_or_default();
+        for (item, why) in batch::problems(&git, repo, batch, reviewer) {
+            fail(item, &why);
         }
-        Some(lint) => {
-            // 검사한 범위가 리뷰 범위를 덮어야 한다. `lint --from HEAD`처럼 좁힌 결과는 받지 않는다
-            let from = lint.merge_base.as_str();
-            if lint.merge_base != targets.base
-                && git.is_ancestor(from, targets.base.as_str()).yes() != Some(true)
-            {
-                fail(
-                    9,
-                    "lint가 리뷰 base부터 검사하지 않았습니다(lint.json의 merge_base가 리뷰 base나 그 조상이 아니다).",
-                );
-            }
-            let at = blobs(&git, &targets.base, &[layout::lint_json().into()]);
-            if lint.config_sha256 != config_sha256(at[0].as_deref(), assets::LINT_JSON) {
-                fail(
-                    9,
-                    "lint가 기준 시점 설정으로 돌지 않았습니다(lint.json의 config_sha256이 리뷰 base의 설정과 다르다).",
-                );
-            }
-            let config = text(&at[0]).unwrap_or_else(|| assets::LINT_JSON.to_string());
-            let config: serde_json::Value = serde_json::from_str(&config).unwrap_or_default();
-            let registered: Vec<String> = config["commands"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|c| c["name"].as_str().map(str::to_string))
-                .collect();
-            if let Some(why) = check_lint(&lint, &registered) {
-                fail(9, &why);
-            }
+    } else {
+        keep_lint(&git, &dir, &subject.head)?;
+        if let Some(why) = lint_problem(&git, &dir, &targets.base, &subject.head) {
+            fail(9, &why);
         }
     }
     if !failed.is_empty() {
         return Err(CliError::Refused(failed));
     }
     let accept = result.conclusion.as_deref() == Some("accept");
+    let reviewed = result
+        .files
+        .iter()
+        .filter(|f| f.review_status.as_deref() == Some("reviewed"))
+        .count();
+    let files = result.files.len();
+    if let Some(l) = &batch {
+        let (verdict, mut next) = batch::settle(ctx, &git, repo, l, result)?;
+        if !verdict.passed.is_empty() && ctx.config()?.auto_merge_on_accept {
+            next = format!("{next}. {}", auto_merge(ctx, &verdict.passed));
+        }
+        ctx.print(
+            &format!("묶음 기록 검사 통과: reviewed {reviewed}, skipped {}. {next}", files - reviewed),
+            json!({ "conclusion": if accept { "accept" } else { "reject" }, "accepted": accept, "verdict": verdict,
+                "reviewed": reviewed, "files": files, "next": next }),
+        );
+        return Ok(EXIT_OK);
+    }
     if accept && accepted(&dir).is_none() {
         let hash = |name: &str| file_sha256(&dir.join(name)).unwrap_or_default();
         let record = Accepted {
@@ -757,14 +874,18 @@ fn check(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
         };
         fullops_store::write_json(&dir.join("accepted.json"), &record)?;
     }
-    let reviewed = result
-        .files
-        .iter()
-        .filter(|f| f.review_status.as_deref() == Some("reviewed"))
-        .count();
+    if !accept {
+        // 재리뷰는 이 기록 뒤 달라진 파일만 본다. 검사를 통과한 기록임을 남긴다
+        let record = json!({ "v": 1, "key": key, "head": targets.head,
+            "result_sha256": file_sha256(&dir.join("result.json")), "at": fullops_store::now() });
+        fullops_store::write_json(&dir.join("rejected.json"), &record)?;
+    }
     let conclusion = result.conclusion.unwrap_or_default();
     let next = if accept && ctx.config()?.auto_merge_on_accept {
-        format!("accepted.json을 썼습니다. {}", auto_merge(ctx, &key))
+        format!(
+            "accepted.json을 썼습니다. {}",
+            auto_merge(ctx, std::slice::from_ref(&key))
+        )
     } else if accept {
         format!("accepted.json을 썼습니다. 다음: `fullops merge {key}`")
     } else {
@@ -782,35 +903,43 @@ fn check(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
     ctx.print(
         &format!(
             "기록 검사 통과: reviewed {reviewed}, skipped {}, 결론 {conclusion}. {next}",
-            result.files.len() - reviewed
+            files - reviewed
         ),
-        json!({ "conclusion": conclusion, "accepted": accept, "reviewed": reviewed, "files": result.files.len() }),
+        json!({ "conclusion": conclusion, "accepted": accept, "reviewed": reviewed, "files": files }),
     );
     Ok(EXIT_OK)
 }
 
 /// `[integration] auto_merge_on_accept`(이슈 #89): 수락된 과제를 백그라운드로 병합한다. 레포 전체 병합 보류가 있으면 그 사유로 보류한다.
 /// 하지 못하면 그 까닭과 손으로 할 명령을 돌려준다. 수락 기록은 이미 썼으므로 실패해도 거절하지 않는다.
-fn auto_merge(ctx: &Ctx, key: &TaskKey) -> String {
-    let manual = format!("다음: `fullops merge {key}`");
+fn auto_merge(ctx: &Ctx, keys: &[TaskKey]) -> String {
+    let list: Vec<&str> = keys.iter().map(TaskKey::as_str).collect();
+    let manual = format!("다음: `fullops merge {}`", list.join(" "));
     if !ctx.caller().is_ok_and(|c| c.actor.is_lead()) {
         return format!("자동 병합은 lead 체크아웃에서만 합니다. {manual}");
     }
     let Ok(state) = load_state(ctx) else {
         return format!("state.json을 읽지 못해 자동 병합하지 않았습니다. {manual}");
     };
-    let picked = match super::hold::pick(&state, Some(key), None, false) {
-        Ok(picked) => picked,
-        Err(_) => {
-            return format!(
-                "통합 대기 보고를 하나로 고르지 못해 자동 병합하지 않았습니다. {manual}"
-            );
-        }
+    let picked: Result<Vec<Completion>, CliError> = keys
+        .iter()
+        .map(|key| super::hold::pick(&state, Some(key), None, false))
+        .collect();
+    let Ok(picked) = picked else {
+        return format!("통합 대기 보고를 하나로 고르지 못해 자동 병합하지 않았습니다. {manual}");
     };
     if let Some(gate) = state.merge_gate.clone() {
         let held = ctx.update_state(None, |s| {
-            let found = s.completions.iter_mut().find(|c| c.id == picked.id);
-            found.map(|c| c.hold = Some(gate.clone())).is_some()
+            let mut held = 0;
+            for c in s
+                .completions
+                .iter_mut()
+                .filter(|c| picked.iter().any(|p| p.id == c.id))
+            {
+                c.hold = Some(gate.clone());
+                held += 1;
+            }
+            held == picked.len()
         });
         return match held {
             Ok(true) => format!(
@@ -824,15 +953,13 @@ fn auto_merge(ctx: &Ctx, key: &TaskKey) -> String {
         no_push: false,
         accept_lint: None,
     };
-    match ctx
-        .repo()
-        .map(|repo| super::merge_jobs::launch(repo, vec![key.clone()], &opts))
-    {
-        Ok(Ok(job)) => format!(
-            "자동 병합 {}을 백그라운드로 시작했습니다. 진행: `fullops merge --status`",
-            job.id
+    match super::merge_jobs::launch(ctx, keys.to_vec(), &opts) {
+        Ok(job) => format!(
+            "자동 병합 {}을 백그라운드로 시작했습니다. {}",
+            job.id,
+            super::merge_jobs::told(&job)
         ),
-        Ok(Err(e)) | Err(e) => format!("자동 병합을 띄우지 못했습니다({e:?}). {manual}"),
+        Err(e) => format!("자동 병합을 띄우지 못했습니다({e:?}). {manual}"),
     }
 }
 
@@ -922,9 +1049,11 @@ fn waive(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
             "snapshot {review}를 정리하지 못해 사유를 적었습니다: {why}"
         ));
     }
+    let next = batch::waived(ctx, &key, &subject.head)?
+        .unwrap_or_else(|| format!("`fullops merge {key}`"));
     ctx.print(
         &format!(
-            "면제 기록을 썼습니다: {}. 면제는 수락이 아닙니다. 다음: `fullops merge {key}`",
+            "면제 기록을 썼습니다: {}. 면제는 수락이 아닙니다. 다음: {next}",
             rel(repo, path)
         ),
         json!({ "key": key, "head": subject.head, "decision": id }),

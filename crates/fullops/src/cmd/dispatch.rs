@@ -597,6 +597,11 @@ pub fn run(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
         }
         Ok(())
     };
+    // 준비 커밋과 병합이 기본 워크트리에서 엇갈리지 않게 한다. 병합은 검사하는 동안 이 잠금을 풀어 둔다
+    let landing = match req.sub {
+        true => None,
+        false => Some(super::merge::landing_lock(repo, fullops_store::CLI_WAIT)?),
+    };
     if !req.sub {
         // 0. 미리 맞추기. 준비 커밋 없이 3~5단계를 먼저 밟는다: 여기서 거절되면 Run도 준비 커밋도 생기지 않는다.
         // 읽지 못한 경로는 바뀐 것으로 본다
@@ -681,6 +686,8 @@ pub fn run(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
             }
         }
     }
+
+    drop(landing);
 
     // 7. 알림. 배정을 막지 않는다
     if let Some(note) = repeat_note(&state, config, &req, &role, &tuple) {

@@ -378,6 +378,32 @@ impl Completion {
             && self.hold.is_none()
             && self.landed_at.is_none()
     }
+
+    /// 묶음 리뷰를 기다리는 보류인가(`hold.batch`. 설계 8.9절). 사람이 적은 보류에는 이 표시가 없다.
+    pub fn gathered(&self) -> Option<Gathered> {
+        serde_json::from_value(self.hold.as_ref()?.extra.get("batch")?.clone()).ok()
+    }
+
+    /// 뒤에서 도는 병합 작업이 맡고 있는가. 작업이 죽어 표시가 남아도 `MERGING_LIMIT`이 지나면 아니다.
+    pub fn merging(&self, now: i64) -> bool {
+        self.extra
+            .get("merging")
+            .and_then(serde_json::Value::as_i64)
+            .is_some_and(|at| (0..MERGING_LIMIT).contains(&(now - at)))
+    }
+}
+
+/// 병합 작업 하나를 믿고 기다리는 시간(초).
+pub const MERGING_LIMIT: i64 = 3600;
+
+/// `hold.batch`: 묶음 리뷰를 기다리는 보고.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Gathered {
+    /// 그 과제가 바꾼 코드 줄 수.
+    pub lines: u32,
+    /// 리뷰가 끝나지 않은 묶음의 키. 아직 묶음에 들지 않았으면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<TaskKey>,
 }
 
 /// 보류. 사유·담당·재개 조건 셋을 다 가진다(설계 5절 불변식 4).

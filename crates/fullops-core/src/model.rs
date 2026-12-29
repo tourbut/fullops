@@ -260,6 +260,10 @@ pub struct ReviewPolicy {
     pub min_code_files: u32,
     pub always: Vec<String>,
     pub auto: bool,
+    /// 묶음 리뷰의 상한: 과제 수, 바뀐 코드 줄 수, 처음 모은 뒤의 시간. 하나라도 차면 남은 과제를 기다리지 않고 리뷰한다.
+    pub batch_max_tasks: u32,
+    pub batch_max_lines: u32,
+    pub batch_max_hours: u32,
 }
 
 impl Default for ReviewPolicy {
@@ -269,6 +273,9 @@ impl Default for ReviewPolicy {
             min_code_files: 15,
             always: Vec::new(),
             auto: false,
+            batch_max_tasks: 5,
+            batch_max_lines: 4000,
+            batch_max_hours: 4,
         }
     }
 }
@@ -319,6 +326,8 @@ pub struct Config {
     pub relay: Vec<String>,
     /// `[integration].auto_merge_on_accept`. 참이면 lead의 `review check` 수락 뒤 백그라운드 병합을 띄운다(이슈 #89).
     pub auto_merge_on_accept: bool,
+    /// `[integration].setup`. 통합 워크트리에 의존성을 까는 명령.
+    pub integration_setup: Vec<String>,
     /// `[rsi]`. 기본은 꺼짐이다(설계 8.16절).
     pub rsi: crate::config::RsiConfig,
     /// `[wiki]`. 기본은 꺼짐이다.

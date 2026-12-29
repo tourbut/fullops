@@ -151,6 +151,10 @@ fn text(id: &str, case: &str, a: &[&str]) -> Option<(String, String)> {
                 v(3)
             ),
         ),
+        ("M-05", "evidence") => (
+            format!("{}의 lint 결과가 리뷰의 증거가 되지 못합니다: {}", v(0), v(1)),
+            format!("worker 워크트리에서 `fullops lint`를 다시 돌린 뒤 `fullops merge {}`", v(0)),
+        ),
         ("M-05", _) => (
             format!("{} {}을 덮는 lint 통과 기록이 없습니다.", v(0), v(1)),
             format!(
@@ -175,6 +179,17 @@ fn text(id: &str, case: &str, a: &[&str]) -> Option<(String, String)> {
                 v(0),
                 v(0)
             ),
+        ),
+        ("M-07", "group") => (
+            format!("모은 커밋의 검사가 {} 때문에 통과하지 못해 이 과제만 뺐습니다. {}", v(0), v(1)),
+            format!(
+                "고칠 것이면 수정 배정한 뒤 다시 병합하고, 미룰 것이면 `fullops hold {} --reason … --owner … --resume …`",
+                v(0)
+            ),
+        ),
+        ("M-07", "group_env") => (
+            format!("모은 커밋을 검사할 등록 명령이 이 PC에서 시작하지 못해 병합하지 않았습니다(LINT-ENV). {}", v(1)),
+            format!("`fullops doctor`로 실행 파일을 확인해 환경을 고친 뒤 `fullops merge {}`", v(0)),
         ),
         ("M-07", _) => (
             format!(

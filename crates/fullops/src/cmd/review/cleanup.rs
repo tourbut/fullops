@@ -105,6 +105,10 @@ pub(in crate::cmd) fn cleanup(
             &repo.review_dir(&key, &snapshot.head).join("abandoned.json"),
             &record,
         )?;
+        // 버린 묶음의 과제는 다시 모은 상태로 돌아간다
+        if fullops_core::batch::is_batch(&key) {
+            batch::release(ctx, &key, |_| Some(None))?;
+        }
     }
     Ok(problem)
 }

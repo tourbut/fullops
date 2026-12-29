@@ -223,6 +223,21 @@ fn add(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     }
     if let Some(command) = approve {
         let gated = wanted(ctx, &command)?;
+        // 배포·공개 전에 모아 둔 과제부터 리뷰한다. 아직 기본 브랜치에 없으니 그대로 나가면 빠진다
+        let state = super::hold::load_state(ctx)?;
+        let gathered = state
+            .completions
+            .iter()
+            .filter(|c| c.landed_at.is_none() && c.gathered().is_some());
+        let gathered: Vec<&str> = gathered
+            .filter_map(|c| Some(c.key.as_ref()?.as_str()))
+            .collect();
+        if gated.acts != [Act::Delete] && !gathered.is_empty() {
+            ctx.note(&format!(
+                "리뷰를 기다리는 과제가 있어 이 배포에는 빠집니다: {}. 함께 내보내려면 `fullops review batch`부터 끝냅니다.",
+                gathered.join(", ")
+            ));
+        }
         // 판도 커밋도 밝히지 않는 배포·공개는 지금 커밋에 묶는다
         let outward = !standing && gated.acts != [Act::Delete];
         if outward && ask.sha.is_none() && !gated.names_version() {
