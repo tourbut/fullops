@@ -511,4 +511,9 @@ pub fn after_output(facts: &mut RealFacts, effects: &[Effect], errors: &mut Vec<
     if let Err(e) = written {
         errors.push(kind(&e));
     }
+    if writes.iter().any(|w| matches!(w, Write::Cards(_)))
+        && let Ok(config) = fullops_store::load_config(&facts.repo)
+    {
+        crate::cmd::announce(&facts.repo, &config);
+    }
 }

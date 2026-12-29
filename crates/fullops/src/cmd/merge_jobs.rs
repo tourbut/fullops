@@ -184,7 +184,7 @@ fn classify(key: &TaskKey, exit: u8, stdout: &str, stderr: &str) -> JobResult {
     }
 }
 
-fn self_exe() -> Result<PathBuf, CliError> {
+pub(super) fn self_exe() -> Result<PathBuf, CliError> {
     std::env::current_exe().map_err(|e| CliError::Internal(format!("실행 파일 경로: {e}")))
 }
 
@@ -267,7 +267,7 @@ pub fn launch(repo: &Repo, keys: Vec<TaskKey>, opts: &Options) -> Result<Job, Cl
 }
 
 #[cfg(windows)]
-fn spawn_detached(mut command: Command) -> Result<(), CliError> {
+pub(super) fn spawn_detached(mut command: Command) -> Result<(), CliError> {
     use std::os::windows::process::CommandExt;
     // CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP. 부모 셸의 작업 개체를 벗어날 수 있으면 벗어난다(CREATE_BREAKAWAY_FROM_JOB)
     const BASE: u32 = 0x0800_0000 | 0x0000_0200;
@@ -280,7 +280,7 @@ fn spawn_detached(mut command: Command) -> Result<(), CliError> {
 }
 
 #[cfg(not(windows))]
-fn spawn_detached(mut command: Command) -> Result<(), CliError> {
+pub(super) fn spawn_detached(mut command: Command) -> Result<(), CliError> {
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     command.spawn().map(drop).map_err(Into::into)

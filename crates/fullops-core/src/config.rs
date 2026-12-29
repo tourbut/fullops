@@ -214,6 +214,12 @@ pub struct RawIntegration {
     /// 참이면 lead의 `review check`가 수락 기록을 쓴 뒤 그 과제를 백그라운드로 병합한다.
     #[serde(default)]
     pub auto_merge_on_accept: bool,
+    /// 참이면 미리 써 둔 다음 지시서를 `merge`가 끝에 이어 배정한다(`dispatch --next`).
+    #[serde(default)]
+    pub take_next: bool,
+    /// 여러 과제가 함께 고치는 문서(경로나 glob). worker는 `tasks/<KEY>/notes.md`에 적고 lead가 옮긴다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared_docs: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -232,6 +238,9 @@ pub struct RawGit {
 pub struct RawDecision {
     #[serde(default)]
     pub relay: Vec<String>,
+    /// 10분 넘게 열린 결정을 알리는 명령(argv). 끝에 과제 키와 결정 번호가 붙는다. 비면 알리지 않는다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notify: Vec<String>,
 }
 
 /// 정책 오류의 종류. X-00의 지문과 `noticed` 키에 쓴다.
@@ -437,7 +446,10 @@ pub fn validate(raw: RawConfig) -> Result<Config, PolicyError> {
         remote: raw.git.remote,
         push_role_branch: raw.git.push_role_branch,
         relay: raw.decision.relay,
+        notify: raw.decision.notify,
         auto_merge_on_accept: raw.integration.auto_merge_on_accept,
+        take_next: raw.integration.take_next,
+        shared_docs: raw.integration.shared_docs,
         rsi: raw.rsi,
         wiki: raw.wiki,
         approval: raw.approval,

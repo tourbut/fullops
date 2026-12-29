@@ -775,6 +775,14 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     // M-12
     review::sweep(ctx, &git, Some(k));
 
+    // 미리 써 둔 다음 일을 이어 배정한다. 병합은 이미 끝났으므로 실패는 알리기만 한다
+    if config.take_next
+        && place == Landing::Landed
+        && let Err(e) = ctx.aside(|ctx| super::next::run(ctx, None))
+    {
+        ctx.note(&format!("다음 일을 배정하지 못했습니다: {}", e.message()));
+    }
+
     // M-13
     let plan = fullops_store::read_plan(repo, assets::PLANS_MD)
         .yes()

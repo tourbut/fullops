@@ -74,6 +74,12 @@ fn open_items(text: &str) -> Vec<String> {
     items
 }
 
+/// 양식의 자리표시가 아닌 할 일이 있는가.
+pub(super) fn has_todo(text: &str) -> bool {
+    let stock = open_items(HANDOVER_TEMPLATE);
+    open_items(text).iter().any(|item| !stock.contains(item))
+}
+
 /// R-12가 디자인 스킬 사용 기록을 요구하는 UI 파일 확장자. 코드 확장자(`[code]`)를 거친 변경 파일에만 댄다.
 const UI_EXTENSIONS: [&str; 8] = [
     ".tsx", ".jsx", ".vue", ".svelte", ".css", ".scss", ".less", ".html",

@@ -217,6 +217,26 @@ fn adopt_record(
     Ok(())
 }
 
+/// 공유 문서에 옮기지 않은 메모(`- [ ]`)가 남은 과제의 `notes.md`와 줄 수.
+pub(super) fn open_notes(repo: &fullops_store::Repo, config: &Config) -> Vec<String> {
+    if config.shared_docs.is_empty() {
+        return Vec::new();
+    }
+    let tasks = std::fs::read_dir(repo.root.join(layout::tasks_dir()));
+    let keys = tasks.into_iter().flatten().flatten();
+    let mut out: Vec<String> = keys
+        .filter_map(|e| {
+            let file = layout::notes(e.file_name().to_str()?);
+            let text = fullops_store::read_text(&repo.root.join(&file)).yes()??;
+            let open = |l: &&str| l.trim_start().starts_with("- [ ]");
+            let left = text.lines().filter(open).count();
+            (left > 0).then(|| format!("`{file}`({left}줄)"))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
 /// `## 먼저 읽을 문서` 첫머리에 그 역할의 교훈 메모와 `project.md`의 `## 자주 틀리는 것`을 적는다(설계 8.4절).
 /// 파일이 없거나 내용이 없으면 적지 않는다.
 fn with_memo_paths(body: &str, root: &Path, role: &RoleId) -> String {
@@ -319,7 +339,12 @@ fn write_inbox(ctx: &Ctx, options: Options, reopen: bool) -> Result<u8, CliError
             ));
         }
     }
-    if !refused.is_empty() {
+    // 역할이 바쁘면 다음 일로 써 둔다(`[integration] take_next`)
+    let prepared = match (reopen, refused.as_slice()) {
+        (false, [only]) if only.rule == "H-03" => super::next::prepare(config, repo, &key, &role),
+        _ => None,
+    };
+    if !refused.is_empty() && prepared.is_none() {
         return Err(CliError::Refused(refused));
     }
     if let Some((branch, log)) = &unmerged {
@@ -407,7 +432,20 @@ fn write_inbox(ctx: &Ctx, options: Options, reopen: bool) -> Result<u8, CliError
             round - 1
         ));
     }
-    let path = repo.inbox_path(&role);
+    if !config.shared_docs.is_empty()
+        && let Some(at) = body.find("## 완료 보고")
+    {
+        let docs = config.shared_docs.join("`, `");
+        let line = format!(
+            "- 공유 문서(`{docs}`)는 바로 고치지 않는다. 바꿀 내용을 `{}`에 `- [ ] <문서> <절>: <내용>` 한 줄씩 적는다. 병합 뒤 lead가 옮긴다.\n\n",
+            layout::notes(&key)
+        );
+        body.insert_str(at, &line);
+    }
+    let path = match &prepared {
+        Some(file) => repo.root.join(file),
+        None => repo.inbox_path(&role),
+    };
     fullops_store::write_atomic(
         &path,
         format!("{}# {title}\n{body}", front.render()).as_bytes(),
@@ -415,6 +453,16 @@ fn write_inbox(ctx: &Ctx, options: Options, reopen: bool) -> Result<u8, CliError
     write_qa_report(repo, &key, &role, &goal)?;
     if rounds > budget {
         ctx.note(&messages::flow::over_budget(budget));
+    }
+    if prepared.is_some() {
+        ctx.print(
+            &format!(
+                "`{role}`이 일하는 중이라 다음 지시서로 만들었다: {}\n본문을 채워 커밋하고 `fullops plan add {key} --role {role}`로 대기 행을 둔다. 지금 과제가 병합되면 이어서 배정된다.",
+                path_text(&path)
+            ),
+            json!({"path": path_text(&path), "key": key, "role": role, "round": round, "base": base, "next": true}),
+        );
+        return Ok(EXIT_OK);
     }
     ctx.print(
         &format!(

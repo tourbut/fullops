@@ -62,6 +62,14 @@ pub fn request(key: impl Display) -> String {
 pub fn handover_log(key: impl Display, role: impl Display, round: u32) -> String {
     format!(".fullops/tasks/{key}/{role}.r{round}.md")
 }
+/// 역할이 바쁠 때 미리 써 둔 지시서. `dispatch --next`가 인박스로 옮긴다.
+pub fn next_brief(key: impl Display, role: impl Display) -> String {
+    format!(".fullops/tasks/{key}/{role}.next.md")
+}
+/// 공유 문서에 옮길 내용(`[integration] shared_docs`).
+pub fn notes(key: impl Display) -> String {
+    format!(".fullops/tasks/{key}/notes.md")
+}
 pub fn reviews_dir(key: impl Display) -> String {
     format!(".fullops/tasks/{key}/reviews")
 }

@@ -104,7 +104,7 @@ pub(super) fn keep(state: &mut State, spent: &BTreeMap<DispatchId, Spent>) {
 }
 
 /// 이 배정 전에 그 역할이 쉰 시간과 까닭. 앞선 일이 없으면 `None`.
-/// `human`: 이 과제의 결정을 기다렸다. `no_work`: 과제가 아직 분류되지 않았다. `depends`: 앞 과제가 병합되지 않았다. `assign`: 받을 일이 있는데 배정이 늦었다.
+/// `human`: 이 과제의 결정을 기다렸다. `no_work`: 분류한 과제가 없었거나 앞 과제가 병합되지 않았다. `assign`: 받을 일이 있는데 배정이 늦었다.
 pub(super) fn idle(
     repo: &Repo,
     state: &State,
@@ -154,18 +154,12 @@ fn idle_in(
         .filter(|t| row.is_some_and(|row| row.after.contains(&t.key)))
         .filter_map(|t| t.landed_at)
         .max();
-    let gates = [
-        (route.map(|r| r.created_at), "no_work"),
-        (landed, "depends"),
-    ];
-    let last = gates
-        .into_iter()
-        .filter_map(|(at, why)| Some((at?, why)))
-        .max_by_key(|(at, _)| *at);
-    let why = match last {
+    // 이때부터 받을 수 있었다
+    let open = route.map(|r| r.created_at).max(landed);
+    let why = match open {
         _ if state.decisions.iter().any(waited) => "human",
-        // 틈의 절반 넘게 그 까닭으로 받을 일이 없었다
-        Some((at, why)) if at - since > now - at => why,
+        // 틈의 절반 넘게 받을 일이 없었다
+        Some(at) if at - since > now - at => "no_work",
         _ => "assign",
     };
     Some(Idle {
@@ -249,7 +243,7 @@ mod tests {
             idle.why
         };
         let mut state = State::default();
-        assert_eq!(why(190, &state), "depends");
+        assert_eq!(why(190, &state), "no_work");
         assert_eq!(why(110, &state), "assign");
         let decision = json!({"id": "D001", "status": "open", "key": null, "question": "",
             "blocks": ["B-1"], "asked_at": 120, "origin": "user", "sha": null, "expires_at": null,

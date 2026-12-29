@@ -321,6 +321,10 @@ pub struct Config {
     pub relay: Vec<String>,
     /// `[integration].auto_merge_on_accept`. 참이면 lead의 `review check` 수락 뒤 백그라운드 병합을 띄운다(이슈 #89).
     pub auto_merge_on_accept: bool,
+    /// `[integration].take_next`·`shared_docs`, `[decision].notify`. 기본은 모두 꺼짐이다.
+    pub take_next: bool,
+    pub shared_docs: Vec<String>,
+    pub notify: Vec<String>,
     /// `[rsi]`. 기본은 꺼짐이다(설계 8.16절).
     pub rsi: crate::config::RsiConfig,
     /// `[wiki]`. 기본은 꺼짐이다.

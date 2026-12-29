@@ -348,6 +348,20 @@ fn repeat_note(
 }
 
 pub fn run(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
+    let mut words = args.clone();
+    if words.next()? == Some(Long("next")) {
+        let mut only = None;
+        while let Some(arg) = words.next()? {
+            match arg {
+                Long("role") => {
+                    let role = RoleId::new(value(&mut words)?);
+                    only = Some(role.map_err(|e| usage(e.to_string()))?);
+                }
+                other => return Err(other.unexpected().into()),
+            }
+        }
+        return super::next::run(ctx, only.as_ref());
+    }
     let Options {
         mut req,
         dry_run,

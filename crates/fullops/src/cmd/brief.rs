@@ -50,7 +50,7 @@ pub(super) fn empty_boxes(text: &str) -> Vec<&'static str> {
 }
 
 /// 글에서 백틱으로 싼 명령들. 자리표시(`<명령>`)는 뺀다.
-fn commands(text: &str) -> Vec<&str> {
+pub(super) fn commands(text: &str) -> Vec<&str> {
     let quoted = text.split('`').skip(1).step_by(2).map(str::trim);
     quoted
         .filter(|c| !c.is_empty() && !(c.starts_with('<') && c.ends_with('>')))

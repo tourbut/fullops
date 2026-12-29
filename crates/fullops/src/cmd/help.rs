@@ -30,7 +30,8 @@ fullops plan compact [--days N] [--dry-run]",
         "fullops dispatch <KEY> [--role <R>] [--purpose build|fix|review|research] [--run <ID>]
         [--terminal <핸들>] [--agent <CLI> --model <모델> --effort <effort>] [--why \"<이유>\"]
         [--sha <40자>] [--reason limit|credit|conflict|lost|other] [--brief \"<글>\"] [--dry-run]
-fullops dispatch <KEY> --reason <원인> --wait-until \"<리셋 시각>\"",
+fullops dispatch <KEY> --reason <원인> --wait-until \"<리셋 시각>\"
+fullops dispatch --next [--role <R>]   # `[integration] take_next`를 켠 레포: 미리 써 둔 다음 지시서를 쉬는 역할에 배정",
     ),
     (
         "wait",
@@ -80,7 +81,7 @@ fullops decision add --approve \"<명령>\" [--standing [--days <일>]] [--sha <
         배포·공개·삭제의 승인을 묻는 결정(T-21). 답은 `승인`이나 `거절`이다. --standing은 `*`(낱말 안)와 `**`(남은 낱말)를 쓴 꼴을 기한 동안 묻지 않는다
 fullops decision answer <ID> --answer \"<답>\" [--by <사람>] [--via user|bot] [--sha <SHA>]
 fullops decision drop <ID> --reason \"<사유>\"
-fullops decision list [--open]",
+fullops decision list [--open]\n(notify <ID>는 `[decision] notify`를 켠 레포에서 기다리는 하위 프로세스만 쓴다)",
     ),
     (
         "lint",

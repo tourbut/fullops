@@ -573,7 +573,7 @@ pub struct Spent {
     pub first_at: Option<i64>,
 }
 
-/// 배정 전에 그 역할이 쉰 시간과 까닭(`human`·`no_work`·`depends`·`assign`).
+/// 배정 전에 그 역할이 쉰 시간과 까닭(`human`·`no_work`·`assign`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Idle {
     pub secs: i64,
