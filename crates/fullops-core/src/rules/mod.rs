@@ -199,7 +199,7 @@ pub static RULES: &[Rule] = &[
     rule!("T-12", PreToolUse, all, Effect, tool::t12, "없음"),
     rule!("T-13", PreToolUse, all, Effect, tool::t13, "없음"),
     rule!("T-14", PreToolUse, lead_or_bound, Deny, tool::t14,
-        [("", "preamble의 `ask`로 lead에게 묻는다. 추천안이 있고 되돌릴 수 있는 선택은 묻지 않고 진행해 `fullops decision add --chose`로 적는다"),
+        [("", "preamble의 `ask`로 lead에게 묻는다. 추천안이 있고 되돌릴 수 있는 선택은 묻지 않고 진행해 `fullops decision add --key <KEY> --question \"<주제>\" --chose \"<선택>\" --why \"<까닭>\" --undo \"<되돌리기>\"`로 적는다"),
          ("relay", "`fullops decision add --question \"<질문>\" --option \"<1안 (추천)>\" --option …`로 적고 결정 ID와 함께 중계에 보낸다(`orca orchestration send`). 되돌릴 수 있는 선택은 묻지 않고 추천안으로 진행한다")],
         "없음"),
     rule!("T-15", PreToolUse, lead, Deny, tool::t15,

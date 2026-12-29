@@ -1951,7 +1951,7 @@ fn session_start_role_guides_carry_the_next_command() {
         &worker,
         &[
             "worker `dev`",
-            "묻지 않고 추천안으로 진행하고 `fullops decision add --chose`로 적는다",
+            "묻지 않고 추천안으로 진행하고 `fullops decision add --key <KEY>",
             "추측하지 않고 preamble의 `ask`로 묻는다",
             "`fullops done`이 출력한 본문으로 preamble의 `worker_done`을 한 번 보낸다",
             "보내지 않고 끝내면 종료가 한 번 막힌다",
