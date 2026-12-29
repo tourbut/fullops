@@ -237,6 +237,15 @@ const pageOf = url => {
   // 파일로 연 쪽은 이 PC의 경로를 기록에 남기지 않는다
   return (protocol === 'file:' ? `/${basename(pathname)}` : pathname) + search + hash
 }
+/** 커밋하는 기록에 적을 쪽: 주소의 물음표와 `#` 뒤에는 토큰이나 개인 값이 있을 수 있다. */
+const pathOf = page => page.replace(/[?#].*$/s, '')
+
+/** 커밋하는 기준 화면의 기록: 쪽의 경로와 숫자만 남긴다. 잰 폴더, 준비 파일, 전체 URL, 화면의 글은 남기지 않는다. */
+export const publicShots = ({ conditions: { browser, theme }, head, screens }) => ({
+  conditions: { browser, theme },
+  head,
+  screens: screens.map(({ page, name, width, theme, device, loose, numbers }) => ({ page: pathOf(page), name, width, theme, device, ...(loose && { loose }), numbers })),
+})
 
 /** 쓰는 기기를 적는 문서들: 산출물 인덱스의 화면설계서(D04) 원천, 다음은 `DESIGN.md`. */
 function devices() {
@@ -267,7 +276,7 @@ async function tools(from) {
   const require = createRequire(join(resolve(from), 'noop.js'))
   const load = names => { for (const name of names) try { return require(name) } catch { /* 다음 이름 */ } }
   const chromium = load(['playwright', 'playwright-core', '@playwright/test'])?.chromium
-  if (!chromium) throw new Unmeasured(`${from}에 Playwright가 없다`)
+  if (!chromium) throw new Unmeasured('--from 폴더에 Playwright가 없다')
   let browser
   for (const options of [{}, { channel: 'chrome' }, { channel: 'msedge' }]) try { browser = await chromium.launch(options); break } catch { /* 다음 브라우저 */ }
   if (!browser) throw new Unmeasured('Playwright가 띄울 브라우저가 없다')
@@ -287,7 +296,7 @@ async function shoot(pages, { from, setup, theme }, dir, rows) {
       const page = await context.newPage()
       await page.addInitScript(() => new PerformanceObserver(list => { for (const e of list.getEntries()) if (!e.hadRecentInput) window.__cls = (window.__cls ?? 0) + e.value }).observe({ type: 'layout-shift', buffered: true }))
       const loaded = await prepare?.(page, { name, url, width })
-      try { await page.goto(url, { waitUntil: 'load', timeout: 30000 }) } catch (error) { throw new Unmeasured(`${url}을 열지 못했다: ${error.message.split('\n')[0]}`) }
+      try { await page.goto(url, { waitUntil: 'load', timeout: 30000 }) } catch (error) { throw new Unmeasured(`${pathOf(pageOf(url))}을 열지 못했다: ${error.message.split('\n')[0].replaceAll(url, '')}`) }
       await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {}) // 연결을 열어 두는 쪽은 끝나지 않는다
       await loaded?.()
       await page.evaluate(() => document.fonts.ready.then(() => new Promise(done => setTimeout(done, 300))))
@@ -320,7 +329,7 @@ async function shoot(pages, { from, setup, theme }, dir, rows) {
       await context.close()
     }
     const shots = { conditions: { browser: browser.version(), theme, from, setup: setup ?? null }, pages, head: git('rev-parse', 'HEAD')?.trim() ?? null, screens }
-    write(join(dir, 'shots.json'), shots)
+    write(join(dir, 'shots.json'), dir === REF ? publicShots(shots) : shots)
     return shots
   } finally { await browser.close() }
 }
@@ -347,7 +356,7 @@ function report(key, qa, raw, before, after, base) {
   if (moved) say(`${moved.page}의 쓰는 기기 값이 전을 잴 때와 다르다. 기준 커밋을 띄워 전을 다시 찍는다.`)
   const screens = after.screens.map(shot => {
     const old = pair(shot)
-    return { page: shot.page, name: shot.name, width: shot.width, theme: shot.theme, device: shot.device, ...(shot.loose && { loose: true }), before: old ? { ...old.numbers, ...oldSource } : null, after: { ...shot.numbers, ...newSource } }
+    return { page: pathOf(shot.page), name: shot.name, width: shot.width, theme: shot.theme, device: shot.device, ...(shot.loose && { loose: true }), before: old ? { ...old.numbers, ...oldSource } : null, after: { ...shot.numbers, ...newSource } }
   })
   const path = join(qa, 'ui.json'), last = read(path)
   const round = last?.base === base ? last.round + 1 : 0

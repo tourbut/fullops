@@ -207,7 +207,7 @@ test('모르는 호스트·명령은 바이너리를 부르지 않고 종료 코
 });
 
 test('화면 견주기: 나빠진 것과 기준에 못 미친 것을 가르고, 못 잰 값은 세지 않는다', async () => {
-  const { judge, rawStyles, deviceRows, deviceOf } = await import('../plugin/skills/fullops-frontend/measure.mjs');
+  const { judge, rawStyles, deviceRows, deviceOf, publicShots } = await import('../plugin/skills/fullops-frontend/measure.mjs');
   const zero = { overflow: 0, clipped: 0, contrast: 0, offtoken: 3, targets: 0, cls: 0, axe: null, misaligned: 1, offscale: null };
   assert.deepEqual(judge(zero, zero), { worse: [], left: [] });
   assert.deepEqual(judge(zero, { ...zero, offtoken: 4, contrast: 2 }), { worse: ['contrast', 'offtoken'], left: ['contrast'] });
@@ -224,5 +224,9 @@ test('화면 견주기: 나빠진 것과 기준에 못 미친 것을 가르고, 
 
   const css = ':root { --ink: #123456; --gap: 8px }\n/* #fff */\n#fade { color: #333; background: rgb(1 2 3); margin: 0 auto; padding: var(--gap); gap: 12px }\n.a { color: var(--ink); font-size: 0.9rem }';
   assert.deepEqual(rawStyles(css), { colors: 2, raw: 2, tokens: 1 });
+  // 커밋하는 기준 화면의 기록에는 이 PC의 경로, 전체 URL, 화면의 글이 없다
+  const shots = { conditions: { browser: '1', theme: 'light', from: '/home/me/app', setup: '/home/me/login.mjs' }, pages: [['home', 'http://localhost/a?token=secret#me']], head: 'abc', screens: [{ page: '/a?token=secret#me', name: 'home', width: 390, theme: 'light', device: 'PC 전용', numbers: zero, examples: ['잘림: 홍길동'] }] };
+  assert.deepEqual(publicShots(shots), { conditions: { browser: '1', theme: 'light' }, head: 'abc', screens: [{ page: '/a', name: 'home', width: 390, theme: 'light', device: 'PC 전용', numbers: zero }] });
+
   assert.deepEqual(rawStyles('<a href="#abc">글</a><path fill="#fff"/><p class="bg-[#eee]">&#123;</p>'), { colors: 2, raw: 0, tokens: 0 });
 });
