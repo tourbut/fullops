@@ -907,6 +907,9 @@ pub fn run(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
     if effort == "ultracode" {
         ctx.note(messages::flow::ULTRA_STARTED);
     }
+    if !req.sub {
+        super::merge::ahead::refresh(ctx);
+    }
     ctx.print(
         &format!(
             "배정했다: {key} → {role}\nrun {} / task {} / dispatch {} / worker {}\n다음: {next}",

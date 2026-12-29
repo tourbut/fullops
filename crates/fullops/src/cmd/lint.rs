@@ -86,12 +86,13 @@ fn execute(root: &Path, logs: &Path, command: &LintCommand, timeout: u64) -> Lin
     // 실행 파일 찾기는 `fullops_ext::run`이 맡는다: PATHEXT를 붙이고 PATH의 상대 항목은 보지 않는다(R2-7)
     let argv = command.run.clone();
     let clock = Instant::now();
-    let done = fullops_ext::run(
+    let done = fullops_ext::run_until(
         &argv,
         &root.join(&command.cwd),
         Duration::from_secs(seconds),
         &[],
         None,
+        &super::merge::ahead::stopped,
     );
     let (status, exit_code, reason) = match done.status {
         ProcStatus::Exited(0) => (LintStatus::Passed, Some(0), String::new()),

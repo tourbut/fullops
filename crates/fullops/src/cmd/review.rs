@@ -864,6 +864,8 @@ fn check(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
         if !verdict.passed.is_empty() && ctx.config()?.auto_merge_on_accept {
             next = format!("{next}. {}", auto_merge(ctx, &verdict.passed));
         }
+        // 빠진 과제가 있으면 통과한 것만 다시 합쳐 검사한다
+        super::merge::ahead::kick(ctx);
         ctx.print(
             &format!("묶음 기록 검사 통과: reviewed {reviewed}, skipped {}. {next}", files - reviewed),
             json!({ "conclusion": if accept { "accept" } else { "reject" }, "accepted": accept, "verdict": verdict,
@@ -906,6 +908,9 @@ fn check(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
             )
         )
     };
+    if accept {
+        super::merge::ahead::kick(ctx);
+    }
     ctx.print(
         &format!(
             "기록 검사 통과: reviewed {reviewed}, skipped {}, 결론 {conclusion}. {next}",

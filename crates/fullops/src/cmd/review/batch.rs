@@ -284,7 +284,7 @@ pub(super) fn narrow(
 }
 
 /// 두 커밋을 합친 커밋을 워크트리 없이 만든다. 충돌하면 `None`이다.
-/// 기본 브랜치에 넣는 커밋이 아니라 리뷰와 검사의 대상이다: 넣을 때는 `git merge`로 다시 합치고 글이 같은지 본다.
+/// 리뷰와 검사의 대상이다. 검사를 통과하면 기본 브랜치를 이 커밋으로 옮긴다(`merge/land.rs`).
 pub(in crate::cmd) fn join(
     git: &GitCli,
     ours: &Sha,
@@ -323,7 +323,8 @@ pub(in crate::cmd) fn join(
         return Err(failed(&tree));
     }
     let tree = tree.stdout_text().lines().next().unwrap_or("").to_string();
-    let message = format!("통합 후보: {} + {}", ours.short(7), theirs.short(7));
+    // `git merge --no-edit`의 글과 같다: 검사를 통과하면 이 커밋이 그대로 기본 브랜치에 들어간다
+    let message = format!("Merge commit '{theirs}'");
     let made = run(&["commit-tree", &tree, "-p", a, "-p", b, "-m", &message]);
     let sha = Sha::new(made.stdout_text().trim()).ok();
     match sha.filter(|_| made.ok()) {
@@ -443,6 +444,9 @@ type Shown = Option<(String, serde_json::Value)>;
 
 /// 모은 과제를 리뷰할 때가 됐으면 그 까닭.
 pub(in crate::cmd) fn due(ctx: &Ctx, git: &GitCli, state: &State) -> Option<String> {
+    if rules_of::waiting(state).is_empty() {
+        return None;
+    }
     let tip = tip(git, ctx.config().ok()?).ok()?;
     rules_of::due(state, &policy(git, &tip), fullops_store::now())
 }
@@ -612,6 +616,8 @@ pub(in crate::cmd) fn start(ctx: &Ctx, git: &GitCli) -> Result<Shown, CliError> 
             }
         }
     })?;
+    // 리뷰하는 동안 같은 커밋을 검사해 둔다
+    super::super::merge::ahead::kick(ctx);
     // 사람에게 묻는 것은 묶음에 한 번이다. 앞서 물은 과제의 재리뷰와 과제 선택 권한이 켜진 RSI 과제는 묻지 않는다
     let asks = picked.iter().any(|(_, m, before, need)| {
         need.action == NeedAction::Ask
@@ -975,6 +981,15 @@ pub(super) fn settle(
 
 /// 모두 들어간 묶음의 배정·처리한 메시지 기록과 ref를 치운다. 묶음 키에는 완료 보고가 없어 보관(`archive_done`)이 닿지 않는다.
 pub(in crate::cmd) fn tidy(ctx: &Ctx, git: &GitCli) -> Result<(), CliError> {
+    // 묶음을 연 적이 없는 레포에서는 git을 부르지 않는다
+    let common = &ctx.repo()?.common_dir;
+    let packed = std::fs::read_to_string(common.join("packed-refs")).unwrap_or_default();
+    if !common.join("refs/fullops/batch").is_dir()
+        && !packed.contains("refs/fullops/batch/")
+        && !common.join("reftable").is_dir()
+    {
+        return Ok(());
+    }
     let argv = [
         "for-each-ref",
         "--format=%(refname:lstrip=3)",
@@ -1016,18 +1031,20 @@ pub(in crate::cmd) fn tidy(ctx: &Ctx, git: &GitCli) -> Result<(), CliError> {
     Ok(())
 }
 
-/// 병합 기록 커밋의 줄: 어느 묶음에서 리뷰했고, 들어간 글이 그때와 다른 파일이 있는가.
+/// 병합 기록 커밋의 줄: 어느 묶음에서 리뷰했고, 들어간 글이 그때와 다른 파일이 있는가. `now`는 병합한 글이다.
 pub(in crate::cmd) fn landed_line(
-    repo: &Repo,
+    all: &[Loaded],
     git: &GitCli,
     key: &TaskKey,
     sha: &Sha,
+    now: &str,
 ) -> Option<(String, String)> {
-    let all = all(repo);
-    let (l, _) = standing(&all, key, sha)?;
+    let (l, _) = standing(all, key, sha)?;
     let member = l.batch.members.iter().find(|m| &m.key == key)?;
-    let now = known(git.rev_parse("HEAD"), "HEAD").ok()?;
-    let moved = known(git.diff_names(l.batch.head.as_str(), now.as_str()), "차이").ok()?;
+    let moved = match l.batch.head.as_str() == now {
+        true => Vec::new(),
+        false => known(git.diff_names(l.batch.head.as_str(), now), "차이").ok()?,
+    };
     let mine: Vec<&str> = member
         .files
         .iter()

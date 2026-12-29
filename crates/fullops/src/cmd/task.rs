@@ -44,6 +44,11 @@ pub(super) fn local_offset(root: &std::path::Path) -> i64 {
     ];
     let argv = ["git", "var", "GIT_COMMITTER_IDENT"].map(String::from);
     let ident = fullops_ext::run(&argv, root, Duration::from_secs(10), &env, None).stdout_text();
+    offset_of(&ident)
+}
+
+/// git 신원 줄(`이름 <메일> 시각 +0900`)의 시간대 오프셋(초).
+pub(super) fn offset_of(ident: &str) -> i64 {
     let tz = ident.split_whitespace().last().unwrap_or_default();
     let sign = match tz.get(..1) {
         Some("+") => 1,

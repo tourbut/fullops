@@ -2938,3 +2938,303 @@ fn several_reports_of_a_task_are_never_picked_silently() {
     );
     assert!(!w.contains(good.as_str(), "main"));
 }
+
+// 미리 하는 검사: 병합은 검사한 커밋만 넣는다
+
+impl World {
+    /// 돈 횟수를 레포 밖에 적는 검사. `src/bad.py`가 있으면 실패하고, `src/slow.py`가 있으면 `hold`가 없어질 때까지 끝나지 않는다.
+    fn counted(&self) -> (PathBuf, PathBuf) {
+        let (log, hold) = (self.sb.path("lint-runs.txt"), self.sb.path("hold"));
+        let script = format!(
+            "import os,sys,time\nopen(r'{}','a').write('x')\nend=time.time()+60\nwhile os.path.exists('src/slow.py') and os.path.exists(r'{}') and time.time()<end: time.sleep(0.05)\nsys.exit(os.path.exists('src/bad.py'))\n",
+            log.display(),
+            hold.display()
+        );
+        self.commit("lead", "tools/check.py", &script);
+        let lint = r#"{"schema_version":1,"commands":[{"name":"check","run":["python","tools/check.py"]}],"exclude":[],"rules":[]}"#;
+        self.commit("lead", ".fullops/config/lint.json", lint);
+        self.git("lead", &["push", "-q", "origin", "main"]);
+        (log, hold)
+    }
+
+    fn ahead(&self) -> Option<Value> {
+        let path = self.repo().shared().join("ahead.json");
+        fullops_store::read_json(&path).yes().flatten()
+    }
+
+    /// 과제들을 만들어 미리 검사한다.
+    fn checked(&mut self, keys: &[&str]) -> Vec<Sha> {
+        let shas = keys
+            .iter()
+            .map(|key| self.task(key, &[(&format!("src/{key}.py"), 3)]));
+        let shas = shas.collect();
+        expect(&self.cli(&["merge", "--ahead"]), 0, &[]);
+        assert_eq!(self.ahead().unwrap()["passed"], json!(true));
+        shas
+    }
+
+    fn records(&self, key: &str) -> usize {
+        let title = format!("fullops: 병합 기록 {key}");
+        subjects(self, "lead")
+            .iter()
+            .filter(|s| **s == title)
+            .count()
+    }
+
+    /// 모두 원격까지 들어갔고 과제마다 기록이 하나씩 있으며 기본 워크트리가 깨끗하다.
+    fn all_in(&self, keys: &[&str], shas: &[Sha]) {
+        for (key, sha) in keys.iter().zip(shas) {
+            assert!(self.contains(sha.as_str(), "origin/main"), "{key}");
+            assert_eq!(self.records(key), 1, "{key}");
+        }
+        assert_eq!(self.state().pending().count(), 0);
+        // `route.json`은 커밋하지 않는 기록이다
+        let left = self.git("lead", &["status", "--porcelain"]);
+        assert!(left.lines().all(|l| l.ends_with("/route.json")), "{left}");
+        let tips = ["main", "origin/main"].map(|r| self.git("lead", &["rev-parse", r]));
+        assert_eq!(tips[0], tips[1]);
+    }
+}
+
+fn count(log: &std::path::Path) -> usize {
+    std::fs::read_to_string(log).map_or(0, |t| t.len())
+}
+
+fn until(what: &str, done: impl Fn() -> bool) {
+    let from = std::time::Instant::now();
+    while !done() {
+        assert!(from.elapsed().as_secs() < 60, "{what}을 기다리다 끝났다");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// 검사해 둔 커밋이면 병합은 검사를 되풀이하지 않는다. 과제나 기준, 검사 환경이 하나라도 다르면 다시 검사한다.
+#[test]
+fn a_check_made_ahead_is_used_only_for_the_same_commit() {
+    let mut w = World::new();
+    let (log, _) = w.counted();
+    let shas = w.checked(&["A-1", "A-2", "A-3"]);
+    let tip = w.ahead().unwrap()["tip"].as_str().unwrap().to_string();
+    w.git("dev", &["checkout", "-q", "fullops/dev"]);
+    expect(&w.cli(&["merge", "A-3", "A-1", "A-2"]), 0, &["병합"]);
+    assert_eq!(count(&log), 1);
+    w.all_in(&["A-1", "A-2", "A-3"], &shas);
+    // 검사한 커밋 그대로이고 그 뒤로는 기록뿐이다
+    assert!(w.contains(&tip, "main"));
+    let since = w.git("lead", &["diff", "--name-only", &tip, "main"]);
+    assert!(since.lines().all(|p| p.starts_with(".fullops/")), "{since}");
+    assert_eq!(w.archive().len(), 3);
+    assert_eq!(
+        w.git("dev", &["rev-parse", "HEAD"]),
+        w.git("lead", &["rev-parse", "main"])
+    );
+
+    // 과제 하나가 빠졌다
+    let shas = w.checked(&["B-1", "B-2", "B-3"]);
+    expect(&w.cli(&["merge", "B-1", "B-3"]), 0, &["병합"]);
+    assert_eq!(count(&log), 3);
+    assert!(!w.contains(shas[1].as_str(), "origin/main"));
+    expect(&w.cli(&["merge", "B-2"]), 0, &[]);
+    w.all_in(&["B-1", "B-2", "B-3"], &shas);
+
+    // 기본 브랜치의 코드가 움직였다
+    let shas = w.checked(&["C-1", "C-2"]);
+    let from = count(&log);
+    w.commit("lead", "src/moved.py", "print(1)\n");
+    expect(&w.cli(&["merge", "C-1", "C-2"]), 0, &["병합"]);
+    assert_eq!(count(&log), from + 1);
+    w.all_in(&["C-1", "C-2"], &shas);
+
+    // 검사가 읽는 환경 파일이 바뀌었다
+    let shas = w.checked(&["D-1", "D-2"]);
+    let from = count(&log);
+    let exclude = w.repo().common_dir.join("info/exclude");
+    w.sb.write(&exclude, ".fullops/.env\n");
+    w.sb.write(&w.lead().join(".fullops/.env"), "MODE=strict\n");
+    expect(&w.cli(&["merge", "D-1", "D-2"]), 0, &["병합"]);
+    assert_eq!(count(&log), from + 1);
+    for sha in &shas {
+        assert!(w.contains(sha.as_str(), "origin/main"));
+    }
+}
+
+/// 미리 한 검사가 실패하면 그 결과로 병합하지 않는다. 병합할 때 막힌 과제를 가려 빼고 나머지만 넣는다.
+#[test]
+fn a_failed_check_ahead_never_lands() {
+    let mut w = World::new();
+    let (log, _) = w.counted();
+    let shas = w.checked(&["A-1", "A-2"]);
+    expect(&w.cli(&["merge", "A-1", "A-2"]), 0, &[]);
+    w.all_in(&["A-1", "A-2"], &shas);
+    let good = w.task("B-1", &[("src/good.py", 3)]);
+    let bad = w.task("B-2", &[("src/bad.py", 3)]);
+    expect(&w.cli(&["merge", "--ahead"]), 0, &[]);
+    assert_eq!(w.ahead().unwrap()["passed"], json!(false));
+    let from = count(&log);
+    expect(
+        &w.cli(&["merge", "B-1", "B-2"]),
+        2,
+        &["B-2: 검사 실패(뺌) M-07"],
+    );
+    assert!(count(&log) > from);
+    assert!(w.contains(good.as_str(), "origin/main") && !w.contains(bad.as_str(), "main"));
+    assert_eq!(w.git("lead", &["status", "--porcelain"]), "");
+}
+
+/// 검사가 도는 중에 부른 병합은 검사를 하나 더 띄우지 않고 그 결과를 쓴다. 다른 과제를 부르면 돌던 검사를 끝내고 제 것을 검사한다.
+#[test]
+fn a_merge_during_the_check_waits_for_it_or_stops_it() {
+    let mut w = World::new();
+    let (log, hold) = w.counted();
+    std::fs::write(&hold, "").unwrap();
+    let slow = w.task("A-1", &[("src/slow.py", 3)]);
+    let other = w.task("A-2", &[("src/A-2.py", 3)]);
+    let before = w.git("lead", &["rev-parse", "main"]);
+    std::thread::scope(|s| {
+        let ahead = s.spawn(|| w.cli(&["merge", "--ahead"]));
+        until("검사 시작", || count(&log) == 1);
+        let merge = s.spawn(|| w.cli(&["merge", "A-1", "A-2"]));
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        assert_eq!(w.git("lead", &["rev-parse", "main"]), before);
+        std::fs::remove_file(&hold).unwrap();
+        expect(&ahead.join().unwrap(), 0, &[]);
+        expect(&merge.join().unwrap(), 0, &["병합"]);
+    });
+    assert_eq!(count(&log), 1);
+    w.all_in(&["A-1", "A-2"], &[slow, other]);
+
+    w.git("lead", &["rm", "-q", "src/slow.py"]);
+    w.git("lead", &["commit", "-q", "-m", "치움"]);
+    w.git("lead", &["push", "-q", "origin", "main"]);
+    std::fs::write(&hold, "").unwrap();
+    let slow = w.task("B-1", &[("src/slow.py", 5)]);
+    let quick = w.task("B-2", &[("src/B-2.py", 3)]);
+    let third = w.task("B-3", &[("src/B-3.py", 3)]);
+    std::thread::scope(|s| {
+        let ahead = s.spawn(|| w.cli(&["merge", "--ahead"]));
+        until("검사 시작", || count(&log) == 2);
+        expect(&w.cli(&["merge", "B-2", "B-3"]), 0, &["병합"]);
+        expect(&ahead.join().unwrap(), 0, &[]);
+    });
+    assert!(hold.exists() && count(&log) == 3 && !w.contains(slow.as_str(), "main"));
+    for sha in [&quick, &third] {
+        assert!(w.contains(sha.as_str(), "origin/main"));
+    }
+    assert_ne!(w.ahead().map(|a| a["passed"].clone()), Some(json!(true)));
+}
+
+/// 원격이 먼저 나아가 push가 거절되면 기본 브랜치를 되돌리고, 원격의 변경까지 합쳐 다시 검사한 것만 넣는다.
+#[test]
+fn a_remote_that_moved_undoes_the_landing_and_checks_again() {
+    let mut w = World::new();
+    let (log, _) = w.counted();
+    let origin = w.sb.root.join("origin.git");
+    let origin = origin.to_string_lossy();
+    w.sb.git_ok(&w.sb.root, &["clone", "-q", &origin, "other"]);
+    let shas = w.checked(&["A-1", "A-2"]);
+    let theirs = w.commit("other", "src/other.py", "print(2)\n");
+    w.git("other", &["push", "-q", "origin", "main"]);
+    let online = [("FULLOPS_OFFLINE", "0")];
+    let run =
+        w.sb.fullops(&w.lead(), &["merge", "A-1", "A-2"], &online, b"");
+    expect(&run, 0, &["기본 브랜치를 되돌렸습니다", "병합"]);
+    assert_eq!(count(&log), 2);
+    assert!(w.contains(theirs.as_str(), "origin/main"));
+    w.all_in(&["A-1", "A-2"], &shas);
+}
+
+/// 기본 브랜치를 옮긴 뒤 push하다 죽어도, 다시 실행하면 검사나 기록을 되풀이하지 않고 push부터 이어 간다.
+#[test]
+fn a_landing_cut_off_before_the_push_is_resumed() {
+    let mut w = World::new();
+    let (log, _) = w.counted();
+    let shas = w.checked(&["A-1", "A-2"]);
+    // 원격이 답하지 않는다. 풀리면 거절해, 남은 `git push`가 뒤늦게 넣지 못한다
+    let (stuck, hook) = (
+        w.sb.path("stuck"),
+        w.sb.path("origin.git/hooks/pre-receive"),
+    );
+    std::fs::write(&stuck, "").unwrap();
+    let wait = path_slash(&stuck);
+    w.sb.write(
+        &hook,
+        &format!("#!/bin/sh\nwhile [ -e '{wait}' ]; do sleep 0.1; done\nexit 1\n"),
+    );
+    let before = w.git("lead", &["rev-parse", "main"]);
+    let mut merge = w.sb.command(fullops_testkit::bin("fullops"), &w.lead());
+    merge.args(["merge", "A-1", "A-2"]);
+    merge
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let mut merge = merge.spawn().unwrap();
+    until("옮김", || w.git("lead", &["rev-parse", "main"]) != before);
+    merge.kill().unwrap();
+    merge.wait().unwrap();
+    std::fs::remove_file(&stuck).unwrap();
+    assert!(!w.contains(shas[0].as_str(), "origin/main") && w.state().pending().count() == 2);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    std::fs::remove_file(&hook).unwrap();
+    expect(&w.cli(&["merge", "A-1", "A-2"]), 0, &[]);
+    assert_eq!(count(&log), 1);
+    w.all_in(&["A-1", "A-2"], &shas);
+}
+
+/// 커밋 후크를 쓰는 레포에서는 기록 커밋을 `git commit`으로 만들어 후크가 돈다. 미리 한 검사는 그대로 쓴다.
+#[test]
+fn commit_hooks_still_run_when_the_check_was_made_ahead() {
+    let mut w = World::new();
+    let (log, _) = w.counted();
+    let shas = w.checked(&["A-1", "A-2"]);
+    let (seen, folder) = (w.sb.path("hooked.txt"), w.repo().common_dir.join("hooks"));
+    let path = path_slash(&seen);
+    let hook = format!("#!/bin/sh\nprintf x >> '{path}'\n");
+    w.sb.write(&folder.join("pre-commit"), &hook);
+    expect(&w.cli(&["merge", "A-1", "A-2"]), 0, &["병합"]);
+    assert_eq!((count(&log), count(&seen)), (1, 2));
+    w.all_in(&["A-1", "A-2"], &shas);
+}
+
+fn path_slash(path: &std::path::Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
+/// 리뷰가 필요한 묶음은 미리 검사가 통과해도 리뷰 전에는 들어가지 않는다. 검사와 리뷰는 같은 커밋을 보고, 통과하면 바로 들어간다.
+#[test]
+fn a_check_ahead_does_not_stand_in_for_the_review() {
+    let mut w = World::new();
+    let (log, _) = w.counted();
+    w.auto_review();
+    w.running("B-1");
+    let a = w.task("A-1", &[("src/a.py", 400)]);
+    expect(&w.sb.cli(&w.dev(), &["lint"]), 0, &[]);
+    expect(&w.cli(&["merge", "A-1"]), 0, &[]);
+    w.finish("B-1");
+    let b = w.task("B-1", &[("src/b.py", 450)]);
+    expect(&w.sb.cli(&w.dev(), &["lint"]), 0, &[]);
+    let from = count(&log);
+    w.no_terminals();
+    // lead가 있는 세션에서는 묶음을 열 때 검사가 뒤에서 시작한다
+    let lead = [("ORCA_AGENT_SESSION_ID", "lead-session")];
+    w.sb.fullops(&w.lead(), &["merge", "B-1"], &lead, b"");
+    let head = w.batch("REVIEW-BATCH-1")["head"].clone();
+    until("미리 검사", || {
+        w.ahead()
+            .is_some_and(|a| a["passed"] == json!(true) && a["tip"] == head)
+    });
+    assert_eq!(count(&log), from + 1);
+    let before = w.git("lead", &["rev-parse", "main"]);
+    w.cli(&["merge", "A-1", "B-1"]);
+    assert_eq!(w.git("lead", &["rev-parse", "main"]), before);
+
+    w.review_batch("REVIEW-BATCH-1", &[]);
+    expect(&w.cli(&["merge", "A-1", "B-1"]), 0, &["병합"]);
+    assert_eq!(count(&log), from + 1);
+    w.all_in(&["A-1", "B-1"], &[a, b]);
+    let files = w.git("lead", &["ls-files"]);
+    assert!(
+        files
+            .lines()
+            .any(|f| f.contains("REVIEW-BATCH-1") && f.ends_with("accepted.json")),
+        "{files}"
+    );
+}

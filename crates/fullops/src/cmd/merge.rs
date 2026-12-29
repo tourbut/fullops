@@ -3,8 +3,10 @@
 //! 여러 과제와 백그라운드 병합은 `merge/group.rs`가 한 번에 검사해 넣는다.
 //! 기록 커밋 없이 기본 브랜치에 들어와 있는 SHA(날것 `git merge`)는 push 전이면 M-04·M-05를 다시 판정한다.
 
+pub(super) mod ahead;
 pub(super) mod auto;
 pub(super) mod group;
+mod land;
 
 use super::decision::{self, Ask};
 use super::hold::{
@@ -138,6 +140,8 @@ pub(super) struct Candidate<'a> {
     pub accept_lint: Option<&'a str>,
     /// 모으지 않고 이 과제만 리뷰한다.
     pub alone: bool,
+    /// 미리 한 검사가 같은 두 커밋에서 셈해 둔 리뷰 필요 판정.
+    pub need: Option<&'a Need>,
 }
 
 /// M-04와 M-05. 리뷰가 필요한데 함께 리뷰할 다른 일이 있으면 모아 둔다.
@@ -153,7 +157,10 @@ pub(super) fn gate(
     let design = review::design_class(repo, config, c.key, role).unwrap_or_default();
     // RSI 과제는 범위 검사를 통과해야 한다(설계 8.16절). 레저에 없는 과제는 그대로 지나간다
     super::rsi::merge_gate(ctx, state, k, c.mb.as_str(), c.sha.as_str())?;
-    let (need, fell_back) = review::need_for(git, c.mb, c.sha)?;
+    let (need, fell_back) = match c.need {
+        Some(need) => (need.clone(), false),
+        None => review::need_for(git, c.mb, c.sha)?,
+    };
     if fell_back {
         ctx.note("기준 시점 설정을 읽지 못해 기본값을 썼습니다.");
     }
@@ -287,7 +294,7 @@ fn lint_ok(
 }
 
 /// 기본 워크트리에서 `fullops lint --from <병합 전 tip>`을 한 번 돌린다(M-07). 실패하면 출력의 끝 몇 줄을 돌려준다.
-fn run_lint(base: &Path, from: &Sha) -> Result<(), String> {
+fn run_lint(base: &Path, from: &Sha, env: &[(&str, &str)]) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let argv = [
         exe.to_string_lossy().into_owned(),
@@ -295,7 +302,7 @@ fn run_lint(base: &Path, from: &Sha) -> Result<(), String> {
         "--from".into(),
         from.to_string(),
     ];
-    let out = fullops_ext::run(&argv, base, Duration::from_secs(3600), &[], None);
+    let out = fullops_ext::run(&argv, base, Duration::from_secs(3600), env, None);
     if out.ok() {
         return Ok(());
     }
@@ -406,6 +413,128 @@ pub(super) fn stamp(at: i64) -> String {
     )
 }
 
+/// 병합 기록이 `PLANS.md`에 적는 글의 재료. 묶음에 한 번 읽는다.
+struct PlanNotes {
+    /// 이미 통합된 과제.
+    landed: std::collections::BTreeSet<TaskKey>,
+    issues: Vec<memo::Issue>,
+    /// 지역 시간대 오프셋(초).
+    offset: i64,
+}
+
+impl PlanNotes {
+    fn read(ctx: &Ctx, root: &Path, offset: i64) -> Result<Self, CliError> {
+        let archived = fullops_store::archive_keys(ctx.repo()?).yes();
+        let issues = ctx.config().map(|c| super::doctor::memo_issues(root, c));
+        Ok(Self {
+            landed: archived.unwrap_or_default(),
+            issues: issues.unwrap_or_default(),
+            offset,
+        })
+    }
+
+    /// 상태 칸·배정 기록·후속 요청을 더한 글.
+    fn apply(
+        &self,
+        ctx: &Ctx,
+        state: &State,
+        completion: &Completion,
+        key: &TaskKey,
+        sha: &Sha,
+        mut text: String,
+    ) -> Result<String, CliError> {
+        let plan = fullops_core::parse_plan(&text, assets::PLANS_MD);
+        if let Some(row) = plan.rows.iter().find(|r| &r.key == key)
+            && let Some(changed) = set_status(&text, row.line, &format!("완료({})", sha.short(7)))
+        {
+            text = changed;
+        }
+        let route = fullops_store::read_route(ctx.repo()?, key).yes().flatten();
+        let ours: Vec<&Dispatch> = state
+            .dispatches
+            .iter()
+            .filter(|d| &d.key == key && !d.is_reservation())
+            .collect();
+        let assigned: Vec<String> = ours
+            .iter()
+            .map(|d| {
+                // 리뷰·수정 배정은 정상 흐름이다: `--reason`이 붙은 다시 배정(한도·끊김 등)만 센다
+                let again = ours
+                    .iter()
+                    .filter(|o| {
+                        o.role == d.role && o.reason.is_some() && o.started_at <= d.started_at
+                    })
+                    .count();
+                let why = route.as_ref().and_then(|r| r.tuples.get(d.role.as_str()));
+                let why = match (d.reason, d.is_sub(), why) {
+                    (Some(reason), _, _) => reason.to_string(),
+                    (None, true, _) => "하위 배정".to_string(),
+                    (None, false, Some(t)) if !t.why.trim().is_empty() => t.why.clone(),
+                    _ => "-".to_string(),
+                };
+                format!(
+                    "- {} {key} → {} | {} | {}/{}/{} | {} | run {} | 재배정 {again} | {why}",
+                    stamp(d.started_at + self.offset),
+                    d.role,
+                    d.purpose,
+                    d.tuple.agent,
+                    d.tuple.model,
+                    d.tuple.effort,
+                    d.session_mode,
+                    d.run
+                )
+            })
+            .collect();
+        append_section(&mut text, "## 배정 기록", &assigned);
+        let reported = completion
+            .dispatch
+            .as_ref()
+            .and_then(|id| state.dispatch(id))
+            .and_then(|d| d.reported.as_ref());
+        let followups: Vec<String> = reported
+            .into_iter()
+            .flat_map(|r| &r.followups)
+            .map(|f| format!("- [ ] {}: {} ({key})", f.role, f.text))
+            .collect();
+        append_section(&mut text, "## 완료 보고 후속 요청", &followups);
+        // 원 과제가 통합된 열린 후속 요청은 닫는다(#162 제안 3). 지금 병합하는 과제의 것은 이번 보고에서 막 왔으니 남긴다
+        if let Some(closed) =
+            fullops_core::plan::close_followups(&text, &|k| k != key && self.landed.contains(k))
+        {
+            text = closed;
+        }
+        // 메모 위생 경고가 있으면 정리 과제 행을 하나 더한다. 열린 정리 행이 있으면 다시 넣지 않는다(설계 6.1.6절)
+        if let Ok(config) = ctx.config() {
+            let fallback = config.primary_role.as_ref().or_else(|| {
+                config
+                    .roles
+                    .iter()
+                    .find(|(_, r)| r.kind == RoleKind::Coordinator)
+                    .map(|(id, _)| id)
+            });
+            let plan = fullops_core::parse_plan(&text, assets::PLANS_MD);
+            let today = super::task::date_of(fullops_store::now() + self.offset);
+            if let Some((tidy, role, goal)) = memo::tidy_row(&self.issues, &plan, &today, fallback)
+                && let Some(lines) = super::plan::add_row(
+                    &text,
+                    &tidy,
+                    role.as_str(),
+                    &goal,
+                    "fullops doctor 메모",
+                    "대기",
+                )
+            {
+                text = lines.concat();
+                ctx.note(&format!(
+                    "메모 경고 {}건: `PLANS.md`에 정리 과제 `{tidy}`({role})를 더했다.",
+                    self.issues.len()
+                ));
+            }
+        }
+        Ok(text)
+    }
+}
+
 /// M-08: 병합 기록 커밋 하나. `PLANS.md`의 상태 칸·배정 기록·후속 요청과 그 과제의 미커밋 리뷰 파일(lead 체크아웃의 것)을 넣는다.
 fn record(
     ctx: &Ctx,
@@ -418,98 +547,9 @@ fn record(
 ) -> Result<(), CliError> {
     let plan_path = base.repo_root.join(layout::plans());
     let before = std::fs::read_to_string(&plan_path).unwrap_or_default();
-    let mut text = before.clone();
-    let plan = fullops_core::parse_plan(&text, assets::PLANS_MD);
-    if let Some(row) = plan.rows.iter().find(|r| &r.key == key)
-        && let Some(changed) = set_status(&text, row.line, &format!("완료({})", sha.short(7)))
-    {
-        text = changed;
-    }
-    let route = fullops_store::read_route(ctx.repo()?, key).yes().flatten();
-    let ours: Vec<&Dispatch> = state
-        .dispatches
-        .iter()
-        .filter(|d| &d.key == key && !d.is_reservation())
-        .collect();
     let offset = super::task::local_offset(&base.repo_root);
-    let assigned: Vec<String> = ours
-        .iter()
-        .map(|d| {
-            // 리뷰·수정 배정은 정상 흐름이다: `--reason`이 붙은 다시 배정(한도·끊김 등)만 센다
-            let again = ours
-                .iter()
-                .filter(|o| o.role == d.role && o.reason.is_some() && o.started_at <= d.started_at)
-                .count();
-            let why = route.as_ref().and_then(|r| r.tuples.get(d.role.as_str()));
-            let why = match (d.reason, d.is_sub(), why) {
-                (Some(reason), _, _) => reason.to_string(),
-                (None, true, _) => "하위 배정".to_string(),
-                (None, false, Some(t)) if !t.why.trim().is_empty() => t.why.clone(),
-                _ => "-".to_string(),
-            };
-            format!(
-                "- {} {key} → {} | {} | {}/{}/{} | {} | run {} | 재배정 {again} | {why}",
-                stamp(d.started_at + offset),
-                d.role,
-                d.purpose,
-                d.tuple.agent,
-                d.tuple.model,
-                d.tuple.effort,
-                d.session_mode,
-                d.run
-            )
-        })
-        .collect();
-    append_section(&mut text, "## 배정 기록", &assigned);
-    let reported = completion
-        .dispatch
-        .as_ref()
-        .and_then(|id| state.dispatch(id))
-        .and_then(|d| d.reported.as_ref());
-    let followups: Vec<String> = reported
-        .into_iter()
-        .flat_map(|r| &r.followups)
-        .map(|f| format!("- [ ] {}: {} ({key})", f.role, f.text))
-        .collect();
-    append_section(&mut text, "## 완료 보고 후속 요청", &followups);
-    // 원 과제가 통합된 열린 후속 요청은 닫는다(#162 제안 3). 지금 병합하는 과제의 것은 이번 보고에서 막 왔으니 남긴다
-    let landed = fullops_store::archive_keys(ctx.repo()?)
-        .yes()
-        .unwrap_or_default();
-    if let Some(closed) =
-        fullops_core::plan::close_followups(&text, &|k| k != key && landed.contains(k))
-    {
-        text = closed;
-    }
-    // 메모 위생 경고가 있으면 정리 과제 행을 하나 더한다. 열린 정리 행이 있으면 다시 넣지 않는다(설계 6.1.6절)
-    if let Ok(config) = ctx.config() {
-        let issues = super::doctor::memo_issues(&base.repo_root, config);
-        let fallback = config.primary_role.as_ref().or_else(|| {
-            config
-                .roles
-                .iter()
-                .find(|(_, r)| r.kind == RoleKind::Coordinator)
-                .map(|(id, _)| id)
-        });
-        let plan = fullops_core::parse_plan(&text, assets::PLANS_MD);
-        let today = super::task::date_of(fullops_store::now() + offset);
-        if let Some((tidy, role, goal)) = memo::tidy_row(&issues, &plan, &today, fallback)
-            && let Some(lines) = super::plan::add_row(
-                &text,
-                &tidy,
-                role.as_str(),
-                &goal,
-                "fullops doctor 메모",
-                "대기",
-            )
-        {
-            text = lines.concat();
-            ctx.note(&format!(
-                "메모 경고 {}건: `PLANS.md`에 정리 과제 `{tidy}`({role})를 더했다.",
-                issues.len()
-            ));
-        }
-    }
+    let notes = PlanNotes::read(ctx, &base.repo_root, offset)?;
+    let text = notes.apply(ctx, state, completion, key, sha, before.clone())?;
     if text != before {
         std::fs::write(&plan_path, &text)?;
     }
@@ -535,7 +575,9 @@ fn record(
     }
     let mut paths = vec![layout::plans().to_string(), reviews.clone()];
     let mut body = body.to_vec();
-    if let Some((folder, line)) = review::batch::landed_line(ctx.repo()?, base, key, sha) {
+    if let Some((folder, line)) =
+        review::batch::landed_line(&review::batch::all(ctx.repo()?), base, key, sha, "HEAD")
+    {
         body.push(line);
         // 묶음 기록은 남은 과제의 증거이기도 하다: 같은 글을 기본 워크트리에도 두고 lead 쪽은 아래에서 함께 치운다
         if !same_path(&path_text(lead), &path_text(&base.repo_root)) {
@@ -622,50 +664,79 @@ fn prepare(
     Ok(None)
 }
 
-/// M-10: 원격까지 들어갔으면 그 과제의 보고를 닫는다.
+/// 이 커밋들이 모두 통합 기준 ref에 들어 있는가. 하나라도 아니거나 읽지 못하면 거짓이다.
+fn all_landed(git: &GitCli, config: &fullops_core::model::Config, shas: &[&Sha]) -> bool {
+    let mut argv = vec!["rev-list", "--max-count=1"];
+    argv.extend(shas.iter().map(|sha| sha.as_str()));
+    let upstream = config.base_ref();
+    argv.extend(["--not", &upstream, "--"]);
+    let left = git_in(&git.repo_root, &argv, Duration::from_secs(30));
+    left.ok() && left.stdout.is_empty()
+}
+
+/// M-10: 원격까지 들어갔으면 그 과제들의 보고를 닫는다. 통합 위치는 준 차례대로 돌려준다.
+/// `done.landed`가 아니면 통합 위치를 과제마다 본다.
 fn close(
     ctx: &Ctx,
     git: &GitCli,
     state: &State,
-    key: &TaskKey,
-    completion: &Completion,
-    sha: &Sha,
-) -> Result<Landing, CliError> {
+    merged: &[(&TaskKey, &Completion, &Sha)],
+    spent: &super::spent::Tokens,
+    done: &land::Done,
+) -> Result<Vec<Landing>, CliError> {
     let (repo, config) = (ctx.repo()?, ctx.config()?);
-    let place = known(landing(git, config, sha), "통합 위치")?;
-    let now = fullops_store::now();
-    if place == Landing::Landed {
-        // 같은 과제의 앞선 보고(병합 전 수정 배정 앞의 SHA)도 병합한 SHA에 담겼으면 함께 닫는다. 남기면 D-03이 다음 배정을 막는다
-        let earlier: Vec<_> = super::hold::recompute(repo, git, config, &load_state(ctx)?)
-            .0
-            .into_iter()
-            .filter(|(id, _)| {
-                let same = |c: &&Completion| &c.id == id && c.key.as_ref() == Some(key);
-                state.completions.iter().any(|c| same(&c))
-            })
-            .collect();
-        let spent = super::spent::collect(state, std::slice::from_ref(key));
-        ctx.update_state(None, |state| {
-            mark_landed(state, &completion.id, None, now);
-            for (id, drift) in &earlier {
-                mark_landed(state, id, *drift, now);
-            }
-            // 병합이 끝났으면 그 과제의 리뷰 보고와 앞선 실패 보고도 처리된 것이다
-            let of_task = |d: &Dispatch| &d.key == key;
-            let ours: Vec<DispatchId> = state
-                .dispatches
-                .iter()
-                .filter(|d| of_task(d))
-                .map(|d| d.id.clone())
-                .collect();
-            ack(state, now, |m| {
-                m.kind == "worker_done" && m.dispatch.as_ref().is_some_and(|d| ours.contains(d))
-            });
-            sweep_old(repo, state, now);
-            archive_done(repo, state, &spent);
-        })?;
+    let place = |sha: &Sha| match done.landed {
+        true => Ok(Landing::Landed),
+        false => known(landing(git, config, sha), "통합 위치"),
+    };
+    let places: Vec<Landing> = merged
+        .iter()
+        .map(|(.., sha)| place(sha))
+        .collect::<Result<_, _>>()?;
+    let closing: Vec<_> = merged
+        .iter()
+        .zip(&places)
+        .filter(|(_, place)| **place == Landing::Landed)
+        .map(|(m, _)| m)
+        .collect();
+    if closing.is_empty() && done.synced.is_none() {
+        return Ok(places);
     }
-    Ok(place)
+    // 같은 과제의 앞선 보고(병합 전 수정 배정 앞의 SHA)도 병합한 SHA에 담겼으면 함께 닫는다. 남기면 D-03이 다음 배정을 막는다
+    let mut others = load_state(ctx)?;
+    others.completions.retain(|c| {
+        let ours = closing
+            .iter()
+            .any(|(key, own, _)| c.key.as_ref() == Some(key) && c.id != own.id);
+        ours && state.completions.iter().any(|s| s.id == c.id)
+    });
+    let earlier = super::hold::recompute(repo, git, config, &others).0;
+    let now = fullops_store::now();
+    ctx.update_state(None, |state| {
+        if let Some((report, tip)) = &done.synced {
+            sync::settle(state, report, tip);
+        }
+        for (_, completion, _) in &closing {
+            mark_landed(state, &completion.id, None, now);
+        }
+        for (id, drift) in &earlier {
+            mark_landed(state, id, *drift, now);
+        }
+        // 병합이 끝났으면 그 과제의 리뷰 보고와 앞선 실패 보고도 처리된 것이다
+        let of_task = |d: &&Dispatch| closing.iter().any(|(key, ..)| *key == &d.key);
+        let ours: Vec<DispatchId> = state
+            .dispatches
+            .iter()
+            .filter(of_task)
+            .map(|d| d.id.clone())
+            .collect();
+        ack(state, now, |m| {
+            m.kind == "worker_done" && m.dispatch.as_ref().is_some_and(|d| ours.contains(d))
+        });
+        sweep_old(repo, state, now);
+        archive_done(repo, state, spent);
+    })?;
+    Ok(places)
 }
 
 /// 병합 뒤의 정리(M-11~M-13)와 다음 할 일.
@@ -684,6 +755,8 @@ fn after(
     merged: &[(&TaskKey, &Completion, Landing)],
     // 이번 병합에서 빠진 과제. 까닭을 따로 알리므로 다시 병합하라고 하지 않는다
     dropped: &[TaskKey],
+    // 이미 동기화했으면 그 결과
+    synced: Option<SyncReport>,
 ) -> Result<After, CliError> {
     let (repo, config, caller) = (ctx.repo()?, ctx.config()?, ctx.caller()?);
     let now = fullops_store::now();
@@ -694,9 +767,11 @@ fn after(
         }
     }
     // M-11. 동기화하지 못한 역할은 예약만 남기고 계속한다
-    let synced = sync::sync_roles(ctx, git, None).unwrap_or_else(|e| {
-        ctx.note(&format!("역할 워크트리를 동기화하지 못했습니다: {e:?}"));
-        SyncReport::default()
+    let synced = synced.unwrap_or_else(|| {
+        sync::sync_roles(ctx, git, None).unwrap_or_else(|e| {
+            ctx.note(&format!("역할 워크트리를 동기화하지 못했습니다: {e:?}"));
+            SyncReport::default()
+        })
     });
 
     // M-12
@@ -815,6 +890,8 @@ fn after(
             )
         });
     }
+    // 이번에 넣지 않은 과제의 통합 후보는 기본 브랜치가 움직여 다시 검사해야 한다
+    ahead::kick(ctx);
     if let Some(why) = review::batch::due(ctx, git, &after) {
         next.push(format!(
             "{why}: 모은 과제의 리뷰를 `fullops review batch`로 시작한다"
@@ -833,7 +910,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let (mut keys, mut id, mut accept_lint, mut job) = (Vec::new(), None, None, None);
     let (mut no_push, mut resume, mut abort) = (false, false, false);
     let (mut background, mut status) = (false, false);
-    let (mut foreground, mut alone) = (false, false);
+    let (mut foreground, mut alone, mut check_ahead) = (false, false, false);
     while let Some(arg) = args.next()? {
         match arg {
             Long("completion") => id = Some(value(&mut args)?),
@@ -844,6 +921,8 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             Long("background") => background = true,
             Long("foreground") => foreground = true,
             Long("status") => status = true,
+            // 미리 검사하는 하위 프로세스만 쓴다
+            Long("ahead") => check_ahead = true,
             // 모으지 않고 이 과제만 리뷰한다. `review batch`가 과제 하나만 남았을 때도 쓴다
             Long("alone") => alone = true,
             // 백그라운드 작업의 하위 프로세스만 쓴다
@@ -854,6 +933,9 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     }
     if status {
         return merge_jobs::print_status(ctx);
+    }
+    if check_ahead {
+        return ahead::run(ctx);
     }
     if background || job.is_some() || keys.len() > 1 {
         if id.is_some() || resume || abort {
@@ -882,6 +964,16 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         };
     }
     let key = task_key(keys.pop().map(|k| k.to_string()))?;
+    // 이 과제 하나를 미리 검사해 두었으면 그 커밋으로 옮긴다
+    let plain = !(no_push || resume || abort || foreground || alone);
+    if plain
+        && id.is_none()
+        && accept_lint.is_none()
+        && ctx.caller()?.actor.is_lead()
+        && let Some(exit) = merge_jobs::ready(ctx, std::slice::from_ref(&key))?
+    {
+        return Ok(exit);
+    }
     if accept_lint.as_ref().is_some_and(|r| r.trim().is_empty()) || (resume && abort) {
         return Err(CliError::Usage(
             "--accept-missing-lint에는 사유가 필요하고, --continue와 --abort는 함께 쓰지 않습니다."
@@ -999,6 +1091,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             mb: &mb,
             accept_lint: accept_lint.as_deref(),
             alone,
+            need: None,
         };
         match gate(ctx, &git, &state, &worktrees, &candidate)? {
             Gated::Pass {
@@ -1071,7 +1164,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     if let Some(pre) = pre
         && (rejoined.is_some() || (tree("HEAD") != tree(sha.as_str()) && !records_only()))
     {
-        if let Err(tail) = run_lint(&base_wt, &pre) {
+        if let Err(tail) = run_lint(&base_wt, &pre, &[]) {
             // 등록 명령이 이 PC에서 시작하지 못했을 뿐이면 코드 실패가 아니다: 병합을 그대로 두고 보류를 권한다
             if env_only(&base_wt) {
                 return Err(refused("M-07", "env", &[k, &tail]));
@@ -1112,7 +1205,15 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     };
 
     // M-10
-    let place = close(ctx, &git, &state, &key, &completion, &sha)?;
+    let spent = super::spent::collect(&state, std::slice::from_ref(&key));
+    let place = close(
+        ctx,
+        &git,
+        &state,
+        &[(&key, &completion, &sha)],
+        &spent,
+        &land::Done::default(),
+    )?[0];
     drop(landing_guard);
     let After {
         synced,
@@ -1120,7 +1221,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         working,
         ready,
         next,
-    } = after(ctx, &git, &state, &[(&key, &completion, place)], &[])?;
+    } = after(ctx, &git, &state, &[(&key, &completion, place)], &[], None)?;
     let done: Vec<&str> = synced.done.iter().map(|r| r.as_str()).collect();
     let ready_text: Vec<&str> = ready.iter().map(TaskKey::as_str).collect();
     let list = |items: &[&str]| match items {

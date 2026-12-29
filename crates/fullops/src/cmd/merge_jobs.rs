@@ -6,7 +6,7 @@
 use super::merge::group;
 use crate::cli::{CliError, Ctx, EXIT_ERROR, EXIT_EXTERNAL, EXIT_HUMAN, EXIT_OK, EXIT_REFUSED};
 use fullops_core::messages::merge as msg;
-use fullops_core::model::{Landing, MERGING_LIMIT, Sha, TaskKey};
+use fullops_core::model::{Completion, Landing, MERGING_LIMIT, Sha, TaskKey};
 use fullops_store::Repo;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -325,6 +325,12 @@ pub fn several(
     if foreground || lead_address().is_none() {
         return batch(ctx, keys, None, opts);
     }
+    if opts.accept_lint.is_none()
+        && !opts.no_push
+        && let Some(exit) = ready(ctx, &keys)?
+    {
+        return Ok(exit);
+    }
     let (pass, results) = group::preview(ctx, &keys, opts)?;
     // 모은 것이 있으면 묶음을 열거나 기다린다고 알리는 일까지 작업이 맡는다
     let gathered = results.iter().filter(|r| r.outcome == "gathered");
@@ -350,6 +356,21 @@ pub fn several(
         ));
     }
     start(ctx, pass.into_iter().chain(gathered).collect(), opts)
+}
+
+/// 미리 해 둔 검사가 맞으면 뒤로 보내지 않고 바로 병합한다. 아니거나 다른 병합이 도는 중이면 `None`이다.
+pub fn ready(ctx: &Ctx, keys: &[TaskKey]) -> Result<Option<u8>, CliError> {
+    let queue =
+        fullops_store::lock::acquire(&ctx.repo()?.shared().join("merge.lock"), Duration::ZERO);
+    if queue.is_err() {
+        return Ok(None);
+    }
+    let opts = Options {
+        no_push: false,
+        accept_lint: None,
+    };
+    let done = group::ready(ctx, keys, &opts)?;
+    Ok(done.map(|done| show(ctx, &done)))
 }
 
 /// 작업 기록을 쓰고 분리된 프로세스를 띄운다.
@@ -397,11 +418,15 @@ pub fn launch(ctx: &Ctx, keys: Vec<TaskKey>, opts: &Options) -> Result<Job, CliE
 
 /// 백그라운드 병합에 들었다는 표시를 지운다.
 fn unmark(ctx: &Ctx, keys: &[TaskKey]) -> Result<(), CliError> {
+    let marked = |c: &Completion| {
+        c.extra.contains_key("merging") && c.key.as_ref().is_some_and(|k| keys.contains(k))
+    };
+    if !super::hold::load_state(ctx)?.completions.iter().any(marked) {
+        return Ok(());
+    }
     ctx.update_state(None, |state| {
-        for c in &mut state.completions {
-            if c.key.as_ref().is_some_and(|k| keys.contains(k)) {
-                c.extra.remove("merging");
-            }
+        for c in state.completions.iter_mut().filter(|c| marked(c)) {
+            c.extra.remove("merging");
         }
     })
 }
@@ -547,6 +572,11 @@ pub fn batch(
         }
         let _ = fullops_store::write_json(&path(repo, &job.id), &job);
     }
+    Ok(show(ctx, &done))
+}
+
+/// 과제별 결과를 알리고 가장 큰 종료 코드를 돌려준다.
+fn show(ctx: &Ctx, done: &group::Outcome) -> u8 {
     if ctx.json {
         ctx.print("", json!({ "results": done.results, "next": done.next }));
     } else {
@@ -557,7 +587,7 @@ pub fn batch(
             println!("다음: {}", done.next);
         }
     }
-    Ok(done.results.iter().map(|r| r.exit).max().unwrap_or(EXIT_OK))
+    done.results.iter().map(|r| r.exit).max().unwrap_or(EXIT_OK)
 }
 
 /// 결과를 lead 세션에 알린다. 실패해도 작업 기록과 `merge --status`에 결과가 남는다.

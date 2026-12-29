@@ -63,6 +63,7 @@
 | | `waiters/<run>.json` | `waiter_path(run)` |
 | | `merges/<작업 ID>.json`(배치·백그라운드 병합의 진행 기록. 설계 8.8절) | (`merge`) |
 | | `integration.json`(통합 워크트리에서 이 레포의 검사가 도는가. 지우면 다시 정한다. 설계 8.8절) | (`merge`) |
+| | `integration.lock`(통합 워크트리를 쓰는 프로세스 하나), `ahead.json`(미리 검사한 통합 후보. 지우면 병합할 때 검사한다. 설계 8.8절), `ahead.log`, `ahead-<id>.stop`(있으면 그 검사를 멈춘다) | (`merge`) |
 | | `usage/<YYYY-MM-DD>.jsonl`(사용량 기록. 설계 6.2.4절) | (`fullops::usage`) |
 | | `rsi/ledger.jsonl`, `rsi/lock`, `rsi/records/`(RSI 레저와 회차 기록. 설계 8.16절) | (`rsi`) |
 | | `py-backup/`(Python판 상태 폴더의 사본. 전환할 때마다 새로 뜬다. 되돌리기 기록 `migrate.json`: `{"v":2,"at","changes":[{"path","before","after_sha"}]}`. `before`는 전환 전 글 전문이고 없던 파일은 null, `after_sha`는 전환이 쓴 글의 sha256이다. v 1의 `blocks`·`gitignore_added`·`removed_inboxes`·`delegation_replaced`는 쓰지 않는다. 설계 13.2·13.3절) | (묶음 F의 `migrate`) |

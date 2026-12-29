@@ -829,6 +829,10 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
 
     let state = fullops_store::read_state(repo).yes().unwrap_or_default();
     let left = super::dispatch::leftover(repo, config, &state, &caller.actor);
+    // 병합할 과제가 모이는 대로 합친 커밋을 뒤에서 검사해 둔다. 자동 병합이 맡은 것은 거기서 검사한다
+    if caller.actor.is_lead() && owner == RunOwner::Lead && !received.seen.is_empty() {
+        super::merge::ahead::kick(ctx);
+    }
     let (actionable, next) = report(&state, &run, &received, wakes, &left, &swept.review);
     // 스스로 모으거나 병합한 보고는 메시지를 보이지 않는다. 그 보고가 확인하라고 한 것은 따로 보인다
     let shown = |id: &MessageId| actionable.iter().any(|m| m["id"] == json!(id));
