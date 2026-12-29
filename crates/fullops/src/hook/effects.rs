@@ -151,10 +151,10 @@ pub fn use_approvals(
     effects: &[Effect],
     errors: &mut Vec<&'static str>,
 ) -> bool {
-    let ids: Vec<&DecisionId> = effects
+    let ids: Vec<(&DecisionId, &Option<String>)> = effects
         .iter()
         .filter_map(|e| match e {
-            Effect::UseApproval(id) => Some(id),
+            Effect::UseApproval(id, call) => Some((id, call)),
             _ => None,
         })
         .collect();
@@ -163,9 +163,9 @@ pub fn use_approvals(
     }
     let now = facts.now();
     let used = fullops_store::update_state(&facts.repo, HOOK_WAIT, None, |state| {
-        ids.iter().all(|id| {
+        ids.iter().all(|(id, call)| {
             let found = state.decisions.iter_mut().find(|d| d.id == **id);
-            found.is_some_and(|d| d.use_approval(&facts.sid, now))
+            found.is_some_and(|d| d.use_approval(&facts.sid, call.as_deref(), now))
         })
     });
     used.unwrap_or_else(|e| {

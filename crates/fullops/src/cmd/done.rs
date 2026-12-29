@@ -721,13 +721,18 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                 "[{}] {key} | 브랜치 {branch} | SHA {sha} | 검증: {check} | 후속: {follow}",
                 if design { "설계" } else { "완료" }
             );
+            // lead가 확인할 것은 한 칸에 모은다
+            let mut asks = Vec::new();
             if !undone.is_empty() {
                 let names = undone.iter().filter_map(|u| Some(u.split_once(": ")?.0));
                 let names: Vec<&str> = names.collect();
-                body.push_str(&format!(" | 산출물 확인 필요: {}", names.join(", ")));
+                asks.push(format!("산출물 {}", names.join(", ")));
             }
             if unmeasured {
-                body.push_str(" | 화면 견주기 확인 필요");
+                asks.push("화면 견주기".into());
+            }
+            if !asks.is_empty() {
+                body.push_str(&format!(" | 확인 필요: {}", asks.join("; ")));
             }
             if design {
                 body.push_str(&format!(
@@ -738,6 +743,25 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             body
         }
     };
+    // 이번 배정에서 묻지 않고 정한 것을 모아 한 번 알린다
+    let since = target.as_ref().map_or(0, |d| d.started_at);
+    let choices = state.choices.iter();
+    let choices = choices.filter(|c| c.key == key && c.at >= since);
+    let choices: Vec<String> = choices.map(super::decision::chosen).collect();
+    let mut body = body;
+    // shortcut: 본문에는 앞의 셋만 적는다, 나머지는 `decision list`에 있다
+    let more = choices.len().saturating_sub(3);
+    let choices = choices[..choices.len() - more].join("; ");
+    let choices = match more {
+        0 => choices,
+        n => format!("{choices} 외 {n}건(`fullops decision list`)"),
+    };
+    if !choices.is_empty() {
+        body.push_str(&format!(" | 묻지 않고 정한 것: {choices}"));
+        if direct {
+            ctx.note(&format!("묻지 않고 정한 것을 사용자에게 알린다: {choices}"));
+        }
+    }
     let human = match (&moved, direct) {
         (Some(old), _) => format!("완료 기록 SHA를 옮겼다: {key} ({} → {sha})", old.short(12)),
         (None, true) => format!("완료를 기록했다: {key} ({sha})"),
@@ -777,7 +801,7 @@ fn written_inboxes(repo: &Repo, config: &Config, role: &RoleId) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{HANDOVER_TEMPLATE, compare_gap, is_device_default, open_items, report_lines};
+    use super::{HANDOVER_TEMPLATE, compare_gap, is_device_default, open_items};
 
     #[test]
     fn a_device_default_is_the_whole_repo_row_with_a_known_value() {

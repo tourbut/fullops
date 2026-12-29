@@ -175,7 +175,7 @@ pub enum RoleGuide<'a> {
 }
 
 /// 묻는 기준(1.24.0 BRIEF). 설계 역할·worker가 함께 쓴다.
-const OWN_CHOICE: &str = "되돌릴 수 있는 디자인·연출·문구·배치 선택과 버그 수정 여부는";
+const OWN_CHOICE: &str = "추천안이 있고 되돌릴 수 있는 선택과 버그 수정 여부는";
 /// 완료 보고를 보내는 법. 하위 worker에게는 내지 않는다(`fullops done`은 부모가 한다).
 const SEND_DONE: &str = " 끝나면 커밋하고 `--lint`를 준 `fullops done`이 출력한 본문으로 preamble의 `worker_done`을 한 번 보낸다. 보내지 않고 끝내면 종료가 한 번 막힌다.";
 
@@ -206,7 +206,7 @@ pub fn role_guide(guide: &RoleGuide, sub: bool, split: bool) -> String {
         ),
         RoleGuide::Role { id, kind: RoleKind::Tester } => format!("FullOps 역할: tester `{id}`다. 인박스의 검증 범위를 테스트 레벨에 맞춰 확인한다. 제품 코드는 고치지 않고 테스트 코드·시나리오·검증 증거만 만든다. 도구와 순서는 `fullops-test` 스킬을 따르고 결과는 `.fullops/tasks/<KEY>/qa/report.md`에 남긴다. 실패는 재현 절차와 증거로 보고하고 직접 고치지 않는다."),
         RoleGuide::Role { id, .. } => format!(
-            "FullOps 역할: worker `{id}`다. 인박스의 과제 하나를 완료 기준까지 구현한다. {} {OWN_CHOICE} 묻지 않고 추천안으로 진행하고 완료 보고에 선택과 되돌리는 방법을 적는다.",
+            "FullOps 역할: worker `{id}`다. 인박스의 과제 하나를 완료 기준까지 구현한다. {} {OWN_CHOICE} 묻지 않고 추천안으로 진행하고 `fullops decision add --key <KEY> --question \"<주제>\" --chose \"<선택>\" --why \"<까닭>\" --undo \"<되돌리기>\"`로 적는다.",
             if split {
                 "코드 파악, 짧은 기술 계획, 구현, 테스트와 기술 문서 갱신을 같은 과제에서 한다. 기술 판단은 직접 해결하고, 제품 규칙 변경·범위 확대·공유 제품 기준이 불명확한 것만 추측하지 않고 preamble의 `ask`로 묻는다."
             } else {
@@ -251,7 +251,7 @@ pub fn test_level(level: TestLevel) -> String {
 
 pub const LEAD_MERGE: &str = "완료 보고마다 `fullops merge <KEY>`로 바로 처리한다. 리뷰가 필요한 과제는 모았다가 `fullops review batch`로 한 번에 리뷰한다.";
 pub const LEAD_WAIT: &str = "대기: worker가 실행 중이면 턴을 끝낸다. Orca가 메일이 올 때 깨운다. 깨어나면 `fullops wait --run <R>`(또는 Orca 알림의 `orca orchestration check --run <R>`)로 받는다. Orca가 깨우는 세션에서는 이 명령이 기다리지 않고 받은 것만 돌려준다. Orca가 깨울 수 없는 세션은 턴을 끝내기 전에 이 명령을 백그라운드로 한 번 걸어 둔다(백그라운드 명령이 세션을 깨우지 않는 호스트는 포그라운드로 기다린다).";
-pub const LEAD_HUMAN: &str = "항상 사람 승인: 운영 배포, 운영 부하 테스트, backfill, 운영 데이터 정리. 되돌릴 수 있는 선택과 버그 수정 여부는 사용자에게 올리지 않고 스스로 정한다.";
+pub const LEAD_HUMAN: &str = "항상 사람에게 묻는다: 운영 배포·부하 테스트, backfill, 공개, 삭제, 돈, 회원·고객에게 보내기, 개인정보·약관, 보안·권한, 되돌리기 어려운 데이터 모양, 기존 시험의 기대 값, 보호 경로와 막는 규칙, 사람이 이미 정한 것. 모르면 묻는다. 그 밖에 추천안이 있고 되돌릴 수 있는 선택과 버그 수정 여부는 스스로 정하고 `fullops decision add --key <KEY> --question \"<주제>\" --chose \"<선택>\" --why \"<까닭>\" --undo \"<되돌리기>\"`로 적는다.";
 
 /// S-01이 담는 내용(설계 7.7절). 줄이는 순서가 있는 항목만 따로 둔다.
 #[derive(Debug, Clone, Default)]

@@ -1958,7 +1958,7 @@ fn session_start_role_guides_carry_the_next_command() {
         &worker,
         &[
             "worker `dev`",
-            "묻지 않고 추천안으로 진행하고 완료 보고에 선택과 되돌리는 방법을 적는다",
+            "묻지 않고 추천안으로 진행하고 `fullops decision add --key <KEY>",
             "추측하지 않고 preamble의 `ask`로 묻는다",
             "`fullops done`이 출력한 본문으로 preamble의 `worker_done`을 한 번 보낸다",
             "보내지 않고 끝내면 종료가 한 번 막힌다",
@@ -2823,6 +2823,149 @@ fn outward_commands_need_a_human_approval() {
     ];
     assert_eq!(h.sb.cli(&lead, &hold).code, Some(0));
     refused("dev", "w", release, "열린 결정 D003");
+}
+
+/// 묶음 승인: 승인받은 명령만 적힌 차례대로 이은 호출 하나로 한 번 돈다. 그 밖의 모든 꼴은 막힌다.
+#[test]
+fn a_bundled_approval_runs_only_as_approved_and_only_once() {
+    let h = Hooks::new(&Setup::default());
+    let lead = h.sb.path("lead");
+    let config = lead.join(".fullops/fullops.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    h.sb.write(&config, &format!("{text}{APPROVAL}"));
+    h.commit("lead", "scripts/deploy.sh", "echo up\n");
+    h.sb.git_ok(&lead, &["push", "-q", "origin", "main"]);
+    h.prompt("lead", "s", "시작");
+
+    let (release, deploy) = ("gh release create v1.2.0", "scripts/deploy.sh prod");
+    let chain = format!("{release} && bash {deploy}");
+    let add = |commands: &[&str], more: &[&str]| {
+        let mut args = vec!["decision", "add"];
+        args.extend(commands.iter().flat_map(|c| ["--approve", c]));
+        args.extend(more);
+        h.sb.cli(&lead, &args)
+    };
+    let undo = ["--undo", "릴리스를 초안으로 돌리고 앞 판을 배포한다"];
+    let call = |who: &str, sid: &str, id: &str, command: &str| {
+        let more =
+            json!({"tool_name": "Bash", "tool_use_id": id, "tool_input": {"command": command}});
+        h.claude(who, sid, "PreToolUse", more, &[])
+    };
+    let refused = |command: &str, part: &str| {
+        let out = call("lead", "s", "t0", command);
+        let ok = reason(&out).starts_with("FullOps[T-21]") && reason(&out).contains(part);
+        assert!(ok, "{command}: {out}");
+    };
+    let approved = |id: &str| {
+        later();
+        h.prompt("lead", "s", &format!("{id} 승인"));
+        let (code, err) = answer(&h, id, "승인");
+        assert_eq!(code, Some(0), "{err}");
+    };
+
+    // 묶지 못하는 것: 삭제, 안을 볼 수 없는 것, 여섯 개, 같은 명령 두 번. 하나라도 있으면 묶음을 열지 않는다
+    let six: Vec<String> = (1..=6).map(|i| format!("gh release create v{i}")).collect();
+    let six: Vec<&str> = six.iter().map(String::as_str).collect();
+    for (commands, part) in [
+        (&[release, "gh release delete v1.1.0"][..], "삭제는 하나씩"),
+        (&[release, "gh workflow run release.yml"], "안을 볼 수 없는"),
+        (&[release, release], "같은 명령이 두 번"),
+        (&[release, "npm test"], "승인이 필요한 명령이 아닙니다"),
+        (&[release, "gh release create $V"], "값을 모르는"),
+        (&six, "5개까지"),
+    ] {
+        let out = add(commands, &undo);
+        assert!(
+            out.code == Some(2) && out.stderr.contains("FullOps[DC-05]"),
+            "{}",
+            out.stderr
+        );
+        assert!(out.stderr.contains(part), "{part}: {}", out.stderr);
+    }
+    for (commands, more) in [
+        (&[release, deploy][..], &[][..]),
+        (&[release, deploy], &["--undo", "x", "--standing"]),
+        (&[release], &undo),
+    ] {
+        assert_ne!(add(commands, more).code, Some(0));
+    }
+    assert!(h.state().decisions.is_empty());
+
+    // 카드에는 명령, 커밋, 되돌리는 방법이 다 있다. 판을 밝힌 명령도 커밋에 묶는다
+    let out = add(&[release, deploy], &undo);
+    assert_eq!(out.code, Some(0), "{}", out.stderr);
+    let asked = h.state().decisions[0].clone();
+    let head = h.head("lead");
+    assert_eq!(asked.sha.as_ref().map(|s| s.as_str()), Some(head.as_str()));
+    assert_eq!(
+        asked.question,
+        format!(
+            "운영 배포·외부 공개 묶음 승인 (커밋 {})\n1. 외부 공개: `{release}`\n2. 운영 배포: `{deploy}`\n되돌리는 방법: {}\n적힌 차례대로 한 번씩만 돈다. 하나가 실패하면 뒤의 것은 멈추고 다시 묻는다",
+            &head[..7],
+            undo[1]
+        )
+    );
+    refused(&chain, "D001가 아직 사람의 답을 기다린다");
+    let (code, err) = answer(&h, "D001", "승인");
+    assert!(code == Some(2) && err.contains("FullOps[DC-04]"), "{err}");
+    approved("D001");
+
+    for command in [
+        release.to_string(),
+        deploy.to_string(),
+        format!("{deploy} && {release}"),
+        format!("{release}; {deploy}"),
+        format!("{release} || true && {deploy}"),
+        format!("{chain} && {deploy}"),
+        format!("{chain} && git push"),
+    ] {
+        refused(&command, "적힌 차례대로");
+    }
+    refused(&format!("{chain} && npm publish"), "FullOps[T-21]");
+    refused("npm publish", "승인 기록이 없다");
+    refused(
+        &format!("{release} && bash scripts/deploy.sh dev"),
+        "FullOps[T-21]",
+    );
+    // 스크립트의 속이 바뀌면 다른 명령이고, 커밋이 바뀌면 다시 묻는다
+    let script = lead.join("scripts/deploy.sh");
+    h.sb.write(&script, "echo down\n");
+    refused(&chain, "스크립트의 내용이 바뀌었다");
+    h.sb.write(&script, "echo up\n");
+
+    // 한 번 돈 뒤에는 같은 세션도 다시 돌리지 못한다: 앞 명령이 실패했어도 다시 묻는다. 두 번 등록된 hook의 같은 호출만 통한다
+    assert_eq!(call("lead", "s", "t1", &chain), json!({}));
+    assert_eq!(call("lead", "s", "t1", &chain), json!({}));
+    refused(&chain, "이미 썼다");
+    for command in [release, deploy, "npm publish"] {
+        refused(command, "");
+    }
+    assert!(!reason(&h.bash("lead", "s", &chain)).is_empty());
+    assert!(!reason(&call("lead", "o", "t1", &chain)).is_empty());
+
+    // 커밋이 바뀐 것, 거둔 것, 거절한 것
+    let commands = [release, deploy];
+    assert_eq!(add(&commands, &undo).code, Some(0));
+    approved("D002");
+    h.commit("lead", "src/new.py", "x = 1\n");
+    refused(&chain, "커밋");
+    assert_eq!(add(&commands, &undo).code, Some(0));
+    approved("D003");
+    let drop = ["decision", "drop", "D003", "--reason", "내지 않는다"];
+    assert_eq!(h.sb.cli(&lead, &drop).code, Some(0));
+    refused(&chain, "FullOps[T-21]");
+    assert_eq!(add(&commands, &undo).code, Some(0));
+    assert_eq!(answer(&h, "D004", "거절").0, Some(0));
+    refused(&chain, "D004에서 거절됐다");
+    refused(release, "D004에서 거절됐다");
+
+    // 하나짜리 카드는 묶지 못한 까닭을 한 줄로 보인다
+    approve(&h, "D005", "gh workflow run release.yml", &[]);
+    let question = &h.state().decisions[4].question;
+    assert!(
+        question.ends_with("\n따로 묻는 까닭: 안을 볼 수 없는 스크립트나 도구를 부른다(`gh`)"),
+        "{question}"
+    );
 }
 
 /// 막힌 자리에서 거절문의 글로 연 승인이 그 명령에 맞는다: 하위 폴더, worker의 워크트리. 아직 쓰지 않은 승인은 거둘 수 있다.

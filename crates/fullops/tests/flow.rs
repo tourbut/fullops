@@ -1184,16 +1184,20 @@ fn done_without_hooks_reaches_the_lead_with_a_sha() {
             .into(),
         ..Setup::default()
     });
-    // 세션 핸들이 dispatch의 터미널과 같은 worker
-    steps(
+    // 세션 핸들이 dispatch의 터미널과 같은 worker. 묻지 않고 정한 것은 보고 본문에 모인다
+    let sent = steps(
         &mut d,
         &format!(
-            "{DISPATCH}[[step]]\nact = \"file\"\nwho = \"dev\"\npath = \"src/a.py\"\ncontent = \"print(1)\\n\"\n{}\
+            "{DISPATCH}[[step]]\nact = \"runs_fullops\"\nwho = \"dev\"\nraw = true\nargs = [\"decision\", \"add\", \"--key\", \"A-1\", \"--question\", \"정렬\", \"--chose\", \"최신순\", \"--why\", \"목록이 짧다\", \"--undo\", \"정렬 값 하나\"]\nexpect = {{ verdict = \"pass\" }}\n\
+             [[step]]\nact = \"file\"\nwho = \"dev\"\npath = \"src/a.py\"\ncontent = \"print(1)\\n\"\n{}\
              [[step]]\nact = \"runs_fullops\"\nwho = \"dev\"\nraw = true\nargs = [\"done\", \"--no-checks\", \"시험\", \"--followup\", \"qa: 독립 QA\"]\nexpect = {{ verdict = \"pass\" }}\n",
             report("dev")
         ),
     );
+    let picked = " | 묻지 않고 정한 것: 정렬 → 최신순 (까닭: 목록이 짧다, 되돌리기: 정렬 값 하나)";
+    assert!(sent.last().unwrap().output.contains(picked));
     let st = state(&d.sb);
+    assert_eq!(st["decisions"], json!([]), "사람의 결정으로 적지 않는다");
     let reported = &st["dispatches"][0]["reported"];
     assert_eq!(
         (reported["sha"].clone(), reported["branch"].clone()),
@@ -6519,8 +6523,7 @@ fn notices_reach_the_lead_for_gathered_and_auto_merged_tasks() {
     let (_, waited) = finish(&mut d, "A-1", "dev", "web/app.css", 450);
     for want in [
         "A-1: 리뷰가 필요해 모아 두었습니다",
-        "A-1: 산출물 확인 필요: ui.md",
-        "A-1: 화면 견주기 확인 필요",
+        "A-1: 확인 필요: 산출물 ui.md; 화면 견주기",
     ] {
         assert!(waited.contains(want), "{want}\n{waited}");
     }
@@ -6538,8 +6541,7 @@ fn notices_reach_the_lead_for_gathered_and_auto_merged_tasks() {
     let (_, waited) = finish(&mut d, "C-1", "api", "web/c.css", 31);
     for want in [
         "뒤에서 병합한다: C-1",
-        "C-1: 산출물 확인 필요: ui.md",
-        "C-1: 화면 견주기 확인 필요",
+        "C-1: 확인 필요: 산출물 ui.md; 화면 견주기",
     ] {
         assert!(waited.contains(want), "{want}\n{waited}");
     }

@@ -68,8 +68,7 @@ fn review_gate(
     }
     let now = fullops_store::now();
     // 그 SHA에 묶인 결정(버린 것은 뺀다)
-    let bound =
-        |d: &&Decision| d.sha.as_ref() == Some(&need.head) && d.status != DecisionStatus::Dropped;
+    let bound = |d: &&Decision| review::asks_review(d, &need.head);
     let ask = |id: &DecisionId| CliError::Human {
         decision: Some(id.clone()),
         message: msg::human(
@@ -163,8 +162,7 @@ pub(super) fn gate(
         let evidence = review::evidence(repo, c.key, &need.base, &need.head);
         // 이미 그 SHA로 사람에게 물었으면 그 결정의 흐름을 끝까지 간다
         let asked = || {
-            let bound =
-                |d: &Decision| d.sha.as_ref() == Some(c.sha) && d.status != DecisionStatus::Dropped;
+            let bound = |d: &Decision| review::asks_review(d, c.sha);
             state.decisions.iter().any(bound)
         };
         let gathers = match evidence {

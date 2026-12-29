@@ -122,6 +122,8 @@ pub enum ToolKind {
 /// 도구 호출. 어댑터가 호스트의 도구 이름과 인자를 이 꼴로 옮긴다(7.2절의 도구 대응 표). 7.4·7.5절은 이것만 본다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolCall {
+    /// 호스트가 준 호출 ID(`tool_use_id`). 주지 않는 호스트가 있다(agy).
+    pub id: Option<String>,
     /// 호스트가 준 도구 이름(추적용).
     pub name: String,
     pub kind: ToolKind,

@@ -1,6 +1,8 @@
 //! 배포·공개·삭제의 사람 승인(설계 7.5절 T-21, 8.10절). 레포가 `[approval]`에 적은 명령은 승인 결정이 있을 때만 돈다.
 //! 막는 꼴은 넓게(적은 낱말이 순서대로 나오면), 통과와 승인은 좁게(명령 전체가 맞아야) 견준다.
 
+pub mod bundle;
+
 use super::runs::{Read, Run, options, runs};
 use super::{Effect, Finding, call, hit_case};
 use crate::facts::Facts;
@@ -121,6 +123,22 @@ pub struct Approval {
     pub used_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub used_by: Option<SessionId>,
+    /// 묶어 물은 승인이면 그 내용이다. `command`는 명령들을 줄바꿈으로 이은 것이라 어느 명령 하나와도 맞지 않는다:
+    /// 묶음을 모르는 옛 판은 통과시키지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundle: Option<Bundle>,
+}
+
+/// 묶어 물은 승인(설계 8.10절).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Bundle {
+    /// 적힌 차례대로 도는 명령들.
+    pub steps: Vec<bundle::Step>,
+    /// 명령이 부르는 스크립트들의 지문([`bundle::digest`]).
+    pub scripts: String,
+    /// 승인을 쓴 도구 호출의 ID. 같은 호출을 두 번 본 hook(두 번 등록)만 다시 통과시킨다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used_call: Option<String>,
 }
 
 /// 승인 결정의 답. 다른 글은 받지 않는다: 글로 적은 답은 기계가 승인인지 가릴 수 없다.
@@ -139,12 +157,16 @@ impl Decision {
     }
 
     /// 승인을 쓴다. 같은 세션의 재시도가 아닌데 이미 썼으면 거짓이다. `update_state`의 잠금 안에서 부른다.
-    pub fn use_approval(&mut self, sid: &SessionId, now: i64) -> bool {
+    /// `call`은 도구 호출의 ID다.
+    pub fn use_approval(&mut self, sid: &SessionId, call: Option<&str>, now: i64) -> bool {
         let Some(mut approval) = self.approval() else {
             return false;
         };
         if approval.used_at.is_some() {
-            return approval.retried(sid, now);
+            return approval.retried(sid, call, now);
+        }
+        if let Some(bundle) = &mut approval.bundle {
+            bundle.used_call = call.map(String::from);
         }
         approval.used_at = Some(now);
         approval.used_by = Some(sid.clone());
@@ -154,8 +176,27 @@ impl Decision {
 }
 
 impl Approval {
-    fn retried(&self, sid: &SessionId, now: i64) -> bool {
-        self.used_by.as_ref() == Some(sid) && self.used_at.is_some_and(|at| now - at <= RETRY)
+    fn retried(&self, sid: &SessionId, call: Option<&str>, now: i64) -> bool {
+        // 묶음은 실패한 뒤 다시 돌지 않는다: 이미 돈 앞 명령이 두 번 돈다
+        let same = match &self.bundle {
+            Some(bundle) => call.is_some() && bundle.used_call.as_deref() == call,
+            None => true,
+        };
+        same && self.used_by.as_ref() == Some(sid)
+            && self.used_at.is_some_and(|at| now - at <= RETRY)
+    }
+
+    /// 이 승인이 다루는 명령인가.
+    fn covers(&self, gated: &Gated) -> bool {
+        let all = |acts: &[Act]| gated.acts.iter().all(|a| acts.contains(a));
+        match (&self.bundle, self.days) {
+            (Some(bundle), _) => {
+                let mut steps = bundle.steps.iter();
+                steps.any(|step| step.command == gated.key && all(&step.acts))
+            }
+            (None, None) => all(&self.acts) && self.command == gated.key,
+            (None, Some(_)) => all(&self.acts) && whole_text(&self.command, &gated.key),
+        }
     }
 }
 
@@ -681,6 +722,8 @@ pub fn place(cwd: &Path, root: &Path, dir: &str) -> String {
 pub enum Judged {
     /// 통과. ID가 있으면 이번에 쓰는 한 번짜리 승인이다.
     Go(Option<DecisionId>),
+    /// 아직 쓰지 않은 묶음 승인의 명령이다. 호출 전체가 그 묶음과 맞아야 통과한다.
+    Bundle(DecisionId, Bundle),
     /// 막는 까닭.
     Stop(String),
 }
@@ -690,7 +733,7 @@ pub fn judge(
     state: &State,
     gated: &Gated,
     head: Option<&Sha>,
-    sid: &SessionId,
+    (sid, call): (&SessionId, Option<&str>),
     now: i64,
 ) -> Judged {
     let live = |d: &Decision| d.expires_at.is_none_or(|at| now <= at);
@@ -711,11 +754,7 @@ pub fn judge(
         let Some(approval) = d.approval() else {
             continue;
         };
-        let same = match approval.days {
-            None => approval.command == gated.key,
-            Some(_) => whole_text(&approval.command, &gated.key),
-        };
-        if !gated.acts.iter().all(|a| approval.acts.contains(a)) || !same {
+        if !approval.covers(gated) {
             continue;
         }
         match d.status {
@@ -747,10 +786,18 @@ pub fn judge(
                 sha.short(7),
                 head.map_or("알 수 없음", |h| h.short(7))
             ));
-        } else if approval.days.is_some() || approval.retried(sid, now) {
+        } else if approval.days.is_some() || approval.retried(sid, call, now) {
             return Judged::Go(None);
         } else if approval.used_at.is_some() {
-            stop(format!("결정 {}의 승인은 이미 썼다(한 번 쓴다)", d.id));
+            stop(match approval.bundle {
+                Some(_) => format!(
+                    "결정 {}의 묶음 승인은 이미 썼다. 앞 명령이 실패해 돌지 않은 명령도 다시 묻는다",
+                    d.id
+                ),
+                None => format!("결정 {}의 승인은 이미 썼다(한 번 쓴다)", d.id),
+            });
+        } else if let Some(bundle) = approval.bundle {
+            return Judged::Bundle(d.id.clone(), bundle);
         } else {
             return Judged::Go(Some(d.id.clone()));
         }
@@ -810,6 +857,16 @@ fn scan(input: &HookInput, facts: &mut dyn Facts) -> Vec<Gated> {
 }
 
 fn gated_by(policy: &Policy, input: &HookInput, facts: &mut dyn Facts) -> Vec<Gated> {
+    gated_with(policy, input, facts, &mut Vec::new())
+}
+
+/// `scripts`에는 읽으며 열어 본 스크립트를 담는다.
+fn gated_with(
+    policy: &Policy,
+    input: &HookInput,
+    facts: &mut dyn Facts,
+    scripts: &mut Vec<(String, Option<String>)>,
+) -> Vec<Gated> {
     let Some(tool) = input.tool.as_ref().filter(|t| !t.truncated) else {
         return Vec::new();
     };
@@ -817,13 +874,46 @@ fn gated_by(policy: &Policy, input: &HookInput, facts: &mut dyn Facts) -> Vec<Ga
         return Vec::new();
     };
     let root = call::root();
-    let mut read = |dir: &str, path: &str| facts.file_text(&reach(&input.cwd, dir, path)?).yes()?;
+    let mut read = |dir: &str, path: &str| {
+        let text = facts.file_text(&reach(&input.cwd, dir, path)?).yes()?;
+        scripts.push((path.to_string(), text.clone()));
+        text
+    };
     policy.gated(
         command,
         dialect,
         &|dir| place(&input.cwd, &root, dir),
         &mut read,
     )
+}
+
+/// 호출 전체가 묶음과 맞지 않으면 막는 까닭.
+fn unlike(
+    (id, bundle): (&DecisionId, &Bundle),
+    found: &[Gated],
+    input: &HookInput,
+    facts: &mut dyn Facts,
+) -> Option<String> {
+    let tool = input.tool.as_ref()?;
+    let mut scripts = Vec::new();
+    if let Some(policy) = facts.approval() {
+        gated_with(&policy, input, facts, &mut scripts);
+    }
+    let whole = match (&tool.kind, &tool.command) {
+        (ToolKind::Shell(dialect), Some(command)) => {
+            bundle::chained(command, *dialect, found, &bundle.steps)
+        }
+        _ => false,
+    };
+    if !whole {
+        let steps: Vec<&str> = bundle.steps.iter().map(|s| s.command.as_str()).collect();
+        return Some(format!(
+            "결정 {id}는 묶음 승인이다. 승인받은 명령만, 적힌 차례대로, `&&`로만 이은 한 줄로 한 번에 실행한다(`cd`는 끼워도 된다. 파이프·`;`·파일로 돌리기·다른 명령은 섞지 않는다): `{}`",
+            steps.join("` && `")
+        ));
+    }
+    (bundle::digest(&scripts) != bundle.scripts)
+        .then(|| format!("결정 {id}를 연 뒤 명령이 부르는 스크립트의 내용이 바뀌었다"))
 }
 
 /// T-21
@@ -833,6 +923,7 @@ pub(super) fn t21(input: &HookInput, facts: &mut dyn Facts) -> Finding {
         return Finding::None;
     }
     let (now, head) = (facts.now(), facts.head().yes());
+    let call = input.tool.as_ref().and_then(|t| t.id.clone());
     let mut used = Vec::new();
     for gated in &list {
         let judged = if gated.open {
@@ -840,27 +931,44 @@ pub(super) fn t21(input: &HookInput, facts: &mut dyn Facts) -> Finding {
         } else {
             // 걸린 명령은 기록을 읽지 못해도 막는다: 기록을 망가뜨리는 것이 통과의 길이 되지 않게 한다
             match facts.state() {
-                Known::Yes(state) => judge(state, gated, head.as_ref(), &input.sid, now),
+                Known::Yes(state) => judge(
+                    state,
+                    gated,
+                    head.as_ref(),
+                    (&input.sid, call.as_deref()),
+                    now,
+                ),
                 Known::Unknown(_) => Judged::Stop(
                     "승인 기록(`state.json`)을 읽지 못했다. `fullops doctor`로 본다".into(),
                 ),
             }
         };
-        match judged {
-            Judged::Go(id) => used.extend(id),
-            Judged::Stop(why) => {
-                let why = if facts.approval_unread() {
-                    unread(&why)
-                } else {
-                    why
-                };
-                let args = vec![gated.key.clone(), Act::labels(&gated.acts), why];
-                return hit_case(gated.key.clone(), args, "");
+        let why = match judged {
+            Judged::Go(id) => {
+                used.extend(id);
+                continue;
             }
-        }
+            Judged::Bundle(id, bundle) => match unlike((&id, &bundle), &list, input, facts) {
+                Some(why) => why,
+                None => {
+                    if !used.contains(&id) {
+                        used.push(id);
+                    }
+                    continue;
+                }
+            },
+            Judged::Stop(why) => why,
+        };
+        let why = if facts.approval_unread() {
+            unread(&why)
+        } else {
+            why
+        };
+        let args = vec![gated.key.clone(), Act::labels(&gated.acts), why];
+        return hit_case(gated.key.clone(), args, "");
     }
     for id in used {
-        call::effect(Effect::UseApproval(id));
+        call::effect(Effect::UseApproval(id, call.clone()));
     }
     Finding::None
 }
@@ -1394,6 +1502,7 @@ mod tests {
                 days,
                 used_at: None,
                 used_by: None,
+                bundle: None,
             });
             let mut value = serde_json::to_value(&d).unwrap();
             for (k, v) in more.as_object().unwrap() {
@@ -1407,7 +1516,13 @@ mod tests {
             ..State::default()
         };
         let ask = |list: &[Decision], key: &str, now| {
-            judge(&state(list), &gated(key), Some(&sha("a")), &sid("s"), now)
+            judge(
+                &state(list),
+                &gated(key),
+                Some(&sha("a")),
+                (&sid("s"), None),
+                now,
+            )
         };
         let stopped = |judged: Judged, part: &str| match judged {
             Judged::Stop(why) => assert!(why.contains(part), "{why}"),
@@ -1429,7 +1544,7 @@ mod tests {
             &state(std::slice::from_ref(&one)),
             &deploy,
             None,
-            &sid("s"),
+            (&sid("s"), None),
             50,
         );
         stopped(judged, "승인 기록이 없다");
@@ -1462,14 +1577,14 @@ mod tests {
         stopped(ask(&[one.clone(), held], "npm publish", 50), "멈춰");
         // 한 번 쓰면 다른 세션은 못 쓰고, 같은 세션은 잠깐 다시 부를 수 있다
         let mut used = one.clone();
-        assert!(used.use_approval(&sid("s"), 50));
-        assert!(!used.use_approval(&sid("other"), 51));
+        assert!(used.use_approval(&sid("s"), None, 50));
+        assert!(!used.use_approval(&sid("other"), None, 51));
         assert_eq!(ask(&[used.clone()], "npm publish", 60), Judged::Go(None));
         let other = judge(
             &state(&[used.clone()]),
             &gated("npm publish"),
             None,
-            &sid("o"),
+            (&sid("o"), None),
             60,
         );
         stopped(other, "이미 썼다");

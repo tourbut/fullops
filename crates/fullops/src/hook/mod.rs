@@ -87,6 +87,7 @@ fn os_dialect() -> Dialect {
 
 fn tool(name: &str, kind: ToolKind) -> ToolCall {
     ToolCall {
+        id: None,
         name: name.to_string(),
         kind,
         command: None,
@@ -136,7 +137,10 @@ fn decode_snake(
     let is = |kind: EventKind| event == kind;
     let call = text(&v, "tool_name")
         .filter(|_| is(EventKind::PreToolUse))
-        .map(|name| tool_of(&name, v.get("tool_input").unwrap_or(&Value::Null)));
+        .map(|name| ToolCall {
+            id: text(&v, "tool_use_id").filter(|id| !id.is_empty()),
+            ..tool_of(&name, v.get("tool_input").unwrap_or(&Value::Null))
+        });
     let failure = |key: &str| text(&v, key).filter(|_| is(EventKind::StopFailure));
     let input = HookInput {
         event,

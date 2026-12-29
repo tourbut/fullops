@@ -199,7 +199,7 @@ pub static RULES: &[Rule] = &[
     rule!("T-12", PreToolUse, all, Effect, tool::t12, "없음"),
     rule!("T-13", PreToolUse, all, Effect, tool::t13, "없음"),
     rule!("T-14", PreToolUse, lead_or_bound, Deny, tool::t14,
-        [("", "preamble의 `ask`로 lead에게 묻는다. 되돌릴 수 있는 선택은 묻지 않고 추천안으로 진행해 완료 보고에 적는다"),
+        [("", "preamble의 `ask`로 lead에게 묻는다. 추천안이 있고 되돌릴 수 있는 선택은 묻지 않고 진행해 `fullops decision add --key <KEY> --question \"<주제>\" --chose \"<선택>\" --why \"<까닭>\" --undo \"<되돌리기>\"`로 적는다"),
          ("relay", "`fullops decision add --question \"<질문>\" --option \"<1안 (추천)>\" --option …`로 적고 결정 ID와 함께 중계에 보낸다(`orca orchestration send`). 되돌릴 수 있는 선택은 묻지 않고 추천안으로 진행한다")],
         "없음"),
     rule!("T-15", PreToolUse, lead, Deny, tool::t15,
@@ -292,8 +292,8 @@ pub enum Effect {
     },
     /// 프롬프트 이벤트가 없는 호스트의 `prompt_fp`(설계 7.5절). 값은 사용자 입력의 sha256 앞 16자다.
     SetPromptFp(String),
-    /// T-21: 한 번 쓰는 승인을 쓴 것으로 적는다. 적지 못하면 그 호출을 막는다.
-    UseApproval(DecisionId),
+    /// T-21: 한 번 쓰는 승인을 이 도구 호출(ID)이 쓴 것으로 적는다. 적지 못하면 그 호출을 막는다.
+    UseApproval(DecisionId, Option<String>),
     /// T-16: 질문 카드의 질문마다 열린 결정으로 적는다. 키는 질문 글에서 알아낸 과제 키다.
     RecordCards(Vec<(Card, Option<TaskKey>)>),
 }

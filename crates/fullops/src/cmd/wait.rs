@@ -964,7 +964,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     Ok(EXIT_OK)
 }
 
-/// 보이지 않는 완료 보고에서 lead가 알아야 할 것: 기록할 때 생긴 알림과 본문의 `… 확인 필요` 칸(R-14, 화면 견주기).
+/// 보이지 않는 완료 보고에서 lead가 알아야 할 것: 기록할 때 생긴 알림과 본문의 `확인 필요`(R-14, 화면 견주기)와 `묻지 않고 정한 것` 칸.
 fn unseen(state: &State, id: &MessageId, seen: &(OrcaMessage, Vec<String>)) -> Vec<String> {
     let of = |c: &&fullops_core::model::Completion| &c.id == id;
     let Some(key) = state
@@ -977,7 +977,7 @@ fn unseen(state: &State, id: &MessageId, seen: &(OrcaMessage, Vec<String>)) -> V
     };
     let body = seen.0.body.as_deref().unwrap_or_default().lines();
     let asks = body.flat_map(|line| line.split(" | "));
-    let asks = asks.filter(|part| part.contains("확인 필요"));
+    let asks = asks.filter(|p| p.starts_with("확인 필요:") || p.starts_with("묻지 않고 정한 것:"));
     let notes = seen.1.iter().map(String::as_str);
     notes
         .chain(asks)

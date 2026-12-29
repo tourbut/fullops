@@ -724,10 +724,11 @@ pub(super) fn release(
 /// 열린 묶음에서 다음에 할 일. 기다리는 중이면 기다리라고만 한다.
 pub(in crate::cmd) fn next_step(state: &State, l: &Loaded) -> Result<String, CliError> {
     let (key, head) = (&l.batch.key, &l.batch.head);
-    let decision =
-        state.decisions.iter().rev().find(|d: &&Decision| {
-            d.sha.as_ref() == Some(head) && d.status != DecisionStatus::Dropped
-        });
+    let decision = state
+        .decisions
+        .iter()
+        .rev()
+        .find(|d: &&Decision| super::asks_review(d, head));
     if let Some(d) = decision {
         let skip = d.answer.as_deref().map(str::trim) == Some("생략");
         match d.status {

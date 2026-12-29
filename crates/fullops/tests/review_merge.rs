@@ -748,6 +748,22 @@ fn large_change_asks_once_then_waives() {
         sha.as_str(),
     ];
     expect(&w.cli(&again), 0, &[]);
+    // 같은 커밋에 묶인 배포 승인은 리뷰를 생략하라는 답이 아니다
+    w.edit(|state| {
+        let mut deploy = state.decisions[1].clone();
+        deploy.id = DecisionId::from_number(3);
+        deploy.set_approval(&Approval {
+            acts: vec![Act::Deploy],
+            command: "npm publish".into(),
+            days: None,
+            used_at: None,
+            used_by: None,
+            bundle: None,
+        });
+        state.decisions.push(deploy);
+    });
+    let deploy = waive.map(|a| if a == "D001" { "D003" } else { a });
+    expect(&w.cli(&deploy), 2, &["FullOps[RV-00]"]);
     let waive = waive.map(|a| if a == "D001" { "D002" } else { a });
     expect(&w.cli(&waive), 0, &[]);
     expect(&w.cli(&waive), 2, &["FullOps[RV-00]"]);
@@ -1072,6 +1088,49 @@ fn decision_add_skips_numbers_already_in_plans() {
     let add = ["decision", "add", "--question", "배포할까요?", "--json"];
     assert_eq!(out(&w.cli(&add))["id"], "D161");
     assert_eq!(out(&w.cli(&add))["id"], "D162");
+}
+
+/// 에이전트가 정한 것은 사람의 결정과 다른 자리에 남고, 답하거나 승인으로 바꿀 수 없다.
+#[test]
+fn a_choice_is_never_a_human_decision() {
+    let w = World::new();
+    let chose = |extra: &[&str]| {
+        let mut args = vec!["decision", "add", "--key", "A-1", "--question", "정렬"];
+        args.extend(["--chose", "최신순", "--undo", "값 하나"]);
+        args.extend(extra);
+        w.cli(&args)
+    };
+    // 까닭이 없거나 비었거나, 사람에게 묻는 결정의 옵션과 섞였다
+    for bad in [
+        &[][..],
+        &["--why", " "],
+        &["--why", "짧다", "--approve", "git push origin main"],
+        &["--why", "짧다", "--standing"],
+        &["--why", "짧다", "--option", "승인"],
+        &["--why", "짧다", "--blocks", "A-1"],
+        &["--why", "짧다", "--allow", "owner"],
+    ] {
+        expect(&chose(bad), 1, &[]);
+    }
+    assert!(w.state().choices.is_empty() && w.state().decisions.is_empty());
+    expect(&chose(&["--why", "짧다"]), 0, &["사람의 승인이 아닙니다"]);
+    let state = w.state();
+    assert_eq!((state.choices.len(), state.decisions.len()), (1, 0));
+    expect(
+        &w.cli(&["decision", "answer", "D001", "--answer", "승인"]),
+        2,
+        &["FullOps[DC-00]"],
+    );
+    expect(
+        &w.cli(&["decision", "list"]),
+        0,
+        &["[에이전트가 정함] A-1 정렬 → 최신순"],
+    );
+    expect(
+        &w.cli(&["decision", "list", "--open"]),
+        0,
+        &["결정이 없습니다"],
+    );
 }
 
 /// 결정 검증(설계 8.10절): SHA 불일치, 만료, 허용 밖, 늦은 답.
@@ -1558,6 +1617,7 @@ fn merge_sweeps_old_records() {
             days: None,
             used_at: None,
             used_by: None,
+            bundle: None,
         };
         let mut refused = standing.clone();
         refused.id = DecisionId::from_number(5);

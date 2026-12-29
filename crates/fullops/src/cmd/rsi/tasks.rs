@@ -484,6 +484,8 @@ pub(super) fn check_cmd(
                 && d.status == fullops_core::model::DecisionStatus::Answered
                 && d.key.as_ref().is_some_and(|k| k.as_str() == id)
                 && d.sha.as_ref().is_some_and(|s| s.as_str() == c.sha)
+                // 배포·공개의 승인은 이 면제의 승인이 아니다
+                && d.approval().is_none()
         });
         let Some(d) = approved else {
             return halt(

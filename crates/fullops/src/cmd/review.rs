@@ -1022,6 +1022,13 @@ fn note(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
     Ok(EXIT_OK)
 }
 
+/// 그 SHA의 리뷰를 물은 결정인가. 버린 것과 배포·공개 승인(그것도 커밋에 묶인다)은 아니다.
+pub(super) fn asks_review(d: &fullops_core::model::Decision, sha: &Sha) -> bool {
+    d.sha.as_ref() == Some(sha)
+        && d.status != fullops_core::model::DecisionStatus::Dropped
+        && d.approval().is_none()
+}
+
 fn waive(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
     let parsed = Parsed::new(args, &["decision", "reason", "sha"], &[])?;
     let key = task_key(parsed.key.clone())?;
@@ -1053,7 +1060,7 @@ fn waive(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
     let answered = |d: &&fullops_core::model::Decision| {
         d.id.as_str() == id
             && d.status == fullops_core::model::DecisionStatus::Answered
-            && d.sha.as_ref() == Some(&subject.head)
+            && asks_review(d, &subject.head)
     };
     let Some(decision) = state.decisions.iter().find(answered) else {
         return Err(refused("RV-00", "decision", &[id, subject.head.short(12)]));
