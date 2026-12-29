@@ -1411,7 +1411,7 @@ fullops task recover --role <R> --key <KEY>
 |---|---|
 | H-01 | `tasks/<KEY>/route.json`이 없거나 `class`가 `unresolved`·`untracked`다. 단 dev 주 담당이 자기 역할(`primary_role`)의 인박스를 만드는 경우는 route가 없어도 된다 |
 | H-02 | 작성 권한이 없다. 허용: (1) lead이고 `class == direct`이며 `role == R`. (2) 호출자의 좌석이 kind `design`인 역할이고 `class`가 `design`·`product`다(R은 어느 역할이든). (3) dev 주 담당의 자기 인박스. (4) 레포에 kind `design`인 역할이 없으면 lead는 어느 class든 쓸 수 있다 |
-| H-03 | `inbox/to_<R>.md`가 이 체크아웃에 있다. 탈출구: 같은 과제면 본문을 고치고, 다른 과제면 `fullops plan add` |
+| H-03 | `inbox/to_<R>.md`가 이 체크아웃에 있다. 묶음 리뷰를 기다리는 다른 과제의 것이고 역할 브랜치에 그 완료 기록이 있으면 막지 않고, 아래 재오픈과 같은 방법으로 그 지시서를 완료 기록으로 옮기는 커밋을 먼저 남긴다. 탈출구: 같은 과제면 본문을 고치고, 다른 과제면 `fullops plan add` |
 | H-04 | `tasks/<KEY>/<R>.`로 시작하는 기록이 있다. 탈출구: `fullops task reopen` |
 
 통과하면 내장 템플릿으로 인박스를 만든다. `## 먼저 읽을 문서`의 안내 문단 뒤에 두 줄을 넣는다(6.1.6절). `guide/roles/<R>.md`에 front matter·제목·빈 줄 말고 내용이 있으면 그 경로를 넣고, `guide/project.md`의 `## 자주 틀리는 것` 절에 `- `·`* ` 항목이 있으면 그 절을 넣는다. 없거나 비면 넣지 않는다. `reopen`도 같다. `base`는 `--base`를 40자로 푼 값이고 기본은 `refs/heads/<base 브랜치>`의 tip이다. `from`은 lead면 `lead`, 아니면 호출자의 역할 ID다. `test_level`·`parallel`은 현재 설정 값이다(기록이다. 판정은 작업 트리의 `fullops.toml`을 본다). 커밋하지 않는다(`dispatch`의 준비 커밋에 들어간다).
@@ -1460,7 +1460,7 @@ fullops dispatch <KEY> --reason <원인> --wait-until "<리셋 시각>"
 | D-02 | Build·Fix인데 lead 체크아웃의 `inbox/to_<R>.md`가 없거나 `key`가 다르다 | 대상이 설계 역할이고 class가 `design`·`product`인 Build는 인박스가 없어도 된다(spec에 요청 파일 경로를 넣는다). Review·Research는 인박스가 필요 없다 | `fullops task new` |
 | D-03 | 다른 키의 통합 대기 completion이 있다(백그라운드 병합에 든 것과 묶음 리뷰를 기다리는 것은 세지 않는다) | 같은 키의 Fix·Review | `fullops merge <그 키>` 또는 `fullops hold` |
 | D-04 | 호출자가 lead가 아니고 dispatch가 묶인 세션도 아니다. 또는 dispatch가 묶인 세션이 자기 소유가 아닌 Run을 `--run`으로 줬다 | - | `--run`을 빼면 자기 Run을 만든다 |
-| D-05 | R이 등록 역할이 아니거나, R의 브랜치를 체크아웃한 워크트리가 없거나, class가 `direct`인데 R이 route의 역할과 다르다 | Review의 대상은 그 리뷰의 `active` snapshot이다. 묶음 리뷰의 자리 `reviewer`는 역할과 워크트리가 없어도 된다 | Orca로 역할 워크트리를 만든다(bootstrap) |
+| D-05 | R이 등록 역할이 아니거나, R의 브랜치를 체크아웃한 워크트리가 없거나, class가 `direct`인데 R이 route의 역할과 다르다 | Review의 대상은 그 리뷰의 `active` snapshot이다. `REVIEW-BATCH-<n>`의 자리 `reviewer`는 역할과 워크트리가 없어도 된다: 과제의 역할을 쓰면 그 역할이 다음 일을 하는 동안 D-10이 묶음 리뷰를 막는다 | Orca로 역할 워크트리를 만든다(bootstrap) |
 | D-06 | Review인데 `--sha`가 40자가 아니거나, snapshot의 `HEAD`가 `--sha`와 다르거나, snapshot이 detached가 아니거나 깨끗하지 않거나, `--terminal`이 구현 dispatch의 터미널과 같다 | 구현 dispatch의 `terminal`이 `null`이면(채팅 방식 worker) 터미널 비교는 하지 않는다(모름 = 통과) | `fullops review snapshot <KEY>` |
 | D-07 | `--reason limit`인데 `tasks[KEY].limit_redispatch >= 2`이거나 tuple이 `last_tuple`과 다르다 | - | 횟수 초과면 결정을 자동으로 열고(`"<KEY> 한도 재배정 2회 초과"`, blocks `[KEY]`) 종료 코드 3. tuple이 다르면 종료 코드 2 |
 | D-08 | 선택형 위임인데 병렬 방침이 허용하지 않는다(아래) | lead의 필수 독립 리뷰(`--purpose review`와 `--sha`) | 직접 처리한다. 방침은 사람이 `fullops.toml`의 `parallel`로 바꾼다 |
@@ -1591,9 +1591,9 @@ Orca의 사실 넷이 이 명령의 모양을 정한다(`docs/contracts/orca.md`
 - 리뷰가 필요 없거나 수락됐다. 면제는 세지 않는다.
 - 보류, 레포 전체 보류, 그 과제에 걸린 열린 결정, 아직 도는 그 과제의 배정이 없다.
 - 배포·공개·삭제가 없다: 바뀐 파일의 이름에 `deploy`·`release`·`publish`·`rollback`·`migration`·`backfill`이 낱말로 없고 워크플로 파일이 아니다. 지시서에 `운영 배포 작업` 절이 없거나 `해당 없음`이다. 지시서에 적힌 명령이 T-21의 승인 대상이 아니다. 지시서를 찾지 못하면 있는 것으로 본다.
-- 앞서 자동 병합을 하지 않은 보고다. 실패한 것을 되풀이하지 않는다.
+- 앞서 자동 병합을 하지 않은 보고다. 실패한 것을 되풀이하지 않는다. 그 과제의 가장 늦은 보고가 실패가 아니다.
 
-리뷰가 필요한 보고는 병합을 불러 보기 전에 가른다: 모을 수 있으면 모으고(8.9절), 혼자면 `next`에 `fullops review snapshot <KEY>`를 적는다(뒤의 것은 설정과 무관하다). 자동 병합의 결과는 `merge_ready` 메시지로 온다. Orca가 깨우지 않는 세션의 `wait`는 그 작업이 끝날 때 결과와 함께 돌아온다. `review check`가 수락한 뒤의 자동 병합도 같은 조건을 본다. Orca가 깨우는 세션은 보고가 올 때 깨지만 할 일은 없다: 깨움은 Orca의 일이라 fullops가 막지 못한다.
+모으거나 자동 병합해 메시지를 보이지 않는 보고도 본문의 `… 확인 필요`(R-14, 화면 견주기)와 기록 알림은 `notes`로 보인다. 리뷰가 필요한 보고는 병합을 불러 보기 전에 가른다: 모을 수 있으면 모으고(8.9절), 혼자면 `next`에 `fullops review snapshot <KEY>`를 적는다(뒤의 것은 설정과 무관하다). 자동 병합의 결과는 `merge_ready` 메시지로 온다. Orca가 깨우지 않는 세션의 `wait`는 그 작업이 끝날 때 결과와 함께 돌아온다. `review check`가 수락한 뒤의 자동 병합도 같은 조건을 본다. Orca가 깨우는 세션은 보고가 올 때 깨지만 할 일은 없다: 깨움은 Orca의 일이라 fullops가 막지 못한다.
 
 **completion 기록 규칙**(T-11의 미리 보기도 같다). `state.json`에 쓴 뒤에만 소비형 `check`를 부른다.
 
@@ -1661,7 +1661,7 @@ worker·설계 역할·dev 주 담당이 자기 워크트리에서 실행한다.
 | R-05 | 알림(거절이 아니다): `test_level`이 minimal·lite인데 그 과제의 `tasks/<KEY>/qa/report.md`가 40줄을 넘는다(리뷰 보고서 제외). 보고서가 `raw/`를 링크한다 | - |
 | R-10 | 2.1.0에서 뗐다(`docs/design-changes.md` 9절). 완료 때의 패킷 검사(`check_packet(Completion)`)였다. 번호는 다시 쓰지 않는다 | - |
 | R-11 | 대상 dispatch(R-08의 정의: 호출자에 묶인 dispatch, 없으면 R-08의 둘째 길로 찾은 dispatch)의 하위 작업 남음(6.6절. `State::sub_open`)이 거짓이다. `state.json`만 본다. 대상 dispatch가 없으면 검사하지 않는다. R-04 다음, R-06 전에 검사한다. 세션에 묶이지 않은 하위 worker 세션이 부모의 워크트리에서 `done`을 치면 대상 dispatch가 부모의 것이 되고, 자기 하위 dispatch가 정산 전이라 여기서 거절된다 | 거절. 탈출구: `fullops wait --run <R>`로 하위 worker의 보고를 받고, 결과를 확인해 커밋한 뒤 `fullops wait --run <R> --ack <ID> --no-wait`. 1.24.0에는 없던 거절이다(DF-23) |
-| R-12 | 변경 범위(R-03과 같은 코드 파일 집합)에 UI 파일(`.tsx`·`.jsx`·`.vue`·`.svelte`·`.css`·`.scss`·`.less`·`.html`)이 있으면, 자기 인박스의 `## 완료 보고` 절에 템플릿 안내 문장이 아니면서 `디자인 스킬:`을 담은 줄이 있다. R-04와 같은 자리에서 검사한다. `--failed`는 보지 않는다 | 거절. 탈출구: `디자인 스킬: <스킬>(<단계>), …` 한 줄(쓰지 않았으면 `디자인 스킬: 없음(<사유>)`)을 적고 커밋. 2.9.27에 더했다. 딸린 알림(거절이 아니다): 시험을 뺀 UI 파일의 더한 줄과 지운 줄이 합쳐 30 이상인데 `화면 견주기:` 줄이 없거나, 줄의 `<까닭>`을 채우지 않았거나, `못 잼(…)`·`없음(…)`이 아닌데 `qa/ui.json`이 없다. 레포 전체의 `쓰는 기기` 값이 없어도 알린다(11.3.1절) |
+| R-12 | 변경 범위(R-03과 같은 코드 파일 집합)에 UI 파일(`.tsx`·`.jsx`·`.vue`·`.svelte`·`.css`·`.scss`·`.less`·`.html`)이 있으면, 자기 인박스의 `## 완료 보고` 절에 템플릿 안내 문장이 아니면서 `디자인 스킬:`을 담은 줄이 있다. R-04와 같은 자리에서 검사한다. `--failed`는 보지 않는다 | 거절. 탈출구: `디자인 스킬: <스킬>(<단계>), …` 한 줄(쓰지 않았으면 `디자인 스킬: 없음(<사유>)`)을 적고 커밋. 2.9.27에 더했다. 딸린 알림(거절이 아니다): 시험을 뺀 UI 파일의 더한 줄과 지운 줄이 합쳐 30 이상인데 `화면 견주기:` 줄이 없거나, 줄의 `<까닭>`을 채우지 않았거나, `못 잼(…)`·`없음(…)`이 아닌데 `qa/ui.json`이 없다. 레포 전체의 `쓰는 기기` 값이 없어도 알린다(11.3.1절). 본문 끝에 `\| 화면 견주기 확인 필요`를 붙인다. 아직 통합되지 않은 다른 과제 위에서 한 과제면 그 과제의 변경은 세지 않는다(R-14도 같다) |
 | R-13 | 자기 인박스의 `## 해야 할 일`로 시작하는 절에 체크하지 않은 항목(`- [ ]`)이 없다. 항목의 글(빈 줄 전까지 이어진 줄 포함)에 `못 함: <까닭>`이 있으면 확인한 것으로 본다. 템플릿의 자리표시 줄, 글이 없는 항목, 코드 블록 안의 글, 다른 절은 보지 않는다. R-04와 같은 자리에서 검사해 다른 거절과 함께 낸다. `--failed`는 보지 않는다 | 거절. 남은 수와 앞의 다섯 항목을 보인다. 탈출구: 항목마다 원래 요구와 결과를 맞춰 보고 `- [x]`로 체크하거나 그 줄 끝에 `못 함: <까닭>`을 적고 커밋 |
 | R-14 | 과제의 시작 커밋부터 HEAD까지의 변경에 영향받는 산출물(8.12절의 `확실`)과 지시서의 `## 갱신할 산출물`에 적힌 ID마다, 본문이 바뀌었거나 자기 인박스의 `## 완료 보고`에 `산출물: <ID나 파일 이름> 고칠 필요 없음 — <까닭>` 줄이 있다. `.fullops/docs/`에 문서가 없으면 검사하지 않는다. `--failed`는 보지 않는다. 계산하지 못하면 알리고 통과한다 | 기본은 알림: stderr에 보이고 본문 끝에 `\| 산출물 확인 필요: …`를 붙인다. 시작 커밋의 `fullops.toml`에 `[deliverables] require = true`가 있으면 거절. 탈출구: 본문을 고치거나 그 줄을 적고 커밋 |
 | R-06 | 자기 인박스가 있으면 `git mv inbox/to_<R>.md tasks/<KEY>/<R>.r<round>.md` 뒤 커밋 하나(`fullops: 완료 기록 <KEY> (<R>)`) | 종료 코드 1 |
@@ -1702,7 +1702,7 @@ fullops sync [--role <R>] [--self]
 | 단계 | 내용 | 실패 |
 |---|---|---|
 | M-01 | 호출자는 lead다. 과제 선택 권한(`[rsi] autonomy = "agent"`, 사람 승인이 듣는 상태)이 켜져 있으면 레저의 RSI 과제는 lead가 아닌 세션도 병합한다(대행. 8.16절) | 거절 |
-| M-02 | KEY의 통합 대기 completion이 하나이고 `sha`가 있다. 여럿이 모두 같은 역할의 것이면 가장 늦은 것을 고르고, 역할이 다르면 `--completion`을 받는다. 묶음 리뷰를 기다리는 보고도 고른다 | 거절. SHA가 없으면 `completion set-sha` |
+| M-02 | KEY의 통합 대기 completion이 하나이고 `sha`가 있다. 여럿이면 `--completion`을 받는다. 묶음 리뷰를 기다리는 보고도 고른다. 모은 보고가 앞선 보고의 커밋을 담고 있으면 앞선 것은 자리를 내준 것(`replaced`)이라 세지 않고, 모은 보고를 닫으면 다시 센다 | 거절. SHA가 없으면 `completion set-sha` |
 | M-03 | 기본 브랜치를 체크아웃한 워크트리(기본 워크트리)가 있고 깨끗하다. 원격이 있으면 `git fetch <remote> refs/heads/<base>` 뒤 `git merge --ff-only <통합 기준 ref>`. ff가 안 되면(로컬에 push하지 못한 병합이 있는데 원격이 먼저 나아갔다) 통합 기준 ref를 `git merge --no-edit`로 합치고, 합쳤으면 M-07의 lint를 통합 기준 ref부터 한 번 돌린다(실패하면 합치기 전의 로컬 tip으로 `reset --keep` 뒤 M-07로 거절). `FULLOPS_OFFLINE=1`이면 fetch를 건너뛰고 그 사실을 출력한다 | 워크트리가 없거나 더러우면 종료 코드 2. 합치기가 충돌하면 종료 코드 3(`FullOps[M-03]`, 충돌 파일, `--continue`·`--abort` 안내). fetch 실패는 종료 코드 4 |
 | M-04 | 리뷰 판정: `need = review_need(merge-base(base, sha), sha)`. 불필요면 통과. 필요면 아래 표. 표에서 막히기 전에 모을 수 있으면 모으고 종료 코드 0으로 끝낸다(8.9절 묶음 리뷰) | 아래 표 |
 | M-05 | lint 증거: `reported.lint_head`가 `sha`를 덮는다(같거나, 조상이고 차이가 기록 경로뿐). 없으면 worker 워크트리의 `lint/pass.json`으로 같은 확인을 하되, 시작점을 merge-base로 준 `pass_covers`(6.6절)라 `pass.base`가 merge-base와 같거나 그 조상이고 설정 지문이 같아야 한다(R1-1). 그 과제의 `changed`가 비어 있으면(문서만) 통과 | 거절. 탈출구: worker 워크트리에서 `fullops lint`, 또는 `--accept-missing-lint "<사유>"` |
@@ -1804,7 +1804,7 @@ fullops review note <KEY> --by subagent|pr --text "<어디서 했고 결론이 �
 4. `reviewer_session`이 비었거나 구현자 세션과 같다. 구현자 세션은 리뷰어가 쓰는 `result.json`의 값이 아니라 `state.json`의 snapshot에 적힌 `implementer_session`이다(그 기록이 없을 때만 `result.json`의 값). 구현자가 기록되지 않았으면 실패다(R1-6). `read_only`가 참이 아니다.
 5. snapshot이 `active`인데 `HEAD`가 `head`와 다르거나 detached가 아니거나 깨끗하지 않다. snapshot이 이미 `removed`면 이 항목은 건너뛴다.
 6. `conclusion`이 `accept`·`reject`가 아니다.
-7. 결론이 `reject`가 아닌데 `resolved`가 거짓인 `critical`·`high` finding이 있다. `reject`면 기록은 통과하지만 `accepted.json`은 생기지 않고 `rejected.json`만 생긴다.
+7. `resolved`가 거짓인 `critical`·`high` finding이 있다. 결론이 `reject`인 묶음은 예외다: 막힌 과제와 통과한 과제를 갈라야 한다. 결론이 `reject`면 걸린 것이 이것뿐이어도 `rejected.json`을 쓴다(재리뷰가 그때 읽은 파일을 뺀다). `accepted.json`은 생기지 않는다.
 8. `config/review.json`의 sha256이 `targets.json`의 `policy_sha256`과 다르다.
 9. `lint.json`이 없거나, 그 `merge_base`가 리뷰 base와 같지도 그 조상도 아니거나(R1-1. `lint --from HEAD`처럼 좁힌 검사를 받지 않는다), 그 `head`가 리뷰 `head`를 덮지 못하거나, `config_sha256`이 기준 시점 설정과 다르거나, ERROR가 있거나, `unrunnable` 명령의 `reason`이 비었거나, 기준 시점 설정에 등록된 명령의 결과가 없거나 중복이다.
 10. (2.1.0에서 뗐다(`docs/design-changes.md` 9절): 리뷰 `head` 커밋의 패킷·처리 기록으로 하던 패킷 검사다.) 탐색 결과의 적중률 기록(1.24.0의 find score)은 남기지 않는다.

@@ -803,8 +803,13 @@ fn check(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
                 .map(|s| s.to_string())
         });
     }
-    for (item, why) in check_result(&targets, &result, implementer.as_deref()) {
-        fail(item as usize, &why);
+    // 거절한 묶음은 미해결 지적으로 막힐 과제와 나갈 과제를 가른다. 과제 하나의 리뷰는 7번이 그대로 막는다
+    let rejects = result.conclusion.as_deref() == Some("reject");
+    let problems = check_result(&targets, &result, implementer.as_deref());
+    for (item, why) in problems {
+        if !(item == 7 && rejects && batch.is_some()) {
+            fail(item as usize, &why);
+        }
     }
     let active = |s: &&Snapshot| s.review == review && s.state == SnapshotState::Active;
     if let Some(snapshot) = state.snapshots.iter().find(active) {
@@ -837,6 +842,12 @@ fn check(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
         if let Some(why) = lint_problem(&git, &dir, &targets.base, &subject.head) {
             fail(9, &why);
         }
+    }
+    if rejects && batch.is_none() && failed.iter().all(|r| r.rule == ITEMS[7]) {
+        // 재리뷰는 이 기록 뒤 달라진 파일만 본다. 7번 말고는 검사를 통과한 기록임을 남긴다
+        let record = json!({ "v": 1, "key": key, "head": targets.head,
+            "result_sha256": file_sha256(&dir.join("result.json")), "at": fullops_store::now() });
+        fullops_store::write_json(&dir.join("rejected.json"), &record)?;
     }
     if !failed.is_empty() {
         return Err(CliError::Refused(failed));
@@ -874,12 +885,6 @@ fn check(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
             at: fullops_store::now(),
         };
         fullops_store::write_json(&dir.join("accepted.json"), &record)?;
-    }
-    if !accept {
-        // 재리뷰는 이 기록 뒤 달라진 파일만 본다. 검사를 통과한 기록임을 남긴다
-        let record = json!({ "v": 1, "key": key, "head": targets.head,
-            "result_sha256": file_sha256(&dir.join("result.json")), "at": fullops_store::now() });
-        fullops_store::write_json(&dir.join("rejected.json"), &record)?;
     }
     let conclusion = result.conclusion.unwrap_or_default();
     let next = if accept && ctx.config()?.auto_merge_on_accept {

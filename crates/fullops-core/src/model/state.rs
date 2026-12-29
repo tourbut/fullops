@@ -371,12 +371,18 @@ pub struct Completion {
 }
 
 impl Completion {
-    /// 통합 대기인가: 직접 작업이 아니고, 성공했고, 보류가 없고, 아직 통합되지 않았다.
+    /// 통합 대기인가: 직접 작업이 아니고, 성공했고, 보류가 없고, 아직 통합되지 않았고, 뒤 보고에 자리를 내주지 않았다.
     pub fn is_pending(&self) -> bool {
         !self.direct
             && self.outcome == WorkOutcome::Succeeded
             && self.hold.is_none()
             && self.landed_at.is_none()
+            && !self.replaced()
+    }
+
+    /// 같은 과제의 뒤 보고가 이 커밋을 담고 있고, 그 보고를 묶음 리뷰로 모았는가. 뒤 보고가 닫히면 풀린다.
+    pub fn replaced(&self) -> bool {
+        self.extra.contains_key("replaced")
     }
 
     /// 묶음 리뷰를 기다리는 보류인가(`hold.batch`. 설계 8.9절). 사람이 적은 보류에는 이 표시가 없다.

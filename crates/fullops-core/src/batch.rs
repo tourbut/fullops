@@ -44,11 +44,9 @@ pub fn busy(state: &State, except: &[&TaskKey], now: i64) -> bool {
                 && d.hold().is_none()
                 && other(&d.key)
         })
-        || state.pending().any(|c| {
-            // 고쳐서 다시 모은 과제의 옛 보고는 새 보고와 함께 닫힌다
-            let again = |key| waiting(state).iter().any(|w| w.key.as_ref() == Some(key));
-            !c.merging(now) && c.key.as_ref().is_some_and(|k| other(k) && !again(k))
-        })
+        || state
+            .pending()
+            .any(|c| !c.merging(now) && c.key.as_ref().is_some_and(&other))
 }
 
 /// 모아 둔 것을 지금 리뷰할 까닭. `None`이면 더 모은다.

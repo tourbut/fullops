@@ -93,13 +93,20 @@ fn impact(git: &GitCli, from: &str, to: &str) -> Result<(Vec<Hit>, Vec<Hit>), Cl
 }
 
 /// 과제 하나가 처리할 산출물: 바뀐 파일에서 찾은 것과 지시서에 고치기로 적은 것.
+/// `under`는 이 과제가 올라탄, 아직 병합되지 않은 앞 과제의 커밋이다. 앞 과제에만 걸린 산출물은 뺀다.
 pub fn for_task(
     git: &GitCli,
     from: &str,
+    under: Option<&str>,
     handover: &str,
     template: &str,
 ) -> Result<Vec<Hit>, CliError> {
-    let (mut hits, all) = impact(git, from, "HEAD")?;
+    let (mut hits, all) = impact(git, under.unwrap_or(from), "HEAD")?;
+    if under.is_some() {
+        // 앞 과제 뒤에 합친 기본 브랜치의 변경도 이 과제의 것이 아니다
+        let (task, _) = impact(git, from, "HEAD")?;
+        hits.retain(|h| task.iter().any(|t| t.path == h.path));
+    }
     for id in core::planned(handover, template) {
         // 원천이 여럿이면 하나만 고쳐도 그 산출물을 고친 것이다
         let sources = || all.iter().filter(|h| h.ids.contains(&id));

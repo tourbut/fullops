@@ -11,8 +11,8 @@ use fullops_core::lint_rules::is_test;
 use fullops_core::messages;
 use fullops_core::model::{
     Completion, Config, Dispatch, Extra, Followup, HeadRef, Known, LintResult, MessageId, Refusal,
-    Reported, RoleId, RoleKind, Seat, ShaSource, State, TaskKey, TestLevel, WorkOutcome, path_text,
-    same_path,
+    Reported, RoleId, RoleKind, Seat, Sha, ShaSource, State, TaskKey, TestLevel, WorkOutcome,
+    path_text, same_path,
 };
 use fullops_ext::{Git, GitCli};
 use fullops_store::Repo;
@@ -98,6 +98,24 @@ fn compare_gap(report: &[&str], template: &[&str], recorded: bool) -> Option<&'s
     } else {
         None
     }
+}
+
+/// `start` 뒤에 있고 `head`가 담고 있는, 아직 병합되지 않은 다른 과제의 가장 늦은 보고 커밋.
+/// 묶음 리뷰를 기다리는 동안 같은 역할이 다음 과제를 하면 생긴다.
+fn stacked_on(git: &GitCli, state: &State, key: &TaskKey, start: &Sha, head: &Sha) -> Option<Sha> {
+    let other = |c: &&Completion| {
+        !c.direct
+            && c.key.as_ref() != Some(key)
+            && c.outcome == WorkOutcome::Succeeded
+            && c.landed_at.is_none()
+    };
+    let has = |old: &Sha, new: &Sha| git.is_ancestor(old.as_str(), new.as_str()).yes();
+    let mut open: Vec<&Completion> = state.completions.iter().filter(other).collect();
+    open.sort_by_key(|c| std::cmp::Reverse(c.received_at));
+    open.into_iter()
+        .filter_map(|c| c.sha.as_ref())
+        .find(|sha| has(sha, head) == Some(true) && has(sha, start) == Some(false))
+        .cloned()
 }
 
 /// 화면설계서(D04)나 `DESIGN.md`에 레포 전체의 `쓰는 기기` 값이 있는가. 읽는 꼴은 `measure.mjs`와 같다.
@@ -285,6 +303,10 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     // 고치지도 까닭을 적지도 않은 산출물(R-14)
     let mut undone: Vec<String> = Vec::new();
     let mut from = None;
+    // 아직 병합되지 않은 앞 과제 위에서 했으면 그 커밋. 앞 과제의 화면과 산출물을 이 과제의 것으로 세지 않는다
+    let mut under: Option<Sha> = None;
+    // 화면을 크게 바꿨는데 전후를 재지 않았다
+    let mut unmeasured = false;
     if failed.is_none() {
         // R-02
         let dirty = git.status(None).yes().map_or(1, |entries| entries.len());
@@ -318,13 +340,21 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             match found.yes().map(|found| (found.set.start, found.set.code)) {
                 Some((start, code)) => {
                     from = Some(start.clone());
+                    under = stacked_on(&git, &state, &key, &start, &now_head);
+                    // 읽지 못하면 거르지 않는다
+                    let since = under
+                        .as_ref()
+                        .and_then(|old| git.diff_names(old.as_str(), now_head.as_str()).yes());
                     let is_ui = |path: &String| {
                         let lower = path.to_ascii_lowercase();
-                        UI_EXTENSIONS.iter().any(|ext| lower.ends_with(ext)) && code.contains(path)
+                        UI_EXTENSIONS.iter().any(|ext| lower.ends_with(ext))
+                            && code.contains(path)
+                            && since.as_ref().is_none_or(|names| names.contains(path))
                     };
                     ui = code.iter().filter(|path| is_ui(path)).count();
                     if ui > 0 {
-                        let stats = git.numstat(start.as_str(), now_head.as_str());
+                        let own = under.as_ref().unwrap_or(&start);
+                        let stats = git.numstat(own.as_str(), now_head.as_str());
                         ui_lines = stats.yes().map_or(0, |stats| {
                             let shown =
                                 stats.iter().filter(|f| is_ui(&f.path) && !is_test(&f.path));
@@ -424,7 +454,14 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                 }
                 // R-14: 실제 바뀐 파일에서 영향받는 산출물과 지시서에 고치기로 적은 산출물을 처리했다
                 let hits = from.as_ref().map(|start| {
-                    super::doc::sync::for_task(&git, start.as_str(), &text, HANDOVER_TEMPLATE)
+                    let under = under.as_ref().map(Sha::as_str);
+                    super::doc::sync::for_task(
+                        &git,
+                        start.as_str(),
+                        under,
+                        &text,
+                        HANDOVER_TEMPLATE,
+                    )
                 });
                 match hits {
                     Some(Ok(hits)) => {
@@ -471,6 +508,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                         ));
                     }
                     if let Some(gap) = compare_gap(&report_lines(&text), &template, recorded) {
+                        unmeasured = true;
                         ctx.note(&format!(
                             "화면 파일을 {ui_lines}줄 바꿨는데 {gap}. `fullops-frontend`의 `compare.md`대로 전후를 재거나 `화면 견주기: 못 잼(<까닭>)`을 적는다."
                         ));
@@ -640,6 +678,9 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                 let names = undone.iter().filter_map(|u| Some(u.split_once(": ")?.0));
                 let names: Vec<&str> = names.collect();
                 body.push_str(&format!(" | 산출물 확인 필요: {}", names.join(", ")));
+            }
+            if unmeasured {
+                body.push_str(" | 화면 견주기 확인 필요");
             }
             if design {
                 body.push_str(&format!(

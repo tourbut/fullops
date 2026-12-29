@@ -558,7 +558,7 @@ pub(super) fn x06(input: &HookInput, facts: &mut dyn Facts) -> Finding {
             if stalled(facts, &decided, &c) {
                 batch.extend(c.key.as_ref().map(|k| k.to_string()));
             }
-            let held = c.hold.is_some() || c.direct || in_progress(facts, &decided, &c);
+            let held = !c.is_pending() || in_progress(facts, &decided, &c);
             (c.id, c.key, c.sha, held)
         })
         .collect();

@@ -273,10 +273,12 @@ pub fn check_dispatch(req: &DispatchRequest, facts: &mut dyn Facts) -> Vec<Refus
     let class = route.as_ref().map(|r| r.class);
     match &found.role {
         None => out.push(refusal("D-05", &["none"], "`--role <역할>`", 2)),
-        // 묶음 리뷰는 역할 워크트리가 아니라 리뷰 사본에서 돈다: 등록된 역할이 아니어도 된다
+        // 묶음 리뷰는 리뷰 사본에서 돈다: 모은 과제의 역할을 주면 그 역할이 일하는 동안 D-10에 걸려 시작하지 못한다
         Some(role)
             if !config.roles.contains_key(role)
-                && !(review && role.as_str() == crate::batch::REVIEWER) =>
+                && !(review
+                    && crate::batch::is_batch(&req.key)
+                    && role.as_str() == crate::batch::REVIEWER) =>
         {
             out.push(refusal(
                 "D-05",

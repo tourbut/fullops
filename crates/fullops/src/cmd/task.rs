@@ -149,15 +149,31 @@ fn unmerged_record(
         .then_some((branch, log))
 }
 
+/// 남은 인박스가 묶음 리뷰를 기다리는 다른 과제의 것이고 역할 브랜치에 그 완료 기록이 있으면 (그 과제, 역할 브랜치 ref, 완료 기록 경로)다.
+/// 그 과제의 일은 끝났다: 새 과제가 덮어쓰지 않게 기록으로 옮긴다(설계 8.4절).
+fn gathered_record(
+    ctx: &Ctx,
+    git: &GitCli,
+    state: &State,
+    role: &RoleId,
+) -> Option<(TaskKey, String, String)> {
+    let inbox = fullops_store::read_inbox(ctx.repo().ok()?, role)
+        .yes()
+        .flatten()?;
+    unlanded(state, &inbox.key).find(|c| c.gathered().is_some())?;
+    let (branch, log) = unmerged_record(ctx, git, state, role, &inbox.key)?;
+    Some((inbox.key, branch, log))
+}
+
 /// lead 체크아웃의 인박스를 역할 브랜치의 완료 기록으로 바꿔 커밋한다(worker의 `done`이 한 이동과 같은 결과).
 /// 내용까지 같아야 뒤의 동기화와 병합이 양쪽의 같은 이동으로 보고 기록을 섞지 않는다.
 fn adopt_record(
     ctx: &Ctx,
     git: &GitCli,
     role: &RoleId,
-    key: &TaskKey,
     branch: &str,
     log: &str,
+    message: &str,
 ) -> Result<(), CliError> {
     let repo = ctx.repo()?;
     let inbox = layout::inbox(role);
@@ -202,10 +218,7 @@ fn adopt_record(
             )));
         }
     }
-    git.commit_only(
-        &[inbox, log.to_string()],
-        &format!("fullops: 재오픈 준비 {key} ({role})"),
-    )?;
+    git.commit_only(&[inbox, log.to_string()], message)?;
     Ok(())
 }
 
@@ -313,11 +326,26 @@ fn write_inbox(ctx: &Ctx, options: Options, reopen: bool) -> Result<u8, CliError
             ));
         }
     }
+    let gathered = match reopen {
+        true => None,
+        false => gathered_record(ctx, &git, &state, &role),
+    };
+    if gathered.is_some() {
+        refused.retain(|r| r.rule != "H-03");
+    }
     if !refused.is_empty() {
         return Err(CliError::Refused(refused));
     }
+    if let Some((old, branch, log)) = &gathered {
+        let message = format!("fullops: 배정 준비 {key} ({role}): 모아 둔 {old}의 지시서를 옮긴다");
+        adopt_record(ctx, &git, &role, branch, log, &message)?;
+        ctx.note(&format!(
+            "리뷰를 기다리는 {old}의 지시서를 완료 기록으로 옮겨 커밋했다: {log}"
+        ));
+    }
     if let Some((branch, log)) = &unmerged {
-        adopt_record(ctx, &git, &role, &key, branch, log)?;
+        let message = format!("fullops: 재오픈 준비 {key} ({role})");
+        adopt_record(ctx, &git, &role, branch, log, &message)?;
         ctx.note(&format!(
             "이전 차수의 지시서를 완료 기록으로 옮겨 커밋했다: {log}"
         ));

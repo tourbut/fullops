@@ -287,12 +287,8 @@ pub fn check_result(
     if !matches!(result.conclusion.as_deref(), Some("accept" | "reject")) {
         out.push((6, "conclusion이 accept·reject가 아닙니다.".into()));
     }
-    // 거절한 기록에 미해결 지적이 있는 것은 당연하다. 수락 기록은 결론이 accept일 때만 생긴다
-    if result.blocking() && result.conclusion.as_deref() != Some("reject") {
-        out.push((
-            7,
-            "미해결 critical·high finding이 있는데 결론이 reject가 아닙니다.".into(),
-        ));
+    if result.blocking() {
+        out.push((7, "미해결 critical·high finding이 있습니다.".into()));
     }
     out
 }
@@ -470,10 +466,6 @@ mod tests {
             ..ReviewFinding::default()
         });
         assert_eq!(numbers(&result), [7]);
-        // 거절한 기록은 미해결 지적이 있어도 완전하다
-        result.conclusion = Some("reject".into());
-        assert_eq!(numbers(&result), Vec::<u8>::new());
-        result.conclusion = Some("accept".into());
         result.findings[0].resolved = true;
         result.files.pop();
         assert_eq!(numbers(&result), [2]);

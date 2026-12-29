@@ -174,6 +174,9 @@ fn judge(
     if c.extra.contains_key("auto_merge") {
         return why("앞서 한 자동 병합이 끝까지 가지 못했다");
     }
+    if fullops_core::derive::last_failed(key, state).is_some() {
+        return why("가장 늦은 보고가 실패다");
+    }
     let asked = state.decisions.iter().any(|d| {
         d.status == DecisionStatus::Open
             && (d.key.as_ref() == Some(key)

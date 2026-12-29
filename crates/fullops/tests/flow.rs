@@ -6455,3 +6455,105 @@ fn dispatch_uses_the_run_this_session_holds() {
     assert_eq!(flag(start, "--run").as_deref(), Some("run_mine"));
     assert!(calls(sb, "run-create").is_empty() && calls(sb, "run-use").is_empty());
 }
+
+/// 모아 둔 과제와 스스로 병합한 과제의 산출물·화면 알림도 lead에게 보이고, 모아 둔 과제 위에서 한 다음 과제의 것으로 세지 않는다.
+#[test]
+fn notices_reach_the_lead_for_gathered_and_auto_merged_tasks() {
+    let mut d = Driver::new(&roles(&[("dev", "worker"), ("api", "worker")]));
+    let lead = d.sb.path("lead");
+    let toml = lead.join(".fullops/fullops.toml");
+    let text = read(&toml).replace("auto = false", "auto = true");
+    d.sb.write(
+        &toml,
+        &format!("{text}\n[integration]\nauto_merge_on_accept = true\n"),
+    );
+    d.sb.write(
+        &lead.join(".fullops/docs/design-docs/ui.md"),
+        "---\nid: D04\ntitle: 화면\nstatus: draft\nupdated: 2026-01-01\nowner: dev\ndescribes: [web/**]\nsummary: 화면\n---\n\n# 화면\n",
+    );
+    d.sb.git_ok(&lead, &["add", "-A"]);
+    d.sb.git_ok(&lead, &["commit", "-qm", "설정과 산출물"]);
+    d.sb.git_ok(&lead, &["push", "-q", "origin", "main"]);
+    d.sb.orca_rule(json!({ "when": ["terminal", "list"], "stdout": orca_shapes::terminals(&[]) }));
+
+    let start = |d: &mut Driver, key: &str, role: &str| {
+        steps(
+            d,
+            &format!(
+                "[[step]]\nact = \"lead_dispatches\"\nkey = \"{key}\"\nrole = \"{role}\"\nexpect = {{ verdict = \"pass\" }}\n"
+            ),
+        );
+    };
+    // worker가 일하고 `done`이 낸 본문 그대로 보고한다. `done`의 출력과 `wait`의 출력을 돌려준다
+    let finish = |d: &mut Driver, key: &str, role: &str, path: &str, lines: usize| {
+        let report = report(role).replace(
+            "구현과 확인을 마쳤다.",
+            "구현과 확인을 마쳤다.\\n디자인 스킬: 없음(시험)",
+        );
+        let work = format!(
+            "[[step]]\nact = \"worker_works\"\nrole = \"{role}\"\nkey = \"{key}\"\npath = \"{path}\"\nlines = {lines}\n{report}\
+             [[step]]\nact = \"worker_lints\"\nrole = \"{role}\"\nexpect = {{ verdict = \"pass\" }}\n\
+             [[step]]\nact = \"worker_finishes\"\nrole = \"{role}\"\nexpect = {{ verdict = \"pass\" }}\n"
+        );
+        let done = steps(d, &work).pop().unwrap().output;
+        let body = done.lines().find(|l| l.starts_with("[완료]")).unwrap();
+        let st = state(&d.sb);
+        let mine = |x: &&Value| x["key"] == json!(key);
+        let dispatch = st["dispatches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(mine)
+            .unwrap();
+        let (id, task) = (&dispatch["id"], &dispatch["task_id"]);
+        let wait = format!(
+            "[[step]]\nact = \"orca_sends\"\nid = \"msg_{key}\"\ndispatch = {id}\ntask = {task}\nbody = {}\n\
+             [[step]]\nact = \"lead_waits\"\nno_wait = true\nexpect = {{ verdict = \"pass\" }}\n",
+            json!(body)
+        );
+        (done.clone(), steps(d, &wait).pop().unwrap().output)
+    };
+
+    start(&mut d, "C-1", "api");
+    start(&mut d, "A-1", "dev");
+    let (_, waited) = finish(&mut d, "A-1", "dev", "web/app.css", 450);
+    for want in [
+        "A-1: 리뷰가 필요해 모아 두었습니다",
+        "A-1: 산출물 확인 필요: ui.md",
+        "A-1: 화면 견주기 확인 필요",
+    ] {
+        assert!(waited.contains(want), "{want}\n{waited}");
+    }
+
+    // 같은 역할이 모아 둔 과제 위에서 이어 한다
+    start(&mut d, "B-1", "dev");
+    let (done, waited) = finish(&mut d, "B-1", "dev", "src/b.py", 3);
+    assert!(
+        !done.contains("산출물") && !done.contains("화면"),
+        "앞 과제의 것이다: {done}"
+    );
+    // B-1의 커밋에는 아직 리뷰하지 않은 A-1이 들어 있다: 작아도 먼저 들어가지 않는다
+    assert!(waited.contains("B-1: 리뷰가 필요해 모아"), "{waited}");
+
+    let (_, waited) = finish(&mut d, "C-1", "api", "web/c.css", 31);
+    for want in [
+        "뒤에서 병합한다: C-1",
+        "C-1: 산출물 확인 필요: ui.md",
+        "C-1: 화면 견주기 확인 필요",
+    ] {
+        assert!(waited.contains(want), "{want}\n{waited}");
+    }
+    let from = std::time::Instant::now();
+    while !d
+        .sb
+        .cli(&lead, &["merge", "--status"])
+        .stdout
+        .contains("끝남")
+    {
+        assert!(from.elapsed().as_secs() < 60, "병합이 끝나지 않는다");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    let main =
+        d.sb.git_ok(&lead, &["ls-tree", "-r", "--name-only", "origin/main"]);
+    assert!(main.contains("web/c.css") && !main.contains("web/app.css"));
+}

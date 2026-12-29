@@ -383,12 +383,34 @@ pub(in crate::cmd) fn gather(
         lines: need.code_lines,
         key: None,
     };
+    // 같은 과제의 앞선 보고는 이 커밋이 담고 있을 때만 물러난다. 다른 커밋이면 남아서 M-02가 고르게 한다
+    let inside = |c: &&Completion| {
+        c.id != completion.id
+            && c.key.as_ref() == Some(key)
+            && !c.direct
+            && c.outcome == WorkOutcome::Succeeded
+            && c.landed_at.is_none()
+            && c.sha.as_ref().is_some_and(|old| {
+                git.is_ancestor(old.as_str(), need.head.as_str()).yes() == Some(true)
+            })
+    };
+    let state = load_state(ctx)?;
+    let earlier = state.completions.iter().filter(inside);
+    let earlier: Vec<_> = earlier.map(|c| c.id.clone()).collect();
     ctx.update_state(None, |state| {
-        if let Some(c) = state.completions.iter_mut().find(|c| c.id == completion.id) {
-            let at = c.hold.as_ref().map_or(now, |h| h.at);
-            c.hold = Some(hold(at, &mark));
+        for c in state.completions.iter_mut() {
+            if c.id == completion.id {
+                let at = c.hold.as_ref().map_or(now, |h| h.at);
+                c.hold = Some(hold(at, &mark));
+                c.extra.remove("replaced");
+            } else if earlier.contains(&c.id) {
+                c.hold = None;
+                c.extra.insert("replaced".into(), json!(completion.id));
+            }
         }
-        super::super::hold::ack(state, now, |m| m.id == completion.id);
+        super::super::hold::ack(state, now, |m| {
+            m.id == completion.id || earlier.contains(&m.id)
+        });
     })
 }
 

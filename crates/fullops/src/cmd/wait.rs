@@ -830,6 +830,13 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let state = fullops_store::read_state(repo).yes().unwrap_or_default();
     let left = super::dispatch::leftover(repo, config, &state, &caller.actor);
     let (actionable, next) = report(&state, &run, &received, wakes, &left, &swept.review);
+    // 스스로 모으거나 병합한 보고는 메시지를 보이지 않는다. 그 보고가 확인하라고 한 것은 따로 보인다
+    let shown = |id: &MessageId| actionable.iter().any(|m| m["id"] == json!(id));
+    let hidden = received.seen.iter().filter(|(id, _)| !shown(id));
+    let hidden: Vec<String> = hidden
+        .flat_map(|(id, seen)| unseen(&state, id, seen))
+        .collect();
+    swept.notes.extend(hidden);
     let due = caller
         .actor
         .is_lead()
@@ -955,6 +962,27 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     human.push(format!("다음: {next}"));
     ctx.print(&human.join("\n"), out);
     Ok(EXIT_OK)
+}
+
+/// 보이지 않는 완료 보고에서 lead가 알아야 할 것: 기록할 때 생긴 알림과 본문의 `… 확인 필요` 칸(R-14, 화면 견주기).
+fn unseen(state: &State, id: &MessageId, seen: &(OrcaMessage, Vec<String>)) -> Vec<String> {
+    let of = |c: &&fullops_core::model::Completion| &c.id == id;
+    let Some(key) = state
+        .completions
+        .iter()
+        .find(of)
+        .and_then(|c| c.key.as_ref())
+    else {
+        return Vec::new();
+    };
+    let body = seen.0.body.as_deref().unwrap_or_default().lines();
+    let asks = body.flat_map(|line| line.split(" | "));
+    let asks = asks.filter(|part| part.contains("확인 필요"));
+    let notes = seen.1.iter().map(String::as_str);
+    notes
+        .chain(asks)
+        .map(|n| format!("{key}: {}", n.trim()))
+        .collect()
 }
 
 /// 뒤에서 병합하는 중인 보고의 메시지인가. 끝나면 결과가 따로 온다.

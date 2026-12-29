@@ -386,6 +386,7 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 | `hold` | `Hold` \| null | 보류 | `hold` |
 | `hold.batch` | `{lines, key}` | 묶음 리뷰를 기다린다는 표시. `lines`는 그 과제의 코드 줄 수, `key`는 든 묶음(아직 열지 않았으면 null). 옛 판은 보통 보류로 읽는다 | `merge`, `review` |
 | `auto_merge` | 글 | 자동 병합을 띄운 작업 ID. 있으면 다시 자동으로 병합하지 않는다 | `wait`, `review` |
+| `replaced` | `MessageId` | 이 커밋을 담은 같은 과제의 뒤 보고가 묶음 리뷰로 모였다. 있으면 통합 대기로 세지 않는다. 그 보고를 닫으면 지운다 | `merge`, `completion close` |
 | `merging` | 정수 | 백그라운드 병합에 든 시각. 한 시간이 지나면 무시한다. 있을 때만 있는 필드다 | `merge` |
 | `released_hold` | `Hold` \| null | 재개했거나 통합된 보류. 지우지 않고 여기로 옮긴다 | `resume`, `merge`·`settle`·X-06 효과 |
 | `landed_at` | 시각 \| null | 통합이 처음 확인된 시각. 한 번 쓰면 다시 계산하지 않는다 | `merge`, `settle`, `status`, X-06 효과 |

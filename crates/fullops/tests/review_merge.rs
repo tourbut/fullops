@@ -847,6 +847,14 @@ fn accepted_review_lets_large_change_merge() {
     let run = w.cli(&["review", "check", "A-1", "--json"]);
     expect(&run, 2, &["FullOps[RV-04]", "FullOps[RV-07]"]);
     assert_eq!(out(&run)["refused"].as_array().unwrap().len(), 2);
+    // 과제 하나의 리뷰는 결론이 reject여도 미해결 high로 막힌다
+    let path = dir.join("result.json");
+    w.review("A-1", &sha, "sid-reviewer", Some(false));
+    let text = std::fs::read_to_string(&path).unwrap();
+    let reject = text.replace("\"conclusion\": \"accept\"", "\"conclusion\": \"reject\"");
+    assert_ne!(text, reject);
+    std::fs::write(&path, reject).unwrap();
+    expect(&w.cli(&["review", "check", "A-1"]), 2, &["FullOps[RV-07]"]);
     assert!(!dir.join("accepted.json").exists());
     expect(
         &w.cli(&["merge", "A-1"]),
@@ -2346,6 +2354,21 @@ fn three_tasks_are_reviewed_once_and_land_together() {
     let next = format!("fullops dispatch REVIEW-BATCH-1 --purpose review --sha {head}");
     expect(&w.cli(&["review", "batch"]), 0, &[&next]);
     expect(&w.cli(&["status"]), 0, &["묶음 리뷰 REVIEW-BATCH-1", &next]);
+    // 묶음 과제만 등록하지 않은 역할로 배정할 수 있다(D-05). 보통 과제의 리뷰는 전처럼 막힌다
+    let send = |key: &str| {
+        w.cli(&[
+            "dispatch",
+            key,
+            "--purpose",
+            "review",
+            "--role",
+            "reviewer",
+            "--sha",
+            &head,
+        ])
+    };
+    assert!(!send("REVIEW-BATCH-1").stderr.contains("FullOps[D-05]"));
+    expect(&send("A-1"), 2, &["FullOps[D-05]"]);
     assert_eq!(
         w.targets("REVIEW-BATCH-1"),
         ["src/a.py", "src/b.py", "src/c.py"]
@@ -2447,7 +2470,10 @@ fn a_rejected_task_leaves_the_batch_and_only_its_fix_is_reviewed_again() {
     // 고친 차수: a.py만 바꿨다
     w.git("dev", &["checkout", "-q", "--detach", a.as_str()]);
     let fixed = w.on("A-1", &[("src/a.py", 410)]);
-    let run = w.cli(&["merge", "A-1"]);
+    // 보고가 둘이면 스스로 고르지 않는다. 모은 뒤에는 새 커밋에 담긴 앞의 보고가 물러난다
+    expect(&w.cli(&["merge", "A-1"]), 2, &["FullOps[M-02]"]);
+    let last = w.state().completions.last().unwrap().id.to_string();
+    let run = w.cli(&["merge", "A-1", "--completion", &last]);
     expect(&run, 0, &["REVIEW-BATCH-2", "A-1", "C-1"]);
     assert_eq!(w.state().decisions.len(), 0);
     assert_eq!(w.targets("REVIEW-BATCH-2"), ["src/a.py"]);
@@ -2817,4 +2843,38 @@ fn merges_outside_the_gate_leave_a_record() {
         (&json!(true), &json!(squash), &json!("pr"))
     );
     assert_eq!(w.state().pending().count(), 0);
+}
+
+/// M-02: 같은 과제의 보고가 여럿이면 어느 것도 스스로 고르지 않는다. 다른 커밋의 보고를 덮지 않고, 뒤에 온 실패 보고도 지나치지 않는다.
+#[test]
+fn several_reports_of_a_task_are_never_picked_silently() {
+    let mut w = World::new();
+    w.auto_merge();
+    // 서로 담지 않는 두 커밋
+    let one = w.briefed("A-1", BRIEF, &[("src/one.py", 3)]);
+    let two = w.briefed("A-1", BRIEF, &[("src/two.py", 3)]);
+    expect(&w.cli(&["merge", "A-1"]), 2, &["FullOps[M-02]", "여럿"]);
+    expect(&w.wait(), 0, &["--completion"]);
+    assert!(!w.contains(one.as_str(), "main") && !w.contains(two.as_str(), "main"));
+    // 고른 것만 들어가고, 담기지 않은 앞의 보고는 남아 있다
+    let last = w.state().completions.last().unwrap().id.to_string();
+    expect(&w.cli(&["merge", "A-1", "--completion", &last]), 0, &[]);
+    assert!(w.contains(two.as_str(), "main") && !w.contains(one.as_str(), "main"));
+    let left: Vec<_> = w.state().pending().filter_map(|c| c.sha.clone()).collect();
+    assert_eq!(left, [one]);
+
+    // 성공 보고 뒤의 수정이 실패했다: 앞의 성공 보고를 자동으로 병합하지 않는다
+    let good = w.briefed("F-1", BRIEF, &[("src/f.py", 3)]);
+    w.report("F-1", &good);
+    w.edit(|s| {
+        let c = s.completions.last_mut().unwrap();
+        c.outcome = WorkOutcome::Failed;
+        c.received_at += 1;
+    });
+    expect(
+        &w.wait(),
+        0,
+        &["F-1: 자동 병합하지 않습니다(가장 늦은 보고가 실패다)"],
+    );
+    assert!(!w.contains(good.as_str(), "main"));
 }
