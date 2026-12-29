@@ -3632,6 +3632,41 @@ fn done_wants_the_design_skill_line_for_ui_files() {
     );
 }
 
+/// 화면을 크게 바꾼 과제가 전후를 재지 않았으면 알리고 통과한다. 작은 변경과 까닭을 적은 과제에는 조용하다.
+#[test]
+fn done_tells_a_big_screen_change_to_compare_and_never_blocks() {
+    let done = |lines: usize, compare: &str, device: &str| {
+        let mut d = Driver::new(&Setup {
+            mode: "dev".into(),
+            primary_role: Some("dev".into()),
+            ..Setup::default()
+        });
+        steps(
+            &mut d,
+            "[[step]]\nact = \"runs_fullops\"\nargs = [\"task\", \"new\", \"--role\", \"dev\", \"--key\", \"A-1\", \"--goal\", \"화면\"]\nexpect = { verdict = \"pass\" }\n",
+        );
+        let (sb, lead) = (&d.sb, d.sb.path("lead"));
+        let inbox = lead.join(".fullops/inbox/to_dev.md");
+        let report = format!("## 완료 보고\n\n디자인 스킬: 없음(시험)\n{compare}\n");
+        sb.write(&inbox, &read(&inbox).replacen("## 완료 보고\n", &report, 1));
+        sb.write(&lead.join("web/app.css"), &"a { top: 0 }\n".repeat(lines));
+        sb.write(
+            &lead.join("DESIGN.md"),
+            &format!("| {device} | PC 전용 |\n"),
+        );
+        sb.git_ok(&lead, &["add", "-A"]);
+        sb.git_ok(&lead, &["commit", "-qm", "화면"]);
+        let run = sb.cli(&lead, &["done", "--no-checks", "시험"]);
+        assert_eq!(run.code, Some(0), "{}", said(&run));
+        ["화면 견주기", "쓰는 기기"].map(|word| run.stderr.contains(word))
+    };
+    let excused = "화면 견주기: 못 잼(Playwright가 없다)";
+    assert_eq!(done(30, "", "전체"), [true, false]);
+    assert_eq!(done(29, "", "`/admin`"), [false, false]);
+    assert_eq!(done(30, excused, "`/admin`"), [false, true]);
+    assert_eq!(done(30, excused, "전체"), [false, false]);
+}
+
 /// R-13: 할 일을 다 확인하지 않은 과제는 다른 거절과 함께 한 번에 돌아오고, 문구대로 고치면 다음 `done`이 통과한다.
 #[test]
 fn done_returns_unchecked_items_once_with_the_other_refusals() {

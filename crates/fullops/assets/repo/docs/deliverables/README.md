@@ -20,6 +20,8 @@ D03에는 지도 원천 `docs/design-docs/code-map.toml`(개념·기능·구성 
 | D12 | 이행 | 운영자설명서 | `docs/operations/ops-guide.md` | 미작성 |
 | D13 | 이행 | 인수인계서 | `docs/operations/transition.md` | 미작성 |
 
+D04에는 `| 화면 | 쓰는 기기 | 정한 이 | 근거 |` 표를 한 번 둔다. `전체` 줄에 `PC 전용`·`PC와 모바일`·`모바일 전용` 가운데 하나를 적고, 다른 화면만 줄을 더한다.
+
 원천 문서 맨 위에는 front matter를 둔다. 원천이 여러 파일이면 각 파일에 해당 `id`를 적는다. D06/D07/D09 공유 원천은 `id: [D06, D07, D09]`와 ID별 `statuses`를 사용한다.
 **front matter는 손으로 쓰지 않고 `fullops doc stamp`로만 쓴다.** 필드 순서와 목록 표기가 고정되고, `updated`는 오늘 날짜, 과제 키는 `tasks`에 추가된다.
 

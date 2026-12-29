@@ -30,7 +30,7 @@
 | G1 | 1.24.0과 같은 상황에서 같은 판정(통과·안내·경고·거부·차단)을 내고, 흐름이 사람 없이 같거나 더 멀리 이어진다 | 12절 비교 |
 | G2 | hook 오류·시간 초과·잠금 실패·Orca 장애가 작업을 막지 않는다(예외는 7.8절) | 장애 주입 시나리오 |
 | G3 | 무관한 도구 호출은 git·Orca 프로세스 0개, 파일 쓰기 0회로 끝난다. 예외는 셋이다: 세션에서 그 이벤트의 첫 호출이 남기는 실행 표식 하나, 프롬프트 이벤트가 없는 호스트(agy)에서 사용자 입력이 바뀐 뒤 첫 호출이 쓰는 세션 파일 한 번(7.5절 "프롬프트 이벤트가 없는 호스트"), 사용량 기록 한 줄(6.2.4절. 읽지 않고 `O_APPEND` 한 번) | `cargo xtask bench`의 프로세스 수 |
-| G4 | hook과 흐름 명령이 실행 중 Python·Node를 쓰지 않는다. 예외는 둘이다: `fullops install`의 사용자 스킬 설치 단계가 부르는 `npx`, 그리고 `fullops-motion` 스킬의 `render.mjs`(영상을 렌더할 때 사람이나 에이전트가 `node`로 직접 실행한다. hook과 CLI는 부르지 않는다)(14절) | 배포본의 `.py`·`.js`·`.cjs`·`.mjs`가 `skills/fullops-motion/render.mjs` 하나뿐이다(Orca 패널 제외). `xtask dist`가 검사한다 |
+| G4 | hook과 흐름 명령이 실행 중 Python·Node를 쓰지 않는다. 예외는 셋이다: `fullops install`의 사용자 스킬 설치 단계가 부르는 `npx`, 그리고 사람이나 에이전트가 `node`로 직접 실행하고 hook과 CLI는 부르지 않는 스킬의 스크립트 둘(영상을 렌더하는 `fullops-motion`의 `render.mjs`, 화면을 재는 `fullops-frontend`의 `measure.mjs`)(14절) | 배포본의 `.py`·`.js`·`.cjs`·`.mjs`가 그 스크립트 둘뿐이다(Orca 패널 제외). `xtask dist`가 검사한다 |
 | G5 | 어떤 차단이든 규칙 ID와 탈출구가 문구에 있고, 사후에 `fullops why`로 확인할 수 있다 | 시나리오 단언 |
 | G6 | 실사용 레포의 전환이 명령 하나, 되돌리기가 명령 하나다 | 이행 왕복 시나리오 |
 
@@ -205,7 +205,7 @@ pub fn host_of_agent(orca_agent: &str) -> Option<HostId>;  // "claude"·"codex"�
 | `tasks/<KEY>/request.md` | Markdown | `route --request` | 요청 원문 |
 | `tasks/<KEY>/<역할>.r<차수>.md` | front matter + Markdown | `done`(`git mv`) | 끝난 과제의 지시서와 완료 보고 전문 |
 | `tasks/<KEY>/reviews/<head 12자>/` | JSON·Markdown | `review`, 리뷰어 | `targets.json`, `result.json`, `report.md`, `lint.json`, `accepted.json`, `waiver.json`, `rejected.json`, `abandoned.json`, `superseded.json`. 묶음(`REVIEW-BATCH-<n>`)이면 `batch.json`, `verdict.json`도 있다 |
-| `tasks/<KEY>/qa/` | Markdown·이미지 | tester, worker | 검수 보고서 `report.md`(옮겨 온 역할별 보고서는 `<역할>.md`)와 판정 증거. `raw/`는 커밋하지 않는다. 압축·영상·trace는 lint가 막는다(QA-001. 8.11절) |
+| `tasks/<KEY>/qa/` | Markdown·이미지·`ui.json` | tester, worker | 검수 보고서 `report.md`(옮겨 온 역할별 보고서는 `<역할>.md`)와 판정 증거. `ui.json`은 화면 전후의 숫자다(11.3.1절). `raw/`는 커밋하지 않는다. 압축·영상·trace는 lint가 막는다(QA-001. 8.11절) |
 | `docs/…` | Markdown | 사람·에이전트 | 제품 산출물(D01~D13의 원천과 인덱스). 구조는 레포가 정한다(`docs/deliverables/README.md`의 인덱스, `planning/`, `design-docs/`, `operations/`, `generated/`, `evaluations/{scenarios,evidence}/`). 기계는 인덱스와 문서 front matter만 읽는다 |
 | `archive/…` | - | `migrate --layout` | 1.24.0의 기록(날짜별 로그, 옛 QA·리뷰 폴더, `board/`, `contexts/archive/`). 읽기 전용이고 lint·리뷰의 대상이 아니다 |
 | `.env*`, `local/`, `**/raw/` | - | 사람 | Git 제외. `local/legacy/`는 `migrate --layout`이 추적에서 뺀 파일과 자리가 없는 미추적 파일을 둔 곳이다 |
@@ -1661,7 +1661,7 @@ worker·설계 역할·dev 주 담당이 자기 워크트리에서 실행한다.
 | R-05 | 알림(거절이 아니다): `test_level`이 minimal·lite인데 그 과제의 `tasks/<KEY>/qa/report.md`가 40줄을 넘는다(리뷰 보고서 제외). 보고서가 `raw/`를 링크한다 | - |
 | R-10 | 2.1.0에서 뗐다(`docs/design-changes.md` 9절). 완료 때의 패킷 검사(`check_packet(Completion)`)였다. 번호는 다시 쓰지 않는다 | - |
 | R-11 | 대상 dispatch(R-08의 정의: 호출자에 묶인 dispatch, 없으면 R-08의 둘째 길로 찾은 dispatch)의 하위 작업 남음(6.6절. `State::sub_open`)이 거짓이다. `state.json`만 본다. 대상 dispatch가 없으면 검사하지 않는다. R-04 다음, R-06 전에 검사한다. 세션에 묶이지 않은 하위 worker 세션이 부모의 워크트리에서 `done`을 치면 대상 dispatch가 부모의 것이 되고, 자기 하위 dispatch가 정산 전이라 여기서 거절된다 | 거절. 탈출구: `fullops wait --run <R>`로 하위 worker의 보고를 받고, 결과를 확인해 커밋한 뒤 `fullops wait --run <R> --ack <ID> --no-wait`. 1.24.0에는 없던 거절이다(DF-23) |
-| R-12 | 변경 범위(R-03과 같은 코드 파일 집합)에 UI 파일(`.tsx`·`.jsx`·`.vue`·`.svelte`·`.css`·`.scss`·`.less`·`.html`)이 있으면, 자기 인박스의 `## 완료 보고` 절에 템플릿 안내 문장이 아니면서 `디자인 스킬:`을 담은 줄이 있다. R-04와 같은 자리에서 검사한다. `--failed`는 보지 않는다 | 거절. 탈출구: `디자인 스킬: <스킬>(<단계>), …` 한 줄(쓰지 않았으면 `디자인 스킬: 없음(<사유>)`)을 적고 커밋. 2.9.27에 더했다 |
+| R-12 | 변경 범위(R-03과 같은 코드 파일 집합)에 UI 파일(`.tsx`·`.jsx`·`.vue`·`.svelte`·`.css`·`.scss`·`.less`·`.html`)이 있으면, 자기 인박스의 `## 완료 보고` 절에 템플릿 안내 문장이 아니면서 `디자인 스킬:`을 담은 줄이 있다. R-04와 같은 자리에서 검사한다. `--failed`는 보지 않는다 | 거절. 탈출구: `디자인 스킬: <스킬>(<단계>), …` 한 줄(쓰지 않았으면 `디자인 스킬: 없음(<사유>)`)을 적고 커밋. 2.9.27에 더했다. 딸린 알림(거절이 아니다): 시험을 뺀 UI 파일의 더한 줄과 지운 줄이 합쳐 30 이상인데 `화면 견주기:` 줄이 없거나, 줄의 `<까닭>`을 채우지 않았거나, `못 잼(…)`·`없음(…)`이 아닌데 `qa/ui.json`이 없다. 레포 전체의 `쓰는 기기` 값이 없어도 알린다(11.3.1절) |
 | R-13 | 자기 인박스의 `## 해야 할 일`로 시작하는 절에 체크하지 않은 항목(`- [ ]`)이 없다. 항목의 글(빈 줄 전까지 이어진 줄 포함)에 `못 함: <까닭>`이 있으면 확인한 것으로 본다. 템플릿의 자리표시 줄, 글이 없는 항목, 코드 블록 안의 글, 다른 절은 보지 않는다. R-04와 같은 자리에서 검사해 다른 거절과 함께 낸다. `--failed`는 보지 않는다 | 거절. 남은 수와 앞의 다섯 항목을 보인다. 탈출구: 항목마다 원래 요구와 결과를 맞춰 보고 `- [x]`로 체크하거나 그 줄 끝에 `못 함: <까닭>`을 적고 커밋 |
 | R-14 | 과제의 시작 커밋부터 HEAD까지의 변경에 영향받는 산출물(8.12절의 `확실`)과 지시서의 `## 갱신할 산출물`에 적힌 ID마다, 본문이 바뀌었거나 자기 인박스의 `## 완료 보고`에 `산출물: <ID나 파일 이름> 고칠 필요 없음 — <까닭>` 줄이 있다. `.fullops/docs/`에 문서가 없으면 검사하지 않는다. `--failed`는 보지 않는다. 계산하지 못하면 알리고 통과한다 | 기본은 알림: stderr에 보이고 본문 끝에 `\| 산출물 확인 필요: …`를 붙인다. 시작 커밋의 `fullops.toml`에 `[deliverables] require = true`가 있으면 거절. 탈출구: 본문을 고치거나 그 줄을 적고 커밋 |
 | R-06 | 자기 인박스가 있으면 `git mv inbox/to_<R>.md tasks/<KEY>/<R>.r<round>.md` 뒤 커밋 하나(`fullops: 완료 기록 <KEY> (<R>)`) | 종료 코드 1 |
@@ -2770,7 +2770,7 @@ fullops install --retire-python --restore <시각> [--apply]
   .claude-plugin/plugin.json       # 의존 플러그인 선언 없음. Context7은 원격 https와 선택 키(userConfig)
 ```
 
-스킬 폴더는 `plugin/skills/<이름>/`을 하위 폴더와 파일째 그대로 복사한다. `fullops-motion`은 `SKILL.md` 옆에 `templates/`(카탈로그와 템플릿 18개), `starter/`, `conventions.md`, `delivery.md`, `toolchain.md`, `render.mjs`를 가진다. 배포본의 `.mjs`는 이 `render.mjs` 하나다(G4). `plugin/skills/` 아래의 파일은 배포 자산이고 hook·CLI의 코드가 아니다. 이 레포가 자기 개발에 fullops를 적용할 때는 `plugin/skills/fullops-motion/render.mjs`, `starter/**`, `templates/**`를 `config/lint.json`과 `config/review.json`의 `exclude`에 넣는다(문서와 템플릿 자산이라 코드 크기 검사와 리뷰 줄 수 판정에서 뺀다. 고치면 스킬의 "스틸·렌더" 절차로 직접 확인한다).
+스킬 폴더는 `plugin/skills/<이름>/`을 하위 폴더와 파일째 그대로 복사한다. `fullops-motion`은 `SKILL.md` 옆에 `templates/`(카탈로그와 템플릿 18개), `starter/`, `conventions.md`, `delivery.md`, `toolchain.md`, `render.mjs`를 가진다. `fullops-frontend`는 `SKILL.md` 옆에 `compare.md`와 `measure.mjs`를 가진다. 배포본의 `.mjs`는 이 둘이다(G4). `plugin/skills/` 아래의 파일은 배포 자산이고 hook·CLI의 코드가 아니다. 이 레포가 자기 개발에 fullops를 적용할 때는 `plugin/skills/fullops-motion/render.mjs`, `starter/**`, `templates/**`를 `config/lint.json`과 `config/review.json`의 `exclude`에 넣는다(문서와 템플릿 자산이라 코드 크기 검사와 리뷰 줄 수 판정에서 뺀다. 고치면 스킬의 "스틸·렌더" 절차로 직접 확인한다).
 
 레포 루트의 마켓플레이스 카탈로그 둘(`.claude-plugin/marketplace.json`, `.agents/plugins/marketplace.json`)이 통합 패키지 폴더를 가리킨다. Claude Code와 Codex는 같은 출처를 마켓플레이스로 등록해 설치한다. 마켓플레이스 이름과 플러그인 이름은 둘 다 `fullops`다(id `fullops@fullops`). grok용 카탈로그(`.grok-plugin/marketplace.json`)는 두지 않는다. grok은 `.claude-plugin/`의 카탈로그도 읽을 수 있어서 사용자가 손으로 통합 패키지를 grok에 설치할 수 있는데, 그때 `hooks/hooks.json`이 부르는 `hook claude`는 `GROK_HOOK_EVENT`를 보고 `{}`만 낸다(7.1절). `INSTALL.md`는 grok과 agy를 `fullops install`로 설치하라고 적는다.
 
@@ -3085,7 +3085,7 @@ grok과 agy에 ponytail을 스킬로 넣는 줄은 1.24.0의 `portable_skills`�
 | 1.24.0 | 새 설계 | 처리 |
 |---|---|---|
 | 스킬 `setup-fullops`, `update-fullops`, `fullops-orca`, `fullops-work`, `fullops-review`, `fullops-deliverables` | 같은 이름. 명령 표기를 `fullops …`로 다시 쓰고 절차를 감싼 명령에 맞춘다. `fullops-work`와 `fullops-orca`에는 병렬 진행 절(8.15절의 수단 표와 하위 배정 절차)을 넣는다 | v1 |
-| 스킬 `fullops-test`, `fullops-frontend` | 문서만 남긴다(싼 수단부터, 증거 규칙, 디자인 정본 연결). `fullops-frontend`가 부르는 디자인 스킬 넷(`frontend-design`, `ui-ux-pro-max`, `impeccable`, `web-design-guidelines`)은 의존 목록이 설치한다. 선택형 도구의 설치·실행 안내는 뺀다 | v1(문서) |
+| 스킬 `fullops-test`, `fullops-frontend` | 문서만 남긴다(싼 수단부터, 증거 규칙, 디자인 정본 연결). `fullops-frontend`는 만들 때 `frontend-design`, 비평할 때 `impeccable`만 기본으로 부르고 `ui-ux-pro-max`와 `web-design-guidelines`는 지정했을 때만 부른다. 넷 다 의존 목록이 설치한다. 화면을 크게 바꾼 과제는 `measure.mjs`로 전후를 잰다(11.3.1절). 선택형 도구의 설치·실행 안내는 뺀다 | v1(문서) |
 | 스킬 `fullops-work`의 "먼저 읽을 문서" 절차와 탐색 패킷 절 | 문서는 평소 검색 도구로 찾는다. 탐색 패킷 절은 2.1.0에서 뗐다(`docs/design-changes.md` 9절) | v1 |
 | 스킬 `fullops-issues` | - | 나중(확정) |
 | 스킬 `fullops-motion`(`SKILL.md`, `templates.md`, `render.mjs`) | 같은 이름. 템플릿 카탈로그를 보여 주고 고른 템플릿으로 단일 HTML을 만들어 `render.mjs`로 렌더한다. `templates.md` 한 파일이 `templates/README.md`(카탈로그)와 템플릿별 파일 18개(#0~#17), `conventions.md`, `delivery.md`, `toolchain.md`, `starter/index.html`로 바뀌었다. 활성 레포가 아니어도 `videos/<작업>/`에 기록을 남기며 진행한다. 지시서에는 본문에 `템플릿: #<번호> <이름>` 한 줄을 적는다(front matter 필드를 더하지 않는다) | v1(확정. 묶음 K가 끝냈다) |
@@ -3105,6 +3105,38 @@ grok과 agy에 ponytail을 스킬로 넣는 줄은 1.24.0의 `portable_skills`�
 - 내장 자산에 싣지 않은 것(버린 기능의 문서다): `docs/evaluations/scenarios/README.md`(웹·Unity 조작 시나리오 형식), `docs/evaluations/qa-reports/.gitignore`(Unity 로그), `board/`, `docs/agents/frontend.json`.
 - `init`이 `package.json`의 lint·test 스크립트를 `lint.json`에 자동으로 잇는 1.24.0의 동작은 넣지 않았다(setup 스킬이 손으로 잇는다).
 - 스킬 `fullops-orca`에 1.24.0의 절 둘을 `fullops` 표기로 되살렸다(검증 보고 R6-2·R6-4). "질문: lead가 전달한다": 운영 질문은 `orca orchestration reply --id <메시지 ID> --body "<답>"`으로 바로 답하고, 설계·범위 질문은 새 키의 설계 과제(`route <KEY>-Q<번호> --request … --class design --role <설계 역할>` 뒤 `dispatch`)로 설계 역할에 넘겨 받은 답을 그대로 `reply`하며, 사용자 결정은 `decision add --blocks <KEY> --blocks <메시지 ID>`로 연다. "설계 완료 뒤": 설계 보고를 병합한 뒤 들어온 지시서마다 `dispatch <KEY> --role <역할>`과 tuple로 배정하고 tester는 구현 병합 뒤에 배정한다. bootstrap 절에 `fullops env link`를 넣었다. 질문 전달 절차는 `route --request`의 글이 설계 역할의 spec에 실리는 것에 기댄다(16.1절 R6-1).
+
+#### 11.3.1 화면 전후 견주기
+
+스킬 `fullops-frontend`의 `measure.mjs`가 화면을 찍고 아래를 센다. 순서와 쓰는 법은 스킬의 `compare.md`에 있다.
+
+재는 폭은 쓰는 기기가 정한다. 값은 화면설계서(D04의 원천)나 `DESIGN.md`의 표 `| 화면 | 쓰는 기기 | 정한 이 | 근거 |` 한 곳에 있다. 화면은 `전체`나 URL 경로(끝의 `*`는 그 아래 전부)이고 가장 긴 것이 이긴다. 값이 없으면 재지 않고 적을 자리와 단서를 낸다.
+
+| 쓰는 기기 | 폭 | 까닭 |
+|---|---|---|
+| `PC 전용` | 1280, 1920 | StatCounter(2026년 6~8월)에서 1920×1080이 가장 흔하고, 흔한 것 가운데 1280×720이 가장 좁다. 휴대폰 폭은 재지 않는다 |
+| `PC와 모바일` | 390, 1280 | 둘 다 통과해야 한다 |
+| `모바일 전용` | 390, 1280 | 1280은 크게 깨진 것(`overflow`, `clipped`, `contrast`, `axe`, `zoomed`)만 보고 기록에 `loose`를 남긴다 |
+
+| 이름 | 세는 것 | 통과 기준 | 근거 |
+|---|---|---|---|
+| `overflow` | 보이는 요소 가운데 오른쪽 끝이 화면 폭을 1px 넘은 것. 가로로 미는 상자 안, 화면 밖에 접어 둔 `fixed`는 뺀다 | 0 | WCAG 2.2 1.4.10 |
+| `clipped` | 글 줄의 일부가 숨겨진 요소. 말줄임을 정한 것은 뺀다 | 0 | WCAG 2.2 1.4.4 |
+| `contrast` | 글자 대비가 4.5(큰 글자 3)에 못 미친 요소. 뒤가 그림이나 그라데이션이면 `skipped`로 따로 센다 | 0 | WCAG 2.2 1.4.3 |
+| `offtoken` | 과제가 바꾼 화면 파일에서 `var(--…)` 없이 바로 쓴 색 | 늘지 않음 | 레포가 정한 색 |
+| `targets` | 24px보다 작고 지름 24px 원이 이웃과 겹치는 누르는 영역. 글 속 링크는 뺀다 | 0 | WCAG 2.2 2.5.8 |
+| `cls` | 여는 동안 화면이 밀린 정도 | 0.1 이하 | Core Web Vitals |
+| `axe` | axe-core의 WCAG A·AA 위반 수(대비와 누르는 영역은 뺀다). 레포에 없으면 `null` | 0 | axe-core |
+| `zoomed` | 1280 폭을 200%로 확대했을 때(640 폭) 잘린 글. 쓰는 기기를 가리지 않는다 | 0 | WCAG 2.2 1.4.4 |
+| `covered` | 화면 키보드 높이(336px)만큼 줄인 창에서 초점을 줘도 가려진 입력칸. `모바일 전용`의 390만 | 0 | 정한 값 |
+| `touch` | 44px보다 작은 누르는 영역. `모바일 전용`의 390만 | 늘지 않음 | WCAG 2.2 2.5.5(AAA) |
+| `misaligned` | 이웃한 형제와 1px 넘게 4px까지 어긋난 요소 | 늘지 않음 | 정한 값 |
+| `offscale` | `var(--…)` 없이 바로 쓴 간격·글자 크기·글꼴. 토큰을 쓰는 곳이 없으면 `null` | 늘지 않음 | 레포가 정한 간격·글꼴 |
+| `sizes`, `colors`, `fonts` | 글자 크기, 색, 글꼴의 가짓수 | 참고 | - |
+
+- 기록은 `tasks/<KEY>/qa/ui.json`이다: `{"v":1,"key","round","base","browser","screens":[{"page","name","width","theme","device","before","after"}]}`. `device`는 그 화면을 잰 쓰는 기기 값이다. `before`와 `after`는 위 이름의 숫자를 담는다. 재지 못한 값과 새 쪽의 `before`는 `null`이다. 0으로 채우지 않는다.
+- 전후의 브라우저 판이 다르면 견주지 않는다. `round`는 고친 횟수이고 2에서 멈춘다. 대표 화면의 그림은 `qa/<이름>-<폭>-before.png`·`-after.png`, 나머지는 커밋하지 않는 `qa/raw/ui/`에 둔다. 그림은 위에서 1600px까지다. 숫자는 쪽 전체를 센다.
+- 가린 견주기의 결과는 숫자와 따로 적는다. 모델이 고른 것은 `qa/blind.json`, 주인이 고른 것은 `docs/evaluations/blind.jsonl`(`{"at","repo","key","picked_new"}`)이다.
 
 ### 11.4 폐기·변경된 컨셉을 되살리지 않았다는 확인
 
@@ -3545,6 +3577,7 @@ Python 플러그인 제거는 2주 문제없이 쓴 뒤 따로 승인받는다.
 | Context7 MCP | 원격 HTTP | 로컬 Node 프로세스가 없다 | - |
 | 웹·Unity 조작 테스트, 프런트 도구(playwright-cli, impeccable 엔진, shadcn) 설치 | Node·브라우저·Unity | 플러그인에 싣지 않고 설치하지도 않는다. `deps.toml`의 `[[optional]]`로 안내만 한다. 쓰는 레포는 그 도구를 직접 부른다 | 범위 밖 |
 | `fullops-motion` 스킬의 `render.mjs` | Node 20 이상, Playwright, FFmpeg | 프레임 캡처에 브라우저 자동화가 필요하다. 영상 요청이 있을 때만 사람이나 에이전트가 `node <스킬 폴더>/render.mjs`로 직접 실행한다. hook과 CLI는 부르지 않는다. 도구가 없으면 스킬이 설치 명령을 알리고 승인을 받는다 | 없애지 않는다. G4의 명시적 예외다 |
+| `fullops-frontend` 스킬의 `measure.mjs` | Node 20 이상, 쓰는 레포의 Playwright(있으면 axe-core) | 화면을 찍고 결함을 세려면 브라우저가 필요하다. 화면을 크게 바꾼 과제에서만 에이전트가 직접 실행한다. hook과 CLI는 부르지 않는다. 도구가 없으면 `못 잼`을 적고 과제를 막지 않는다 | 없애지 않는다. G4의 명시적 예외다 |
 | 호스트 서브에이전트와 울트라코드(8.15절) | 호스트 소관 | 호스트 세션이 자기 도구로 띄운다. fullops는 안내하고 호출 수만 센다 | - |
 
 ## 15. 비평에 대한 판정

@@ -205,3 +205,24 @@ test('모르는 호스트·명령은 바이너리를 부르지 않고 종료 코
   assert.deepEqual(help.calls, []);
   assert.match(help.out, /npx --yes github:tourbut\/fullops/);
 });
+
+test('화면 견주기: 나빠진 것과 기준에 못 미친 것을 가르고, 못 잰 값은 세지 않는다', async () => {
+  const { judge, rawStyles, deviceRows, deviceOf } = await import('../plugin/skills/fullops-frontend/measure.mjs');
+  const zero = { overflow: 0, clipped: 0, contrast: 0, offtoken: 3, targets: 0, cls: 0, axe: null, misaligned: 1, offscale: null };
+  assert.deepEqual(judge(zero, zero), { worse: [], left: [] });
+  assert.deepEqual(judge(zero, { ...zero, offtoken: 4, contrast: 2 }), { worse: ['contrast', 'offtoken'], left: ['contrast'] });
+  assert.deepEqual(judge({ ...zero, contrast: 5 }, { ...zero, contrast: 2 }), { worse: [], left: ['contrast'] });
+  // 화면 밀림은 기준 안에서 움직이면 나빠진 것이 아니다. 새 쪽(전이 없음)은 기준만 본다
+  assert.deepEqual(judge(zero, { ...zero, cls: 0.05 }).worse, []);
+  assert.deepEqual(judge(zero, { ...zero, cls: 0.2 }), { worse: ['cls'], left: ['cls'] });
+  assert.deepEqual(judge(null, { ...zero, clipped: 1 }), { worse: [], left: ['clipped'] });
+  assert.deepEqual(judge(zero, { ...zero, targets: 2, contrast: 1 }, true), { worse: ['contrast'], left: ['contrast'] });
+
+  const rows = deviceRows('| 화면 | 쓰는 기기 | 정한 이 |\n|---|---|---|\r\n| 전체 | PC와 모바일 | 사람 |\n| `/admin*` | PC 전용 | 에이전트 |\n| `/admin/scan` | 모바일 전용 | 사람 |\n| 예 | <값> | |');
+  assert.deepEqual(['/', '/admin/list?q=1', '/admin/scan#top'].map(page => deviceOf(rows, page)), ['PC와 모바일', 'PC 전용', '모바일 전용']);
+  assert.equal(deviceOf(rows.slice(1), '/'), undefined);
+
+  const css = ':root { --ink: #123456; --gap: 8px }\n/* #fff */\n#fade { color: #333; background: rgb(1 2 3); margin: 0 auto; padding: var(--gap); gap: 12px }\n.a { color: var(--ink); font-size: 0.9rem }';
+  assert.deepEqual(rawStyles(css), { colors: 2, raw: 2, tokens: 1 });
+  assert.deepEqual(rawStyles('<a href="#abc">글</a><path fill="#fff"/><p class="bg-[#eee]">&#123;</p>'), { colors: 2, raw: 0, tokens: 0 });
+});

@@ -896,7 +896,7 @@ fn q9_dist_builds_native_and_directory_packages() {
             .filter_map(|f| f.strip_prefix("skills/")?.split('/').next())
             .collect();
         assert_eq!(skills.len(), 10, "{skills:?}");
-        // G4: 배포본의 스크립트는 render.mjs 하나뿐이다
+        // G4: 배포본의 스크립트는 스킬이 부르는 둘뿐이다
         let scripts: Vec<&String> = files
             .iter()
             .filter(|f| {
@@ -905,7 +905,13 @@ fn q9_dist_builds_native_and_directory_packages() {
                     .any(|ext| f.ends_with(ext))
             })
             .collect();
-        assert_eq!(scripts, ["skills/fullops-motion/render.mjs"]);
+        assert_eq!(
+            scripts,
+            [
+                "skills/fullops-frontend/measure.mjs",
+                "skills/fullops-motion/render.mjs"
+            ]
+        );
         // SHA256SUMS가 모든 파일을 덮고 값이 맞다
         let sums = std::fs::read_to_string(package.join("SHA256SUMS")).unwrap();
         let listed: Vec<(&str, &str)> = sums.lines().filter_map(|l| l.split_once("  ")).collect();
@@ -942,6 +948,10 @@ fn sha256(bytes: &[u8]) -> String {
 
 /// 스킬 문서에 나오지만 `fullops`의 것이 아닌 옵션: Orca의 `worker_done --outcome`과 `reply --id --body`, 호스트 CLI의 `--trust`, `npx --yes`, Orca의 `--approve`.
 const FOREIGN_OPTIONS: &[&str] = &[
+    // fullops-frontend의 measure.mjs
+    "setup",
+    "by",
+    "why",
     "outcome",
     "id",
     "body",
