@@ -661,6 +661,7 @@ fn batch_route(key: &TaskKey, members: &[&str]) -> Result<Route, CliError> {
         probabilities: Default::default(),
         thresholds: Default::default(),
         tuples: Default::default(),
+        asked_at: None,
         created_at: fullops_store::now(),
         history: Vec::new(),
     })

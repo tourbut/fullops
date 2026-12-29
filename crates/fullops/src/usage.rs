@@ -36,6 +36,7 @@ const SUBS: &[&str] = &[
     "note",
     "land",
     "answer",
+    "notify",
     "drop",
     "stamp",
     "link",
@@ -150,10 +151,10 @@ pub fn take_reason() -> Option<String> {
     REASON.with(|r| r.borrow_mut().take())
 }
 
-/// 사유 코드 묶음: 정렬·중복 제거 뒤 3개까지 `+`로 잇는다.
+/// 사유 코드 묶음: 정렬·중복 제거 뒤 모두 `+`로 잇는다.
 pub fn bundle<'a>(parts: impl Iterator<Item = &'a str>) -> String {
     let parts: BTreeSet<&str> = parts.collect();
-    parts.into_iter().take(3).collect::<Vec<_>>().join("+")
+    parts.into_iter().collect::<Vec<_>>().join("+")
 }
 
 /// CLI 명령 한 번. `reason`은 종료 코드가 0이 아닐 때의 고정 사유 코드다.
@@ -379,7 +380,7 @@ mod tests {
     fn bundles_and_takes_reason_once() {
         assert_eq!(
             bundle(["SIZE-001", "DOC-003", "SIZE-001", "failed", "A-1"].into_iter()),
-            "A-1+DOC-003+SIZE-001"
+            "A-1+DOC-003+SIZE-001+failed"
         );
         set_reason("dirty-tree".into());
         assert_eq!(take_reason().as_deref(), Some("dirty-tree"));

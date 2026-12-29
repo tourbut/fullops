@@ -161,6 +161,13 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                 }
             ));
         }
+        let notes = config.map_or(Vec::new(), |c| super::task::open_notes(repo, c));
+        if !notes.is_empty() {
+            out.push(format!(
+                "공유 문서에 옮기지 않은 메모: {}. 옮긴 줄은 `- [x]`로 바꾼다.",
+                notes.join(", ")
+            ));
+        }
         for d in &status.decisions {
             // 새 세션이 같은 질문 글과 선택지의 카드로 다시 물을 수 있게 선택지를 함께 낸다
             let options = if d.options.is_empty() {

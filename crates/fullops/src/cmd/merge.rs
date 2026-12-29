@@ -646,6 +646,7 @@ fn close(
                 state.completions.iter().any(|c| same(&c))
             })
             .collect();
+        let spent = super::spent::collect(state, std::slice::from_ref(key));
         ctx.update_state(None, |state| {
             mark_landed(state, &completion.id, None, now);
             for (id, drift) in &earlier {
@@ -663,7 +664,7 @@ fn close(
                 m.kind == "worker_done" && m.dispatch.as_ref().is_some_and(|d| ours.contains(d))
             });
             sweep_old(repo, state, now);
-            archive_done(repo, state);
+            archive_done(repo, state, &spent);
         })?;
     }
     Ok(place)
@@ -705,6 +706,23 @@ fn after(
         review::sweep(ctx, git, Some(key.as_str()));
     }
     review::batch::tidy(ctx, git)?;
+
+    // 미리 써 둔 다음 일을 이어 배정한다. 병합은 이미 끝났으므로 실패는 알리기만 한다
+    if config.take_next {
+        let landed = merged
+            .iter()
+            .filter(|(.., place)| *place == Landing::Landed);
+        for _ in landed {
+            match ctx.aside(|ctx| super::next::take(ctx, None)) {
+                Ok(Some(_)) => {}
+                Ok(None) => break,
+                Err(e) => {
+                    ctx.note(&format!("다음 일을 배정하지 못했습니다: {}", e.message()));
+                    break;
+                }
+            }
+        }
+    }
 
     // M-13
     let plan = fullops_store::read_plan(repo, assets::PLANS_MD)

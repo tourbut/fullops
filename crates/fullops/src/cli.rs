@@ -513,7 +513,11 @@ fn run_in(
         config,
         aside: std::cell::Cell::new(false),
     };
-    (command.run)(&ctx, lexopt::Parser::from_args(rest))
+    let out = (command.run)(&ctx, lexopt::Parser::from_args(rest));
+    if let (Ok(repo), Ok(config)) = (ctx.repo(), ctx.config()) {
+        cmd::announce(repo, config);
+    }
+    out
 }
 
 pub fn run(first: Option<OsString>, rest: Vec<OsString>) -> ExitCode {

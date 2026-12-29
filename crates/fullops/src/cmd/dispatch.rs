@@ -348,6 +348,20 @@ fn repeat_note(
 }
 
 pub fn run(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
+    let mut words = args.clone();
+    if words.next()? == Some(Long("next")) {
+        let mut only = None;
+        while let Some(arg) = words.next()? {
+            match arg {
+                Long("role") => {
+                    let role = RoleId::new(value(&mut words)?);
+                    only = Some(role.map_err(|e| usage(e.to_string()))?);
+                }
+                other => return Err(other.unexpected().into()),
+            }
+        }
+        return super::next::run(ctx, only.as_ref());
+    }
     let Options {
         mut req,
         dry_run,
@@ -704,8 +718,27 @@ pub fn run(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
             config.test_level
         ));
     }
+    let empty = inbox_text
+        .as_deref()
+        .map(super::brief::empty_boxes)
+        .unwrap_or_default();
+    if !empty.is_empty() {
+        ctx.note(&format!(
+            "지시서의 완료 기준에 빈칸이 있다: {}. worker가 스스로 정해 채운다.",
+            empty.join(", ")
+        ));
+    }
     if tuple.agent == "grok" && !grok_trusted(&main_checkout(repo)) {
         ctx.note(messages::flow::GROK_TRUST);
+    }
+
+    let mut noted = Extra::new();
+    if !req.sub {
+        let plan = fullops_store::read_plan(repo, crate::assets::PLANS_MD).yes();
+        let (plan, now) = (plan.unwrap_or_default(), fullops_store::now());
+        let idle = super::spent::idle(repo, &state, &plan, route.as_ref(), &key, &role, now);
+        let idle = idle.and_then(|idle| serde_json::to_value(idle).ok());
+        noted.extend(idle.map(|idle| ("idle".to_string(), idle)));
     }
 
     // 8. 예약 기록을 쓰고 Orca를 부른다. 같은 (key, role, purpose, brief)의 예약 기록이 있으면 그 요청 ID를 다시 쓴다
@@ -743,7 +776,7 @@ pub fn run(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
             settled: None,
             limit_escalated: false,
             round: lead_inbox.as_ref().filter(|_| work).map(|i| i.round),
-            extra: Extra::new(),
+            extra: noted.clone(),
         })
     };
     let request = ctx.update_state(None, |s| {

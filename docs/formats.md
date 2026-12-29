@@ -88,6 +88,7 @@
 |---|---|---|---|
 | `schema` | 정수 | 필수 | `2`여야 한다 |
 | `applied_version` | 글 | 필수 | 이 레포에 적용한 fullops 버전. `upgrade`가 올린다 |
+| `evidence_since` | `YYYY-MM-DD` | 선택 | 증거 규칙(R-15)을 적용한 날. `init`과 `upgrade --verify`가 없을 때만 적는다 |
 | `mode` | `"coor"` \| `"dev"` | 필수 | |
 | `primary_role` | `RoleId` | dev 모드에서 필수 | 등록 역할이어야 한다 |
 | `primary_branch` | 글 | dev 모드에서 필수 | |
@@ -99,6 +100,7 @@
 | `[git] remote` | 글 | 선택 | 없으면 로컬 전용이다. 원격 이름의 꼴만 받는다(영문·숫자로 시작, 영문·숫자·`._-/`, `..`·`//`·끝 `/` 금지. URL·경로·빈 문자열은 오류). 쓸 때는 이 레포에 등록된 원격이어야 한다(설계 9.1절) |
 | `[git] push_role_branch` | bool | 선택 | 기본 `false`. 참이면 `done`이 역할 브랜치를 원격에 올린다(R-07. 2.4.0) |
 | `[decision] relay` | 글 목록 | 선택 | 사람의 답을 중계하는 Orca 발신자 주소. 그 메시지가 `human-relay` 턴이 된다(P-02. 2.4.0) |
+| `[decision] notify` | 글 목록(argv) | 선택, 기본은 꺼짐 | 10분 넘게 열린 결정을 알리는 명령. 끝에 과제 키(없으면 `-`)와 결정 번호가 붙는다(설계 8.10절) |
 | `[approval]` | 표 | 선택 | 사람의 승인이 있어야 도는 명령(설계 7.5절 T-21). 절이 없으면 꺼져 있다. 비어 있어도 뻔한 것은 막는다 |
 | `[approval] deploy`·`publish`·`delete` | 글 목록 | 선택 | 막을 명령 꼴. 줄마다 셸 명령 하나로 읽혀야 한다 |
 | `[approval] pass` | 글 목록 | 선택 | 위에 걸려도 통과시킬 명령 전체(`*`는 낱말 안, `**`는 남은 낱말 전부). 기본 브랜치에도 있어야 듣는다 |
@@ -119,6 +121,8 @@
 | `[integration] auto_merge_on_accept` | 불 | 선택, 기본 `false` | 참이면 `wait`가 받은 단순한 완료(설계 8.6절)와 `review check`가 수락한 과제를 백그라운드로 병합한다 |
 | `[integration] setup` | 글 목록(argv) | 선택, 기본 `[]` | 병합 검사를 돌리는 통합 워크트리에 의존성을 까는 명령. 만들 때와 의존성 파일이 바뀐 때 돈다 |
 | `[deliverables] require` | 불 | 선택, 기본 `false` | 참이면 영향받는 산출물을 처리하지 않은 과제를 `done`이 거절한다(설계 8.7절 R-14). 과제의 시작 커밋에 있는 값만 듣는다 |
+| `[integration] take_next` | 불 | 선택, 기본 `false` | 참이면 `merge`가 끝에 `dispatch --next`를 부른다(설계 8.5절) |
+| `[integration] shared_docs` | 글 목록 | 선택, 기본 `[]` | 여러 과제가 함께 고치는 문서. worker는 `tasks/<KEY>/notes.md`에 적는다(설계 8.4절) |
 | `[rsi]` | 표 | 선택, 기본은 꺼짐 | RSI 모드의 브레이크. 키와 기본값은 설계 6.1.1절, 뜻은 8.16절 |
 | `[wiki] servers`, `search`, `read`, `write` | 글 목록, 글 셋 | 선택, 기본은 꺼짐 | 레포 지식을 두는 위키의 MCP 서버 이름과 도구 이름. fullops는 위키를 부르지 않고 `status`와 RSI 회차에 한 줄로 알린다(`fullops_core::wiki`) |
 | `[models] <역할 또는 reviewer>` | `{ agent, model, effort, about? }` 목록 | 선택 | 모델 후보(설계 6.1.1절). 약하고 싼 것부터 적는다 |
@@ -225,6 +229,7 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 | `probabilities`, `thresholds` | 객체(이름 → 수) | 2.9.x까지의 기록에만 있다. 새로 쓰지 않고, 읽은 옛 기록은 `history`에 그대로 남긴다 |
 | `tuples` | 객체(역할 ID 또는 `reviewer` → `{agent, model, effort, why}`) | 기록일 뿐이고 다음 과제의 기본값으로 쓰지 않는다. `agent`는 Orca의 에이전트 ID다 |
 | `created_at` | 시각 | |
+| `asked_at` | 시각 \| 없음 | 사람이 부탁한 시각. 분류 직전의 사람 턴이고, 모르면 쓰지 않는다 |
 | `history` | `Route` 목록 | 재분류 전의 객체들. 각 원소의 `history`는 `[]`다 |
 
 ### 3.5 `tasks/<KEY>/reviews/<head 12자>/`
@@ -450,8 +455,19 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 
 | 줄 | 필드 |
 |---|---|
-| 과제 | `key`(`TaskKey`), `role`(`RoleId` \| null), `sha`(`Sha` \| null), `received_at`(시각), `landed_at`(시각 \| null), `rounds`(정수), `dispatches[]`(`purpose`, `started_at`, `reason`, `sub`(불. 하위 배정이었다)), `direct`(불), `outside`(불. `fullops merge`를 거치지 않아 리뷰와 lint를 판정하지 않았다), `reviews[]`(`by`: `subagent` \| `pr`, `text`, `sha`?, `at`. 기록일 뿐이다). 뒤의 둘은 값이 있을 때만 있다 |
+| 과제 | `key`(`TaskKey`), `role`(`RoleId` \| null), `sha`(`Sha` \| null), `received_at`(시각), `landed_at`(시각 \| null), `rounds`(정수), `dispatches[]`(`purpose`, `started_at`, `reason`, `sub`(불. 하위 배정이었다), 아래 칸), `direct`(불), `failed`(시각 목록), `asked_at`·`routed_at`(시각. 부탁받은 때와 처음 분류한 때), `outside`(불. `fullops merge`를 거치지 않아 리뷰와 lint를 판정하지 않았다), `reviews[]`(`by`: `subagent` \| `pr`, `text`, `sha`?, `at`. 기록일 뿐이다). 뒤의 넷은 값이 있을 때만 있다 |
 | 결정 | `{"decision": <Decision 객체>}` |
+
+`dispatches[]`의 선택 칸(모르면 쓰지 않는다. 숫자와 시각뿐이다):
+
+| 칸 | 뜻 |
+|---|---|
+| `role` | 배정된 역할 |
+| `reported_at`, `settled_at` | `done`이 완료를 준비한 시각, 배정이 정산된 시각 |
+| `idle` | `{secs, why}`. 배정 전에 그 역할이 쉰 초와 까닭: `human`(사람 결정을 기다림), `no_work`(할 과제가 없음), `assign`(준비된 과제의 배정을 기다림) |
+| `spent` | `{tokens: {input, output, cache_read, cache_write}, turns, first_context, first_at}`. 하위 에이전트를 더한 값이다. `first_context`는 첫 응답이 읽은 토큰이다 |
+
+정산 전에는 `state.json`의 dispatch에 `idle`·`spent`로 있다.
 
 `stage_of`의 `archive` 인자는 `landed_at`이 있는 과제 줄의 키 집합이다. `fullops_store::archive_keys(repo) -> Known<BTreeSet<TaskKey>>`가 줄마다 `key`와 `landed_at`만 뽑아 만든다(줄 전체를 타입으로 풀지 않는다. 풀리지 않는 줄은 건너뛴다). 줄 전체를 읽는 `read_archive(repo)`는 `status`와 `merge`가 지표를 계산할 때 잠금 밖에서만 부른다.
 
@@ -730,7 +746,7 @@ pub fn host_for(arg: &str) -> Option<Box<dyn Host>>;   // 인자만 본다
 | Stop | X-00, X-01, X-03 ~ X-07 |
 | StopFailure | F-01 |
 
-CLI의 거절 ID(`Refusal.rule`)는 hook 규칙 ID와 겹치지 않는다: `route`는 RT-01~RT-06, `task`는 H-01~H-04, `dispatch`는 D-01~D-14, `done`은 R-01~R-14, `merge`와 통합 명령은 M-01~M-13, 탐색의 J-01~J-04는 `context`·`find`와 함께 뗐다(J-03과 J-10~J-17, `dispatch`의 D-12, `done`의 R-10, `review`의 RV-10은 2.1.0에서 패킷과 함께 뗐고 번호를 다시 쓰지 않는다), `review`는 RV-00~RV-09(RV-01~RV-09는 `review check`의 실패 항목 번호, RV-00은 그 밖의 거절), `resume`·`completion set-sha`는 HD-01·HD-02, `decision`은 DC-00~DC-05이다(DC-04는 결정을 연 뒤의 사람 턴이 없다. DC-05는 배포·공개·삭제의 승인으로 받을 수 없는 명령이나 답이다). `sync`가 반영하지 못한 역할은 M-11, `hold`의 대상 없음은 M-02로 낸다. 번호 없이 단계 이름을 쓰는 거절도 있다: `publish`·`sync`(`dispatch` 3·4단계), `wait`(열린 Run이 여럿), `LINT`(`lint`의 더러운 작업 트리), `install`(마켓플레이스 출처 충돌), `migrate`(전제 위반), 검증 뒤 수정에서 더한 `reopen`(병합 전 `task reopen`이 기록을 덮어쓰게 되는 경우)과 `init`(Python판 레포의 `init`). `wait`는 남의 Run을 `--run`으로 준 경우에도 쓴다. CLI의 거절 ID는 `fullops rules`의 표에 나오지 않는다(그 표는 hook 규칙만 담는다). 정본은 설계 8절의 명령별 절이다.
+CLI의 거절 ID(`Refusal.rule`)는 hook 규칙 ID와 겹치지 않는다: `route`는 RT-01~RT-06, `task`는 H-01~H-04, `dispatch`는 D-01~D-14, `done`은 R-01~R-15, `merge`와 통합 명령은 M-01~M-13, 탐색의 J-01~J-04는 `context`·`find`와 함께 뗐다(J-03과 J-10~J-17, `dispatch`의 D-12, `done`의 R-10, `review`의 RV-10은 2.1.0에서 패킷과 함께 뗐고 번호를 다시 쓰지 않는다), `review`는 RV-00~RV-09(RV-01~RV-09는 `review check`의 실패 항목 번호, RV-00은 그 밖의 거절), `resume`·`completion set-sha`는 HD-01·HD-02, `decision`은 DC-00~DC-05이다(DC-04는 결정을 연 뒤의 사람 턴이 없다. DC-05는 배포·공개·삭제의 승인으로 받을 수 없는 명령이나 답이다). `sync`가 반영하지 못한 역할은 M-11, `hold`의 대상 없음은 M-02로 낸다. 번호 없이 단계 이름을 쓰는 거절도 있다: `publish`·`sync`(`dispatch` 3·4단계), `wait`(열린 Run이 여럿), `LINT`(`lint`의 더러운 작업 트리), `install`(마켓플레이스 출처 충돌), `migrate`(전제 위반), 검증 뒤 수정에서 더한 `reopen`(병합 전 `task reopen`이 기록을 덮어쓰게 되는 경우)과 `init`(Python판 레포의 `init`). `wait`는 남의 Run을 `--run`으로 준 경우에도 쓴다. CLI의 거절 ID는 `fullops rules`의 표에 나오지 않는다(그 표는 hook 규칙만 담는다). 정본은 설계 8절의 명령별 절이다.
 
 검증 뒤 수정에서 바뀐 CLI 꼴(설계 8절): `fullops hold --completion <메시지 ID> --reason … --owner … --resume …`는 KEY 없이 받는다(키 없는 보고. `merge`·`resume`은 KEY가 필요하다). `fullops merge --json`의 성공 출력에 `ungated`(불. 병합 기록 커밋 없이 이미 통합 기준 ref에 들어가 리뷰·lint를 판정하지 못한 SHA)가 있다. `task new`·`task reopen`의 다음 명령 안내는 `fullops dispatch <KEY> --role <R>`(reopen이면 `--purpose fix`)다.
 
@@ -827,6 +843,8 @@ spec에 적는 실행 명령은 `fullops_core::messages::spec_command(host: Opti
 |---|---|---|
 | `PLANS_MD` | `PLANS.md` | `parse_plan`·`read_plan`의 `template` |
 | `HANDOVER_TEMPLATE` | `templates/handover.md` | `task new`, `done`의 R-04 |
+| `HANDOVER_UI`, `HANDOVER_DEPLOY` | `../handover/ui.md`, `../handover/deploy.md` | `task new`가 그 과제에만 붙이는 절 |
+| `LEGACY_REPORT_LINES` | `../handover/legacy-report.txt` | 2.16.0까지의 양식의 안내 줄. R-04가 보고로 세지 않는다 |
 | `LINT_JSON` | `config/lint.json` | `lint_excludes`의 `template_lint_json` |
 | `DELIVERABLES_README` | `docs/deliverables/README.md` | 산출물 인덱스 표의 기준 |
 

@@ -503,19 +503,37 @@ pub fn after_output(facts: &mut RealFacts, effects: &[Effect], errors: &mut Vec<
     }
     let derived = facts.derived();
     let facts = &*facts;
+    let landed: Vec<&MessageId> = writes
+        .iter()
+        .filter_map(|w| match w {
+            Write::Landed(ids) => Some(ids),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    let archives = |w: &Write| matches!(w, Write::Landed(_) | Write::Settled(..));
+    let spent = match writes.iter().any(archives) {
+        true => {
+            let state = fullops_store::read_state(&facts.repo).yes();
+            crate::cmd::closing(&state.unwrap_or_default(), &landed)
+        }
+        false => Default::default(),
+    };
     let written = fullops_store::update_state(&facts.repo, HOOK_WAIT, Some(&derived), |state| {
         for write in &writes {
             apply(facts, state, write, now);
         }
         // 날것 git이나 PR로 들어간 과제도 완료 기록을 남긴다. `merge`와 `settle`만 남기면 그 둘을 부르지 않는 레포에서 빠진다
-        if writes
-            .iter()
-            .any(|w| matches!(w, Write::Landed(_) | Write::Settled(..)))
-        {
-            crate::cmd::archive_done(&facts.repo, state);
+        if writes.iter().any(archives) {
+            crate::cmd::archive_done(&facts.repo, state, &spent);
         }
     });
     if let Err(e) = written {
         errors.push(kind(&e));
+    }
+    if writes.iter().any(|w| matches!(w, Write::Cards(_)))
+        && let Ok(config) = fullops_store::load_config(&facts.repo)
+    {
+        crate::cmd::announce(&facts.repo, &config);
     }
 }

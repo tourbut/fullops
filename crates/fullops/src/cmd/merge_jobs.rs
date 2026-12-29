@@ -263,7 +263,7 @@ fn classify(key: &TaskKey, exit: u8, stdout: &str, stderr: &str) -> JobResult {
     }
 }
 
-fn self_exe() -> Result<PathBuf, CliError> {
+pub(super) fn self_exe() -> Result<PathBuf, CliError> {
     std::env::current_exe().map_err(|e| CliError::Internal(format!("실행 파일 경로: {e}")))
 }
 
@@ -410,7 +410,12 @@ fn unmark(ctx: &Ctx, keys: &[TaskKey]) -> Result<(), CliError> {
 /// 작업이 끝날 때까지 돌아오지 않는다. `Start-Process`는 물려주지 않는다.
 /// shortcut: PowerShell을 한 번 거쳐 0.5초쯤 든다, std의 `inherit_handles`가 안정판에 들어오면 바꾼다
 #[cfg(windows)]
-fn spawn_detached(exe: &Path, args: &[String], cwd: &Path, log: &Path) -> Result<(), CliError> {
+pub(super) fn spawn_detached(
+    exe: &Path,
+    args: &[String],
+    cwd: &Path,
+    log: &Path,
+) -> Result<(), CliError> {
     use std::os::windows::process::CommandExt;
     // CREATE_NO_WINDOW. 부모 셸의 작업 개체를 벗어날 수 있으면 벗어난다(CREATE_BREAKAWAY_FROM_JOB)
     const FLAGS: [u32; 2] = [0x0800_0000 | 0x0100_0000, 0x0800_0000];
@@ -446,7 +451,12 @@ fn spawn_detached(exe: &Path, args: &[String], cwd: &Path, log: &Path) -> Result
 }
 
 #[cfg(not(windows))]
-fn spawn_detached(exe: &Path, args: &[String], cwd: &Path, log: &Path) -> Result<(), CliError> {
+pub(super) fn spawn_detached(
+    exe: &Path,
+    args: &[String],
+    cwd: &Path,
+    log: &Path,
+) -> Result<(), CliError> {
     let log = std::fs::File::create(log)?;
     let mut command = Command::new(exe);
     command

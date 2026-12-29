@@ -14,6 +14,7 @@ pub(in crate::cmd) fn record(ctx: &Ctx, key: &TaskKey, sha: &Sha) -> Result<bool
     let id = MessageId::new(format!("land_{}", sha.short(12)))
         .map_err(|e| CliError::Internal(e.to_string()))?;
     let now = fullops_store::now();
+    let spent = super::super::spent::collect(&load_state(ctx)?, std::slice::from_ref(key));
     ctx.update_state(None, |state| {
         let open = |c: &Completion| {
             c.key.as_ref() == Some(key)
@@ -54,7 +55,7 @@ pub(in crate::cmd) fn record(ctx: &Ctx, key: &TaskKey, sha: &Sha) -> Result<bool
         for id in &ids {
             mark_landed(state, id, None, now);
         }
-        archive_done(repo, state).contains(key)
+        archive_done(repo, state, &spent).contains(key)
     })
 }
 

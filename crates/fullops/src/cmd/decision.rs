@@ -167,6 +167,10 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         "add" => add(ctx, args),
         "answer" | "drop" => close(ctx, args, verb == "drop"),
         "list" => list(ctx, args),
+        "notify" => match args.next()? {
+            Some(Value(id)) => super::notify::run(ctx, &id.string()?),
+            _ => Err(CliError::Usage("결정 ID가 필요합니다.".into())),
+        },
         other => Err(CliError::Usage(format!("모르는 하위 명령입니다: {other}"))),
     }
 }

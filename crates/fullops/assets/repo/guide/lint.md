@@ -93,7 +93,7 @@ DESIGN-001은 줄 처음의 CSS custom property 선언을 토큰 정의로 허�
 dev 주 담당자의 직접 구현은 현재 HEAD의 lint 통과가 필요하다. 기준은 세션 시작 SHA다. `git.remote`가 있으면 원격 기본 브랜치에 이미 올라간 커밋은 뺀다. `fullops review need`가 리뷰 필요로 판정하면 다른 세션의 고정 SHA 독립 리뷰나 사용자 면제(`fullops review waive`) 기록도 필요하다. 배정된 dev worker는 기존 worker 게이트를 따른다. 직접 구현의 누락·잘못된 리뷰 기록은 반복 Stop으로 생략할 수 없다. 정상 snapshot 정리 후에는 동일 SHA·작성자 세션의 이미 수락한 cleanup 영수증과 증거 hash를 확인한다. 신규 수락은 live snapshot 검사다. 잘못된 운영 정책이나 중단된 모드 전환은 복구 또는 새 세션 전까지 작업을 차단한다.
 
 - 세션 안: 플러그인의 Stop hook이 이 세션에서 코드를 바꿨는데 현재 HEAD의 `fullops lint` 통과 기록(`<git dir>/fullops/lint/pass.json`)이 없으면 종료를 한 번 막는다. 아무것도 바꾸지 않고 다시 끝내면 경고만 하고 통과한다. 이 체크아웃에서 직접 만든 커밋과 미커밋 변경만 보므로 fast-forward로 받은 커밋은 해당하지 않는다. hook 오류는 종료를 막지 않는다.
-- worker는 완료 보고 전에 실행한다. ERROR를 모두 고치고, 결과 요약(HEAD·ERROR·WARNING·실행 불가와 사유)을 완료 보고의 검증 항목에 적는다.
+- worker는 완료 보고 전에 실행한다. ERROR를 모두 고친다. 결과 요약은 `fullops done`이 보고 본문에 싣는다. 실행하지 못한 검사와 까닭은 QA 보고서에 적는다.
 - 검토자는 리뷰 디렉터리에 `lint.json`을 남긴다. `fullops review check`는 lint 결과가 없거나 SHA·설정이 다르거나, ERROR가 남아 있거나, 실행 불가 명령에 `reason`이 비어 있으면 실패한다.
 - 등록된 검사 명령의 실행 증거가 없거나 중복·추가되거나 통과 종료코드가 0이 아니면 review check가 실패한다. 테스트 실패·시간 초과는 기존 ERROR 경로로 차단한다. 실행 불가는 아래 예외 기록을 따른다.
 - SIZE-002가 있으면 지시서의 예상 변경 규모와 실제 차이를 확인한다. DEP-001이 있으면 완료 보고의 의존성 변경 이유를 확인한다. 누락이면 리뷰 수정 요청으로 남기고 수락하지 않는다.

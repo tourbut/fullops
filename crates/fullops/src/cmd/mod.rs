@@ -3,6 +3,7 @@
 use crate::cli::{CliError, Ctx};
 
 mod board;
+mod brief;
 mod decision;
 mod dispatch;
 mod doc;
@@ -20,6 +21,8 @@ mod merge_jobs;
 mod migrate;
 mod mode;
 mod models;
+mod next;
+mod notify;
 mod plan;
 mod relocate;
 mod retire;
@@ -27,6 +30,8 @@ mod review;
 mod route;
 mod rsi;
 mod rules;
+mod spent;
+pub(crate) use spent::closing;
 mod status;
 mod sync;
 mod task;
@@ -180,4 +185,5 @@ pub(crate) use decision::{
     Ask, floor as decision_floor, mentions as mentions_decision, note_relay, open as open_decision,
 };
 pub use install::{platform_binary, runtime_stage};
+pub(crate) use notify::announce;
 pub(crate) use task::date_of;

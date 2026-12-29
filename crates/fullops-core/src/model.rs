@@ -312,6 +312,8 @@ impl Default for WaitConfig {
 pub struct Config {
     pub schema: u32,
     pub applied_version: String,
+    /// 증거 규칙(R-15)을 적용한 날. 없거나 읽히지 않으면 알리기만 한다.
+    pub evidence_since: Option<String>,
     pub mode: Mode,
     pub primary_role: Option<RoleId>,
     pub primary_branch: Option<String>,
@@ -329,6 +331,10 @@ pub struct Config {
     pub auto_merge_on_accept: bool,
     /// `[integration].setup`. 통합 워크트리에 의존성을 까는 명령.
     pub integration_setup: Vec<String>,
+    /// `[integration].take_next`·`shared_docs`, `[decision].notify`. 기본은 모두 꺼짐이다.
+    pub take_next: bool,
+    pub shared_docs: Vec<String>,
+    pub notify: Vec<String>,
     /// `[rsi]`. 기본은 꺼짐이다(설계 8.16절).
     pub rsi: crate::config::RsiConfig,
     /// `[wiki]`. 기본은 꺼짐이다.

@@ -208,6 +208,16 @@ fn orca_data() -> Option<PathBuf> {
     })
 }
 
+/// 이 PC의 Claude Code 홈 전부: 지금 환경이 보는 것 먼저.
+pub(super) fn claude_homes() -> Vec<PathBuf> {
+    let others = other_homes().into_iter();
+    let others = others.filter(|(_, host, _)| *host == HostId::Claude);
+    config_dir("CLAUDE_CONFIG_DIR", ".claude")
+        .into_iter()
+        .chain(others.map(|(_, _, path)| path))
+        .collect()
+}
+
 /// 지금 환경이 보지 않는 Claude Code·Codex 홈 `(환경 변수, 호스트, 폴더)`. 있는지만 본다(안에 인증 정보가 있어 읽지 않는다).
 fn other_homes() -> Vec<(&'static str, HostId, PathBuf)> {
     let home = fullops_store::home();
