@@ -1719,7 +1719,7 @@ fullops sync [--role <R>] [--self]
 | 단계 | 내용 | 실패 |
 |---|---|---|
 | M-01 | 호출자는 lead다. 과제 선택 권한(`[rsi] autonomy = "agent"`, 사람 승인이 듣는 상태)이 켜져 있으면 레저의 RSI 과제는 lead가 아닌 세션도 병합한다(대행. 8.16절) | 거절 |
-| M-02 | KEY의 통합 대기 completion이 하나이고 `sha`가 있다. 여럿이면 `--completion`을 받는다. 묶음 리뷰를 기다리는 보고도 고른다. 모은 보고가 앞선 보고의 커밋을 담고 있으면 앞선 것은 자리를 내준 것(`replaced`)이라 세지 않고, 모은 보고를 닫으면 다시 센다. 넣기 바로 전에 다시 읽어, 검사하는 동안 보류·병합 보류·열린 결정이 생겼거나 보고가 바뀌었으면 넣지 않는다 | 거절. SHA가 없으면 `completion set-sha` |
+| M-02 | KEY의 통합 대기 completion이 하나이고 `sha`가 있다. 여럿이면 `--completion`을 받는다. 묶음 리뷰를 기다리는 보고도 고른다. 모은 보고가 앞선 보고의 커밋을 담고 있으면 앞선 것은 자리를 내준 것(`replaced`)이라 세지 않고, 모은 보고를 닫으면 다시 센다. 넣기 바로 전에 다시 읽어, 검사하는 동안 보류·병합 보류·열린 결정이 생겼거나 보고가 바뀌었으면 넣지 않는다. 부를 때 이미 있던 병합 보류와 결정은 기록해 두고 견준다(시각은 초 단위라 가르지 못한다) | 거절. SHA가 없으면 `completion set-sha` |
 | M-03 | 기본 브랜치를 체크아웃한 워크트리(기본 워크트리)가 있고 깨끗하다. 원격이 있으면 `git fetch <remote> refs/heads/<base>` 뒤 `git merge --ff-only <통합 기준 ref>`. ff가 안 되면(로컬에 push하지 못한 병합이 있는데 원격이 먼저 나아갔다) 통합 기준 ref를 `git merge --no-edit`로 합치고, 합쳤으면 M-07의 lint를 통합 기준 ref부터 한 번 돌린다(실패하면 합치기 전의 로컬 tip으로 `reset --keep` 뒤 M-07로 거절). `FULLOPS_OFFLINE=1`이면 fetch를 건너뛰고 그 사실을 출력한다 | 워크트리가 없거나 더러우면 종료 코드 2. 합치기가 충돌하면 종료 코드 3(`FullOps[M-03]`, 충돌 파일, `--continue`·`--abort` 안내). fetch 실패는 종료 코드 4 |
 | M-04 | 리뷰 판정: `need = review_need(merge-base(base, sha), sha)`. 불필요면 통과. 필요면 아래 표. 표에서 막히기 전에 모을 수 있으면 모으고 종료 코드 0으로 끝낸다(8.9절 묶음 리뷰) | 아래 표 |
 | M-05 | lint 증거: `reported.lint_head`가 `sha`를 덮는다(같거나, 조상이고 차이가 기록 경로뿐). 없으면 worker 워크트리의 `lint/pass.json`으로 같은 확인을 하되, 시작점을 merge-base로 준 `pass_covers`(6.6절)라 `pass.base`가 merge-base와 같거나 그 조상이고 설정 지문이 같아야 한다(R1-1). 그 과제의 `changed`가 비어 있으면(문서만) 통과 | 거절. 탈출구: worker 워크트리에서 `fullops lint`, 또는 `--accept-missing-lint "<사유>"` |

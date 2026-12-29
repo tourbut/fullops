@@ -236,17 +236,17 @@ pub(in crate::cmd) fn run(
     ctx: &Ctx,
     keys: &[TaskKey],
     opts: &Options,
-    // 이 뒤에 건 전체 보류와 새로 연 결정은 넣기 전에 듣는다
-    since: i64,
+    // 여기에 없던 전체 보류와 결정은 넣기 전에 듣는다
+    seen: &Seen,
 ) -> Result<Outcome, CliError> {
-    if let Some(done) = ready(ctx, keys, opts, since)? {
+    if let Some(done) = ready(ctx, keys, opts, seen)? {
         return Ok(done);
     }
     // 같은 과제를 검사하는 중이면 끝나기를 기다려 그 결과를 쓴다
     let _bench = ahead::claim(ctx.repo()?, &load_state(ctx)?, keys)?;
-    match ready(ctx, keys, opts, since)? {
+    match ready(ctx, keys, opts, seen)? {
         Some(done) => Ok(done),
-        None => full(ctx, keys, opts, since),
+        None => full(ctx, keys, opts, seen),
     }
 }
 
@@ -255,14 +255,14 @@ pub(in crate::cmd) fn ready(
     ctx: &Ctx,
     keys: &[TaskKey],
     opts: &Options,
-    since: i64,
+    seen: &Seen,
 ) -> Result<Option<Outcome>, CliError> {
     // 옵션을 준 병합은 판정이 달라 미리 한 검사를 쓰지 않는다
     if opts.no_push || opts.accept_lint.is_some() {
         return Ok(None);
     }
     match ahead::usable(ctx.repo()?, &load_state(ctx)?, keys) {
-        Some(found) => quick(ctx, keys, opts, &found, since),
+        Some(found) => quick(ctx, keys, opts, &found, seen),
         None => Ok(None),
     }
 }
@@ -273,7 +273,7 @@ fn quick(
     keys: &[TaskKey],
     opts: &Options,
     found: &Ahead,
-    since: i64,
+    seen: &Seen,
 ) -> Result<Option<Outcome>, CliError> {
     let (repo, config) = (ctx.repo()?, ctx.config()?);
     let git = GitCli::cli(repo.root.clone());
@@ -296,7 +296,7 @@ fn quick(
     let items: Vec<&Item> = sorted.items.iter().collect();
     if items
         .iter()
-        .any(|i| halted(&state, &i.key, &i.sha, since).is_err())
+        .any(|i| halted(&state, &i.key, &i.sha, seen).is_err())
     {
         return Ok(None);
     }
@@ -409,7 +409,7 @@ fn finish(
 }
 
 /// fetch부터 검사까지 모두 하는 병합.
-fn full(ctx: &Ctx, keys: &[TaskKey], opts: &Options, since: i64) -> Result<Outcome, CliError> {
+fn full(ctx: &Ctx, keys: &[TaskKey], opts: &Options, seen: &Seen) -> Result<Outcome, CliError> {
     let (repo, config) = (ctx.repo()?, ctx.config()?);
     let git = GitCli::cli(repo.root.clone());
     let base = base_worktree(repo, &git, config)?;
@@ -477,7 +477,7 @@ fn full(ctx: &Ctx, keys: &[TaskKey], opts: &Options, since: i64) -> Result<Outco
             let state = load_state(ctx)?;
             let mut all = Vec::new();
             for (i, item) in items.iter().enumerate() {
-                match halted(&state, &item.key, &item.sha, since) {
+                match halted(&state, &item.key, &item.sha, seen) {
                     Ok(()) => all.push(i),
                     Err(e) => results.push(refusal(&item.key, &e)),
                 }
@@ -511,7 +511,7 @@ fn full(ctx: &Ctx, keys: &[TaskKey], opts: &Options, since: i64) -> Result<Outco
             let state = load_state(ctx)?;
             let stopped = |i: &usize| {
                 let item = &items[*i];
-                halted(&state, &item.key, &item.sha, since).is_err()
+                halted(&state, &item.key, &item.sha, seen).is_err()
             };
             if landed.iter().any(stopped) {
                 continue;

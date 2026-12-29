@@ -61,7 +61,7 @@
 | | `turns.jsonl` | `turns_path()` |
 | | `approval.json`(기본 브랜치 끝 커밋의 `[approval]`. `{"sha","policy"}`이고 끝이 바뀌면 다시 쓴다) | (`fullops::approval`) |
 | | `waiters/<run>.json` | `waiter_path(run)` |
-| | `merges/<작업 ID>.json`(배치·백그라운드 병합의 진행 기록), `.log`, `.lock`(도는 동안 잡고 있다. 설계 8.8절) | (`merge`) |
+| | `merges/<작업 ID>.json`(배치·백그라운드 병합의 진행 기록. `seen`은 부를 때 이미 있던 전체 보류와 열린 결정이다), `.log`, `.lock`(도는 동안 잡고 있다. 설계 8.8절) | (`merge`) |
 | | `integration.json`(통합 워크트리에서 이 레포의 검사가 도는가 `fit`과 거기서 통과한 적이 있는 명령 `proven`. 지우면 다시 정한다. 설계 8.8절) | (`merge`) |
 | | `checking.json`(기본 워크트리에서 검사하는 동안의 표시: `root`, `branch`, `at`. 설계 8.8절) | `Parked` |
 | | `integration.lock`(통합 워크트리를 쓰는 프로세스 하나), `ahead.json`(미리 검사한 통합 후보. 지우면 병합할 때 검사한다. 설계 8.8절), `ahead.log`, `ahead-<id>.stop`(있으면 그 검사를 멈춘다) | (`merge`) |

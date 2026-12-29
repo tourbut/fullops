@@ -124,7 +124,8 @@ pub(in crate::cmd) fn start(
         no_push: false,
         accept_lint: None,
     };
-    let job = launch(ctx, keys.to_vec(), &opts)?;
+    // 전체 보류도 열린 결정도 없는 것만 여기 온다: 판정한 뒤에 생긴 것은 모두 듣는다
+    let job = launch(ctx, keys.to_vec(), &opts, Seen::default())?;
     ctx.update_state(None, |state| {
         for c in state.completions.iter_mut().filter(|c| ids.contains(&c.id)) {
             c.extra.insert("auto_merge".into(), json!(job.id));

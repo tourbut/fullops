@@ -23,13 +23,15 @@ use fullops_core::layout;
 use fullops_core::memo;
 use fullops_core::messages::merge as msg;
 use fullops_core::model::{
-    AckBy, Completion, Decision, DecisionId, DecisionStatus, Derived, Dispatch, DispatchId,
+    AckBy, Completion, Decision, DecisionId, DecisionStatus, Derived, Dispatch, DispatchId, Hold,
     Landing, Need, NeedAction, RoleKind, Sha, State, TaskKey, ack_by, orca_wakes, path_text,
     same_path,
 };
 use fullops_ext::{Git, GitCli, MergeMode, MergeOutcome, Worktree};
 use lexopt::prelude::*;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -371,8 +373,41 @@ fn asked<'a>(
     })
 }
 
-/// 검사하는 동안 이 과제를 멈추게 한 일: 보류, 바뀐 보고, `since` 뒤에 건 전체 보류와 새로 연 결정. 넣기 바로 전에 지금의 기록으로 본다.
-fn halted(state: &State, key: &TaskKey, sha: &Sha, since: i64) -> Result<(), CliError> {
+/// 병합을 부를 때 이미 있던 전체 보류와 열린 결정. 과제마다 적고, 적지 않은 과제는 아무것도 없던 것으로 본다.
+/// 시각으로 가르지 않는다: 초 단위라 부르기 바로 전에 연 결정과 부른 뒤에 연 결정이 같은 시각일 수 있다.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Seen(BTreeMap<TaskKey, Before>);
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct Before {
+    decisions: Vec<DecisionId>,
+    gate: Option<Hold>,
+}
+
+impl Seen {
+    fn of(state: &State, keys: &[TaskKey]) -> Self {
+        let open = state.decisions.iter();
+        let open = open.filter(|d| d.status == DecisionStatus::Open);
+        let before = Before {
+            decisions: open.map(|d| d.id.clone()).collect(),
+            gate: state.merge_gate.clone(),
+        };
+        Self(keys.iter().map(|k| (k.clone(), before.clone())).collect())
+    }
+
+    pub fn now(ctx: &Ctx, keys: &[TaskKey]) -> Result<Self, CliError> {
+        Ok(Self::of(&load_state(ctx)?, keys))
+    }
+
+    /// 함께 넣을 다른 작업이 본 것을 더한다.
+    pub fn join(&mut self, other: &Self) {
+        self.0.extend(other.0.clone());
+    }
+}
+
+/// 검사하는 동안 이 과제를 멈추게 한 일: 보류, 바뀐 보고, `seen`에 없던 전체 보류와 결정. 넣기 바로 전에 지금의 기록으로 본다.
+fn halted(state: &State, key: &TaskKey, sha: &Sha, seen: &Seen) -> Result<(), CliError> {
+    let before = seen.0.get(key).cloned().unwrap_or_default();
     let k = key.as_str();
     let now = state.completions.iter().filter(|c| {
         c.key.as_ref() == Some(key) && c.sha.as_ref() == Some(sha) && c.landed_at.is_none()
@@ -386,10 +421,12 @@ fn halted(state: &State, key: &TaskKey, sha: &Sha, since: i64) -> Result<(), Cli
     if now.count() == 0 {
         return Err(refused("M-02", "changed", &[k]));
     }
-    if let Some(gate) = state.merge_gate.as_ref().filter(|g| g.at >= since) {
+    if let Some(gate) = &state.merge_gate
+        && before.gate.as_ref() != Some(gate)
+    {
         return Err(refused("M-02", "gate", &[k, &gate.reason]));
     }
-    if let Some(d) = asked(state, key, sha).find(|d| d.asked_at >= since) {
+    if let Some(d) = asked(state, key, sha).find(|d| !before.decisions.contains(&d.id)) {
         return Err(refused("M-02", "asked", &[k, d.id.as_str()]));
     }
     Ok(())
@@ -1155,7 +1192,10 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             accept_lint,
         };
         return match (background, &job) {
-            (true, _) => merge_jobs::start(ctx, keys, &opts),
+            (true, _) => {
+                let seen = Seen::now(ctx, &keys)?;
+                merge_jobs::start(ctx, keys, &opts, seen)
+            }
             (false, Some(_)) => merge_jobs::batch(ctx, keys, job, &opts),
             (false, None) => merge_jobs::several(ctx, keys, &opts, foreground),
         };
@@ -1167,7 +1207,8 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         && id.is_none()
         && accept_lint.is_none()
         && ctx.caller()?.actor.is_lead()
-        && let Some(exit) = merge_jobs::ready(ctx, std::slice::from_ref(&key))?
+        && let one = std::slice::from_ref(&key)
+        && let Some(exit) = merge_jobs::ready(ctx, one, &Seen::now(ctx, one)?)?
     {
         return Ok(exit);
     }
@@ -1178,7 +1219,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         ));
     }
     let (repo, config) = (ctx.repo()?, ctx.config()?);
-    let (k, since) = (key.as_str(), fullops_store::now());
+    let k = key.as_str();
 
     // M-01
     let caller = ctx.caller()?;
@@ -1187,6 +1228,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     }
     // M-02
     let state = load_state(ctx)?;
+    let seen = Seen::of(&state, std::slice::from_ref(&key));
     let completion = pick(&state, Some(&key), id.as_deref(), false)?;
     let Some(sha) = completion.sha.clone() else {
         return Err(refused("M-02", "nosha", &[completion.id.as_str()]));
@@ -1331,7 +1373,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                 no_push,
                 accept_lint,
             };
-            return merge_jobs::start(ctx, vec![key], &opts);
+            return merge_jobs::start(ctx, vec![key], &opts, seen);
         }
         // M-06
         if ours {
@@ -1405,7 +1447,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         lint = "ran";
     }
     // 검사하는 동안 건 보류와 새로 연 결정을 듣는다
-    if !merged && let Err(stop) = halted(&load_state(ctx)?, &key, &sha, since) {
+    if !merged && let Err(stop) = halted(&load_state(ctx)?, &key, &sha, &seen) {
         roll_back(&base, &head, rejoined.as_ref().unwrap_or(&before))?;
         return Err(stop);
     }

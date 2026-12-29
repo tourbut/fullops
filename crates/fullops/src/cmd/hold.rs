@@ -609,7 +609,8 @@ fn resume_all(ctx: &Ctx, merge: bool) -> Result<u8, CliError> {
             no_push: false,
             accept_lint: None,
         };
-        return super::merge_jobs::start(ctx, released, &opts);
+        let seen = super::merge::Seen::now(ctx, &released)?;
+        return super::merge_jobs::start(ctx, released, &opts, seen);
     }
     let next = match list.as_slice() {
         [] => "보류된 보고가 없습니다.".to_string(),

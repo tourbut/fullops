@@ -14,6 +14,18 @@ use fullops_testkit::{Sandbox, Setup, orca_shapes, run_scenario, scenario};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
+/// macOS와 Linux에는 `python3`만 있을 수 있다.
+const PYTHON: &str = if cfg!(windows) { "python" } else { "python3" };
+
+/// `tools/check.py`를 돌리는 lint 설정. `paths`가 없으면 적지 않는다.
+fn python_check(paths: Option<&str>) -> String {
+    let mut check = json!({ "name": "check", "run": [PYTHON, "tools/check.py"] });
+    if let Some(paths) = paths {
+        check["paths"] = json!([paths]);
+    }
+    json!({ "schema_version": 1, "commands": [check], "exclude": [], "rules": [] }).to_string()
+}
+
 struct World {
     sb: Sandbox,
     seq: u32,
@@ -2601,7 +2613,7 @@ fn grouped_merge_lints_once_and_drops_only_the_culprit() {
         log.display()
     );
     w.commit("lead", "tools/check.py", &script);
-    let lint = r#"{"schema_version":1,"commands":[{"name":"check","run":["python","tools/check.py"]}],"exclude":[],"rules":[]}"#;
+    let lint = &python_check(None);
     w.commit("lead", ".fullops/config/lint.json", lint);
     w.git("lead", &["push", "-q", "origin", "main"]);
     let runs = || std::fs::read_to_string(&log).map_or(0, |t| t.len());
@@ -2642,7 +2654,7 @@ fn a_heavy_merge_runs_behind_and_tells_the_lead_once() {
         gate.display()
     );
     w.commit("lead", "tools/check.py", &script);
-    let lint = r#"{"schema_version":1,"commands":[{"name":"check","run":["python","tools/check.py"]}],"exclude":[],"rules":[]}"#;
+    let lint = &python_check(None);
     w.commit("lead", ".fullops/config/lint.json", lint);
     w.git("lead", &["push", "-q", "origin", "main"]);
     let runs = || std::fs::read_to_string(&log).map_or(0, |t| t.len());
@@ -2732,7 +2744,7 @@ fn simple_reports_merge_in_order_and_a_failure_reaches_the_lead() {
         "tools/check.py",
         "import os,sys\nsys.exit(os.path.exists('src/bad.py'))\n",
     );
-    let lint = r#"{"schema_version":1,"commands":[{"name":"check","run":["python","tools/check.py"]}],"exclude":[],"rules":[]}"#;
+    let lint = &python_check(None);
     w.commit("lead", ".fullops/config/lint.json", lint);
     w.auto_merge();
     let a = w.briefed("A-1", BRIEF, &[("src/a.py", 3)]);
@@ -2951,7 +2963,7 @@ impl World {
             hold.display()
         );
         self.commit("lead", "tools/check.py", &script);
-        let lint = r#"{"schema_version":1,"commands":[{"name":"check","run":["python","tools/check.py"]}],"exclude":[],"rules":[]}"#;
+        let lint = &python_check(None);
         self.commit("lead", ".fullops/config/lint.json", lint);
         self.git("lead", &["push", "-q", "origin", "main"]);
         (log, hold)
@@ -3156,7 +3168,7 @@ fn a_landing_cut_off_before_the_push_is_resumed() {
     );
     std::fs::write(&stuck, "").unwrap();
     let wait = path_slash(&stuck);
-    w.sb.write(
+    write_hook(
         &hook,
         &format!("#!/bin/sh\nwhile [ -e '{wait}' ]; do sleep 0.1; done\nexit 1\n"),
     );
@@ -3188,10 +3200,20 @@ fn commit_hooks_still_run_when_the_check_was_made_ahead() {
     let (seen, folder) = (w.sb.path("hooked.txt"), w.repo().common_dir.join("hooks"));
     let path = path_slash(&seen);
     let hook = format!("#!/bin/sh\nprintf x >> '{path}'\n");
-    w.sb.write(&folder.join("pre-commit"), &hook);
+    write_hook(&folder.join("pre-commit"), &hook);
     expect(&w.cli(&["merge", "A-1", "A-2"]), 0, &["병합"]);
     assert_eq!((count(&log), count(&seen)), (1, 2));
     w.all_in(&["A-1", "A-2"], &shas);
+}
+
+/// git 후크를 둔다. Unix의 git은 실행 권한이 없는 후크를 부르지 않는다.
+fn write_hook(path: &std::path::Path, text: &str) {
+    std::fs::write(path, text).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
 }
 
 fn path_slash(path: &std::path::Path) -> String {
@@ -3255,7 +3277,7 @@ impl World {
             self.sb.path("scribble").display()
         );
         self.commit("lead", "tools/check.py", &script);
-        let lint = r#"{"schema_version":1,"commands":[{"name":"check","run":["python","tools/check.py"],"paths":["src/**"]}],"exclude":[],"rules":[]}"#;
+        let lint = &python_check(Some("src/**"));
         self.commit("lead", ".fullops/config/lint.json", lint);
         self.git("lead", &["push", "-q", "origin", "main"]);
         self.sb
@@ -3422,7 +3444,7 @@ fn a_changed_lock_file_sets_up_the_integration_worktree_again() {
     w.commit("lead", "tools/setup.py", &script);
     let path = w.lead().join(".fullops/fullops.toml");
     let text = std::fs::read_to_string(&path).unwrap();
-    let text = format!("{text}\n[integration]\nsetup = [\"python\", \"tools/setup.py\"]\n");
+    let text = format!("{text}\n[integration]\nsetup = [\"{PYTHON}\", \"tools/setup.py\"]\n");
     w.commit("lead", ".fullops/fullops.toml", &text);
     w.git("lead", &["push", "-q", "origin", "main"]);
     w.checked(&["A-1", "A-2"]);
@@ -3463,6 +3485,36 @@ fn a_hold_during_the_check_keeps_the_task_out() {
     let state = w.state();
     assert!(state.completions.iter().any(|c| c.hold.is_some()));
     assert_eq!(state.pending().count(), 1);
+}
+
+/// 병합을 부르기 전에 열린 결정은 새로 연 것으로 보지 않고, 부른 뒤에 연 것은 듣는다. 초 단위인 시각이 같거나 어긋나도 그렇다.
+#[test]
+fn only_a_decision_opened_after_the_merge_began_stops_it() {
+    let mut w = World::new();
+    w.no_terminals();
+    let (log, hold) = w.counted();
+    let known = w.task("A-1", &[("src/slow.py", 3)]);
+    let stopped = w.task("A-2", &[("src/A-2.py", 3)]);
+    let ask = |key: &str, at: i64| {
+        let ask = ["decision", "add", "--key", key, "--question", "넣을까요?"];
+        expect(&w.cli(&ask), 0, &[]);
+        w.edit(|s| s.decisions.last_mut().unwrap().asked_at = at);
+    };
+    let later = fullops_store::now() + 3600;
+    ask("A-1", later);
+    std::fs::write(&hold, "").unwrap();
+    expect(&w.as_lead(&["merge", "A-1", "A-2"]), 0, &["merge_"]);
+    until("검사 시작", || count(&log) == 1);
+    ask("A-2", 1);
+    std::fs::remove_file(&hold).unwrap();
+    until("병합", || w.online(&known));
+    until("알림", || w.told("A-1") == 1);
+    assert!(!w.contains(stopped.as_str(), "main"));
+
+    // 하나만 앞에서 병합할 때도 이미 열린 결정은 막지 않는다
+    w.edit(|s| s.decisions.last_mut().unwrap().asked_at = later);
+    expect(&w.cli(&["merge", "A-2"]), 0, &["병합"]);
+    assert!(w.online(&stopped));
 }
 
 /// 뒤에서 병합하는 동안 레포 전체를 보류하면 하나도 들어가지 않는다.
