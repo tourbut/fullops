@@ -78,6 +78,8 @@ fullops review prune",
         [--sha <SHA>] [--risk <위험>]... [--origin user|bot] [--allow <허용>]... [--repository <레포>]
 fullops decision add --approve \"<명령>\" [--standing [--days <일>]] [--sha <SHA>]
         배포·공개·삭제의 승인을 묻는 결정(T-21). 답은 `승인`이나 `거절`이다. --standing은 `*`(낱말 안)와 `**`(남은 낱말)를 쓴 꼴을 기한 동안 묻지 않는다
+fullops decision add --approve \"<명령>\" --approve \"<명령>\"... --undo \"<되돌리는 방법>\" [--sha <SHA>]
+        배포·공개를 다섯 개까지 묶어 한 번에 묻는다. 삭제이거나 삭제인지 분명하지 않은 것은 묶지 못한다. 승인 뒤 적힌 차례대로 `&&`로 이은 한 줄로 한 번 실행한다
 fullops decision answer <ID> --answer \"<답>\" [--by <사람>] [--via user|bot] [--sha <SHA>]
 fullops decision drop <ID> --reason \"<사유>\"
 fullops decision list [--open]",

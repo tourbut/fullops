@@ -1550,6 +1550,7 @@ fn merge_sweeps_old_records() {
             days: None,
             used_at: None,
             used_by: None,
+            bundle: None,
         };
         let mut refused = standing.clone();
         refused.id = DecisionId::from_number(5);

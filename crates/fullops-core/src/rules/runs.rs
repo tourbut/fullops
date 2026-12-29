@@ -58,7 +58,7 @@ const RUNNERS: [(&str, &str); 11] = [
     ("pipx", "run"),
 ];
 /// 값을 따로 받는 `ssh`의 짧은 옵션.
-const SSH_VALUED: &str = "bcDEeFIiJLlmOopQRSWw";
+pub(super) const SSH_VALUED: &str = "bcDEeFIiJLlmOopQRSWw";
 /// 값을 따로 받는 `RUNNERS`와 해석기의 옵션.
 const VALUED: [&str; 26] = [
     "--with",

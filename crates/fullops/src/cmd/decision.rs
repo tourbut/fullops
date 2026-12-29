@@ -7,7 +7,7 @@ use fullops_core::model::{
     State, TaskKey, Turn, TurnKind,
 };
 use fullops_core::rules::approval::{
-    Act, Approval, Gated, NO, STANDING_DAYS, TTL, YES, place, reach,
+    Act, Approval, Bundle, Gated, NO, Policy, STANDING_DAYS, TTL, YES, bundle, place, reach,
 };
 use fullops_ext::GitCli;
 use fullops_store::Repo;
@@ -171,30 +171,103 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     }
 }
 
-/// `--approve`의 명령에서 승인받을 일을 읽는다. hook(T-21)이 막는 글과 같은 글이 되어야 승인이 맞는다.
-fn wanted(ctx: &Ctx, command: &str) -> Result<Gated, CliError> {
-    let repo = ctx.repo()?;
-    let Some(policy) = crate::approval::current(repo, ctx.config()?) else {
-        return Err(refused("DC-05", "off", &[]));
-    };
+/// 읽으며 열어 본 스크립트(적힌 경로, 내용).
+type Scripts = Vec<(String, Option<String>)>;
+
+/// 명령 글에서 승인이 필요한 명령들. hook(T-21)이 막는 글과 같은 글이 되어야 승인이 맞는다.
+fn gated(repo: &Repo, policy: &Policy, command: &str) -> (Vec<Gated>, Scripts) {
+    let mut scripts = Vec::new();
     // 거절문의 글은 레포 루트 기준이다(`cd <폴더> &&`). 어느 폴더에서 붙여 넣어도 같은 글이 된다
     let at = |dir: &str| place(&repo.root, &repo.root, dir);
     // 거절문은 두 셸에 다 맞는 글을 준다. 경로는 이미 `/`다
-    let mut found = policy.gated(command, Dialect::Bash, &at, &mut |dir, path| {
-        let path = reach(&repo.root, dir, path)?;
-        fullops_store::read_text(&path).yes().flatten()
+    let found = policy.gated(command, Dialect::Bash, &at, &mut |dir, path| {
+        let file = reach(&repo.root, dir, path)?;
+        let text = fullops_store::read_text(&file).yes()?;
+        scripts.push((path.to_string(), text.clone()));
+        text
     });
+    (found, scripts)
+}
+
+/// `--approve` 하나에서 승인받을 일을 읽는다.
+fn wanted(repo: &Repo, policy: &Policy, command: &str) -> Result<(Gated, Scripts), CliError> {
+    let (mut found, scripts) = gated(repo, policy, command);
     match (found.pop(), found.is_empty()) {
-        (Some(only), true) if !only.open => Ok(only),
+        (Some(only), true) if !only.open => Ok((only, scripts)),
         (Some(only), true) => Err(refused("DC-05", "open", &[&only.key])),
         (Some(_), false) => Err(refused("DC-05", "many", &[])),
         (None, _) => Err(refused("DC-05", "free", &[command])),
     }
 }
 
+/// 여러 `--approve`를 묶은 승인과 그 카드의 글. 묶지 못하는 것이 하나라도 있으면 까닭과 함께 거절한다.
+fn bundled(
+    repo: &Repo,
+    policy: &Policy,
+    list: Vec<(Gated, Scripts)>,
+    undo: &str,
+) -> Result<(Approval, String), CliError> {
+    if list.len() > bundle::MOST {
+        return Err(refused("DC-05", "most", &[&bundle::MOST.to_string()]));
+    }
+    let apart = |(gated, scripts): &(Gated, Scripts)| {
+        let why = bundle::apart(gated, scripts)?;
+        Some(format!("`{}`: {why}", gated.key))
+    };
+    let mut why: Vec<String> = list.iter().filter_map(apart).collect();
+    let (found, scripts): (Vec<Gated>, Vec<Scripts>) = list.into_iter().unzip();
+    let steps: Vec<bundle::Step> = found
+        .iter()
+        .map(|g| bundle::Step {
+            acts: g.acts.clone(),
+            command: g.key.clone(),
+        })
+        .collect();
+    let keys: Vec<&str> = steps.iter().map(|s| s.command.as_str()).collect();
+    if why.is_empty() {
+        // 카드의 글대로 이었을 때 hook이 그 묶음으로 읽는지 미리 본다: 승인받고도 돌지 못하는 묶음을 묻지 않는다
+        let back = format!(
+            " && cd \"{}\" && ",
+            repo.root.to_string_lossy().replace('\\', "/")
+        );
+        let line = keys.join(&back);
+        let (again, _) = gated(repo, policy, &line);
+        if !bundle::chained(&line, Dialect::Bash, &again, &steps) {
+            why.push(
+                "같은 명령이 두 번 있거나, `&&`로 이은 한 줄로 읽히지 않는 글자가 있다".into(),
+            );
+        }
+    }
+    if !why.is_empty() {
+        return Err(refused("DC-05", "apart", &[&why.join("; ")]));
+    }
+    let mut acts: Vec<Act> = steps.iter().flat_map(|s| s.acts.clone()).collect();
+    acts.sort();
+    acts.dedup();
+    let rows = steps.iter().enumerate();
+    let rows = rows.map(|(at, s)| format!("{}. {}: `{}`", at + 1, Act::labels(&s.acts), s.command));
+    let card = format!(
+        "{}\n되돌리는 방법: {undo}\n적힌 차례대로 한 번씩만 돈다. 하나가 실패하면 뒤의 것은 멈추고 다시 묻는다",
+        rows.collect::<Vec<_>>().join("\n")
+    );
+    let approval = Approval {
+        acts,
+        command: keys.join("\n"),
+        days: None,
+        used_at: None,
+        used_by: None,
+        bundle: Some(Bundle {
+            scripts: bundle::digest(&scripts.concat()),
+            steps,
+            used_call: None,
+        }),
+    };
+    Ok((approval, card))
+}
+
 fn add(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let mut ask = Ask::default();
-    let (mut approve, mut standing, mut days) = (None, false, None);
+    let (mut approve, mut standing, mut days, mut undo) = (Vec::new(), false, None, None);
     while let Some(arg) = args.next()? {
         match arg {
             Long("question") => ask.question = value(&mut args)?,
@@ -206,14 +279,20 @@ fn add(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             Long("origin") => ask.origin = Some(origin(&value(&mut args)?)?),
             Long("allow") => ask.allow.push(value(&mut args)?),
             Long("repository") => ask.repository = Some(value(&mut args)?),
-            Long("approve") => approve = Some(value(&mut args)?),
+            Long("approve") => approve.push(value(&mut args)?),
+            Long("undo") => undo = Some(value(&mut args)?),
             Long("standing") => standing = true,
             Long("days") => days = Some(args.value()?.parse::<u32>()?),
             other => return Err(other.unexpected().into()),
         }
     }
     let limit = days.unwrap_or(STANDING_DAYS);
-    if (approve.is_none() && standing)
+    if (approve.len() < 2) != undo.is_none() || (standing && approve.len() > 1) {
+        return Err(CliError::Usage(
+            "`--approve`를 둘 이상 적어 묶으면 `--undo \"<되돌리는 방법>\"`을 함께 적습니다. `--undo`는 묶음에만, `--standing`은 명령 하나에만 씁니다.".into(),
+        ));
+    }
+    if (approve.is_empty() && standing)
         || (!standing && days.is_some())
         || !(1..=365).contains(&limit)
     {
@@ -221,41 +300,68 @@ fn add(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             "`--standing`은 `--approve`와, `--days <1~365>`는 `--standing`과 함께 씁니다.".into(),
         ));
     }
-    if let Some(command) = approve {
-        let gated = wanted(ctx, &command)?;
-        // 판도 커밋도 밝히지 않는 배포·공개는 지금 커밋에 묶는다
-        let outward = !standing && gated.acts != [Act::Delete];
-        if outward && ask.sha.is_none() && !gated.names_version() {
-            ask.sha = Some(sha(ctx, "HEAD")?);
+    if !approve.is_empty() {
+        let repo = ctx.repo()?;
+        let Some(policy) = crate::approval::current(repo, ctx.config()?) else {
+            return Err(refused("DC-05", "off", &[]));
+        };
+        let mut list = Vec::new();
+        for command in &approve {
+            list.push(wanted(repo, &policy, command)?);
         }
-        if ask.question.trim().is_empty() {
-            let pin = match &ask.sha {
-                Some(sha) => format!(" (커밋 {})", sha.short(7)),
-                None if outward => " (커밋에 묶지 않음)".into(),
-                None => String::new(),
+        let single = (list.len() == 1).then(|| list.pop()).flatten();
+        if let Some((gated, scripts)) = single {
+            // 판도 커밋도 밝히지 않는 배포·공개는 지금 커밋에 묶는다
+            let outward = !standing && gated.acts != [Act::Delete];
+            if outward && ask.sha.is_none() && !gated.names_version() {
+                ask.sha = Some(sha(ctx, "HEAD")?);
+            }
+            if ask.question.trim().is_empty() {
+                let pin = match &ask.sha {
+                    Some(sha) => format!(" (커밋 {})", sha.short(7)),
+                    None if outward => " (커밋에 묶지 않음)".into(),
+                    None => String::new(),
+                };
+                let apart = bundle::apart(&gated, &scripts).filter(|_| !standing);
+                ask.question = format!(
+                    "{} 승인: `{}`{}{}",
+                    Act::labels(&gated.acts),
+                    gated.key,
+                    pin,
+                    if standing {
+                        format!(", 앞으로 {limit}일 동안 묻지 않음")
+                    } else {
+                        apart.map_or(String::new(), |why| format!("\n따로 묻는 까닭: {why}"))
+                    }
+                );
+            }
+            ask.approval = Some(Approval {
+                acts: gated.acts,
+                command: gated.key,
+                days: standing.then_some(limit),
+                used_at: None,
+                used_by: None,
+                bundle: None,
+            });
+        } else {
+            let undo = undo.unwrap_or_default();
+            let (approval, card) = bundled(repo, &policy, list, &undo)?;
+            // 묶음은 언제나 커밋 하나에 묶는다
+            let sha = match ask.sha.take() {
+                Some(sha) => sha,
+                None => sha(ctx, "HEAD")?,
             };
-            ask.question = format!(
-                "{} 승인: `{}`{}{}",
-                Act::labels(&gated.acts),
-                gated.key,
-                pin,
-                if standing {
-                    format!(", 앞으로 {limit}일 동안 묻지 않음")
-                } else {
-                    String::new()
-                }
-            );
+            let title = match ask.question.trim() {
+                "" => format!("{} 묶음 승인", Act::labels(&approval.acts)),
+                text => text.to_string(),
+            };
+            ask.question = format!("{title} (커밋 {})\n{card}", sha.short(7));
+            ask.sha = Some(sha);
+            ask.approval = Some(approval);
         }
         if ask.options.is_empty() {
             ask.options = vec![YES.into(), NO.into()];
         }
-        ask.approval = Some(Approval {
-            acts: gated.acts,
-            command: gated.key,
-            days: standing.then_some(limit),
-            used_at: None,
-            used_by: None,
-        });
     }
     if ask.question.trim().is_empty() {
         return Err(CliError::Usage("--question이 필요합니다.".into()));

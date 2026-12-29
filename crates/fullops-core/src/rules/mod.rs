@@ -292,8 +292,8 @@ pub enum Effect {
     },
     /// 프롬프트 이벤트가 없는 호스트의 `prompt_fp`(설계 7.5절). 값은 사용자 입력의 sha256 앞 16자다.
     SetPromptFp(String),
-    /// T-21: 한 번 쓰는 승인을 쓴 것으로 적는다. 적지 못하면 그 호출을 막는다.
-    UseApproval(DecisionId),
+    /// T-21: 한 번 쓰는 승인을 이 도구 호출(ID)이 쓴 것으로 적는다. 적지 못하면 그 호출을 막는다.
+    UseApproval(DecisionId, Option<String>),
     /// T-16: 질문 카드의 질문마다 열린 결정으로 적는다. 키는 질문 글에서 알아낸 과제 키다.
     RecordCards(Vec<(Card, Option<TaskKey>)>),
 }
