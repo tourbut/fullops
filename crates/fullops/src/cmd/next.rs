@@ -10,6 +10,7 @@ use fullops_core::layout;
 use fullops_core::model::{
     Config, DecisionStatus, Dialect, DispatchRequest, Known, Purpose, RoleId, Stage, State, TaskKey,
 };
+use fullops_core::rules::approval::Policy;
 use fullops_ext::{Git, GitCli};
 use fullops_store::Repo;
 use serde_json::json;
@@ -46,13 +47,12 @@ const OUTWARD: [&str; 22] = [
 ];
 
 /// 지시서가 바깥에 닿는 일을 담았으면 걸린 낱말이나 명령.
-fn outward(repo: &Repo, config: &Config, text: &str) -> Option<String> {
+fn outward(policy: &Policy, text: &str) -> Option<String> {
     let low = text.to_lowercase();
     if let Some(word) = OUTWARD.iter().find(|w| low.contains(**w)) {
         return Some(word.to_string());
     }
     // `[approval]`이 승인을 요구하는 명령도 같다
-    let policy = crate::approval::current(repo, config).unwrap_or_default();
     let hit = |command: &&str| {
         let place = |dir: &str| dir.to_string();
         !policy
@@ -84,7 +84,10 @@ fn blocked(
     if let Some(k) = after.iter().find(landed) {
         return Ok(Some(format!("앞 과제 {k}가 병합되지 않았다")));
     }
-    if let Some(word) = outward(repo, config, text) {
+    let Some(policy) = crate::approval::certain(repo, config) else {
+        return Ok(Some("승인 정책(`[approval]`)을 읽지 못했다".into()));
+    };
+    if let Some(word) = outward(&policy, text) {
         return Ok(Some(format!("`{word}`가 들어 있어 lead가 직접 배정한다")));
     }
     if !done::has_todo(text) {

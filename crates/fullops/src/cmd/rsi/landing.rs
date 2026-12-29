@@ -164,7 +164,7 @@ pub(super) fn land_sha_cmd(ctx: &Ctx, now: i64, id: String, sha: &str) -> Result
         },
     )?;
     if let (Ok(key), Ok(sha)) = (TaskKey::new(&*id), fullops_core::model::Sha::new(&*c.sha)) {
-        super::super::hold::outside::record(ctx, &key, &sha)?;
+        super::super::hold::outside::record(ctx, &key, &sha, None)?;
     }
     let mut human = vec![format!(
         "{id}의 병합을 레저에 적었습니다: {}..{} ({note}: {} 게이트를 거쳤는지 하네스가 모릅니다). 범위 검사 위반 {}건.",
@@ -266,7 +266,7 @@ pub(super) struct TrunkCommit {
 }
 
 /// 글에 과제 키가 낱말로 있는가(`RSI-1`은 `RSI-11`과 다르다).
-pub(super) fn names(text: &str, id: &str) -> bool {
+pub(in crate::cmd) fn names(text: &str, id: &str) -> bool {
     text.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '-'))
         .any(|w| w == id)
 }

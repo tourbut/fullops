@@ -49,7 +49,17 @@ pub(in crate::cmd) fn sweep(ctx: &Ctx, git: &GitCli, run: &RunId) -> Result<Swep
         let Ok(completion) = pick(&state, Some(&key), None, false) else {
             continue;
         };
-        let Some(need) = needs_review(ctx, git, &key, &completion)? else {
+        let need = match needs_review(ctx, git, &key, &completion) {
+            Ok(need) => need,
+            // 한 과제를 판정하지 못해도 앞의 과제에 한 일은 알린다
+            Err(e) => {
+                let why = e.message();
+                out.notes
+                    .push(format!("{key}: 미리 가르지 못해 lead가 처리합니다({why})."));
+                continue;
+            }
+        };
+        let Some(need) = need else {
             if !auto {
                 continue;
             }
@@ -177,13 +187,7 @@ fn judge(
     if fullops_core::derive::last_failed(key, state).is_some() {
         return why("가장 늦은 보고가 실패다");
     }
-    let asked = state.decisions.iter().any(|d| {
-        d.status == DecisionStatus::Open
-            && (d.key.as_ref() == Some(key)
-                || d.sha.as_ref() == Some(sha)
-                || d.blocks.iter().any(|b| b == key.as_str()))
-    });
-    if asked {
+    if asked(state, key, sha).next().is_some() {
         return why("답을 기다리는 결정이 있다");
     }
     let working = |d: &Dispatch| &d.key == key && d.settled.is_none() && !d.is_reservation();
@@ -255,7 +259,9 @@ fn outward(
         return Ok(Some("지시서에 운영 배포 작업이 있다".into()));
     }
     let repo = ctx.repo()?;
-    let policy = crate::approval::current(repo, ctx.config()?).unwrap_or_default();
+    let Some(policy) = crate::approval::certain(repo, ctx.config()?) else {
+        return Ok(Some("승인 정책(`[approval]`)을 읽지 못했다".into()));
+    };
     let at = |dir: &str| place(&repo.root, &repo.root, dir);
     let mut read = |dir: &str, path: &str| {
         let path = reach(&repo.root, dir, path)?;

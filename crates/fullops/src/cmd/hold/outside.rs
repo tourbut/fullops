@@ -3,9 +3,19 @@
 use super::*;
 use fullops_core::model::ReviewNote;
 
-/// 그 과제가 `sha`로 기본 브랜치에 들어갔다고 적고 완료 기록 한 줄을 남긴다. 완료 보고가 있으면 그것을 닫고, 없으면 만든다.
-/// 도는 배정이 있으면 줄은 그 배정이 정산된 뒤에 남는다(`false`).
-pub(in crate::cmd) fn record(ctx: &Ctx, key: &TaskKey, sha: &Sha) -> Result<bool, CliError> {
+/// 병합을 기다리는 그 과제의 성공 보고인가.
+fn open(c: &Completion, key: &TaskKey) -> bool {
+    c.key.as_ref() == Some(key) && c.outcome == WorkOutcome::Succeeded && c.landed_at.is_none()
+}
+
+/// 그 과제가 `sha`로 기본 브랜치에 들어갔다고 적고 완료 기록 한 줄을 남긴다. 완료 보고가 있으면 닫고(`only`가 있으면 그것만), 없으면 만든다.
+/// 보고한 커밋이 다르면 `reported`에 남긴다. 도는 배정이나 남은 보고가 있으면 줄은 그것이 끝난 뒤에 남는다(`false`).
+pub(in crate::cmd) fn record(
+    ctx: &Ctx,
+    key: &TaskKey,
+    sha: &Sha,
+    only: Option<&MessageId>,
+) -> Result<bool, CliError> {
     let repo = ctx.repo()?;
     let role = fullops_store::read_route(repo, key)
         .yes()
@@ -16,15 +26,10 @@ pub(in crate::cmd) fn record(ctx: &Ctx, key: &TaskKey, sha: &Sha) -> Result<bool
     let now = fullops_store::now();
     let spent = super::super::spent::collect(&load_state(ctx)?, std::slice::from_ref(key));
     ctx.update_state(None, |state| {
-        let open = |c: &Completion| {
-            c.key.as_ref() == Some(key)
-                && c.outcome == WorkOutcome::Succeeded
-                && c.landed_at.is_none()
-        };
         let mut ids: Vec<MessageId> = state
             .completions
             .iter()
-            .filter(|c| open(c))
+            .filter(|c| open(c, key) && only.is_none_or(|id| &c.id == id))
             .map(|c| c.id.clone())
             .collect();
         if ids.is_empty() {
@@ -48,7 +53,9 @@ pub(in crate::cmd) fn record(ctx: &Ctx, key: &TaskKey, sha: &Sha) -> Result<bool
             ids.push(id.clone());
         }
         for c in state.completions.iter_mut().filter(|c| ids.contains(&c.id)) {
-            c.sha = Some(sha.clone());
+            if let Some(was) = c.sha.replace(sha.clone()).filter(|was| was != sha) {
+                c.extra.insert("reported_sha".into(), json!(was));
+            }
             c.sha_source = Some(ShaSource::Manual);
             c.extra.insert("outside".into(), json!(true));
         }
@@ -60,9 +67,19 @@ pub(in crate::cmd) fn record(ctx: &Ctx, key: &TaskKey, sha: &Sha) -> Result<bool
 }
 
 /// `fullops completion land <KEY> --sha <SHA>`: PR·squash·하위 에이전트로 들어가 완료 보고와 이어지지 않는 병합을 적는다.
-pub(super) fn land(ctx: &Ctx, key: &str, sha: &str, reason: &str) -> Result<u8, CliError> {
+/// 다른 과제의 커밋으로 보고를 닫지 않게, 키는 낱말로 찾고 보고한 커밋이 담겨 있지 않으면 사유를 받는다.
+pub(super) fn land(
+    ctx: &Ctx,
+    key: &str,
+    sha: &str,
+    reason: &str,
+    id: Option<&str>,
+) -> Result<u8, CliError> {
     let key = task_key(Some(key.into()))?;
     let (repo, config) = (ctx.repo()?, ctx.config()?);
+    if !by_lead(ctx)? {
+        return Err(refused("HD-02", "lead", &[]));
+    }
     let git = GitCli::cli(repo.root.clone());
     let sha = commit(&git, sha).ok_or_else(|| refused("HD-02", "sha", &[sha]))?;
     fetch(ctx, &git, config)?;
@@ -75,7 +92,7 @@ pub(super) fn land(ctx: &Ctx, key: &str, sha: &str, reason: &str) -> Result<u8, 
     }
     let argv = ["log", "-1", "--format=%B", sha.as_str()];
     let message = super::super::merge::git_in(&repo.root, &argv, Duration::from_secs(30));
-    if reason.trim().is_empty() && !message.stdout_text().contains(key.as_str()) {
+    if reason.trim().is_empty() && !super::super::rsi::names(&message.stdout_text(), key.as_str()) {
         return Err(refused("HD-02", "no_key", &[sha.short(12), key.as_str()]));
     }
     let lines = known(fullops_store::read_archive(repo), "완료 기록")?;
@@ -87,10 +104,31 @@ pub(super) fn land(ctx: &Ctx, key: &str, sha: &str, reason: &str) -> Result<u8, 
         );
         return Ok(EXIT_OK);
     }
-    let archived = record(ctx, &key, &sha)?;
+    let state = load_state(ctx)?;
+    let mut waiting: Vec<&Completion> =
+        state.completions.iter().filter(|c| open(c, &key)).collect();
+    if let Some(id) = id {
+        waiting.retain(|c| c.id.as_str() == id);
+        if waiting.is_empty() {
+            return Err(refused("HD-02", "unknown", &[id]));
+        }
+    }
+    if waiting.len() > 1 {
+        let ids: Vec<&str> = waiting.iter().map(|c| c.id.as_str()).collect();
+        return Err(refused("HD-02", "many", &[key.as_str(), &ids.join(", ")]));
+    }
+    let one = waiting.first();
+    if let Some(was) = one.and_then(|c| c.sha.as_ref())
+        && reason.trim().is_empty()
+        && git.is_ancestor(was.as_str(), sha.as_str()) != Known::Yes(true)
+    {
+        let args = [sha.short(12), key.as_str(), was.short(12)];
+        return Err(refused("HD-02", "differs", &args));
+    }
+    let archived = record(ctx, &key, &sha, one.map(|c| &c.id))?;
     let when = match archived {
         true => "완료 기록에 한 줄을 남겼습니다",
-        false => "도는 배정이 끝나면 완료 기록에 남습니다",
+        false => "도는 배정과 남은 완료 보고가 끝나면 완료 기록에 남습니다",
     };
     ctx.print(
         &format!(

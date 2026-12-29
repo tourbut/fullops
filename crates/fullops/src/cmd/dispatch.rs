@@ -348,6 +348,7 @@ fn repeat_note(
 }
 
 pub fn run(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
+    super::merge_jobs::sweep(ctx);
     let mut words = args.clone();
     if words.next()? == Some(Long("next")) {
         let mut only = None;

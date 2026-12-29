@@ -9,6 +9,7 @@ mod host_claude;
 mod host_codex;
 mod host_grok;
 
+use crate::cmd::merge_jobs;
 use fullops_core::messages;
 use fullops_core::model::{
     Caps, Dialect, EditOp, EventKind, HookInput, HostId, Intent, RuleTrace, SessionId, ToolCall,
@@ -577,6 +578,10 @@ fn handle(args: &HookArgs, started: Instant) -> Result<(), &'static str> {
     // S-04는 배포본·실행본을 복사하고 해시를 잰다. 등록 타임아웃(SessionStart 10초) 안에서 기한을 늘린다
     if scene.self_install {
         DEADLINE_MS.store(SELF_INSTALL_DEADLINE_MS, Ordering::Relaxed);
+    }
+    // 뒤에서 도는 병합이 죽었으면 그 보고를 통합 대기로 돌려놓고 lead에게 알린다: 다른 명령이 없어도 턴 끝에서 안다
+    if input.event == EventKind::Stop && merge_jobs::marks(&repo, |_| true) {
+        merge_jobs::reap(&repo, Duration::from_secs(5));
     }
     let mut facts = facts_real::RealFacts::new(repo, host, &input, root);
     let Outcome {

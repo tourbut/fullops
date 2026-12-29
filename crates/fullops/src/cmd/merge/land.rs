@@ -165,12 +165,7 @@ impl Move {
             .map_err(|e| CliError::External(format!("기본 워크트리를 옮기지 못했습니다({e}).")))?;
         // 커밋에 담겼으니 lead 쪽 사본을 치운다. 미추적으로 남으면 M-11이 lead 체크아웃에 기본 브랜치를 반영하지 못한다
         if !moved.is_empty() {
-            for path in &moved {
-                let _ = std::fs::remove_file(lead.join(path));
-            }
-            let mut argv = vec!["checkout", "--quiet", "--"];
-            argv.extend(moved.iter().map(String::as_str));
-            let _ = git_in(lead, &argv, Duration::from_secs(30));
+            clear(lead, &moved);
         }
         Ok(Self {
             before: l.facts.head.clone(),
@@ -181,12 +176,7 @@ impl Move {
 
     /// 옮기기 전으로 되돌린다. 기본 브랜치가 그사이 또 움직였으면 손대지 않는다.
     pub fn undo(self, base: &GitCli) -> Result<(), CliError> {
-        if known(base.rev_parse("HEAD"), "기본 브랜치 tip")? != self.last {
-            return Err(CliError::External(
-                "push하지 못한 사이 기본 브랜치가 움직여 되돌리지 않았습니다. 다시 실행하면 push부터 이어서 합니다.".into(),
-            ));
-        }
-        base.reset_keep(&base.repo_root, self.before.as_str())?;
+        roll_back(base, &self.last, &self.before)?;
         for (path, text) in self.files {
             if let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir)?;

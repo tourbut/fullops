@@ -3238,3 +3238,484 @@ fn a_check_ahead_does_not_stand_in_for_the_review() {
         "{files}"
     );
 }
+
+// 통합 워크트리에서는 돌지 않는 검사, 검사하는 동안의 변경, 끝까지 가지 못한 작업
+
+const LEAD: [(&str, &str); 1] = [("ORCA_AGENT_SESSION_ID", "lead-session")];
+
+impl World {
+    /// 기본 워크트리에만 있는 의존성(`deps/`)이 있어야 도는 검사. 돈 횟수를 적고 `hold`가 없어질 때까지 기다린다.
+    /// `src/one.py`와 `src/two.py`가 함께 있으면 실패하고, `scribble`이 있으면 그 전에 `src/one.py`를 고친다.
+    fn needs_deps(&self) -> (PathBuf, PathBuf) {
+        let (log, hold) = (self.sb.path("lint-runs.txt"), self.sb.path("hold"));
+        let script = format!(
+            "import os,sys,time\nif not os.path.exists('deps'): sys.exit(1)\nopen(r'{}','a').write('x')\nend=time.time()+60\nwhile os.path.exists(r'{}') and time.time()<end: time.sleep(0.05)\nboth=os.path.exists('src/one.py') and os.path.exists('src/two.py')\nif both and os.path.exists(r'{}'): open('src/one.py','a').write('#\\n')\nsys.exit(both)\n",
+            log.display(),
+            hold.display(),
+            self.sb.path("scribble").display()
+        );
+        self.commit("lead", "tools/check.py", &script);
+        let lint = r#"{"schema_version":1,"commands":[{"name":"check","run":["python","tools/check.py"],"paths":["src/**"]}],"exclude":[],"rules":[]}"#;
+        self.commit("lead", ".fullops/config/lint.json", lint);
+        self.git("lead", &["push", "-q", "origin", "main"]);
+        self.sb
+            .write(&self.repo().common_dir.join("info/exclude"), "deps/\n");
+        self.sb.write(&self.lead().join("deps/ok"), "");
+        (log, hold)
+    }
+
+    fn tip(&self) -> String {
+        self.git("lead", &["rev-parse", "main"])
+    }
+
+    fn online(&self, key: &Sha) -> bool {
+        self.contains(key.as_str(), "origin/main")
+    }
+
+    /// lead 세션에서 부른다: 검사가 오래 도는 병합은 뒤로 간다.
+    fn as_lead(&self, args: &[&str]) -> fullops_testkit::Run {
+        self.sb.fullops(&self.lead(), args, &LEAD, b"")
+    }
+
+    fn told(&self, word: &str) -> usize {
+        let calls = self.sb.orca_calls().into_iter().map(|c| c.to_string());
+        calls
+            .filter(|c| c.contains("merge_ready") && c.contains(word))
+            .count()
+    }
+}
+
+/// 기본 워크트리에서 검사하다 끊겨도 기본 브랜치는 검사 전 그대로다. 다시 부르면 다시 검사하고, 함께 넣으면 깨지는 것은 들어가지 않는다.
+#[test]
+fn a_check_cut_off_in_the_base_worktree_lands_nothing_unchecked() {
+    let mut w = World::new();
+    let (log, hold) = w.needs_deps();
+    let one = w.task("A-1", &[("src/one.py", 3)]);
+    let two = w.task("A-2", &[("src/two.py", 3)]);
+    std::fs::write(&hold, "").unwrap();
+    let before = w.tip();
+    let mut merge = w.sb.command(fullops_testkit::bin("fullops"), &w.lead());
+    merge.args(["merge", "A-1", "A-2"]);
+    merge
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let mut merge = merge.spawn().unwrap();
+    until("검사 시작", || count(&log) == 1);
+    let during = w.tip();
+    merge.kill().unwrap();
+    merge.wait().unwrap();
+    std::fs::remove_file(&hold).unwrap();
+    assert_eq!(during, before, "검사하는 동안 기본 브랜치가 움직였다");
+    // 남은 하위 검사가 끝나기를 기다린다
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    // 끊긴 채로도 lead의 자리는 그대로다
+    expect(&w.cli(&["status"]), 0, &["lead"]);
+    let run = w.cli(&["merge", "A-1", "A-2"]);
+    expect(&run, 2, &["A-2: 검사 실패(뺌) M-07"]);
+    assert!(count(&log) > 1);
+    assert!(w.online(&one) && !w.online(&two));
+    assert_eq!(w.git("lead", &["branch", "--show-current"]), "main");
+    assert_eq!(w.git("lead", &["status", "--porcelain"]), "");
+}
+
+/// 검사가 추적 파일을 고쳐 기본 브랜치로 돌아오지 못하면 멈춰 알린다. 치운 뒤 다시 불러도 실패한 것은 들어가지 않는다.
+#[test]
+fn a_check_that_edits_files_stops_and_lands_nothing() {
+    let mut w = World::new();
+    w.needs_deps();
+    let scribble = w.sb.path("scribble");
+    std::fs::write(&scribble, "").unwrap();
+    let one = w.task("A-1", &[("src/one.py", 3)]);
+    let two = w.task("A-2", &[("src/two.py", 3)]);
+    let before = w.tip();
+    expect(&w.cli(&["merge", "A-1", "A-2"]), 4, &["src/one.py"]);
+    assert_eq!(w.tip(), before);
+    // 고친 파일은 그대로 두었다. 치우기 전에는 다시 불러도 손대지 않는다
+    let edited = || {
+        std::fs::read_to_string(w.lead().join("src/one.py"))
+            .unwrap()
+            .contains('#')
+    };
+    assert!(edited());
+    expect(&w.cli(&["merge", "A-1", "A-2"]), 4, &["src/one.py"]);
+    assert!(edited() && w.tip() == before);
+    w.git("lead", &["checkout", "-q", "--", "src/one.py"]);
+    std::fs::remove_file(&scribble).unwrap();
+    expect(&w.cli(&["merge", "A-1", "A-2"]), 2, &["A-2: 검사 실패"]);
+    assert!(w.online(&one) && !w.online(&two));
+}
+
+/// 검사하는 동안 기본 워크트리에서 한 커밋과 쓰던 파일은 건드리지 않는다. 멈춰 알리고, 옮긴 뒤 다시 부르면 함께 검사해 넣는다.
+#[test]
+fn work_done_during_the_check_is_kept_and_told() {
+    let mut w = World::new();
+    let (log, hold) = w.needs_deps();
+    let shas = [
+        w.task("A-1", &[("src/a.py", 3)]),
+        w.task("A-2", &[("src/b.py", 3)]),
+    ];
+    let before = w.tip();
+    let during = |act: &dyn Fn()| {
+        std::fs::write(&hold, "").unwrap();
+        let from = count(&log);
+        std::thread::scope(|s| {
+            let merge = s.spawn(|| w.cli(&["merge", "A-1", "A-2"]));
+            until("검사 시작", || count(&log) == from + 1);
+            act();
+            std::fs::remove_file(&hold).unwrap();
+            merge.join().unwrap()
+        })
+    };
+    let run = during(&|| {
+        w.commit("lead", "notes.md", "회의 기록\n");
+    });
+    let mine = w.git("lead", &["rev-parse", "HEAD"]);
+    expect(&run, 4, &["커밋", &mine[..7]]);
+    assert_eq!(w.tip(), before);
+    assert!(w.lead().join("notes.md").exists());
+    // 옮기기 전에는 다시 불러도 그대로 둔다
+    expect(&w.cli(&["merge", "A-1", "A-2"]), 4, &[&mine[..7]]);
+    assert_eq!(w.git("lead", &["rev-parse", "HEAD"]), mine);
+    w.git("lead", &["switch", "-q", "main"]);
+    w.git("lead", &["cherry-pick", &mine]);
+    // 커밋하지 않은 새 파일은 병합을 막지도, 지워지지도 않는다
+    let run = during(&|| w.sb.write(&w.lead().join("draft.txt"), "쓰던 글\n"));
+    expect(&run, 0, &["병합"]);
+    let draft = std::fs::read_to_string(w.lead().join("draft.txt"));
+    assert_eq!(draft.unwrap(), "쓰던 글\n");
+    assert!(w.online(&shas[0]) && w.online(&shas[1]));
+    assert!(
+        w.git("lead", &["ls-tree", "--name-only", "origin/main"])
+            .contains("notes.md")
+    );
+}
+
+/// 검사 명령이 하나도 돌지 않은 통과는 통합 워크트리를 쓸 수 있다는 증거가 아니다. 그 뒤의 코드 과제를 탓하지 않는다.
+#[test]
+fn a_pass_without_a_check_does_not_prove_the_integration_worktree() {
+    let mut w = World::new();
+    let (log, _) = w.needs_deps();
+    let docs = ["D-1", "D-2"].map(|k| w.task(k, &[(&format!("docs/{k}.md"), 3)]));
+    expect(&w.cli(&["merge", "D-1", "D-2"]), 0, &["병합"]);
+    assert_eq!(count(&log), 0);
+    // 미리 하는 검사도 과제를 탓하지 않는다
+    let code = ["A-1", "A-2"].map(|k| w.task(k, &[(&format!("src/{k}.py"), 3)]));
+    expect(&w.cli(&["merge", "--ahead"]), 0, &[]);
+    assert_ne!(w.ahead().map(|a| a["passed"].clone()), Some(json!(false)));
+    expect(&w.cli(&["merge", "A-1", "A-2"]), 0, &["병합"]);
+    assert!(docs.iter().chain(&code).all(|sha| w.online(sha)));
+    // 돌지 않는 곳인 것을 알았으니 다음부터는 바로 기본 워크트리에서 한 번만 검사한다
+    let from = count(&log);
+    let more = ["B-1", "B-2"].map(|k| w.task(k, &[(&format!("src/{k}.py"), 3)]));
+    expect(&w.cli(&["merge", "B-1", "B-2"]), 0, &["병합"]);
+    assert_eq!(count(&log), from + 1);
+    assert!(more.iter().all(|sha| w.online(sha)));
+}
+
+/// 의존성 잠금 파일이 바뀌면 통합 워크트리를 다시 준비한다.
+#[test]
+fn a_changed_lock_file_sets_up_the_integration_worktree_again() {
+    let mut w = World::new();
+    w.counted();
+    let log = w.sb.path("setup-runs.txt");
+    let script = format!("open(r'{}','a').write('x')\n", log.display());
+    w.commit("lead", "tools/setup.py", &script);
+    let path = w.lead().join(".fullops/fullops.toml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let text = format!("{text}\n[integration]\nsetup = [\"python\", \"tools/setup.py\"]\n");
+    w.commit("lead", ".fullops/fullops.toml", &text);
+    w.git("lead", &["push", "-q", "origin", "main"]);
+    w.checked(&["A-1", "A-2"]);
+    assert_eq!(count(&log), 1);
+    w.task("B-1", &[("src/b.py", 3), ("bun.lock", 2)]);
+    expect(&w.cli(&["merge", "--ahead"]), 0, &[]);
+    assert_eq!(count(&log), 2);
+}
+
+/// 뒤에서 검사하는 동안 건 보류와 새로 연 결정은 듣는다. 그 과제만 빼고 나머지는 다시 검사해 넣는다.
+#[test]
+fn a_hold_during_the_check_keeps_the_task_out() {
+    let mut w = World::new();
+    w.no_terminals();
+    let (log, hold) = w.counted();
+    let slow = w.task("A-1", &[("src/slow.py", 3)]);
+    let asked = w.task("A-2", &[("src/A-2.py", 3)]);
+    let free = w.task("A-3", &[("src/A-3.py", 3)]);
+    std::fs::write(&hold, "").unwrap();
+    expect(&w.as_lead(&["merge", "A-1", "A-2", "A-3"]), 0, &["merge_"]);
+    until("검사 시작", || count(&log) == 1);
+    let why = [
+        "--reason",
+        "다시 본다",
+        "--owner",
+        "lead",
+        "--resume",
+        "내일",
+    ];
+    let run = w.cli(&[&["hold", "A-1"][..], &why].concat());
+    expect(&run, 0, &["뒤에서 도는 병합"]);
+    let ask = ["decision", "add", "--key", "A-2", "--question", "넣을까요?"];
+    expect(&w.cli(&ask), 0, &[]);
+    std::fs::remove_file(&hold).unwrap();
+    until("병합", || w.online(&free));
+    until("알림", || w.told("A-1") == 1);
+    assert!(!w.contains(slow.as_str(), "main") && !w.contains(asked.as_str(), "main"));
+    let state = w.state();
+    assert!(state.completions.iter().any(|c| c.hold.is_some()));
+    assert_eq!(state.pending().count(), 1);
+}
+
+/// 뒤에서 병합하는 동안 레포 전체를 보류하면 하나도 들어가지 않는다.
+#[test]
+fn holding_everything_during_the_check_lands_nothing() {
+    let mut w = World::new();
+    w.no_terminals();
+    let (log, hold) = w.counted();
+    w.auto_merge();
+    w.briefed("A-1", BRIEF, &[("src/slow.py", 3)]);
+    w.briefed("A-2", BRIEF, &[("src/A-2.py", 3)]);
+    std::fs::write(&hold, "").unwrap();
+    let before = w.tip();
+    expect(&w.wait(), 0, &["뒤에서 병합한다"]);
+    until("검사 시작", || count(&log) == 1);
+    let why = ["--reason", "릴리스", "--owner", "lead", "--resume", "내일"];
+    let run = w.cli(&[&["hold", "--all"][..], &why].concat());
+    expect(&run, 0, &["뒤에서 도는 병합"]);
+    std::fs::remove_file(&hold).unwrap();
+    until("알림", || w.told("보류") == 1);
+    assert_eq!((w.tip(), w.state().pending().count()), (before, 0));
+}
+
+/// 뒤에서 도는 병합이 죽으면 다음에 도는 명령이나 종료 hook이 알아보고 lead에게 한 번 알린다. 과제는 다시 넣을 수 있다.
+#[test]
+fn a_dead_merge_job_is_told_once_and_can_run_again() {
+    let mut w = World::new();
+    w.no_terminals();
+    let sha = w.task("A-1", &[("src/a.py", 3)]);
+    // 도는 작업의 기록과 그 작업이 잡은 잠금
+    let folder = w.repo().shared().join("merges");
+    let job = |id: &str| {
+        let now = fullops_store::now();
+        fullops_store::write_json(
+            &folder.join(format!("{id}.json")),
+            &json!({ "id": id, "keys": ["A-1"], "started_at": now, "finished_at": null, "notify": "orca_session_id:lead-session", "plain": true }),
+        )
+        .unwrap();
+        w.edit(|s| {
+            for c in &mut s.completions {
+                c.extra.insert("merging".into(), json!(now));
+            }
+        });
+        let lock = folder.join(format!("{id}.lock"));
+        fullops_store::lock::acquire(&lock, CLI_WAIT).unwrap()
+    };
+    let alive = job("merge_1");
+    expect(&w.cli(&["merge", "--status"]), 0, &["진행 중(남은 1건)"]);
+    expect(
+        &w.as_lead(&["merge", "A-1", "--background"]),
+        1,
+        &["이미 진행 중"],
+    );
+    assert_eq!(w.told("A-1"), 0);
+    drop(alive);
+    expect(&w.cli(&["status"]), 0, &["merge_1", "A-1"]);
+    assert_eq!(w.told("A-1"), 1);
+    let run = w.cli(&["merge", "--status"]);
+    expect(&run, 0, &["끊겼다"]);
+    assert!(!run.stdout.contains("진행 중"), "{}", run.stdout);
+    assert_eq!(w.told("A-1"), 1);
+
+    // 아무 명령도 없이 lead가 턴을 끝낼 때
+    drop(job("merge_2"));
+    w.hook("lead", "SessionStart", json!({ "source": "startup" }));
+    let stop = w.hook("lead", "Stop", json!({ "stop_hook_active": false }));
+    assert!(stop.to_string().contains("A-1"), "{stop}");
+    assert_eq!(w.told("A-1"), 2);
+    expect(&w.cli(&["merge", "A-1"]), 0, &[]);
+    assert!(w.online(&sha));
+}
+
+/// 원격과 합친 커밋은 검사하기 전에 기본 브랜치에 남지 않는다. 막힌 과제만 있으면 기본 브랜치는 그대로다.
+#[test]
+fn a_join_with_the_remote_is_not_left_unchecked() {
+    let mut w = World::new();
+    let (log, hold) = w.counted();
+    let origin = w.sb.root.join("origin.git");
+    let origin = origin.to_string_lossy();
+    w.sb.git_ok(&w.sb.root, &["clone", "-q", &origin, "other"]);
+    let slow = w.task("A-1", &[("src/slow.py", 3)]);
+    let bad = w.task("A-2", &[("src/bad.py", 3)]);
+    // 로컬에 push하지 않은 커밋이 있고 원격이 먼저 나아갔다
+    w.commit("lead", "src/local.py", "print(1)\n");
+    let theirs = w.commit("other", "src/other.py", "print(2)\n");
+    w.git("other", &["push", "-q", "origin", "main"]);
+    let before = w.tip();
+    let online = [("FULLOPS_OFFLINE", "0")];
+    std::fs::write(&hold, "").unwrap();
+    let args = ["merge", "A-1", "A-2"];
+    std::thread::scope(|s| {
+        let merge = s.spawn(|| w.sb.fullops(&w.lead(), &args, &online, b""));
+        until("검사 시작", || count(&log) == 1);
+        let during = w.tip();
+        let why = ["--reason", "다시", "--owner", "lead", "--resume", "내일"];
+        let held = w.cli(&[&["hold", "A-1"][..], &why].concat());
+        std::fs::remove_file(&hold).unwrap();
+        let run = merge.join().unwrap();
+        assert_eq!(during, before, "검사하기 전에 기본 브랜치가 움직였다");
+        expect(&held, 0, &[]);
+        expect(&run, 2, &["A-2: 검사 실패"]);
+    });
+    assert_eq!(w.tip(), before);
+    w.cli(&["resume", "A-1"]);
+    let run = w.sb.fullops(&w.lead(), &args, &online, b"");
+    expect(&run, 2, &["A-1: 병합", "A-2: 검사 실패"]);
+    assert!(w.online(&slow) && w.online(&theirs) && !w.online(&bad));
+    assert_eq!(w.git("lead", &["status", "--porcelain"]), "");
+}
+
+/// 기록 없이 기본 브랜치에 들어와 있고 원격에 없는 과제는, 언제 검사했는지 모르면 원격에 없는 커밋을 모두 다시 검사한 뒤에만 push한다.
+#[test]
+fn unpushed_work_of_unknown_origin_is_checked_before_the_push() {
+    let mut w = World::new();
+    let (log, _) = w.counted();
+    let one = w.task("A-1", &[("src/a.py", 3)]);
+    let two = w.task("A-2", &[("src/bad.py", 3)]);
+    for sha in [&one, &two] {
+        w.git("lead", &["merge", "-q", "--no-edit", sha.as_str()]);
+    }
+    let mine = w.commit("lead", "notes.md", "회의 기록\n");
+    let run = w.cli(&["merge", "A-1", "A-2"]);
+    expect(&run, 2, &["A-1: 검사 실패(뺌) M-07", "그대로 두었습니다"]);
+    assert!(count(&log) > 0 && !w.online(&one) && !w.online(&two));
+    // 남의 커밋은 그대로 있다
+    assert_eq!(w.tip(), mine.to_string());
+    w.git("lead", &["rm", "-q", "src/bad.py"]);
+    w.git("lead", &["commit", "-q", "-m", "고침"]);
+    expect(&w.cli(&["merge", "A-1", "A-2"]), 0, &["병합"]);
+    assert!(w.online(&one) && w.online(&mine));
+}
+
+/// 병합을 손으로 적을 때는 바로 그 과제의 커밋이어야 한다. 비슷한 키, 담기지 않은 보고, 여러 보고는 스스로 정하지 않는다.
+#[test]
+fn landing_by_hand_closes_only_the_named_report() {
+    let mut w = World::new();
+    let one = w.briefed("A-1", BRIEF, &[("src/one.py", 3)]);
+    let base = w.tip();
+    let on_main = |text: &str| {
+        w.git("lead", &["commit", "-q", "--allow-empty", "-m", text]);
+        w.git("lead", &["push", "-q", "origin", "main"]);
+        w.tip()
+    };
+    let land = |sha: &str, more: &[&str]| {
+        w.cli(&[&["completion", "land", "A-1", "--sha", sha][..], more].concat())
+    };
+    let other = on_main("A-10 끝");
+    expect(&land(&other, &[]), 2, &["FullOps[HD-02]", "A-1"]);
+    // 키는 맞지만 보고한 커밋이 담겨 있지 않다
+    let squash = on_main("A-1 끝");
+    expect(
+        &land(&squash, &[]),
+        2,
+        &["FullOps[HD-02]", &one.as_str()[..7]],
+    );
+    // lead만 적는다
+    let why = ["--reason", "PR #7"];
+    let args = [&["completion", "land", "A-1", "--sha", &squash][..], &why].concat();
+    w.git("dev", &["checkout", "-q", "-B", "fullops/dev", &base]);
+    expect(&w.sb.cli(&w.dev(), &args), 2, &["FullOps[HD-02]", "lead"]);
+    assert_eq!(w.state().pending().count(), 1);
+
+    let two = w.briefed("A-1", BRIEF, &[("src/two.py", 3)]);
+    let last = w.state().completions.last().unwrap().id.to_string();
+    expect(&w.cli(&args), 2, &["--completion", &last]);
+    let run = w.cli(&[&args[..], &["--completion", &last]].concat());
+    expect(&run, 0, &[]);
+    let state = w.state();
+    let left: Vec<_> = state.pending().filter_map(|c| c.sha.clone()).collect();
+    assert_eq!(left, [one.clone()]);
+    let first = state.completions[0].id.to_string();
+    let run = w.cli(&[&args[..], &["--completion", &first]].concat());
+    expect(&run, 0, &["한 줄을 남겼습니다"]);
+    // 보고한 커밋도 기록에 남는다
+    let lines = w.archive();
+    assert_eq!((lines.len(), &lines[0]["sha"]), (1, &json!(squash)));
+    let was = lines[0]["reported"].to_string();
+    assert!(
+        was.contains(one.as_str()) && was.contains(two.as_str()),
+        "{was}"
+    );
+}
+
+/// 묶음 리뷰도 그 안의 과제를 구현한 세션에는 배정하지 않는다(D-06). 표시하기 전에 끊긴 묶음은 기다리지 않는다.
+#[test]
+fn a_batch_review_never_goes_to_an_implementer() {
+    let mut w = World::new();
+    w.auto_review();
+    w.running("B-1");
+    w.task("A-1", &[("src/a.py", 400)]);
+    expect(&w.cli(&["merge", "A-1"]), 0, &[]);
+    w.finish("B-1");
+    w.task("B-1", &[("src/b.py", 450)]);
+    expect(&w.cli(&["merge", "B-1"]), 0, &["REVIEW-BATCH-1"]);
+    let head = w.batch("REVIEW-BATCH-1")["head"].clone();
+    let send = |terminal: &str| {
+        let mut args = vec!["dispatch", "REVIEW-BATCH-1", "--purpose", "review"];
+        args.extend(["--sha", head.as_str().unwrap(), "--terminal", terminal]);
+        w.cli(&args).stderr
+    };
+    let state = w.state();
+    for d in state.dispatches.iter().filter(|d| d.reported.is_some()) {
+        let told = send(d.terminal.as_deref().unwrap());
+        assert!(told.contains("구현한 세션과 다른 세션"), "{told}");
+    }
+    assert!(!send("term_other").contains("구현한 세션과 다른 세션"));
+
+    // 묶음을 다 열지 못하고 끊겼다
+    w.edit(|s| {
+        for c in &mut s.completions {
+            if let Some(batch) = c.hold.as_mut().and_then(|h| h.extra.get_mut("batch")) {
+                batch.as_object_mut().unwrap().remove("key");
+            }
+        }
+    });
+    expect(&w.cli(&["merge", "A-1", "--alone"]), 2, &["FullOps[M-04]"]);
+}
+
+/// lead가 기본 워크트리 밖에서 일해도, 병합 기록에 담긴 리뷰 기록의 사본을 치우면 추적되던 파일은 제자리로 돌아온다.
+#[test]
+fn moved_review_records_leave_the_lead_checkout_clean() {
+    let mut w = World::under_coordinator();
+    let shas = ["A-1", "A-2"].map(|k| w.task(k, &[(&format!("src/{k}.py"), 3)]));
+    let old = ".fullops/tasks/A-1/reviews/old/note.md";
+    w.commit("coor", old, "앞선 리뷰\n");
+    w.git("lead", &["merge", "-q", "--no-edit", "fullops/coor"]);
+    w.git("lead", &["push", "-q", "origin", "main"]);
+    // 추적되는 기록을 고쳤고 새 기록이 더해졌다
+    w.sb.write(&w.lead().join(old), "앞선 리뷰, 덧붙임\n");
+    let new = w.lead().join(".fullops/tasks/A-1/reviews/new/note.md");
+    w.sb.write(&new, "새 리뷰\n");
+    w.no_terminals();
+    expect(&w.cli(&["merge", "A-1", "A-2"]), 0, &["병합"]);
+    assert!(shas.iter().all(|sha| w.online(sha)));
+    let left = w.git("coor", &["status", "--porcelain"]);
+    assert!(!left.contains("reviews"), "{left}");
+    let text = std::fs::read_to_string(w.lead().join(old)).unwrap();
+    assert!(text.contains("덧붙임"));
+}
+
+/// 승인 정책을 읽지 못하면 스스로 병합하지 않고 lead에게 준다.
+#[test]
+fn an_unreadable_approval_policy_goes_to_the_lead() {
+    let mut w = World::new();
+    w.auto_merge();
+    let origin = w.sb.root.join("origin.git");
+    let origin = origin.to_string_lossy();
+    let sha = w.briefed("A-1", BRIEF, &[("src/a.py", 3)]);
+    w.sb.git_ok(&w.sb.root, &["clone", "-q", &origin, "other"]);
+    w.commit("other", ".fullops/fullops.toml", "[approval\n");
+    w.git("other", &["push", "-q", "origin", "main"]);
+    w.git("lead", &["fetch", "-q", "origin"]);
+    let _ = std::fs::remove_file(w.repo().shared().join("approval.json"));
+    expect(&w.wait(), 0, &["A-1: 자동 병합하지 않습니다", "승인"]);
+    assert!(!w.contains(sha.as_str(), "main"));
+}

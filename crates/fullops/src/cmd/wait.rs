@@ -761,6 +761,8 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                 Err(e) => ctx.note(&format!("보고를 미리 가르지 못했다: {}", e.message())),
             }
         }
+        // 죽은 병합의 보고는 이 자리에서 다시 통합 대기로 돌아온다
+        merge_jobs::sweep(ctx);
         // 7. 반환 판단
         let now = fullops_store::read_state(repo).yes().unwrap_or_default();
         let job = swept
@@ -906,7 +908,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     human.extend(swept.notes.iter().map(|n| format!("알림: {n}")));
     if let Some(job) = &merged {
         human.push(match job.finished_at {
-            Some(_) => format!("자동 병합 결과: {}", merge_jobs::results(job)),
+            Some(_) => format!("자동 병합 결과: {}", merge_jobs::results_text(job)),
             None => {
                 let keys: Vec<&str> = job.keys.iter().map(TaskKey::as_str).collect();
                 format!(

@@ -172,10 +172,18 @@ pub(super) fn gate(
             let bound = |d: &Decision| review::asks_review(d, c.sha);
             state.decisions.iter().any(bound)
         };
+        // 보고에 표시하기 전에 끊긴 묶음은 아무도 리뷰하지 않는다: 기다리지 않고 새로 리뷰한다
+        let marked = |batch: &TaskKey| {
+            let of = |c: &Completion| c.gathered().and_then(|g| g.key);
+            state
+                .completions
+                .iter()
+                .any(|c| of(c).as_ref() == Some(batch))
+        };
         let gathers = match evidence {
-            Evidence::Batched(_) => return Ok(Gated::Wait),
+            Evidence::Batched(batch) if marked(&batch) => return Ok(Gated::Wait),
             Evidence::Recheck => !c.alone,
-            Evidence::None => {
+            Evidence::None | Evidence::Batched(_) => {
                 !c.alone && !asked() && review::batch::gathers(state, git, c.key, &need)
             }
             _ => false,
@@ -234,16 +242,116 @@ pub(super) fn gathered(
 }
 
 /// 기본 워크트리에 커밋을 넣는 동안의 잠금. `dispatch`의 준비 커밋과 병합이 서로의 커밋을 되돌리지 않게 한다.
+/// 앞선 검사가 끊겨 기본 워크트리가 검사하던 커밋에 남아 있으면 먼저 기본 브랜치로 되돌린다.
 pub(super) fn landing_lock(
     repo: &fullops_store::Repo,
     wait: Duration,
 ) -> Result<fullops_store::LockGuard, CliError> {
-    fullops_store::lock::acquire(&repo.shared().join("landing.lock"), wait).map_err(|e| match e {
-        fullops_store::StoreError::LockBusy => CliError::External(
-            "기본 워크트리에서 다른 병합의 검사가 도는 중입니다. 끝난 뒤 다시 실행합니다.".into(),
-        ),
-        other => other.into(),
+    let guard = fullops_store::lock::acquire(&repo.shared().join("landing.lock"), wait).map_err(
+        |e| match e {
+            fullops_store::StoreError::LockBusy => CliError::External(
+                "기본 워크트리에서 다른 병합의 검사가 도는 중입니다. 끝난 뒤 다시 실행합니다."
+                    .into(),
+            ),
+            other => other.into(),
+        },
+    )?;
+    come_back(repo)?;
+    Ok(guard)
+}
+
+/// 검사하느라 떼어 둔 기본 워크트리를 기본 브랜치로 되돌린다. 이미 브랜치에 있으면 표시만 지우고 `false`다.
+/// 그 사이에 생긴 커밋이나 함께 옮길 수 없는 변경이 있으면 아무것도 건드리지 않고 멈춰 알린다.
+fn come_back(repo: &fullops_store::Repo) -> Result<bool, CliError> {
+    let Some(parked) = fullops_store::parked(repo) else {
+        return Ok(false);
+    };
+    let (root, branch) = (&parked.root, &parked.branch);
+    let here = fullops_store::discover(root).ok().flatten();
+    let forget = || std::fs::remove_file(repo.parked_path());
+    let at = match here.map(|r| fullops_store::raw_head(&r)) {
+        Some(Ok(fullops_core::model::HeadRef::Detached(at))) => at,
+        Some(Err(e)) => return Err(e.into()),
+        Some(Ok(_)) | None => {
+            forget()?;
+            return Ok(false);
+        }
+    };
+    let path = path_text(root);
+    if at != parked.at {
+        return Err(CliError::External(format!(
+            "검사하는 동안 기본 워크트리({path})에 다른 커밋이 생겼습니다({}). 그 커밋과 `{branch}`는 건드리지 않았고 병합하지 않았습니다. 남길 커밋이면 `git switch {branch}` 뒤 `git cherry-pick {}..{at}`으로 옮기고, 아니면 `git switch {branch}`만 한 뒤 다시 실행합니다.",
+            at.short(7),
+            parked.at.short(12)
+        )));
+    }
+    let out = git_in(
+        root,
+        &["checkout", "--quiet", branch, "--"],
+        Duration::from_secs(300),
+    );
+    if !out.ok() {
+        let left = GitCli::cli(root.clone()).status(None).yes();
+        let left: Vec<String> = left.into_iter().flatten().map(|e| e.path).take(5).collect();
+        let why = out.stderr_text();
+        return Err(CliError::External(format!(
+            "검사하는 동안 기본 워크트리({path})의 파일이 바뀌어 `{branch}`로 돌아오지 못했습니다({}). 그 변경과 `{branch}`는 건드리지 않았고 병합하지 않았습니다. 커밋하지 않고 치운 뒤 다시 실행합니다. {}",
+            left.join(", "),
+            why.lines().next().unwrap_or_default()
+        )));
+    }
+    forget()?;
+    Ok(true)
+}
+
+/// 기본 브랜치를 `to`로 되돌린다. 끝이 이 명령이 만든 `ours`가 아니면 그 사이에 누가 커밋한 것이라 손대지 않는다.
+fn roll_back(base: &GitCli, ours: &Sha, to: &Sha) -> Result<(), CliError> {
+    let now = known(base.rev_parse("HEAD"), "기본 브랜치 tip")?;
+    if &now != ours {
+        return Err(CliError::External(format!(
+            "그 사이 기본 브랜치에 다른 커밋({})이 생겨 되돌리지 않았습니다. 다시 실행하면 원격에 없는 커밋을 모두 다시 검사합니다.",
+            now.short(7)
+        )));
+    }
+    Ok(base.reset_keep(&base.repo_root, to.as_str())?)
+}
+
+/// 그 과제에 답을 기다리는 결정.
+fn asked<'a>(
+    state: &'a State,
+    key: &'a TaskKey,
+    sha: &'a Sha,
+) -> impl Iterator<Item = &'a Decision> {
+    state.decisions.iter().filter(move |d| {
+        d.status == DecisionStatus::Open
+            && (d.key.as_ref() == Some(key)
+                || d.sha.as_ref() == Some(sha)
+                || d.blocks.iter().any(|b| b == key.as_str()))
     })
+}
+
+/// 검사하는 동안 이 과제를 멈추게 한 일: 보류, 바뀐 보고, `since` 뒤에 건 전체 보류와 새로 연 결정. 넣기 바로 전에 지금의 기록으로 본다.
+fn halted(state: &State, key: &TaskKey, sha: &Sha, since: i64) -> Result<(), CliError> {
+    let k = key.as_str();
+    let now = state.completions.iter().filter(|c| {
+        c.key.as_ref() == Some(key) && c.sha.as_ref() == Some(sha) && c.landed_at.is_none()
+    });
+    if now
+        .clone()
+        .any(|c| c.hold.is_some() && c.gathered().is_none())
+    {
+        return Err(refused("M-02", "held", &[k]));
+    }
+    if now.count() == 0 {
+        return Err(refused("M-02", "changed", &[k]));
+    }
+    if let Some(gate) = state.merge_gate.as_ref().filter(|g| g.at >= since) {
+        return Err(refused("M-02", "gate", &[k, &gate.reason]));
+    }
+    if let Some(d) = asked(state, key, sha).find(|d| d.asked_at >= since) {
+        return Err(refused("M-02", "asked", &[k, d.id.as_str()]));
+    }
+    Ok(())
 }
 
 /// lint 결과에 닿지 않는 `.fullops/` 기록 파일인가: `PLANS.md`, 인박스, RSI 기록, 과제 폴더 바로 아래 파일(회차 기록·route·요청).
@@ -314,14 +422,14 @@ fn run_lint(base: &Path, from: &Sha, env: &[(&str, &str)]) -> Result<(), String>
 
 /// 병합 뒤 lint의 실패가 실행 환경뿐인가(LINT-ENV): 오류는 없고 시작하지 못한 명령만 있다. 기본 워크트리의 `lint/result.json`을 읽는다.
 fn env_only(base: &Path) -> bool {
-    let result = fullops_store::discover(base)
-        .ok()
-        .flatten()
-        .and_then(|repo| {
-            let bytes = std::fs::read(repo.lint_dir().join("result.json")).ok()?;
-            serde_json::from_slice::<fullops_core::model::LintResult>(&bytes).ok()
-        });
-    result.is_some_and(|r| r.errors == 0 && r.unrunnable > 0)
+    lint_result(base).is_some_and(|r| r.errors == 0 && r.unrunnable > 0)
+}
+
+/// 그 워크트리에서 마지막으로 끝난 lint의 결과.
+fn lint_result(base: &Path) -> Option<fullops_core::model::LintResult> {
+    let repo = fullops_store::discover(base).ok().flatten()?;
+    let bytes = std::fs::read(repo.lint_dir().join("result.json")).ok()?;
+    serde_json::from_slice(&bytes).ok()
 }
 
 /// 이스케이프되지 않은 `|`의 자리.
@@ -569,7 +677,7 @@ fn record(
             if from.is_file() {
                 std::fs::create_dir_all(to.parent().unwrap_or(&base.repo_root))?;
                 std::fs::copy(&from, &to)?;
-                moved.push(from);
+                moved.push(entry.path);
             }
         }
     }
@@ -586,7 +694,7 @@ fn record(
                 if from.is_file() {
                     std::fs::create_dir_all(to.parent().unwrap_or(&base.repo_root))?;
                     std::fs::copy(&from, &to)?;
-                    moved.push(from);
+                    moved.push(entry.path);
                 }
             }
         }
@@ -598,13 +706,20 @@ fn record(
     // 커밋에 담겼으니 lead 쪽 사본을 치운다. 미추적으로 남으면 M-11이 lead 체크아웃에 기본 브랜치를 반영하지 못한다.
     // 추적되던 파일은 lead 브랜치의 것으로 되돌려 두고 동기화가 새 글을 가져온다
     if !moved.is_empty() {
-        for from in &moved {
-            let _ = std::fs::remove_file(from);
-        }
-        let argv = ["checkout", "--quiet", "--", reviews.as_str()];
-        let _ = git_in(lead, &argv, Duration::from_secs(30));
+        clear(lead, &moved);
     }
     Ok(())
+}
+
+/// 커밋에 담긴 리뷰 기록의 사본을 lead 체크아웃에서 치운다. 추적되던 파일은 그 브랜치의 글로 되돌린다.
+fn clear(lead: &Path, copies: &[String]) {
+    for path in copies {
+        let _ = std::fs::remove_file(lead.join(path));
+    }
+    // 추적하지 않던 파일은 건너뛰고 나머지를 꺼낸다
+    let mut argv = vec!["checkout-index", "--force", "--quiet", "--index", "--"];
+    argv.extend(copies.iter().map(String::as_str));
+    let _ = git_in(lead, &argv, Duration::from_secs(30));
 }
 
 /// 충돌한 채 남은 파일.
@@ -619,14 +734,13 @@ fn unmerged(base: &GitCli) -> String {
     conflicted.map(|e| e.path).collect::<Vec<_>>().join(", ")
 }
 
-/// M-03: 기본 워크트리가 깨끗한지 보고 원격의 변경을 받는다. 원격이 먼저 나아가 통합 기준 ref를 합쳤으면 합치기 전의 로컬 tip을 돌려준다.
-fn prepare(
+/// M-03: 기본 워크트리가 깨끗한지 보고 원격의 변경을 받는다. 로컬에 push하지 못한 커밋이 있는데 원격이 먼저 나아갔으면 `true`다.
+fn catch_up(
     ctx: &Ctx,
     git: &GitCli,
     base: &GitCli,
     config: &fullops_core::model::Config,
-    k: &str,
-) -> Result<Option<Sha>, CliError> {
+) -> Result<bool, CliError> {
     let (base_root, upstream) = (base.repo_root.clone(), config.base_ref());
     // 기록 경로의 미커밋 변경(리뷰 파일, PLANS.md)은 병합 기록 커밋이 담으므로 더러운 것으로 세지 않는다
     let dirty: Vec<String> = known(base.status(None), "기본 워크트리 상태")?
@@ -640,28 +754,31 @@ fn prepare(
         return Err(refused("M-03", "dirty", &[&path, &dirty.join(", ")]));
     }
     fetch(ctx, git, config)?;
-    if config.remote.is_some()
-        && git.rev_parse(&upstream).yes().is_some()
-        && let Err(e) = base.merge(&base_root, &upstream, MergeMode::FfOnly)
-    {
-        // 로컬에 push하지 못한 커밋이 있는데 원격이 먼저 나아갔다: 통합 기준 ref를 병합해 잇는다
-        let local = known(base.rev_parse("HEAD"), "기본 브랜치 tip")?;
-        match base.merge(&base_root, &upstream, MergeMode::NoEdit) {
-            Ok(MergeOutcome::Done) => return Ok(Some(local)),
-            Ok(MergeOutcome::Conflict) => {
-                return Err(CliError::Human {
-                    decision: None,
-                    message: msg::human("M-03", "diverged", &[k, &upstream, &unmerged(base)]),
-                });
-            }
-            Err(_) => {
-                return Err(CliError::External(format!(
-                    "기본 브랜치를 {upstream}로 fast-forward하지 못했습니다: {e}"
-                )));
-            }
-        }
+    if config.remote.is_none() || git.rev_parse(&upstream).yes().is_none() {
+        return Ok(false);
     }
-    Ok(None)
+    let Err(e) = base.merge(&base_root, &upstream, MergeMode::FfOnly) else {
+        return Ok(false);
+    };
+    let ahead = |a: &str, b: &str| known(git.is_ancestor(a, b), "조상 관계");
+    let local = format!("refs/heads/{}", config.base);
+    if ahead(&local, &upstream)? {
+        return Err(CliError::External(format!(
+            "기본 브랜치를 {upstream}로 fast-forward하지 못했습니다: {e}"
+        )));
+    }
+    Ok(!ahead(&upstream, &local)?)
+}
+
+/// 원격이 먼저 나아갔으면 기본 워크트리에서 통합 기준 ref를 병합해 잇는다. 충돌하면 병합을 남기고 사람에게 묻는다.
+fn rejoin(base: &GitCli, upstream: &str, k: &str) -> Result<(), CliError> {
+    match base.merge(&base.repo_root, upstream, MergeMode::NoEdit)? {
+        MergeOutcome::Done => Ok(()),
+        MergeOutcome::Conflict => Err(CliError::Human {
+            decision: None,
+            message: msg::human("M-03", "diverged", &[k, upstream, &unmerged(base)]),
+        }),
+    }
 }
 
 /// 이 커밋들이 모두 통합 기준 ref에 들어 있는가. 하나라도 아니거나 읽지 못하면 거짓이다.
@@ -981,7 +1098,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         ));
     }
     let (repo, config) = (ctx.repo()?, ctx.config()?);
-    let k = key.as_str();
+    let (k, since) = (key.as_str(), fullops_store::now());
 
     // M-01
     let caller = ctx.caller()?;
@@ -1050,8 +1167,9 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                 rejoined = Some(local);
             }
         }
-    } else {
-        rejoined = prepare(ctx, &git, &base, config, k)?;
+    } else if catch_up(ctx, &git, &base, config)? {
+        rejoined = Some(known(base.rev_parse("HEAD"), "기본 브랜치 tip")?);
+        rejoin(&base, &upstream, k)?;
     }
 
     let before = known(base.rev_parse("HEAD"), "기본 브랜치 tip")?;
@@ -1093,7 +1211,14 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             alone,
             need: None,
         };
-        match gate(ctx, &git, &state, &worktrees, &candidate)? {
+        let gated = gate(ctx, &git, &state, &worktrees, &candidate);
+        // 넣지 않으면 원격과 합친 커밋도 남기지 않는다: 아직 검사하지 않았다
+        if let Some(local) = &rejoined
+            && !matches!(gated, Ok(Gated::Pass { .. }))
+        {
+            roll_back(&base, &before, local)?;
+        }
+        match gated? {
             Gated::Pass {
                 body: lines,
                 map: m,
@@ -1144,15 +1269,16 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     };
     let mut lint = "reused";
     // 병합 전 tip: 이번에 병합했으면 그때의 HEAD, 다시 실행이면 병합 커밋의 첫 부모.
-    // 원격의 변경을 합쳤으면 push할 전부(통합 기준 ref부터)를 다시 본다
-    let pre = match (&rejoined, merged) {
-        (Some(_), _) => git.rev_parse(&upstream).yes(),
-        _ if recorded || landed => None,
-        (None, false) => Some(before.clone()),
+    // 원격의 변경을 합쳤거나 언제 들어왔는지 모르면 push할 전부(통합 기준 ref부터)를 다시 본다
+    let (pre, back) = match (&rejoined, merged) {
+        (Some(local), _) => (git.rev_parse(&upstream).yes(), Some(local.clone())),
+        _ if recorded || landed => (None, None),
+        (None, false) => (Some(before.clone()), Some(before.clone())),
         (None, true) if base.rev_parse("HEAD^2").yes().as_ref() == Some(&sha) => {
-            base.rev_parse("HEAD^1").yes()
+            let first = base.rev_parse("HEAD^1").yes();
+            (first.clone(), first)
         }
-        (None, true) => None,
+        (None, true) => (git.rev_parse(&upstream).yes(), None),
     };
     let tree = |rev: &str| base.rev_parse(&format!("{rev}^{{tree}}")).yes();
     // worker가 통과한 트리와 `.fullops/`의 기록 파일만 다르면 그 lint 결과를 그대로 쓴다. 확인하지 못하면 다시 돈다
@@ -1169,8 +1295,11 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             if env_only(&base_wt) {
                 return Err(refused("M-07", "env", &[k, &tail]));
             }
-            let back = rejoined.as_ref().unwrap_or(&pre);
-            base.reset_keep(&base_wt, back.as_str())?;
+            // 이 명령이 넣은 것이 아니면 되돌릴 자리를 모른다: 그대로 두고 push하지 않는다
+            let Some(back) = &back else {
+                return Err(refused("M-07", "kept", &[k, &config.base, &tail]));
+            };
+            roll_back(&base, &head, back)?;
             return Err(refused(
                 "M-07",
                 "",
@@ -1178,6 +1307,11 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             ));
         }
         lint = "ran";
+    }
+    // 검사하는 동안 건 보류와 새로 연 결정을 듣는다
+    if !merged && let Err(stop) = halted(&load_state(ctx)?, &key, &sha, since) {
+        roll_back(&base, &head, rejoined.as_ref().unwrap_or(&before))?;
+        return Err(stop);
     }
     if !recorded {
         body.push(

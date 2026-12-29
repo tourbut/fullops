@@ -38,8 +38,8 @@ mod view;
 
 use brake::*;
 use dream::*;
-pub(super) use landing::already_landed;
 use landing::*;
+pub(super) use landing::{already_landed, names};
 use ledger::*;
 pub(super) use record::land_waiting;
 use record::*;

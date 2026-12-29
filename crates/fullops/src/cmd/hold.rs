@@ -311,6 +311,9 @@ pub(crate) fn archive_done(
             direct: last.direct,
             failed: failed_at(state, &key),
             outside: last.extra.contains_key("outside"),
+            reported: succeeded()
+                .filter_map(|c| Sha::new(c.extra.get("reported_sha")?.as_str()?).ok())
+                .collect(),
             reviews: state
                 .tasks
                 .get(&key)
@@ -457,6 +460,7 @@ fn hold(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         }
     }
     let picked = pick(&state, key.as_ref(), id.as_deref(), false)?;
+    let running = running_merge(&[&picked], now);
     ctx.update_state(None, |state| {
         let open = |c: &&mut Completion| c.id == picked.id;
         if let Some(completion) = state.completions.iter_mut().find(open) {
@@ -480,11 +484,22 @@ fn hold(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             id = picked.id
         ),
     };
+    let human = format!("{human}{running}");
     ctx.print(
         &human,
         json!({ "key": key, "completion": picked.id, "held": true }),
     );
     Ok(EXIT_OK)
+}
+
+/// 보류한 보고를 뒤에서 병합하는 중이면 덧붙일 글.
+fn running_merge(held: &[&Completion], now: i64) -> &'static str {
+    match held.iter().any(|c| c.merging(now)) {
+        true => {
+            ". 뒤에서 도는 병합이 이 보고를 검사하고 있다. 넣기 바로 전에 보류를 보고 뺀다. 이미 넣는 중이었으면 들어갈 수 있으니 병합 결과의 알림으로 확인한다"
+        }
+        false => "",
+    }
 }
 
 /// 그 과제의 아직 정산되지 않은 배정 가운데 `which`인 것의 ID.
@@ -494,16 +509,20 @@ fn running(state: &State, key: &TaskKey, which: impl Fn(&Dispatch) -> bool) -> V
     ids.collect()
 }
 
-/// 도는 배정을 멈춰 둔다. X-03이 이 기록을 보고 worker를 막지 않으므로 lead만 적는다.
-fn hold_running(ctx: &Ctx, key: &TaskKey, ids: &[DispatchId], hold: Hold) -> Result<u8, CliError> {
-    // 워크트리로 가른 좌석만으로는 lead 체크아웃으로 옮겨 가 부른 worker를 모른다: 터미널도 본다
+/// lead가 불렀는가. 워크트리로 가른 좌석만으로는 lead 체크아웃으로 옮겨 가 부른 worker를 모른다: 터미널도 본다.
+fn by_lead(ctx: &Ctx) -> Result<bool, CliError> {
     let mine =
         ["ORCA_AGENT_SESSION_ID", "ORCA_TERMINAL_HANDLE"].map(|name| std::env::var(name).ok());
     let worker = load_state(ctx)?
         .dispatches
         .iter()
         .any(|d| d.settled.is_none() && d.terminal.is_some() && mine.contains(&d.terminal));
-    if worker || !ctx.caller()?.actor.is_lead() {
+    Ok(!worker && ctx.caller()?.actor.is_lead())
+}
+
+/// 도는 배정을 멈춰 둔다. X-03이 이 기록을 보고 worker를 막지 않으므로 lead만 적는다.
+fn hold_running(ctx: &Ctx, key: &TaskKey, ids: &[DispatchId], hold: Hold) -> Result<u8, CliError> {
+    if !by_lead(ctx)? {
         return Err(refused("HD-01", "lead", &[key.as_str()]));
     }
     ctx.update_state(None, |state| {
@@ -544,19 +563,21 @@ fn new_hold(reason: &str, owner: &str, resume: &str, at: i64) -> Result<Hold, Cl
 fn hold_all(ctx: &Ctx, reason: String, owner: String, resume: String) -> Result<u8, CliError> {
     let now = fullops_store::now();
     let gate = new_hold(&reason, &owner, &resume, now)?;
-    let held = ctx.update_state(None, |state| {
+    let (held, running) = ctx.update_state(None, |state| {
         let mut held = Vec::new();
+        let pending: Vec<&Completion> = state.pending().collect();
+        let running = running_merge(&pending, now);
         for c in state.completions.iter_mut().filter(|c| c.is_pending()) {
             c.hold = Some(gate.clone());
             held.push(c.id.clone());
         }
         ack(state, now, |m| held.contains(&m.id));
         state.merge_gate = Some(gate.clone());
-        held
+        (held, running)
     })?;
     ctx.print(
         &format!(
-            "병합 보류: {reason} (담당 {owner}, 재개 조건 {resume}). 지금 보류한 보고 {}건. 이후 자동 병합도 이 사유로 보류한다. 해제와 한꺼번에 병합은 `fullops resume --all --merge`",
+            "병합 보류: {reason} (담당 {owner}, 재개 조건 {resume}). 지금 보류한 보고 {}건. 이후 자동 병합도 이 사유로 보류한다. 해제와 한꺼번에 병합은 `fullops resume --all --merge`{running}",
             held.len()
         ),
         json!({ "held": held, "gate": true }),
@@ -709,6 +730,7 @@ fn settle(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
 fn completion(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let (mut words, mut key) = (Vec::new(), None);
     let (mut how, mut reason, mut decision, mut land) = (None, String::new(), None, None);
+    let mut report = None;
     while let Some(arg) = args.next()? {
         match arg {
             Long("key") => key = Some(task_key(Some(value(&mut args)?))?),
@@ -716,6 +738,7 @@ fn completion(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             Long("reason") => reason = value(&mut args)?,
             Long("decision") => decision = Some(value(&mut args)?),
             Long("sha") => land = Some(value(&mut args)?),
+            Long("completion") => report = Some(value(&mut args)?),
             Value(v) => words.push(v.string()?),
             other => return Err(other.unexpected().into()),
         }
@@ -728,11 +751,11 @@ fn completion(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     if let ([verb, key], Some(sha)) = (words.as_slice(), &land)
         && verb == "land"
     {
-        return outside::land(ctx, key, sha, &reason);
+        return outside::land(ctx, key, sha, &reason, report.as_deref());
     }
     let [verb, id, rev] = words.as_slice() else {
         return Err(CliError::Usage(
-            "사용법: fullops completion set-sha <메시지 ID> <SHA> [--key <KEY>] | fullops completion close <메시지 ID> --as abandoned|superseded --reason \"<사유>\" [--decision <ID>] | fullops completion land <KEY> --sha <기본 브랜치의 커밋> [--reason \"<사유>\"]".into(),
+            "사용법: fullops completion set-sha <메시지 ID> <SHA> [--key <KEY>] | fullops completion close <메시지 ID> --as abandoned|superseded --reason \"<사유>\" [--decision <ID>] | fullops completion land <KEY> --sha <기본 브랜치의 커밋> [--completion <메시지 ID>] [--reason \"<사유>\"]".into(),
         ));
     };
     if verb != "set-sha" {

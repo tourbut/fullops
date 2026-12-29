@@ -375,8 +375,17 @@ pub fn check_dispatch(req: &DispatchRequest, facts: &mut dyn Facts) -> Vec<Refus
                 }
             }
         }
-        let implementer =
-            |d: &Dispatch| d.key == req.key && d.is_work() && d.counts() && d.terminal.is_some();
+        // 묶음이면 그 안의 과제를 구현한 세션 모두다
+        let inside: Vec<&TaskKey> = state
+            .completions
+            .iter()
+            .filter(|c| c.gathered().and_then(|g| g.key).as_ref() == Some(&req.key))
+            .filter_map(|c| c.key.as_ref())
+            .chain([&req.key])
+            .collect();
+        let implementer = |d: &Dispatch| {
+            inside.contains(&&d.key) && d.is_work() && d.counts() && d.terminal.is_some()
+        };
         if req.terminal.is_some()
             && state
                 .dispatches

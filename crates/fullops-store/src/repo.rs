@@ -1,7 +1,8 @@
 //! 활성 레포 찾기와 파일 자리(설계 6.1~6.3절, 7.1절 3번). git 프로세스를 띄우지 않는다.
 
 use fullops_core::layout;
-use fullops_core::model::{HeadRef, RoleId, RunId, SessionId, Sha, TaskKey};
+use fullops_core::model::{HeadRef, RoleId, RunId, SessionId, Sha, TaskKey, path_text, same_path};
+use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
@@ -84,8 +85,33 @@ pub fn discover(cwd: &Path) -> io::Result<Option<Repo>> {
     }))
 }
 
-/// 현재 브랜치 또는 detached HEAD. `<git-dir>/HEAD` 파일을 읽는다.
+/// `<git-common-dir>/fullops/checking.json`: 병합할 글을 기본 워크트리에서 검사하는 동안의 표시.
+/// 기본 브랜치는 그대로이고 그 워크트리의 HEAD만 검사할 커밋에 떼어 둔다.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Parked {
+    pub root: PathBuf,
+    pub branch: String,
+    pub at: Sha,
+}
+
+pub fn parked(repo: &Repo) -> Option<Parked> {
+    crate::read_json(&repo.parked_path()).yes().flatten()
+}
+
+/// 그 체크아웃의 자리를 정하는 브랜치. 검사하느라 떼어 둔 기본 워크트리는 여전히 기본 브랜치의 자리다.
 pub fn head(repo: &Repo) -> io::Result<HeadRef> {
+    let head = raw_head(repo)?;
+    if matches!(head, HeadRef::Detached(_))
+        && let Some(p) = parked(repo)
+        && same_path(&path_text(&p.root), &path_text(&repo.root))
+    {
+        return Ok(HeadRef::Branch(p.branch));
+    }
+    Ok(head)
+}
+
+/// 현재 브랜치 또는 detached HEAD. `<git-dir>/HEAD` 파일을 읽는다.
+pub fn raw_head(repo: &Repo) -> io::Result<HeadRef> {
     let text = std::fs::read_to_string(repo.git_dir.join("HEAD"))?;
     let text = text.trim();
     if let Some(name) = text.strip_prefix("ref:") {
@@ -129,6 +155,9 @@ impl Repo {
     /// `<git-common-dir>/fullops/` (모든 워크트리가 공유, 설계 6.2절).
     pub fn shared(&self) -> PathBuf {
         self.common_dir.join("fullops")
+    }
+    pub fn parked_path(&self) -> PathBuf {
+        self.shared().join("checking.json")
     }
     pub fn state_path(&self) -> PathBuf {
         self.shared().join("state.json")

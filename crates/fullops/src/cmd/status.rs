@@ -25,6 +25,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             other => return Err(other.unexpected().into()),
         }
     }
+    super::merge_jobs::sweep(ctx);
     if summary {
         return print_summary(ctx);
     }
@@ -322,7 +323,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     Ok(EXIT_OK)
 }
 
-/// `fullops status --summary`: 과제별 자리(진행·리뷰·병합 대기·배포 대기·결정 대기)와 놀고 있는 역할. 읽기 전용이다.
+/// `fullops status --summary`: 과제별 자리(진행·리뷰·병합 대기·배포 대기·결정 대기)와 놀고 있는 역할.
 fn print_summary(ctx: &Ctx) -> Result<u8, CliError> {
     let repo = ctx.repo()?;
     let state = fullops_store::read_state(repo).yes().unwrap_or_default();

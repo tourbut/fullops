@@ -760,6 +760,7 @@ fn import_state(
                     direct: false,
                     failed: Vec::new(),
                     outside: false,
+                    reported: Vec::new(),
                     reviews: Vec::new(),
                     asked_at: None,
                     routed_at: None,

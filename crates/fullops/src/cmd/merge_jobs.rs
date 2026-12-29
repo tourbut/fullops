@@ -6,7 +6,7 @@
 use super::merge::group;
 use crate::cli::{CliError, Ctx, EXIT_ERROR, EXIT_EXTERNAL, EXIT_HUMAN, EXIT_OK, EXIT_REFUSED};
 use fullops_core::messages::merge as msg;
-use fullops_core::model::{Completion, Landing, MERGING_LIMIT, Sha, TaskKey};
+use fullops_core::model::{Completion, Known, Landing, Sha, State, TaskKey};
 use fullops_store::Repo;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -16,6 +16,10 @@ use std::time::Duration;
 
 /// 하위 `merge` 하나의 상한. 시험이 긴 레포도 넘기지 않게 넉넉히 둔다.
 const ONE_MERGE: Duration = Duration::from_secs(3600);
+/// 결과를 보내는 시간의 상한.
+pub const TELL: Duration = Duration::from_secs(60);
+/// 띄운 프로세스가 작업의 잠금을 잡기까지 기다리는 시간(초). 이만큼 지나도 잡지 않으면 뜨지 못한 것이다.
+const STARTS: i64 = 60;
 /// 앞 작업이 끝나기를 기다리는 시간.
 const QUEUE: Duration = Duration::from_secs(4 * 3600);
 
@@ -92,6 +96,25 @@ impl JobResult {
         Self::new(key, "external", EXIT_EXTERNAL, message)
     }
 
+    /// 작업 프로세스가 끝까지 가지 못했다. `open`이면 아직 통합 대기다.
+    fn lost(key: &TaskKey, open: bool) -> Self {
+        let (outcome, exit, message) = match open {
+            true => (
+                "error",
+                EXIT_ERROR,
+                format!(
+                    "병합하던 프로세스가 끝나기 전에 끊겼다. `fullops merge {key}`를 다시 실행하면 남은 일부터 한다"
+                ),
+            ),
+            false => (
+                "merged",
+                EXIT_OK,
+                "통합까지 끝난 뒤 병합하던 프로세스가 끊겼다".to_string(),
+            ),
+        };
+        Self::new(key, outcome, exit, message)
+    }
+
     pub fn of_error(key: &TaskKey, e: &CliError) -> Self {
         let outcome = match e {
             CliError::Refused(_) => "refused",
@@ -117,6 +140,11 @@ fn path(repo: &Repo, id: &str) -> PathBuf {
     dir(repo).join(format!("{id}.json"))
 }
 
+/// 작업 프로세스가 도는 동안 잡고 있는 잠금. 풀려 있는데 끝나지 않은 작업이면 프로세스가 죽었다.
+fn lock_path(repo: &Repo, id: &str) -> PathBuf {
+    dir(repo).join(format!("{id}.lock"))
+}
+
 /// 최근 것부터.
 pub fn jobs(repo: &Repo) -> Vec<Job> {
     let mut out: Vec<Job> = std::fs::read_dir(dir(repo))
@@ -130,17 +158,90 @@ pub fn jobs(repo: &Repo) -> Vec<Job> {
     out
 }
 
-/// 열린(끝나지 않은) 작업이 맡은 키. 오래된 것은 프로세스가 죽은 것으로 보고 다시 넣을 수 있게 한다.
-pub fn running_keys(repo: &Repo) -> Vec<TaskKey> {
-    let now = fullops_store::now();
-    jobs(repo)
-        .into_iter()
-        .filter(|j| j.finished_at.is_none() && now - j.started_at < MERGING_LIMIT)
-        .flat_map(|j| {
-            let done: Vec<TaskKey> = j.results.iter().map(|r| r.key.clone()).collect();
-            j.keys.into_iter().filter(move |k| !done.contains(k))
-        })
-        .collect()
+/// 열린(끝나지 않은) 작업이 맡은 키. 죽은 작업은 [`reap`]이 먼저 닫는다.
+fn running_keys(repo: &Repo) -> Vec<TaskKey> {
+    let open = jobs(repo).into_iter().filter(|j| j.finished_at.is_none());
+    open.flat_map(|j| j.keys).collect()
+}
+
+/// 끝까지 가지 못하고 죽은 작업을 닫는다: 결과를 적고, 보고를 통합 대기로 돌려놓고, 작업을 부른 lead에게 한 번 알린다.
+/// 상태를 보거나 배정·병합·대기하는 명령과 종료 hook이 부른다. 돌려준 글은 부른 쪽이 보인다.
+pub fn reap(repo: &Repo, wait: Duration) -> Vec<String> {
+    let mut told = Vec::new();
+    let open = |j: &Job| j.finished_at.is_none();
+    for job in jobs(repo).into_iter().filter(open) {
+        let lock = lock_path(repo, &job.id);
+        if !lock.exists() && fullops_store::now() - job.started_at < STARTS {
+            continue;
+        }
+        let Ok(guard) = fullops_store::lock::acquire(&lock, Duration::ZERO) else {
+            continue;
+        };
+        // 잠금을 얻는 사이 끝났거나 다른 명령이 닫았다
+        let now: Option<Job> = fullops_store::read_json(&path(repo, &job.id))
+            .yes()
+            .flatten();
+        let Some(mut job) = now.filter(open) else {
+            continue;
+        };
+        let Known::Yes(state) = fullops_store::read_state(repo) else {
+            continue;
+        };
+        let waits = |k: &TaskKey| {
+            let mut mine = state
+                .completions
+                .iter()
+                .filter(|c| c.key.as_ref() == Some(k));
+            mine.any(|c| c.landed_at.is_none())
+        };
+        let results = job.keys.iter().map(|k| JobResult::lost(k, waits(k)));
+        let done = group::Outcome {
+            results: results.collect(),
+            next: String::new(),
+        };
+        close(repo, &mut job, &done, |to, id| {
+            notify(repo, to, id, &done, wait)
+        });
+        told.push(format!(
+            "병합 작업 {}이 끝나기 전에 끊겼습니다. {}",
+            job.id,
+            results_text(&job)
+        ));
+        drop(guard);
+        let _ = std::fs::remove_file(lock);
+    }
+    // 맡은 작업이 없는 표시
+    if marks(repo, |_| true) {
+        let left = running_keys(repo);
+        let _ = unmark(repo, |k| !left.contains(k));
+    }
+    told
+}
+
+/// [`reap`]을 부르고 닫은 작업을 알린다. 레포 밖이면 할 일이 없다.
+pub fn sweep(ctx: &Ctx) {
+    let told = ctx.repo().map(|repo| reap(repo, TELL));
+    for line in told.unwrap_or_default() {
+        ctx.note(&line);
+    }
+}
+
+/// 작업의 끝을 적는다. 결과가 먼저다: 그 뒤에 끊겨도 [`reap`]이 남은 표시를 지운다.
+fn close(
+    repo: &Repo,
+    job: &mut Job,
+    done: &group::Outcome,
+    tell: impl FnOnce(&str, &str) -> String,
+) {
+    let ours = |r: &&JobResult| job.keys.contains(&r.key);
+    job.results = done.results.iter().filter(ours).cloned().collect();
+    job.finished_at = Some(fullops_store::now());
+    let _ = fullops_store::write_json(&path(repo, &job.id), &job);
+    let _ = unmark(repo, |k| job.keys.contains(k));
+    if let Some(to) = job.notify.clone() {
+        job.notified = Some(tell(&to, &job.id));
+        let _ = fullops_store::write_json(&path(repo, &job.id), &job);
+    }
 }
 
 fn outcome_label(outcome: &str) -> &'static str {
@@ -164,7 +265,6 @@ pub fn job_line(job: &Job) -> String {
     let left = job.keys.len().saturating_sub(job.results.len());
     let state = match job.finished_at {
         Some(_) => "끝남".to_string(),
-        // shortcut: 프로세스가 죽었는지는 보지 않는다, 오래 끝나지 않는 작업이 실제로 문제가 되면 pid를 남겨 확인한다
         None => format!("진행 중(남은 {left}건)"),
     };
     format!(
@@ -185,13 +285,14 @@ pub fn finished(repo: &Repo, id: &str) -> Option<Job> {
 }
 
 /// 과제별 결과의 글.
-pub fn results(job: &Job) -> String {
+pub fn results_text(job: &Job) -> String {
     let one = |r: &JobResult| format!("{}: {} {}", r.key, outcome_label(&r.outcome), r.message);
     job.results.iter().map(one).collect::<Vec<_>>().join(" / ")
 }
 
 /// `fullops merge --status`.
 pub fn print_status(ctx: &Ctx) -> Result<u8, CliError> {
+    sweep(ctx);
     let jobs = jobs(ctx.repo()?);
     if ctx.json {
         ctx.print("", json!({ "jobs": jobs }));
@@ -369,13 +470,14 @@ pub fn ready(ctx: &Ctx, keys: &[TaskKey]) -> Result<Option<u8>, CliError> {
         no_push: false,
         accept_lint: None,
     };
-    let done = group::ready(ctx, keys, &opts)?;
+    let done = group::ready(ctx, keys, &opts, fullops_store::now())?;
     Ok(done.map(|done| show(ctx, &done)))
 }
 
 /// 작업 기록을 쓰고 분리된 프로세스를 띄운다.
 pub fn launch(ctx: &Ctx, keys: Vec<TaskKey>, opts: &Options) -> Result<Job, CliError> {
     let repo = ctx.repo()?;
+    sweep(ctx);
     let busy = running_keys(repo);
     if let Some(key) = keys.iter().find(|k| busy.contains(k)) {
         return Err(CliError::Usage(format!(
@@ -410,25 +512,33 @@ pub fn launch(ctx: &Ctx, keys: Vec<TaskKey>, opts: &Options) -> Result<Job, CliE
     let log = dir(repo).join(format!("{id}.log"));
     if let Err(e) = spawn_detached(&self_exe()?, &args, &repo.root, &log) {
         let _ = std::fs::remove_file(path(repo, &id));
-        unmark(ctx, &keys)?;
+        unmark(repo, |k| keys.contains(k))?;
         return Err(e);
     }
     Ok(job)
 }
 
-/// 백그라운드 병합에 들었다는 표시를 지운다.
-fn unmark(ctx: &Ctx, keys: &[TaskKey]) -> Result<(), CliError> {
-    let marked = |c: &Completion| {
-        c.extra.contains_key("merging") && c.key.as_ref().is_some_and(|k| keys.contains(k))
-    };
-    if !super::hold::load_state(ctx)?.completions.iter().any(marked) {
+fn marked(c: &Completion, which: impl Fn(&TaskKey) -> bool) -> bool {
+    c.extra.contains_key("merging") && c.key.as_ref().is_some_and(which)
+}
+
+/// 백그라운드 병합에 들었다는 표시가 있는가.
+pub fn marks(repo: &Repo, which: impl Fn(&TaskKey) -> bool) -> bool {
+    let state = fullops_store::read_state(repo).yes();
+    state.is_some_and(|s| s.completions.iter().any(|c| marked(c, &which)))
+}
+
+/// 그 표시를 지운다.
+fn unmark(repo: &Repo, which: impl Fn(&TaskKey) -> bool) -> Result<(), CliError> {
+    if !marks(repo, &which) {
         return Ok(());
     }
-    ctx.update_state(None, |state| {
-        for c in state.completions.iter_mut().filter(|c| marked(c)) {
+    fullops_store::update_state(repo, fullops_store::CLI_WAIT, None, |state: &mut State| {
+        for c in state.completions.iter_mut().filter(|c| marked(c, &which)) {
             c.extra.remove("merging");
         }
-    })
+    })?;
+    Ok(())
 }
 
 /// 작업 프로세스를 띄운다. `Command`로 바로 띄우면 이 프로세스의 출력 파이프까지 물려받아, 부른 쪽(에이전트의 도구 호출)이
@@ -521,7 +631,15 @@ pub fn batch(
     opts: &Options,
 ) -> Result<u8, CliError> {
     let repo = ctx.repo()?;
-    let _queue = fullops_store::lock::acquire(&repo.shared().join("merge.lock"), QUEUE)?;
+    // 도는 동안 잡고 있어, 죽으면 `reap`이 안다
+    let alive = match &job_id {
+        Some(id) => Some(fullops_store::lock::acquire(
+            &lock_path(repo, id),
+            fullops_store::CLI_WAIT,
+        )?),
+        None => None,
+    };
+    let queue = fullops_store::lock::acquire(&repo.shared().join("merge.lock"), QUEUE);
     let mut mine: Vec<Job> = Vec::new();
     if let Some(id) = &job_id {
         let open: Vec<Job> = jobs(repo)
@@ -532,7 +650,7 @@ pub fn batch(
             // 앞 작업이 이 작업의 과제까지 끝냈다
             return Ok(EXIT_OK);
         };
-        let together = own.plain;
+        let together = own.plain && queue.is_ok();
         mine.push(own);
         // 잠금을 얻었으니 끝나지 않은 다른 작업은 모두 기다리는 중이거나 죽은 것이다
         mine.extend(
@@ -547,30 +665,35 @@ pub fn batch(
             all.push(key.clone());
         }
     }
-    let done = group::run(ctx, &all, opts).unwrap_or_else(|e| group::Outcome {
+    let since = mine
+        .first()
+        .map_or_else(fullops_store::now, |j| j.started_at);
+    let done = match &queue {
+        Ok(_) => group::run(ctx, &all, opts, since),
+        Err(_) => Err(CliError::External(
+            "앞의 병합이 끝나지 않아 기다리기를 멈췄습니다. `fullops merge --status`로 확인한 뒤 다시 실행합니다.".into(),
+        )),
+    };
+    // 어디서 실패해도 결과를 적고 알린다
+    let done = done.unwrap_or_else(|e| group::Outcome {
         results: all.iter().map(|k| JobResult::of_error(k, &e)).collect(),
         next: String::new(),
     });
-    unmark(ctx, &all)?;
     let mut told: Vec<(String, String)> = Vec::new();
     for job in &mut mine {
-        let ours = |r: &&JobResult| job.keys.contains(&r.key);
-        job.results = done.results.iter().filter(ours).cloned().collect();
-        job.finished_at = Some(fullops_store::now());
         // 한 세션에는 한 번만 알린다
-        if let Some(to) = job.notify.clone() {
-            let sent = told.iter().find(|(address, _)| address == &to);
-            let how = match sent {
-                Some((_, how)) => how.clone(),
-                None => {
-                    let how = notify(repo, &to, &job.id, &done);
-                    told.push((to, how.clone()));
-                    how
-                }
-            };
-            job.notified = Some(how);
-        }
-        let _ = fullops_store::write_json(&path(repo, &job.id), &job);
+        close(repo, job, &done, |to, id| {
+            if let Some((_, how)) = told.iter().find(|(address, _)| address == to) {
+                return how.clone();
+            }
+            let how = notify(repo, to, id, &done, TELL);
+            told.push((to.to_string(), how.clone()));
+            how
+        });
+    }
+    drop(alive);
+    if let Some(id) = &job_id {
+        let _ = std::fs::remove_file(lock_path(repo, id));
     }
     Ok(show(ctx, &done))
 }
@@ -591,7 +714,7 @@ fn show(ctx: &Ctx, done: &group::Outcome) -> u8 {
 }
 
 /// 결과를 lead 세션에 알린다. 실패해도 작업 기록과 `merge --status`에 결과가 남는다.
-fn notify(repo: &Repo, to: &str, id: &str, done: &group::Outcome) -> String {
+fn notify(repo: &Repo, to: &str, id: &str, done: &group::Outcome, wait: Duration) -> String {
     let mut body: Vec<String> = done
         .results
         .iter()
@@ -616,7 +739,7 @@ fn notify(repo: &Repo, to: &str, id: &str, done: &group::Outcome) -> String {
     .iter()
     .map(|s| s.to_string())
     .collect();
-    let out = fullops_ext::run(&argv, &repo.root, Duration::from_secs(60), &[], None);
+    let out = fullops_ext::run(&argv, &repo.root, wait, &[], None);
     if out.ok() {
         "sent".into()
     } else {

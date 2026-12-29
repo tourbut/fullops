@@ -18,7 +18,7 @@ mod install;
 mod light;
 mod lint;
 mod merge;
-mod merge_jobs;
+pub(crate) mod merge_jobs;
 mod migrate;
 mod mode;
 mod models;

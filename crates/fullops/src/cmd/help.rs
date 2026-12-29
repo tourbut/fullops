@@ -61,7 +61,7 @@ fullops hold --all --reason \"<사유>\" --owner \"<담당>\" --resume \"<재개
     (
         "completion",
         "fullops completion set-sha <메시지 ID> <SHA> [--key <KEY>] | completion close <메시지 ID> --as abandoned|superseded --reason <사유> [--decision <ID>]
-fullops completion land <KEY> --sha <기본 브랜치의 커밋> [--reason \"<사유>\"]   # `fullops merge`를 거치지 않은 병합(PR, squash)을 완료 기록에 남긴다",
+fullops completion land <KEY> --sha <기본 브랜치의 커밋> [--completion <메시지 ID>] [--reason \"<사유>\"]   # `fullops merge`를 거치지 않은 병합(PR, squash)을 완료 기록에 남긴다",
     ),
     ("sync", "fullops sync [--role <R>] [--self]"),
     (

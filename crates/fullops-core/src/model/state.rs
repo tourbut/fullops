@@ -608,6 +608,9 @@ pub struct ArchivedTask {
     /// `fullops merge`를 거치지 않은 병합이라 리뷰와 lint를 판정하지 않았다(`completion land`, `rsi land --sha`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub outside: bool,
+    /// 손으로 적은 통합(`outside`)의 커밋과 다른, worker가 보고한 커밋.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reported: Vec<Sha>,
     /// 하위 에이전트나 PR에서 한 리뷰의 기록. 독립 리뷰를 대신하지 않는다.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reviews: Vec<ReviewNote>,

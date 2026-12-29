@@ -61,8 +61,9 @@
 | | `turns.jsonl` | `turns_path()` |
 | | `approval.json`(기본 브랜치 끝 커밋의 `[approval]`. `{"sha","policy"}`이고 끝이 바뀌면 다시 쓴다) | (`fullops::approval`) |
 | | `waiters/<run>.json` | `waiter_path(run)` |
-| | `merges/<작업 ID>.json`(배치·백그라운드 병합의 진행 기록. 설계 8.8절) | (`merge`) |
-| | `integration.json`(통합 워크트리에서 이 레포의 검사가 도는가. 지우면 다시 정한다. 설계 8.8절) | (`merge`) |
+| | `merges/<작업 ID>.json`(배치·백그라운드 병합의 진행 기록), `.log`, `.lock`(도는 동안 잡고 있다. 설계 8.8절) | (`merge`) |
+| | `integration.json`(통합 워크트리에서 이 레포의 검사가 도는가 `fit`과 거기서 통과한 적이 있는 명령 `proven`. 지우면 다시 정한다. 설계 8.8절) | (`merge`) |
+| | `checking.json`(기본 워크트리에서 검사하는 동안의 표시: `root`, `branch`, `at`. 설계 8.8절) | `Parked` |
 | | `integration.lock`(통합 워크트리를 쓰는 프로세스 하나), `ahead.json`(미리 검사한 통합 후보. 지우면 병합할 때 검사한다. 설계 8.8절), `ahead.log`, `ahead-<id>.stop`(있으면 그 검사를 멈춘다) | (`merge`) |
 | | `usage/<YYYY-MM-DD>.jsonl`(사용량 기록. 설계 6.2.4절) | (`fullops::usage`) |
 | | `rsi/ledger.jsonl`, `rsi/lock`, `rsi/records/`(RSI 레저와 회차 기록. 설계 8.16절) | (`rsi`) |
@@ -394,7 +395,7 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 | `hold.batch` | `{lines, key}` | 묶음 리뷰를 기다린다는 표시. `lines`는 그 과제의 코드 줄 수, `key`는 든 묶음(아직 열지 않았으면 null). 옛 판은 보통 보류로 읽는다 | `merge`, `review` |
 | `auto_merge` | 글 | 자동 병합을 띄운 작업 ID. 있으면 다시 자동으로 병합하지 않는다 | `wait`, `review` |
 | `replaced` | `MessageId` | 이 커밋을 담은 같은 과제의 뒤 보고가 묶음 리뷰로 모였다. 있으면 통합 대기로 세지 않는다. 그 보고를 닫으면 지운다 | `merge`, `completion close` |
-| `merging` | 정수 | 백그라운드 병합에 든 시각. 한 시간이 지나면 무시한다. 있을 때만 있는 필드다 | `merge` |
+| `merging` | 정수 | 백그라운드 병합에 든 시각. 작업이 끝나거나 죽으면 지운다. 한 시간이 지나면 무시한다. 있을 때만 있는 필드다 | `merge` |
 | `released_hold` | `Hold` \| null | 재개했거나 통합된 보류. 지우지 않고 여기로 옮긴다 | `resume`, `merge`·`settle`·X-06 효과 |
 | `landed_at` | 시각 \| null | 통합이 처음 확인된 시각. 한 번 쓰면 다시 계산하지 않는다 | `merge`, `settle`, `status`, X-06 효과 |
 | `drift` | 정수 \| null | 통합 시점에 기본 브랜치가 보고 SHA 뒤의 역할 브랜치 커밋(기록 전용 제외)을 함께 담았으면 그 수 | 같음 |
@@ -457,7 +458,7 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 
 | 줄 | 필드 |
 |---|---|
-| 과제 | `key`(`TaskKey`), `role`(`RoleId` \| null), `sha`(`Sha` \| null), `received_at`(시각), `landed_at`(시각 \| null), `rounds`(정수), `dispatches[]`(`purpose`, `started_at`, `reason`, `sub`(불. 하위 배정이었다), 아래 칸), `direct`(불), `failed`(시각 목록), `asked_at`·`routed_at`(시각. 부탁받은 때와 처음 분류한 때), `outside`(불. `fullops merge`를 거치지 않아 리뷰와 lint를 판정하지 않았다), `reviews[]`(`by`: `subagent` \| `pr`, `text`, `sha`?, `at`. 기록일 뿐이다). 뒤의 넷은 값이 있을 때만 있다 |
+| 과제 | `key`(`TaskKey`), `role`(`RoleId` \| null), `sha`(`Sha` \| null), `received_at`(시각), `landed_at`(시각 \| null), `rounds`(정수), `dispatches[]`(`purpose`, `started_at`, `reason`, `sub`(불. 하위 배정이었다), 아래 칸), `direct`(불), `failed`(시각 목록), `asked_at`·`routed_at`(시각. 부탁받은 때와 처음 분류한 때), `outside`(불. `fullops merge`를 거치지 않아 리뷰와 lint를 판정하지 않았다), `reported[]`(`outside`의 커밋과 다른, worker가 보고한 커밋), `reviews[]`(`by`: `subagent` \| `pr`, `text`, `sha`?, `at`. 기록일 뿐이다). `failed`부터는 값이 있을 때만 있다 |
 | 결정 | `{"decision": <Decision 객체>}` |
 
 `dispatches[]`의 선택 칸(모르면 쓰지 않는다. 숫자와 시각뿐이다):
