@@ -315,6 +315,7 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 | `snapshots` | `Snapshot` 목록 | | `review`, S-03 효과 |
 | `decisions` | `Decision` 목록 | | `decision`, `merge`(M-04), `dispatch`(D-07) |
 | `lint_passes` | 목록 | 역할 없이 작업한 체크아웃(PR로 바로 올리는 변경)의 검사 통과. 완료 보고도 리뷰 기록도 아니다. 원소는 `branch`(글 \| null. 분리된 HEAD), `base`·`head`(`Sha`), `test_level`, `at`. 같은 브랜치는 마지막 통과만, 최근 100개만 둔다. 비면 필드가 없다 | `lint` |
+| `choices` | 목록 | 에이전트가 묻지 않고 추천안으로 정한 것. 사람의 결정(`decisions`)이 아니고 승인으로 쓰지 않는다. 원소는 `key`, `question`, `picked`, `why`, `undo`, `at`. 최근 200개만 둔다. 비면 필드가 없다 | `decision add --chose` |
 | `merge_gate` | `Hold` | 레포 전체 병합 보류(`hold --all`). 있는 동안 자동 병합이 수락된 보고를 같은 사유로 보류한다. 값이 있을 때만 있는 필드다 | `hold`, `resume` |
 | `next_decision` | 정수 | 다음 결정 ID의 번호. 없으면 1. 결정을 열 때 `PLANS.md`에 적힌 가장 큰 결정 번호(`D` + 숫자 3~4자리) + 1보다 작으면 그 값을 쓴다 | `decision add` |
 
@@ -421,7 +422,7 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 | `risks` | 글 목록 | `--risk` |
 | `allow` | 글 목록 | 있으면 답하는 사람이 이 안에 있어야 한다 |
 | `expires_at` | 시각 \| null | `sha`가 있거나 한 번 쓰는 승인이면 `asked_at + 24시간`. 승인은 답할 때 답한 때부터 24시간(상시 승인은 그 기한)으로 다시 적는다 |
-| `approval` | 객체. 없으면 필드가 없다 | 배포·공개·삭제의 승인(설계 8.10절). `acts`(`deploy` \| `publish` \| `delete`의 목록), `command`(승인할 명령), `days`(상시 승인의 기한), `used_at`·`used_by`(쓴 때와 세션). `days`와 `used_*`는 있을 때만 쓴다 |
+| `approval` | 객체. 없으면 필드가 없다 | 배포·공개·삭제의 승인(설계 8.10절). `acts`(`deploy` \| `publish` \| `delete`의 목록), `command`(승인할 명령), `days`(상시 승인의 기한), `used_at`·`used_by`(쓴 때와 세션), `bundle`(묶음 승인. `steps`는 `{acts, command}`의 목록, `scripts`는 스크립트의 내용 지문, `used_call`은 쓴 호출의 ID. 이때 `command`는 명령들을 줄바꿈으로 이은 글이라 묶음을 모르는 판은 통과시키지 않는다). `days`·`used_*`·`bundle`은 있을 때만 쓴다 |
 | `answer` | 글 \| null | |
 | `decided_by` | 글 \| null | `--by` |
 | `via` | `user` \| `bot` \| null | |

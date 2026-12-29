@@ -185,7 +185,7 @@ fn deps_row(report: &mut Report, root: Option<&Path>, present: &[HostId]) -> Vec
 }
 
 /// 환경 변수가 가리키는 설정 폴더, 없으면 홈 아래의 기본 폴더.
-fn config_dir(var: &str, dir: &str) -> Option<PathBuf> {
+pub(super) fn config_dir(var: &str, dir: &str) -> Option<PathBuf> {
     std::env::var_os(var)
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)

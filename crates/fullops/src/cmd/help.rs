@@ -123,6 +123,10 @@ fullops rsi resume [--autonomy agent]   (사람이 터미널에서 직접)",
         "fullops why [--session <sid>] [--last <N>] [--rule <ID>]",
     ),
     ("mode", "fullops mode dev --primary-role <R>"),
+    (
+        "light",
+        "fullops light [--days <N>] [--keep <이름>]... [--write]",
+    ),
     ("upgrade", "fullops upgrade [--verify | --templates [--apply]]"),
     ("rules", "fullops rules [--markdown]"),
     (
@@ -215,6 +219,7 @@ mod tests {
             "status" => include_str!("status.rs"),
             "why" => include_str!("why.rs"),
             "mode" => include_str!("mode.rs"),
+            "light" => include_str!("light.rs"),
             "upgrade" => include_str!("upgrade.rs"),
             "rules" => include_str!("rules.rs"),
             "init" => include_str!("init.rs"),

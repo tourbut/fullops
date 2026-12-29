@@ -13,6 +13,7 @@ pub mod help;
 mod hold;
 mod init;
 mod install;
+mod light;
 mod lint;
 mod merge;
 mod merge_jobs;
@@ -134,6 +135,11 @@ pub static COMMANDS: &[Command] = &[
     )),
     recovery(command("why", "hook 추적과 이벤트별 실행 표식", why::run)),
     recovery(command("mode", "dev 모드 전환", mode::run)),
+    command(
+        "light",
+        "최근 Claude Code 세션이 쓴 적 없는 스킬·플러그인·연결을 레포 설정에서 빼기(--write 전에는 보여 주기만)",
+        light::run,
+    ),
     recovery(command(
         "upgrade",
         "릴리스 노트와 필수 적용 검사",

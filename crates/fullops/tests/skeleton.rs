@@ -416,6 +416,7 @@ fn cli_follows_common_contract() {
         "doc",
         "status",
         "mode",
+        "light",
         "upgrade",
         "init",
         "migrate",

@@ -2270,3 +2270,130 @@ fn doctor_names_a_broken_grok_trust_file() {
         run.stderr
     );
 }
+
+/// `light`는 최근 세션이 쓰지 않은 것만 고르고, 레포의 설정에 없는 항목만 더한다. 사용자의 전역 설정은 그대로다.
+#[test]
+fn light_drops_only_what_recent_sessions_never_used() {
+    let sb = Driver::new(&Default::default()).sb;
+    let lead = sb.path("lead");
+    let config = sb.home.join("claude-home");
+    let plugin = |name: &str, deps: Value, hook: bool| {
+        let dir = sb.home.join("plugins").join(name);
+        sb.write(
+            &dir.join(".claude-plugin/plugin.json"),
+            &serde_json::json!({ "dependencies": deps }).to_string(),
+        );
+        sb.write(&dir.join("skills/a/SKILL.md"), "");
+        if hook {
+            sb.write(&dir.join("hooks/hooks.json"), "{}");
+        }
+        serde_json::json!({ "id": format!("{name}@m"), "enabled": true, "installPath": dir })
+    };
+    let none = || serde_json::json!([]);
+    sb.install_fakes(&["claude"]);
+    sb.host_rule(serde_json::json!({
+        "when": ["claude", "plugin", "list"],
+        "stdout": [
+            plugin("fullops", serde_json::json!(["base@m"]), true),
+            plugin("base", none(), false),
+            plugin("idle", none(), false),
+            plugin("busy", none(), false),
+            plugin("hooked", none(), true),
+        ],
+    }));
+    sb.host_rule(serde_json::json!({
+        "when": ["claude", "mcp", "list"],
+        "stdout": "Checking…\n\nclaude.ai Wiki: https://w - ok\nclaude.ai Mail: https://m - ok\nlocal: npx x - ok\nplugin:idle:db: https://d - ok\n",
+    }));
+    sb.write(&lead.join("CLAUDE.md"), "`named` 스킬을 쓴다.\n");
+    let settings = lead.join(".claude/settings.json");
+    let old = "{\n  \"hooks\": {},\n  \"skillOverrides\": { \"mine\": \"on\" }\n}\n";
+    sb.write(&settings, old);
+    let global = config.join("settings.json");
+    sb.write(&global, "{}");
+    let line = |v: Value| format!("{v}\n");
+    let call = |name: &str, input: Value| {
+        line(
+            serde_json::json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "name": name, "input": input }] } }),
+        )
+    };
+    let names = [
+        "called", "typed", "readme", "named", "mine", "kept", "caveman", "never", "base:a",
+        "idle:a", "busy:a", "hooked:a",
+    ];
+    let record = [
+        line(serde_json::json!({ "attachment": { "type": "skill_listing", "isInitial": true, "names": names } })),
+        line(serde_json::json!({ "type": "user", "message": { "content": "<command-name>/typed</command-name>" } })),
+        call("Skill", serde_json::json!({ "skill": "called" })),
+        call("Skill", serde_json::json!({ "skill": "busy:a" })),
+        call("Read", serde_json::json!({ "file_path": "C:\\x\\skills\\readme\\SKILL.md" })),
+        call("mcp__claude_ai_Wiki__find", serde_json::json!({})),
+    ]
+    .concat();
+    let folder: String = lead
+        .to_string_lossy()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let light = |args: &[&str]| {
+        let args = [&["light", "--json"], args].concat();
+        let env = [("CLAUDE_CONFIG_DIR", config.to_str().unwrap())];
+        sb.fullops(&lead, &args, &env, b"")
+    };
+    let session = |n: usize| {
+        sb.write(
+            &config.join(format!("projects/{folder}/{n}.jsonl")),
+            &record,
+        );
+    };
+    // 기록이 적으면 고르지 않는다
+    session(0);
+    assert_eq!(light(&["--write"]).code, Some(2));
+    (1..10).for_each(session);
+    let shown = light(&["--keep", "kept"]);
+    assert_eq!(shown.code, Some(0), "{}", shown.stderr);
+    let add = serde_json::json!({
+        "skillOverrides": { "never": "user-invocable-only" },
+        "enabledPlugins": { "idle@m": false },
+        "deniedMcpServers": [{ "serverName": "claude.ai Mail" }, { "serverName": "local" }],
+    });
+    let out: Value = serde_json::from_str(&shown.stdout).unwrap();
+    assert_eq!(out["add"], add);
+    assert_eq!(
+        std::fs::read_to_string(&settings).unwrap(),
+        old,
+        "보여 주기만 한다"
+    );
+    assert_eq!(light(&["--keep", "kept", "--write"]).code, Some(0));
+    let new = std::fs::read_to_string(&settings).unwrap();
+    assert!(
+        new.contains("\"hooks\": {}") && new.contains("\"mine\": \"on\""),
+        "{new}"
+    );
+    let new: Value = serde_json::from_str(&new).unwrap();
+    assert_eq!(
+        new["skillOverrides"],
+        serde_json::json!({ "mine": "on", "never": "user-invocable-only" })
+    );
+    // 다시 돌려도 더할 것이 없다
+    let again: Value = serde_json::from_str(&light(&["--keep", "kept"]).stdout).unwrap();
+    assert_eq!(again["add"], serde_json::json!({}));
+    // 계정 연결을 하나도 안 쓰면 한 번에 끄고, 읽지 못하는 설정은 고치지 않는다
+    for n in 0..10 {
+        sb.write(
+            &config.join(format!("projects/{folder}/{n}.jsonl")),
+            &record.replace("claude_ai_Wiki", "other"),
+        );
+    }
+    sb.write(&settings, "");
+    let all: Value = serde_json::from_str(&light(&[]).stdout).unwrap();
+    assert_eq!(all["add"]["disableClaudeAiConnectors"], true);
+    assert_eq!(
+        all["add"]["deniedMcpServers"],
+        serde_json::json!([{ "serverName": "local" }])
+    );
+    sb.write(&settings, "{ // 주석\n}");
+    assert_eq!(light(&["--write"]).code, Some(1));
+    assert_eq!(std::fs::read_to_string(&settings).unwrap(), "{ // 주석\n}");
+    assert_eq!(std::fs::read_to_string(&global).unwrap(), "{}");
+}

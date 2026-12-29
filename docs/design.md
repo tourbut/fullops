@@ -60,8 +60,8 @@ Windows 11, 릴리스 빌드, p95 기준이다. 수치는 측정 전 목표이�
 | 결정 | 설계의 위치 |
 |---|---|
 | 리뷰는 위험 기반. 테스트·리뷰는 최소·표적. LLM 호출을 늘리지 않음 | `review need`는 기준 시점 정책(400줄·15파일·always)으로만 판정한다(8.9절). 불필요 판정이면 `merge`가 리뷰 없이 진행한다. hook·`wait`·`merge`는 모델을 부르지 않는다. `wait`가 heartbeat·status를 흡수한다(8.6절). 병합 뒤 lint는 트리가 기록 파일 밖에서 달라졌을 때만 한 번 돈다(M-07). 이 결정은 리뷰와 테스트에 관한 것으로 읽는다. 구현 속도를 위한 병렬 서브에이전트(8.15절)는 별개이고 사람이 `on`을 고를 때만 쓴다. 리뷰·테스트를 서브에이전트로 더 돌리라는 안내는 없고, 병렬 안내 문구(`parallel_brief`)가 그것을 하지 말라고 적는다. 서브에이전트는 호스트 세션이 부르는 것이므로 hook·`wait`·`merge`가 모델을 부르지 않는다는 점은 그대로다 |
-| 되돌릴 수 있는 선택과 버그 수정 여부는 자율 판단 | SessionStart 안내 문구(S-01)와 스킬 문서. 결정 기록(`decision add`)을 요구하는 규칙이 없다. 사람에게 올리는 곳은 8.8절 M-04(대규모 리뷰), D-07(한도 재배정 초과), `task reopen`의 예산 알림뿐이다 |
-| 운영 배포·부하 테스트·backfill·운영 데이터 정리는 항상 사람 승인 | S-01의 lead 안내에 매 세션 넣는다. `PLANS.md`의 `대기(사람: …)` 행은 준비된 행에서 빠지고 뒤 행을 막지 않는다(6.6절) |
+| 되돌릴 수 있는 선택과 버그 수정 여부는 자율 판단 | SessionStart 안내 문구(S-01)와 스킬 문서. 정한 것은 사람의 결정과 다른 자리(`choices`)에 한 줄 적고 완료 보고가 모아 싣는다(8.10절). 적으라고 막는 규칙은 없다. 사람에게 올리는 곳은 8.8절 M-04(대규모 리뷰), D-07(한도 재배정 초과), `task reopen`의 예산 알림뿐이다 |
+| 운영 배포·부하 테스트·backfill·운영 데이터 정리는 항상 사람 승인. 공개, 삭제, 돈, 보내기, 개인정보·약관, 보안·권한, 되돌리기 어려운 데이터 모양, 기존 시험의 기대 값, 보호 경로와 막는 규칙, 사람이 정한 것도 묻는다(2026-12-29) | S-01의 lead 안내에 매 세션 넣는다. `PLANS.md`의 `대기(사람: …)` 행은 준비된 행에서 빠지고 뒤 행을 막지 않는다(6.6절) |
 | 제품이 정한 사용자 선검토 유지 | 같은 `대기(사람: …)` 어휘와 `decision`의 SHA 고정 결정(8.10절) |
 | 이슈 모드가 꺼져 있으면 보류 잡이 무관한 worker를 Orca 조회에 묶지 않음 | v1에는 이슈 모드 코드가 없다. hook의 Orca 조회는 X-03·T-11·F-01 세 곳뿐이고 모두 이슈 상태와 무관하다. 이슈 모드를 넣을 때의 조건을 18.3절에 고정했다 |
 | 탐색 패킷은 선택. 패킷이 있는 과제만 검사 | 2.1.0에서 뗐다(`docs/design-changes.md` 9절). 레포 주인이 이 결정을 거두었다(2026-11-17): 패킷 파일과 처리 기록이 토큰만 쓰고, 새 판에는 패킷을 새로 켜는 길도 없었다. `dispatch`·`done`·`review check`는 패킷을 보지 않는다 |
@@ -1250,7 +1250,7 @@ F-01의 `<오류 글>`은 `HookInput.error`(종류 이름)와 `HookInput.error_d
 | 전부 | 현재 인박스가 있으면 그 경로와 과제 키 |
 | lead | 완료 보고마다 `fullops merge`로 리뷰 판정·병합·push·동기화를 바로 처리한다 |
 | lead | 대기: worker가 실행 중이면 턴을 끝낸다. Orca가 메일이 올 때 깨운다. 깨어나면 `fullops wait --run <R>`(또는 Orca 알림의 `orca orchestration check --run <R>`)로 받는다. Orca가 깨우는 세션에서는 이 명령이 기다리지 않고 받은 것만 돌려준다. Orca가 깨울 수 없는 세션은 턴을 끝내기 전에 이 명령을 백그라운드로 한 번 걸어 둔다(백그라운드 명령이 세션을 깨우지 않는 호스트는 포그라운드로 기다린다, 8.6절) |
-| lead | 항상 사람 승인인 네 가지(운영 배포, 운영 부하 테스트, backfill, 운영 데이터 정리). 되돌릴 수 있는 선택과 버그 수정 여부는 사용자에게 올리지 않는다 |
+| lead | 항상 사람에게 묻는 것의 목록(정본은 `messages/hook.rs`의 `LEAD_HUMAN`). 모르면 묻는다. 추천안이 있고 되돌릴 수 있는 선택과 버그 수정 여부는 스스로 정하고 `decision add --chose`로 적는다 |
 | lead | 준비된 행 최대 10개(키와 목표 앞 60자)와 "계속할지 묻지 않고 배정한다". 병렬 방침이 `off`가 아니면 "담당 역할이 서로 다른 행은 한 턴에 함께 배정한다"를 붙인다(역할 단위 배정은 워크트리가 갈라지는 병렬이라 기본값 `read`에서도 유지한다) |
 | lead | `## 위임 범위`의 사용자 원문 |
 | lead | 열린 결정 목록(ID, 질문, 막는 과제). 만료된 SHA 고정 결정은 다시 묻는다 |
@@ -1270,10 +1270,10 @@ F-01의 `<오류 글>`은 `HookInput.error`(종류 이름)와 `HookInput.error_d
 | dev 주 담당 | 사용자와 직접 기술 계획·구현·검증. 다른 역할에 맡길 일은 `route` → `task new` → `dispatch`. 제품 범위 변경은 사용자에게 확인. 직접 작업은 dispatch·`worker_done` 없이 커밋, `fullops done --lint`. 리뷰 기준을 넘으면(`fullops review need`) 다른 세션의 독립 리뷰 |
 | coordinator | 직접 구현하지 않는다. 새 개발 요청은 과제 키를 정해 `fullops route`로 먼저 분류. `direct`는 `task new`와 `dispatch`, `design`은 설계 역할에 배정. 운영 작업(설치·설정 갱신, 워크트리 동기화, 병합)은 분류 없이 직접. worker의 운영 질문은 `orca orchestration reply --id <메시지 ID> --body "<답>"`으로 직접 답하고 설계·범위·공유 계약 질문은 설계 역할에 넘긴다. 묶음 작업은 `docs/planning/intents/<묶음 키>.md`를 쓰고 사용자 승인 뒤 배정 |
 | coordinator(split) | 위와 같되 `direct`의 지시서는 목표·규칙·범위·완료 조건·정본 링크로 짧게 인계하고(기술 계획·분석·구현·테스트는 담당 worker의 같은 과제), `product`만 제품 기획자에게 배정하며, `unresolved`는 근거를 확인해 `--force --class`로 정한다. 제품 규칙·범위 질문만 제품 기획자에게 넘긴다 |
-| 설계 역할 | 설계 문서와 역할별 지시서만 쓰고 코드 파일은 고치지 않는다. 구현은 `fullops task new --role <구현 역할> --key <KEY> --goal …`로 만든 지시서로 넘긴다. 되돌릴 수 있는 디자인·연출·문구·배치 선택과 버그 수정 여부는 사용자 결정으로 올리지 않고 직접 정해 산출물에 선택과 되돌리는 방법을 적는다. 완료 보고 본문의 꼴(`[설계] <KEY> \| … \| 지시서: <경로>`) |
+| 설계 역할 | 설계 문서와 역할별 지시서만 쓰고 코드 파일은 고치지 않는다. 구현은 `fullops task new --role <구현 역할> --key <KEY> --goal …`로 만든 지시서로 넘긴다. 추천안이 있고 되돌릴 수 있는 선택과 버그 수정 여부는 사용자 결정으로 올리지 않고 직접 정해 산출물에 선택과 되돌리는 방법을 적는다. 완료 보고 본문의 꼴(`[설계] <KEY> \| … \| 지시서: <경로>`) |
 | 제품 기획자(split의 설계 좌석) | 제품 목표, 규칙·수치, 화면·아트 방향, 우선순위, 사용자 완료 조건과 모호한 공유 제품 기준을 정한다. 기술 계획, 구조·API, 버그 수정 방법은 구현 역할의 책임. 나머지는 설계 역할과 같다 |
 | tester | 검증 범위를 테스트 레벨에 맞춰 확인. 제품 코드는 고치지 않고 테스트 코드·시나리오·검증 증거만 만든다. 도구와 순서는 `fullops-test` 스킬, 결과는 `tasks/<KEY>/qa/report.md`. 실패는 재현 절차와 증거로 보고하고 직접 고치지 않는다 |
-| worker | 인박스의 과제 하나를 완료 기준까지 구현. 되돌릴 수 있는 선택과 버그 수정 여부는 묻지 않고 추천안으로 진행하고 완료 보고에 선택과 되돌리는 방법을 적는다. 설계·범위·공유 계약·되돌릴 수 없는 일은 추측하지 않고 preamble의 `ask`로 묻는다. split이면 코드 파악·짧은 기술 계획·구현·테스트·기술 문서 갱신을 같은 과제에서 하고 제품 규칙 변경·범위 확대·공유 제품 기준이 불명확한 것만 묻는다 |
+| worker | 인박스의 과제 하나를 완료 기준까지 구현. 추천안이 있고 되돌릴 수 있는 선택과 버그 수정 여부는 묻지 않고 추천안으로 진행하고 `decision add --chose`로 적는다. 설계·범위·공유 계약·되돌릴 수 없는 일은 추측하지 않고 preamble의 `ask`로 묻는다. split이면 코드 파악·짧은 기술 계획·구현·테스트·기술 문서 갱신을 같은 과제에서 하고 제품 규칙 변경·범위 확대·공유 제품 기준이 불명확한 것만 묻는다 |
 | 설계 역할·tester·worker 공통(하위 worker 제외) | 끝나면 커밋하고 `--lint`를 준 `fullops done`이 출력한 본문으로 preamble의 `worker_done`을 한 번 보낸다. 보내지 않고 끝내면 종료가 한 번 막힌다(X-03) |
 
 1.24.0의 항목 가운데 넣지 않은 것: 현황판 단계(`board.json`) 갱신(버린 기능이다. 11.3절), "병합하는 SHA는 독립 리뷰한 SHA다"(`merge`의 M-04가 강제한다), 로그 재독 간격(`wait`가 흡수한다).
@@ -1797,6 +1797,8 @@ fullops review prune
 fullops decision add --question "<질문>" [--key <KEY>] [--option <선택지>]... [--blocks <과제 키 또는 메시지 ID>]...
         [--sha <SHA>] [--risk "<사유>"]... [--origin user|bot] [--allow <사람>]... [--repository <owner/repo>]
 fullops decision add --approve "<명령>" [--standing [--days <일>]] [--sha <SHA>]
+fullops decision add --approve "<명령>" --approve "<명령>"... --undo "<되돌리는 방법>" [--sha <SHA>]
+fullops decision add --key <KEY> --question "<무엇을>" --chose "<고른 것>" --why "<까닭>" --undo "<되돌리는 방법>"
 fullops decision answer <ID> --answer "<답>" [--by <사람>] [--via user|bot] [--sha <SHA>]
 fullops decision drop <ID> --reason "<사유>"
 fullops decision list [--open]
@@ -1807,12 +1809,14 @@ fullops decision list [--open]
 - `answer`는 다음을 모두 지켜야 받는다. 어기면 기록을 바꾸지 않고 종료 코드 2다. (1) `sha`가 있으면 `--sha`가 같다. (2) `expires_at`이 지나지 않았다. (3) `allow`가 있으면 `--by`가 그 안에 있다.
 - 이미 닫힌 결정에 온 답은 덮어쓰지 않는다. `{"already":true,"answer":…}`를 내고 종료 코드 0이다.
 - 열린 결정은 `blocks`에 적힌 과제만 멈춘다. 이것을 강제하는 hook 규칙은 배포·공개·삭제의 갈래(T-21)뿐이다. lead의 S-01 안내와 `status`에 나오고, `merge`의 M-04가 리뷰 결정을 본다.
+- 에이전트가 정한 것(`--chose`)은 `decisions`가 아니라 `choices`에 적는다. ID가 없어 답하거나 거둘 수 없고, 승인을 찾는 코드는 보지 않는다. 사람에게 묻는 옵션(`--approve`, `--option`, `--blocks` 등)과 섞으면 거절한다. `decision list`는 `[에이전트가 정함]`으로 가르고, `fullops done`은 이번 배정에서 적은 것을 본문 끝에 모은다.
 - 봇(orca-helm) 경로(사람의 답을 옮기는 통로다. `--via bot`도 아래 사람 턴 확인을 받는다): 진입점이 봇인 과제(`routes`의 `origin = "bot"`)의 결정은 `--origin bot`으로 열고, 봇은 `fullops decision list --open --json`과 `status.json`으로 읽고 `decision answer --via bot`으로 닫는다. 어느 쪽에서 먼저 답해도 같은 기록을 닫는다.
 
 **배포·공개·삭제의 승인**(7.5절 T-21).
 
 - `decision add --approve "<명령>"`은 T-21이 막은 명령의 승인을 묻는 결정을 연다. 명령은 거절문에 나온 글을 그대로 쓴다. 갈래와 견줄 글은 hook과 같은 함수가 정하고 `extra.approval`(`{acts, command}`)에 적는다. 글은 레포 루트 기준으로 읽고, 스크립트는 부른 워크트리의 것을 읽는다: 막힌 워크트리에서 연다. 승인이 필요 없는 명령, 값을 모르는 변수가 남은 명령, 둘 이상을 한 번에 적은 것은 `DC-05`로 거절한다. 질문 글과 선택지(`승인`, `거절`)는 주지 않으면 채운다.
 - 한 번 쓰는 승인이 기본이다. 물은 때부터 24시간 안에 답해야 하고, 답한 때부터 24시간 안에 한 번 쓴다(`used_at`·`used_by`). 판이나 커밋을 스스로 밝히지 않는 배포·공개는 지금 HEAD에 묶고(`sha`), HEAD가 바뀌면 듣지 않는다. 묶지 않은 배포·공개는 질문에 그렇다고 적는다. HEAD는 결정을 연 워크트리의 것이라 `cd`로 다른 레포에 가서 도는 명령의 커밋은 보지 못한다. `v1.2.0`, `1.5`, 7자 이상의 해시를 판이나 커밋으로 읽는다.
+- 묶음: `--approve`를 다섯 번까지 되풀이하면 결정 하나로 묻는다. 카드는 명령 목록, 커밋, `--undo`의 글을 보인다. 삭제, 삭제인지 분명하지 않은 것, 속을 볼 수 없는 것(원격에서 도는 스크립트 등)은 `DC-05`로 거절하고 따로 묻는다: 아는 명령만 받는 허용 목록이다(`rules/approval/bundle.rs`의 `CLEAR`). 승인 뒤 적힌 차례대로 `&&`로만 이은 호출 하나로 한 번 돈다. 앞이 실패하면 셸이 멈추고 승인은 이미 썼으므로 다시 묻는다. 명령, 차례, 커밋, 스크립트의 내용(sha256)이 달라지면 듣지 않는다. 훅이 같은 호출을 두 번 물을 때만(`tool_use_id`가 같다) 다시 통과한다. 상시 승인은 묶지 못한다. 옛 판은 묶음을 읽어도 통과시키지 않는다.
 - 상시 승인: `--standing [--days <1~365>]`(기본 90일). 명령 전체를 적고 `*`(낱말 안)와 `**`(남은 낱말 전부)를 쓸 수 있다. 예: `fullops decision add --approve 'gh workflow run release.yml **' --standing`은 릴리스 워크플로를 90일 동안 묻지 않게 한다. 운영 배포처럼 매번 물을 것은 상시 승인을 두지 않으면 된다. `decision drop <ID>`가 답한 뒤에도 거둔다. 아직 쓰지 않은 한 번짜리 승인도 같다. 거절은 거두지 못한다.
 - 답은 `승인`이나 `거절`이다(`DC-05`). 승인은 결정을 연 뒤의 사람 턴이 있어야 닫힌다: lead 세션의 직접 입력이나 등록된 중계다. 커밋에 묶인 승인도 중계를 받는다(리뷰 면제와 보호 경로 면제는 전처럼 직접 입력만이다). 질문 카드를 띄운 것만으로는 닫히지 않고, 턴 기록이 없는 레포에서도 닫히지 않는다(`DC-04`). 중계 답은 그 결정 ID를 적은 것만 센다: 조율자는 다른 일로도 메시지를 보낸다. 직접 입력은 다른 결정의 ID만 적은 것이 아니면 센다. 거절은 사람 턴이 없어도 적는다.
 - 여러 결정이 같은 명령에 맞으면 나중 것이 이긴다. 답을 기다리는 결정이나 거절이 나중에 있으면 앞선 승인이 있어도 막는다.
@@ -2293,7 +2297,7 @@ crates/
                                # cli.rs: 종료 코드·--repo·--json·거절 출력·Ctx::caller(A). assets.rs: 내장 자산의 상수(아래).
                                # usage.rs: 사용량 기록. approval.rs: 기본 브랜치의 [approval] 읽기
     cmd/{mod,help,route,task,plan,dispatch,wait,done,merge,merge_jobs,hold,sync,review,decision,lint,doc,board,status,why,rules,
-         rsi,init,mode,models,upgrade,migrate,relocate,retire,install,doctor,env}.rs
+         rsi,init,mode,light,models,upgrade,migrate,relocate,retire,install,doctor,env}.rs
     cmd/rsi/{ledger,brake,signals,scope,track,dream,view,tasks,record,landing,score}.rs, cmd/rsi/score/{rubric,weigh}.rs
     cmd/dispatch/{cli_facts,worktree}.rs  cmd/install/{runtime,skills}.rs  cmd/migrate/{undo,finalize}.rs  cmd/review/cleanup.rs   # 자식 모듈
     assets/                    # include_str!의 원본. assets/repo/는 .fullops/의 내장 템플릿이고 그 밖은 릴리스 노트다. deps.toml의 내장 사본은 파일을 따로 두지 않고 plugin/deps.toml을 include_str!로 읽는다(assets::DEPS_TOML)
@@ -2924,6 +2928,20 @@ note = "웹 조작 PoC용 선택 스킬"
 1.24.0의 목록에서 뺀 것: `ocr` CLI(`@alibaba-group/open-code-review`)와 `open-code-review-delegate` 스킬(리뷰 대상과 규칙 계산은 `review snapshot`이 한다. 8.9절), `context7-mcp` npm 패키지(원격 HTTP 등록으로 바꿨다). npm 전역 설치는 하나도 없다.
 
 grok과 agy에 ponytail을 스킬로 넣는 줄은 1.24.0의 `portable_skills`를 옮긴 것이다. 빼려면 그 `[[skills]]` 묶음을 지운다.
+
+### 10.8 `light`: 안 쓰는 스킬과 연결 빼기
+
+```
+fullops light [--days <N>] [--keep <이름>]... [--write]
+```
+
+Claude Code 세션은 시작할 때 켜진 스킬의 설명과 연결의 도구 이름을 모두 읽는다. `light`는 이 레포(와 그 워크트리)의 최근 30일 세션 기록에서 부른 것을 세고, 부른 적 없는 것만 레포의 `.claude/settings.json`에서 뺀다. 계정 전체의 설정은 읽지도 쓰지도 않는다.
+
+- 기본은 보여 주기만 한다. `--write`가 없는 항목만 더한다. 있던 글은 한 글자도 바꾸지 않고, 있던 값은 사람이 정한 것으로 보고 둔다. JSON이 아니거나 값의 모양이 다르면 고치지 않는다. 되돌리기는 그 커밋의 `git revert`다.
+- 세는 것: `Skill` 호출, 사람이 친 `/이름`, 읽은 `SKILL.md`, 하위 에이전트의 종류, MCP 도구. 세션이 10개보다 적으면 고르지 않는다(종료 코드 2).
+- 남기는 것: 부른 것, fullops와 `deps.toml`에 적은 것, 켜진 플러그인이 의존으로 적은 플러그인(끄면 그 플러그인이 통째로 꺼진다), `[wiki] servers`, 레포의 스킬과 `.mcp.json`, 안내 글과 fullops 스킬이 이름을 적은 것, hook을 싣는 플러그인(썼는지 기록에 남지 않는다), `--keep`으로 준 것. 이름이 겹치면 남기는 쪽으로 틀린다. 끌 이름의 목록은 코드에 없다.
+- 쓰는 설정(Claude Code 2.1.358의 문서와 실측으로 확인): 스킬은 `skillOverrides`의 `user-invocable-only`(모델의 목록에서만 빠지고 사람은 `/이름`으로 부른다. 플러그인의 스킬에는 듣지 않는다), 플러그인은 `enabledPlugins`의 `false`, 연결은 `deniedMcpServers`의 `serverName`이다. 계정의 연결을 하나도 쓰지 않는 레포는 `disableClaudeAiConnectors`로 한 번에 끈다.
+- `deniedMcpServers`가 레포 설정에서 듣는 것은 문서에 없고 실측으로만 확인했다. 듣지 않는 판에서는 연결이 그대로 남을 뿐이다.
 
 ## 11. 기능 대응표
 
