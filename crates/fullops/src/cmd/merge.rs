@@ -1196,19 +1196,21 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                 let seen = Seen::now(ctx, &keys)?;
                 merge_jobs::start(ctx, keys, &opts, seen)
             }
-            (false, Some(_)) => merge_jobs::batch(ctx, keys, job, &opts),
+            (false, Some(_)) => merge_jobs::batch(ctx, keys, job, &opts, Seen::default()),
             (false, None) => merge_jobs::several(ctx, keys, &opts, foreground),
         };
     }
     let key = task_key(keys.pop().map(|k| k.to_string()))?;
+    let one = std::slice::from_ref(&key);
+    // 한 번만 적는다: 아래에서 잠금을 기다리거나 되돌리는 동안 생긴 것도 부른 뒤의 일이다
+    let seen = Seen::now(ctx, one)?;
     // 이 과제 하나를 미리 검사해 두었으면 그 커밋으로 옮긴다
     let plain = !(no_push || resume || abort || foreground || alone);
     if plain
         && id.is_none()
         && accept_lint.is_none()
         && ctx.caller()?.actor.is_lead()
-        && let one = std::slice::from_ref(&key)
-        && let Some(exit) = merge_jobs::ready(ctx, one, &Seen::now(ctx, one)?)?
+        && let Some(exit) = merge_jobs::ready(ctx, one, &seen)?
     {
         return Ok(exit);
     }
@@ -1228,7 +1230,6 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     }
     // M-02
     let state = load_state(ctx)?;
-    let seen = Seen::of(&state, std::slice::from_ref(&key));
     let completion = pick(&state, Some(&key), id.as_deref(), false)?;
     let Some(sha) = completion.sha.clone() else {
         return Err(refused("M-02", "nosha", &[completion.id.as_str()]));

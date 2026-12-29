@@ -426,10 +426,10 @@ pub fn several(
     opts: &Options,
     foreground: bool,
 ) -> Result<u8, CliError> {
-    if foreground || lead_address().is_none() {
-        return batch(ctx, keys, None, opts);
-    }
     let seen = Seen::now(ctx, &keys)?;
+    if foreground || lead_address().is_none() {
+        return batch(ctx, keys, None, opts, seen);
+    }
     if opts.accept_lint.is_none()
         && !opts.no_push
         && let Some(exit) = ready(ctx, &keys, &seen)?
@@ -449,7 +449,7 @@ pub fn several(
                 }
                 Ok(EXIT_OK)
             }
-            false => batch(ctx, keys, None, opts),
+            false => batch(ctx, keys, None, opts, seen),
         };
     }
     for r in &results {
@@ -634,6 +634,8 @@ pub fn batch(
     keys: Vec<TaskKey>,
     job_id: Option<String>,
     opts: &Options,
+    // 백그라운드 작업이면 비어 있고, 작업마다 적어 둔 것을 더한다
+    mut seen: Seen,
 ) -> Result<u8, CliError> {
     let repo = ctx.repo()?;
     // 도는 동안 잡고 있어, 죽으면 `reap`이 안다
@@ -643,10 +645,6 @@ pub fn batch(
             fullops_store::CLI_WAIT,
         )?),
         None => None,
-    };
-    let mut seen = match &job_id {
-        Some(_) => Seen::default(),
-        None => Seen::now(ctx, &keys)?,
     };
     let queue = fullops_store::lock::acquire(&repo.shared().join("merge.lock"), QUEUE);
     let mut mine: Vec<Job> = Vec::new();

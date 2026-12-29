@@ -3299,6 +3299,22 @@ impl World {
         self.sb.fullops(&self.lead(), args, &LEAD, b"")
     }
 
+    /// 과제 하나를 미리 검사해 둔다. 보고한 뒤 기본 브랜치의 코드가 움직여야 하나만 있어도 검사할 것이 있다.
+    fn one_checked(&mut self, key: &str) -> Sha {
+        let sha = self.task(key, &[(&format!("src/{key}.py"), 3)]);
+        self.commit("lead", "src/base.py", "print(1)\n");
+        self.git("lead", &["push", "-q", "origin", "main"]);
+        expect(&self.cli(&["merge", "--ahead"]), 0, &[]);
+        assert_eq!(self.ahead().unwrap()["passed"], json!(true));
+        sha
+    }
+
+    /// 그 과제의 결정을 연다.
+    fn ask(&self, key: &str) {
+        let ask = ["decision", "add", "--key", key, "--question", "넣을까요?"];
+        expect(&self.cli(&ask), 0, &[]);
+    }
+
     fn told(&self, word: &str) -> usize {
         let calls = self.sb.orca_calls().into_iter().map(|c| c.to_string());
         calls
@@ -3496,8 +3512,7 @@ fn only_a_decision_opened_after_the_merge_began_stops_it() {
     let known = w.task("A-1", &[("src/slow.py", 3)]);
     let stopped = w.task("A-2", &[("src/A-2.py", 3)]);
     let ask = |key: &str, at: i64| {
-        let ask = ["decision", "add", "--key", key, "--question", "넣을까요?"];
-        expect(&w.cli(&ask), 0, &[]);
+        w.ask(key);
         w.edit(|s| s.decisions.last_mut().unwrap().asked_at = at);
     };
     let later = fullops_store::now() + 3600;
@@ -3511,10 +3526,80 @@ fn only_a_decision_opened_after_the_merge_began_stops_it() {
     until("알림", || w.told("A-1") == 1);
     assert!(!w.contains(stopped.as_str(), "main"));
 
-    // 하나만 앞에서 병합할 때도 이미 열린 결정은 막지 않는다
+    // 전체 보류도 같다: 부른 뒤에 바뀐 것은 듣는다
+    let gate = |reason: &str| {
+        let gate = json!({ "reason": reason, "owner": "lead", "resume": "내일", "at": later });
+        w.edit(|s| s.merge_gate = Some(serde_json::from_value(gate).unwrap()));
+    };
+    gate("앞의 보류");
+    std::fs::write(&hold, "").unwrap();
+    let from = count(&log);
+    let behind = ["merge", "A-2", "--background"];
+    expect(&w.as_lead(&behind), 0, &["merge_"]);
+    until("검사 시작", || count(&log) == from + 1);
+    gate("새 보류");
+    std::fs::remove_file(&hold).unwrap();
+    until("알림", || w.told("병합 보류가 걸려") == 1);
+    assert!(!w.contains(stopped.as_str(), "main"));
+
+    // 하나만 앞에서 병합할 때도 이미 있던 결정과 전체 보류는 막지 않는다
     w.edit(|s| s.decisions.last_mut().unwrap().asked_at = later);
     expect(&w.cli(&["merge", "A-2"]), 0, &["병합"]);
     assert!(w.online(&stopped));
+}
+
+/// 과제 하나를 미리 한 검사로 바로 넣으려고 앞의 병합을 기다리는 동안 연 결정도 듣는다.
+#[test]
+fn a_decision_opened_while_one_task_waits_to_land_stops_it() {
+    let mut w = World::new();
+    w.counted();
+    let sha = w.one_checked("A-1");
+    let shared = w.repo().shared();
+    let queue = shared.join("merge.lock");
+    assert!(!queue.exists());
+    let landing = fullops_store::lock::acquire(&shared.join("landing.lock"), CLI_WAIT).unwrap();
+    std::thread::scope(|s| {
+        let merge = s.spawn(|| w.cli(&["merge", "A-1"]));
+        until("병합 시작", || queue.exists());
+        w.ask("A-1");
+        drop(landing);
+        expect(&merge.join().unwrap(), 2, &["FullOps[M-02]", "D001"]);
+    });
+    assert!(!w.contains(sha.as_str(), "main"));
+    expect(&w.cli(&["merge", "A-1"]), 0, &["병합"]);
+    assert!(w.online(&sha));
+}
+
+/// push가 거절돼 되돌리고 다시 검사하는 길에서도, 부른 뒤에 연 결정을 듣는다.
+#[test]
+fn a_decision_opened_during_a_rejected_push_stops_the_retry() {
+    let mut w = World::new();
+    w.counted();
+    let sha = w.one_checked("A-1");
+    // 처음 push만 붙잡았다가 거절한다
+    let stuck = w.sb.path("stuck");
+    std::fs::write(&stuck, "").unwrap();
+    let wait = path_slash(&stuck);
+    write_hook(
+        &w.sb.path("origin.git/hooks/pre-receive"),
+        &format!(
+            "#!/bin/sh\n[ -e '{wait}' ] || exit 0\nwhile [ -e '{wait}' ]; do sleep 0.1; done\nexit 1\n"
+        ),
+    );
+    let before = w.tip();
+    std::thread::scope(|s| {
+        let merge = s.spawn(|| w.cli(&["merge", "A-1"]));
+        until("옮김", || w.tip() != before);
+        // 후크가 `stuck`을 본 뒤에 푼다
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        w.ask("A-1");
+        std::fs::remove_file(&stuck).unwrap();
+        let said = ["기본 브랜치를 되돌렸습니다", "FullOps[M-02]", "D001"];
+        expect(&merge.join().unwrap(), 2, &said);
+    });
+    assert_eq!(w.tip(), before);
+    expect(&w.cli(&["merge", "A-1"]), 0, &["병합"]);
+    assert!(w.online(&sha));
 }
 
 /// 뒤에서 병합하는 동안 레포 전체를 보류하면 하나도 들어가지 않는다.
@@ -3583,6 +3668,12 @@ fn a_dead_merge_job_is_told_once_and_can_run_again() {
     let stop = w.hook("lead", "Stop", json!({ "stop_hook_active": false }));
     assert!(stop.to_string().contains("A-1"), "{stop}");
     assert_eq!(w.told("A-1"), 2);
+
+    // 부를 때 있던 것을 적지 않은 옛 작업 기록이면 열린 결정을 모두 듣는다
+    drop(job("merge_3"));
+    w.ask("A-1");
+    let old = ["merge", "A-1", "--job", "merge_3"];
+    expect(&w.cli(&old), 2, &["M-02", "D001"]);
     expect(&w.cli(&["merge", "A-1"]), 0, &[]);
     assert!(w.online(&sha));
 }
