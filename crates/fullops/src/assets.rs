@@ -226,7 +226,8 @@ pub const TEMPLATE_SHA256: &[(&str, &str, &str)] = &[
     ("guide/lint.md", "8192c7445374769dc79005f75a3943c9b6c752e1deef599c1a096446190b3703", "2.10.3"),
     ("guide/lint.md", "46db85ac86c9693868bbb60a47a16bc702eba77046b599ff0e417073abdc7af3", "2.14.1"),
     ("guide/lint.md", "d565de8e983bb636b18d9d8f112a884e58442be5b172dc17ab28fbecf8e90be2", "2.15.0"),
-    ("guide/lint.md", "be6e9313796c3ff39c71a847e01c6a40fb52ccc66b30269bfe52fad0c5d5b07e", ""),
+    ("guide/lint.md", "be6e9313796c3ff39c71a847e01c6a40fb52ccc66b30269bfe52fad0c5d5b07e", "2.16.0"),
+    ("guide/lint.md", "e6a9abcba01f9167f1db06f64d5ed96ecfaea79894a80b8c1fddd1d59ac0e6f8", ""),
     ("guide/rules/delegation.md", "72ec4e3b43d12641d847546645b317687539eb245f279169ccbfc633af125ba0", "2.2.4"),
     ("guide/rules/delegation.md", "ed492bde324786adfc6a5cf6ce758939e9ef10a706563896e482ce346c529674", "2.3.0"),
     ("guide/rules/delegation.md", "dd17471ca797547ec5c3c631b1e747837c5aa7c2c42570e7bdbcb25c9758515c", "2.14.1"),
@@ -259,12 +260,14 @@ pub const TEMPLATE_SHA256: &[(&str, &str, &str)] = &[
     ("templates/handover.md", "89308d842e21673a4e35e917075235ad4ef120e2487ddd642cc62e0f07d5d9a7", "2.13.0"),
     ("templates/handover.md", "8032b56b01983d2ffdcc2154002c6d66415bcae67d44c61aaadff737948502b8", "2.14.1"),
     ("templates/handover.md", "a9d5349432bdbbd75b9b5d56e0256f0d55ab16152fab40c1cb14e5bb75b6a5da", "2.15.1"),
-    ("templates/handover.md", "7500eb0507b2bdd71e243f3fdd930b56dee4fdcc91b9c228751adf02c6f7ecbc", ""),
+    ("templates/handover.md", "7500eb0507b2bdd71e243f3fdd930b56dee4fdcc91b9c228751adf02c6f7ecbc", "2.16.0"),
+    ("templates/handover.md", "e0e4111dab84312507e43c921377b833c3b7660fef16ab70a565775d474ce8e8", ""),
     ("templates/review-report.md", "0db6d863e938dd35fcb1dec0fc192a516abc1f21e628d5594e1299dc663f1764", ""),
     ("templates/intent.md", "6fcf4460b27e04391c097bd50f8fa64f1a57dff2f0c895e6d5445025939dc688", ""),
     ("docs/deliverables/README.md", "ef5ac8c0a70a51793cbbdb37849104066d8ee8af6aca528d2bfc0c3146a7b318", "2.0.4"),
     ("docs/deliverables/README.md", "219497c72d19423590fe20931e72350115c150dc8c58090a917f46ed1c565638", "2.9.27"),
-    ("docs/deliverables/README.md", "b3c3ce975906e899cb8b266607d36996502e10a68fa105445a82b761e52cf4b1", ""),
+    ("docs/deliverables/README.md", "b3c3ce975906e899cb8b266607d36996502e10a68fa105445a82b761e52cf4b1", "2.16.0"),
+    ("docs/deliverables/README.md", "3f0bf951995c2048accddc36f93a0bd42a7abb819d93cce9e36ced67013b0d8a", ""),
 ];
 
 /// 빈 채로 두는 폴더. `init`이 `.gitkeep`을 둔다.

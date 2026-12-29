@@ -12,7 +12,7 @@
 
 ## 적용
 
-`fullops upgrade --templates --apply`가 `.fullops/templates/handover.md`의 안내 글을 바꾼다. `.fullops/guide/lint.md`와 산출물 인덱스의 안내 글도 바뀌었다. 새 규칙은 실행본만 바꿔도 듣는다.
+`fullops upgrade --templates --apply`가 `.fullops/templates/handover.md`와 `.fullops/guide/lint.md`의 안내 글을 바꾼다. 산출물 인덱스(`.fullops/docs/deliverables/README.md`)는 레포마다 고쳐 쓰므로 차이를 보고 필요한 줄만 옮긴다. 새 규칙은 실행본만 바꿔도 듣는다.
 
 ## 확인하지 못한 것
 
