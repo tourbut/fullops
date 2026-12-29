@@ -226,6 +226,7 @@ mod tests {
         Config {
             schema: 2,
             applied_version: "2.0.0".into(),
+            evidence_since: None,
             mode,
             primary_role: (mode == Mode::Dev).then(|| RoleId::new("worker").unwrap()),
             primary_branch: (mode == Mode::Dev).then(|| "main".to_string()),

@@ -14,8 +14,8 @@ fullops route <KEY> --tuple-only --role <역할|reviewer> --agent … --model �
     ),
     (
         "task",
-        "fullops task new    --role <R> --key <KEY> --goal \"<한 줄>\" [--base <ref>]
-fullops task reopen --role <R> --key <KEY> --goal \"<수정 목표>\" [--base <ref>]
+        "fullops task new    --role <R> --key <KEY> --goal \"<한 줄>\" [--base <ref>] [--ui] [--deploy]
+fullops task reopen --role <R> --key <KEY> --goal \"<수정 목표>\" [--base <ref>] [--ui] [--deploy]
 fullops task recover --role <R> --key <KEY>",
     ),
     (

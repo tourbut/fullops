@@ -6,8 +6,8 @@ use fullops_core::explore;
 use fullops_core::flow::refusal;
 use fullops_core::layout;
 use fullops_core::model::{
-    DecidedBy, Known, Origin, RoleId, RoleKind, Route, RouteClass, RouteTuple, Routing, TaskKey,
-    path_text, same_path, sha256_hex,
+    DecidedBy, Known, Origin, RoleId, RoleKind, Route, RouteClass, RouteTuple, Routing, SessionId,
+    TaskKey, TurnKind, path_text, same_path, sha256_hex,
 };
 use fullops_store::Repo;
 use lexopt::prelude::*;
@@ -107,6 +107,18 @@ fn show(ctx: &Ctx, route: &Route, note: &str) {
         },
     );
     ctx.print(&human, serde_json::to_value(route).unwrap_or_default());
+}
+
+/// 이 세션이 마지막으로 부탁받은 시각: 사람의 입력(봇이 들여온 과제면 Orca 메시지도).
+fn asked_at(repo: &Repo, sid: &SessionId, origin: Origin) -> Option<i64> {
+    let asks = |kind: &TurnKind| match kind {
+        TurnKind::Human | TurnKind::HumanRelay => true,
+        TurnKind::OrcaMessage => origin == Origin::Bot,
+        _ => false,
+    };
+    let turns = fullops_store::read_turns(repo).yes()?;
+    let ours = turns.iter().filter(|t| &t.sid == sid && asks(&t.kind));
+    ours.map(|t| t.at).max()
 }
 
 pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
@@ -225,6 +237,10 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         thresholds: BTreeMap::new(),
         tuples: BTreeMap::new(),
         created_at: fullops_store::now(),
+        asked_at: caller
+            .sid
+            .as_ref()
+            .and_then(|sid| asked_at(repo, sid, origin)),
         history: Vec::new(),
     };
 
@@ -423,6 +439,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     // 재분류: tuple 기록은 잇고, 이전 객체는 history 끝에 넣는다
     if let Some(mut old) = existing {
         route.tuples = old.tuples.clone();
+        route.asked_at = old.asked_at.or(route.asked_at);
         route.history = std::mem::take(&mut old.history);
         route.history.push(old);
     }

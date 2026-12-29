@@ -72,7 +72,7 @@ fn json_files(dir: &Path) -> Vec<(PathBuf, Value)> {
 }
 
 /// `YYYY-MM-DDTHH:MM:SS`로 시작하는 UTC 시각 글을 에폭 초로. 읽지 못하면 `None`.
-fn epoch_of(value: &Value) -> Option<i64> {
+pub(super) fn epoch_of(value: &Value) -> Option<i64> {
     if let Some(n) = value.as_i64() {
         return Some(n);
     }
@@ -759,6 +759,8 @@ fn import_state(
                     dispatches: Vec::new(),
                     direct: false,
                     failed: Vec::new(),
+                    asked_at: None,
+                    routed_at: None,
                 }),
             )?;
             report.push(format!("선행 과제 {key}는 끝난 것으로 넣었다."));

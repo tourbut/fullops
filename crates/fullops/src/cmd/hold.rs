@@ -6,8 +6,8 @@ use fullops_core::layout;
 use fullops_core::messages::merge as msg;
 use fullops_core::model::{
     ArchiveLine, ArchivedDispatch, ArchivedTask, Completion, Config, DecisionStatus, Derived,
-    Dispatch, DispatchId, Hold, Known, Landing, Message, MessageId, Run, RunId, RunOwner, Settled,
-    SettledHow, Sha, ShaSource, State, TaskKey, WorkOutcome,
+    Dispatch, DispatchId, Hold, Known, Landing, Message, MessageId, Route, Run, RunId, RunOwner,
+    Settled, SettledHow, Sha, ShaSource, State, TaskKey, WorkOutcome,
 };
 use fullops_core::rules::approval::NO;
 use fullops_ext::{Git, GitCli};
@@ -269,6 +269,8 @@ pub(super) fn archive_done(repo: &Repo, state: &mut State) -> Vec<TaskKey> {
             continue;
         }
         let ours = |d: &&Dispatch| d.key == key && !d.is_reservation();
+        let route = fullops_store::read_route(repo, &key).yes().flatten();
+        let routed = |r: &Route| r.history.iter().map(|h| h.created_at).min();
         let line = ArchiveLine::Task(ArchivedTask {
             key: key.clone(),
             role: last.role.clone(),
@@ -285,10 +287,17 @@ pub(super) fn archive_done(repo: &Repo, state: &mut State) -> Vec<TaskKey> {
                     started_at: d.started_at,
                     reason: d.reason,
                     sub: d.is_sub(),
+                    role: Some(d.role.clone()),
+                    reported_at: d.reported.as_ref().map(|r| r.at),
+                    settled_at: d.settled.as_ref().map(|s| s.at),
+                    idle: d.noted("idle"),
+                    spent: d.noted("spent"),
                 })
                 .collect(),
             direct: last.direct,
             failed: failed_at(state, &key),
+            asked_at: route.as_ref().and_then(|r| r.asked_at),
+            routed_at: route.as_ref().map(|r| routed(r).unwrap_or(r.created_at)),
         });
         if fullops_store::append_archive(repo, &line).is_err() {
             continue;
@@ -642,12 +651,22 @@ fn settle(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let (repo, config) = (ctx.repo()?, ctx.config()?);
     let git = GitCli::cli(repo.root.clone());
     fetch(ctx, &git, config)?;
-    let (landed, derived) = recompute(repo, &git, config, &load_state(ctx)?);
+    let state = load_state(ctx)?;
+    let (landed, derived) = recompute(repo, &git, config, &state);
     let now = fullops_store::now();
+    let done = |c: &&Completion| c.landed_at.is_some() || landed.iter().any(|(id, _)| id == &c.id);
+    let closing: Vec<TaskKey> = state
+        .completions
+        .iter()
+        .filter(done)
+        .filter_map(|c| c.key.clone())
+        .collect();
+    let spent = super::spent::collect(&state, &closing);
     let archived = ctx.update_state(Some(&derived), |state| {
         for (id, drift) in &landed {
             mark_landed(state, id, *drift, now);
         }
+        super::spent::keep(state, &spent);
         archive_done(repo, state)
     })?;
     super::review::sweep(ctx, &git, None);

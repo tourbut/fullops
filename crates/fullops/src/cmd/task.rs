@@ -1,7 +1,7 @@
 //! `fullops task new|reopen|recover`: 인박스 생성, 같은 키 재오픈, 끊긴 worker 복구(설계 8.4절).
 
 use super::dispatch::{CliFacts, is_clean, main_checkout, usage, value};
-use crate::assets::HANDOVER_TEMPLATE;
+use crate::assets::{HANDOVER_DEPLOY, HANDOVER_TEMPLATE, HANDOVER_UI};
 use crate::cli::{CliError, Ctx, EXIT_OK};
 use fullops_core::flow;
 use fullops_core::frontmatter::{FmValue, FrontMatter};
@@ -62,16 +62,22 @@ struct Options {
     key: TaskKey,
     goal: Option<String>,
     base: Option<String>,
+    /// 화면 절과 운영 배포 절을 붙인다.
+    ui: bool,
+    deploy: bool,
 }
 
 fn parse(mut args: lexopt::Parser) -> Result<Options, CliError> {
     let (mut role, mut key, mut goal, mut base) = (None, None, None, None);
+    let (mut ui, mut deploy) = (false, false);
     while let Some(arg) = args.next()? {
         match arg {
             Long("role") => role = Some(value(&mut args)?),
             Long("key") => key = Some(value(&mut args)?),
             Long("goal") => goal = Some(value(&mut args)?),
             Long("base") => base = Some(value(&mut args)?),
+            Long("ui") => ui = true,
+            Long("deploy") => deploy = true,
             other => return Err(other.unexpected().into()),
         }
     }
@@ -83,6 +89,8 @@ fn parse(mut args: lexopt::Parser) -> Result<Options, CliError> {
         key: TaskKey::new(key).map_err(|e| usage(e.to_string()))?,
         goal,
         base,
+        ui,
+        deploy,
     })
 }
 
@@ -209,7 +217,7 @@ fn adopt_record(
     Ok(())
 }
 
-/// `## 먼저 읽을 문서`의 안내 문단 뒤에 그 역할의 교훈 메모와 `project.md`의 `## 자주 틀리는 것`을 적는다(설계 8.4절).
+/// `## 먼저 읽을 문서` 첫머리에 그 역할의 교훈 메모와 `project.md`의 `## 자주 틀리는 것`을 적는다(설계 8.4절).
 /// 파일이 없거나 내용이 없으면 적지 않는다.
 fn with_memo_paths(body: &str, root: &Path, role: &RoleId) -> String {
     let read = |rel: &str| std::fs::read_to_string(root.join(rel)).unwrap_or_default();
@@ -225,11 +233,7 @@ fn with_memo_paths(body: &str, root: &Path, role: &RoleId) -> String {
     if lines.is_empty() {
         return body.to_string();
     }
-    // 안내 문단(제목 뒤 첫 빈 줄까지) 뒤
-    let after = at + heading.len();
-    let end = body[after..]
-        .find("\n\n")
-        .map_or(body.len(), |n| after + n + 2);
+    let end = at + heading.len();
     format!("{}{}\n\n{}", &body[..end], lines.join("\n"), &body[end..])
 }
 
@@ -278,6 +282,8 @@ fn write_inbox(ctx: &Ctx, options: Options, reopen: bool) -> Result<u8, CliError
         key,
         goal,
         base,
+        ui,
+        deploy,
     } = options;
     let goal = goal.ok_or_else(|| usage("`--goal \"<한 줄>\"`이 필요하다."))?;
     let caller = ctx.caller()?;
@@ -340,9 +346,10 @@ fn write_inbox(ctx: &Ctx, options: Options, reopen: bool) -> Result<u8, CliError
     } else {
         (0, DEFAULT_BUDGET)
     };
-    let class = fullops_store::read_route(repo, &key)
-        .yes()
-        .flatten()
+    let route = fullops_store::read_route(repo, &key).yes().flatten();
+    // 화면설계서(D04)를 고치는 과제는 화면 과제다
+    let ui = ui || matches!(&route, Some(r) if r.deliverables.iter().any(|d| d == "D04"));
+    let class = route
         .map(|r| r.class)
         .filter(|c| matches!(c, RouteClass::Design | RouteClass::Product))
         .unwrap_or(RouteClass::Direct);
@@ -384,6 +391,15 @@ fn write_inbox(ctx: &Ctx, options: Options, reopen: bool) -> Result<u8, CliError
         .split_once('\n')
         .map_or("", |(_, rest)| rest);
     let mut body = with_memo_paths(body, &repo.root, &role);
+    let extra = [(ui, HANDOVER_UI), (deploy, HANDOVER_DEPLOY)];
+    let extra: String = extra
+        .iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, s)| *s)
+        .collect();
+    if let Some(at) = body.find("## 갱신할 산출물") {
+        body.insert_str(at, &extra);
+    }
     // 같은 과제를 두 번 고치고도 다시 열면 같은 전제를 의심한다(testing.md "진단")
     if round >= 2 {
         body.push_str(&format!(

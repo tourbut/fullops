@@ -135,6 +135,7 @@ pub fn reason(id: &str, args: &[String]) -> Option<String> {
             "UI 파일 {}건을 바꿨는데 완료 보고에 `디자인 스킬:` 줄이 없다.",
             a(0)
         ),
+        ("R-15", _) => "검증 보고에 명령과 그 결과가 한 쌍도 없다.".into(),
         // `args`는 남은 항목 전부다. 앞의 다섯만 보인다
         ("R-13", _) => {
             let shown = args.iter().take(5);

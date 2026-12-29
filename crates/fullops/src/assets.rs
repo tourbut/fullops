@@ -7,6 +7,11 @@ pub const PLANS_MD: &str = include_str!("../assets/repo/PLANS.md");
 
 /// 인박스 본문의 내장 템플릿. `task new`가 쓰고 `done`의 R-04가 템플릿 안내 문장을 가리는 데 쓴다.
 pub const HANDOVER_TEMPLATE: &str = include_str!("../assets/repo/templates/handover.md");
+/// `task new --ui`·`--deploy`가 `## 갱신할 산출물` 앞에 붙이는 절.
+pub const HANDOVER_UI: &str = include_str!("../assets/handover/ui.md");
+pub const HANDOVER_DEPLOY: &str = include_str!("../assets/handover/deploy.md");
+/// 2.16.0까지의 양식이 `## 완료 보고`에 두던 안내 줄 전부. 옛 양식의 인박스를 끝낼 때 `done`이 이 줄을 worker의 글로 세지 않는다.
+pub const LEGACY_REPORT_LINES: &str = include_str!("../assets/handover/legacy-report.txt");
 /// RSI 회차 기록 양식. `rsi record`가 채운다. 레포에 사본을 깔지 않는다(실행본의 글만 쓴다).
 pub const RSI_CYCLE_TEMPLATE: &str = include_str!("../assets/repo/templates/rsi-cycle.md");
 
@@ -259,7 +264,8 @@ pub const TEMPLATE_SHA256: &[(&str, &str, &str)] = &[
     ("templates/handover.md", "89308d842e21673a4e35e917075235ad4ef120e2487ddd642cc62e0f07d5d9a7", "2.13.0"),
     ("templates/handover.md", "8032b56b01983d2ffdcc2154002c6d66415bcae67d44c61aaadff737948502b8", "2.14.1"),
     ("templates/handover.md", "a9d5349432bdbbd75b9b5d56e0256f0d55ab16152fab40c1cb14e5bb75b6a5da", "2.15.1"),
-    ("templates/handover.md", "7500eb0507b2bdd71e243f3fdd930b56dee4fdcc91b9c228751adf02c6f7ecbc", ""),
+    ("templates/handover.md", "7500eb0507b2bdd71e243f3fdd930b56dee4fdcc91b9c228751adf02c6f7ecbc", "2.16.0"),
+    ("templates/handover.md", "3eb06d700016f72b4ac66feea1c9c6721748fdcc3b7e17bd6905d5c80444a176", ""),
     ("templates/review-report.md", "0db6d863e938dd35fcb1dec0fc192a516abc1f21e628d5594e1299dc663f1764", ""),
     ("templates/intent.md", "6fcf4460b27e04391c097bd50f8fa64f1a57dff2f0c895e6d5445025939dc688", ""),
     ("docs/deliverables/README.md", "ef5ac8c0a70a51793cbbdb37849104066d8ee8af6aca528d2bfc0c3146a7b318", "2.0.4"),

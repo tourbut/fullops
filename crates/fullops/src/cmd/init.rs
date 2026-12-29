@@ -128,8 +128,9 @@ fn role_table(role: &NewRole) -> String {
 /// `fullops.toml`의 글(설계 6.1.1절).
 pub(super) fn config_text(new: &NewConfig) -> String {
     let mut out = format!(
-        "schema = 2\napplied_version = {}\nmode = {}\n",
+        "schema = 2\napplied_version = {}\nevidence_since = {}\nmode = {}\n",
         quoted(env!("CARGO_PKG_VERSION")),
+        quoted(&super::task::date_of(fullops_store::now())),
         quoted(new.mode.as_str())
     );
     let mut key = |name: &str, value: &Option<String>| {

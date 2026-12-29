@@ -304,6 +304,8 @@ impl Default for WaitConfig {
 pub struct Config {
     pub schema: u32,
     pub applied_version: String,
+    /// 증거 규칙(R-15)을 적용한 날. 없거나 읽히지 않으면 알리기만 한다.
+    pub evidence_since: Option<String>,
     pub mode: Mode,
     pub primary_role: Option<RoleId>,
     pub primary_branch: Option<String>,

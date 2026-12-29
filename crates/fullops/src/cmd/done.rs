@@ -1,7 +1,8 @@
 //! `fullops done`: 완료 기록 보존, 검사, push, 보낼 본문 출력(설계 8.7절). 보내지는 않는다: 전송은 preamble의 `worker_done`이다.
 
+use super::brief;
 use super::dispatch::{usage, value};
-use crate::assets::HANDOVER_TEMPLATE;
+use crate::assets::{HANDOVER_TEMPLATE, LEGACY_REPORT_LINES};
 use crate::cli::{CliError, Ctx, EXIT_OK};
 use crate::hook::changes::{self, GitGate};
 use fullops_core::flow::refusal;
@@ -314,28 +315,29 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                 }
                 None => ctx.note("변경 범위를 계산하지 못해 lint 통과 기록을 확인하지 않았다."),
             }
-            if inbox.is_some() {
-                // 읽지 못한 본문은 빈 완료 보고로 본다(R-04가 거절한다)
-                let text = fullops_store::read_text(&repo.inbox_path(&role))
-                    .yes()
-                    .flatten()
-                    .unwrap_or_default();
+            // 읽지 못한 본문은 빈 완료 보고로 본다(R-04가 거절한다)
+            let inbox_text = inbox.as_ref().map(|_| {
+                let text = fullops_store::read_text(&repo.inbox_path(&role));
+                text.yes().flatten().unwrap_or_default()
+            });
+            if let Some(text) = &inbox_text {
                 // R-04
-                let template = report_lines(HANDOVER_TEMPLATE);
-                if !report_lines(&text)
+                let mut template = report_lines(HANDOVER_TEMPLATE);
+                template.extend(LEGACY_REPORT_LINES.lines());
+                if !report_lines(text)
                     .iter()
                     .any(|line| !template.contains(line))
                 {
                     refused.push(refusal(
                         "R-04",
                         &[],
-                        "인박스의 `## 완료 보고`에 브랜치·SHA·검증 결과를 적고 커밋한다",
+                        "인박스의 `## 완료 보고`에 증거 링크와 남은 일(없으면 없음)을 적고 커밋한다",
                         2,
                     ));
                 }
                 // R-13: 할 일을 다 확인했다(체크하거나 못 한 까닭을 적었다). 양식의 자리표시 줄은 할 일이 아니다
                 let stock = open_items(HANDOVER_TEMPLATE);
-                let items = open_items(&text);
+                let items = open_items(text);
                 let left: Vec<&str> = items
                     .iter()
                     .filter(|item| !stock.contains(item))
@@ -351,7 +353,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                 }
                 // R-12: UI를 바꾼 과제는 어느 디자인 스킬을 어느 단계에서 불렀는지 남긴다(안 썼으면 없음과 사유)
                 if ui > 0
-                    && !report_lines(&text)
+                    && !report_lines(text)
                         .iter()
                         .any(|line| line.contains("디자인 스킬:") && !template.contains(line))
                 {
@@ -361,6 +363,45 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                         "`## 완료 보고`에 `디자인 스킬: <스킬>(<단계>), …` 한 줄을 적고 커밋한다(`fullops-frontend` 표). 쓰지 않았으면 `디자인 스킬: 없음(<사유>)`",
                         2,
                     ));
+                }
+            }
+            // R-15: 네 칸이 있는 지시서는 확인한 명령과 결과를 검증 보고에 남긴다. 옛 양식으로 진행 중인 과제는 보지 않는다
+            if let Some([_, checks, ..]) = inbox_text.as_deref().and_then(brief::boxes) {
+                let file = layout::qa_report(&key);
+                let report = fullops_store::read_text(&repo.root.join(&file)).yes();
+                let ran = evidence.as_ref().and_then(|pass| {
+                    fullops_store::read_json::<LintResult>(&repo.lint_dir().join("result.json"))
+                        .yes()
+                        .flatten()
+                        .filter(|r| r.head == pass.head)
+                });
+                let ran = ran.map(|r| r.commands).unwrap_or_default();
+                if !brief::has_evidence(&report.flatten().unwrap_or_default())
+                    && !brief::lint_proves(&checks, evidence.is_some(), &ran)
+                {
+                    let now = fullops_store::now();
+                    let gate = brief::evidence_gate(config.evidence_since.as_deref(), now);
+                    let missing = refusal(
+                        "R-15",
+                        &[],
+                        &format!(
+                            "`{file}`에 확인한 명령과 실제 결과를 `` `<명령>` → <결과> `` 한 줄로 적고 커밋한다"
+                        ),
+                        2,
+                    );
+                    match gate {
+                        Some((_, true)) => refused.push(missing),
+                        Some((from, false)) => ctx.note(&format!(
+                            "{} {}. {}부터는 막는다(R-15).",
+                            missing.reason,
+                            missing.escape,
+                            super::task::date_of(from)
+                        )),
+                        None => ctx.note(&format!(
+                            "{} {}. 이 규칙을 적용한 날(`fullops.toml`의 `evidence_since`)을 읽지 못해 막지 않는다. `fullops upgrade --verify`가 적는다(R-15).",
+                            missing.reason, missing.escape
+                        )),
+                    }
                 }
             }
             // R-11

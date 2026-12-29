@@ -741,7 +741,9 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                 state.completions.iter().any(|c| same(&c))
             })
             .collect();
+        let spent = super::spent::collect(&load_state(ctx)?, std::slice::from_ref(&key));
         ctx.update_state(None, |state| {
+            super::spent::keep(state, &spent);
             mark_landed(state, &completion.id, None, now);
             for (id, drift) in &earlier {
                 mark_landed(state, id, *drift, now);

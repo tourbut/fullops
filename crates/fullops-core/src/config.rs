@@ -65,6 +65,9 @@ impl Default for CodeDef {
 pub struct RawConfig {
     pub schema: u32,
     pub applied_version: String,
+    /// 증거 규칙(R-15)을 이 레포에 적용한 날(`YYYY-MM-DD`). `init`과 `upgrade --verify`가 한 번 적는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence_since: Option<String>,
     pub mode: Mode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub primary_role: Option<RoleId>,
@@ -422,6 +425,7 @@ pub fn validate(raw: RawConfig) -> Result<Config, PolicyError> {
     Ok(Config {
         schema: raw.schema,
         applied_version: raw.applied_version,
+        evidence_since: raw.evidence_since,
         mode: raw.mode,
         primary_role: raw.primary_role,
         primary_branch: raw.primary_branch,

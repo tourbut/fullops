@@ -302,7 +302,12 @@ impl Dispatch {
 
     /// lead가 `fullops hold`로 멈춰 둔 배정이면 그 보류다(X-03이 막지 않는다).
     pub fn hold(&self) -> Option<Hold> {
-        serde_json::from_value(self.extra.get("hold")?.clone()).ok()
+        self.noted("hold")
+    }
+
+    /// `extra`에 적어 둔 값. 없거나 모양이 다르면 `None`.
+    pub fn noted<T: serde::de::DeserializeOwned>(&self, name: &str) -> Option<T> {
+        serde_json::from_value(self.extra.get(name)?.clone()).ok()
     }
 
     /// 과제의 배정으로 세는가: 예약 기록도 하위 배정도 아니다(`stage_of`, D-03, D-10).
@@ -542,6 +547,37 @@ pub struct ArchivedTask {
     /// 병합 전에 받은 실패 보고(직접 보고 제외)의 시각. 없으면 쓰지 않는다.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failed: Vec<i64>,
+    /// 사람이 부탁한 시각과 처음 분류한 시각(`route.json`). 모르면 쓰지 않는다. 아래 `ArchivedDispatch`의 선택 필드도 같다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routed_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct TaskTokens {
+    pub input: u64,
+    pub output: u64,
+    pub cache_read: u64,
+    pub cache_write: u64,
+}
+
+/// 배정 하나가 쓴 것. 호스트의 세션 기록에서 센 숫자와 시각뿐이다.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Spent {
+    pub tokens: TaskTokens,
+    /// 모델 응답 수(하위 에이전트 포함).
+    pub turns: u64,
+    /// 첫 응답이 읽은 토큰: 일을 시작할 때의 문맥 크기.
+    pub first_context: u64,
+    pub first_at: Option<i64>,
+}
+
+/// 배정 전에 그 역할이 쉰 시간과 까닭(`human`·`no_work`·`depends`·`assign`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Idle {
+    pub secs: i64,
+    pub why: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -552,6 +588,17 @@ pub struct ArchivedDispatch {
     /// 하위 배정이었다.
     #[serde(default)]
     pub sub: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<RoleId>,
+    /// `done`이 완료를 준비한 시각과 배정이 정산된 시각.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reported_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settled_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle: Option<Idle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spent: Option<Spent>,
 }
 
 /// `status.json`(설계 6.2.3절). token, 본문, 프롬프트는 넣지 않는다.

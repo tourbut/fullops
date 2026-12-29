@@ -3,6 +3,7 @@
 use crate::cli::{CliError, Ctx};
 
 mod board;
+mod brief;
 mod decision;
 mod dispatch;
 mod doc;
@@ -26,6 +27,7 @@ mod review;
 mod route;
 mod rsi;
 mod rules;
+mod spent;
 mod status;
 mod sync;
 mod task;
