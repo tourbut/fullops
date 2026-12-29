@@ -353,7 +353,13 @@ fn package(args: &Args, deps: &Deps, out: &Path, directory: bool) -> Res {
     )
 }
 
-/// G4: 배포본의 `.py`·`.js`·`.cjs`·`.mjs`는 `skills/fullops-motion/render.mjs` 하나뿐이다.
+/// 에이전트가 직접 부르는 스킬의 스크립트. hook과 CLI는 부르지 않는다(G4의 예외).
+const SKILL_SCRIPTS: [&str; 2] = [
+    "skills/fullops-frontend/measure.mjs",
+    "skills/fullops-motion/render.mjs",
+];
+
+/// G4: 배포본의 `.py`·`.js`·`.cjs`·`.mjs`는 `SKILL_SCRIPTS`뿐이다.
 fn check_scripts(out: &Path) -> Res {
     let extra: Vec<String> = files(out)?
         .into_iter()
@@ -362,7 +368,7 @@ fn check_scripts(out: &Path) -> Res {
                 .iter()
                 .any(|ext| f.ends_with(ext))
         })
-        .filter(|f| f != "skills/fullops-motion/render.mjs")
+        .filter(|f| !SKILL_SCRIPTS.contains(&f.as_str()))
         .collect();
     if extra.is_empty() {
         Ok(())

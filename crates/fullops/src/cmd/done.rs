@@ -6,6 +6,7 @@ use crate::cli::{CliError, Ctx, EXIT_OK};
 use crate::hook::changes::{self, GitGate};
 use fullops_core::flow::refusal;
 use fullops_core::layout;
+use fullops_core::lint_rules::is_test;
 use fullops_core::messages;
 use fullops_core::model::{
     Completion, Config, Dispatch, Extra, Followup, HeadRef, Known, LintResult, MessageId, Refusal,
@@ -77,6 +78,26 @@ fn open_items(text: &str) -> Vec<String> {
 const UI_EXTENSIONS: [&str; 8] = [
     ".tsx", ".jsx", ".vue", ".svelte", ".css", ".scss", ".less", ".html",
 ];
+
+/// 화면을 크게 바꾼 것으로 보는 줄 수: 시험을 뺀 UI 파일의 더한 줄과 지운 줄의 합. `fullops-frontend`의 기준과 같다.
+const BIG_UI_LINES: u32 = 30;
+
+/// 화면을 크게 바꾼 과제의 완료 보고에서 전후 견주기에 빠진 것. 다 있으면 `None`. `recorded`는 `qa/ui.json`이 있는가다.
+fn compare_gap(report: &[&str], template: &[&str], recorded: bool) -> Option<&'static str> {
+    let line = report
+        .iter()
+        .find(|line| line.contains("화면 견주기:") && !template.contains(line));
+    let Some(line) = line else {
+        return Some("완료 보고에 `화면 견주기:` 줄이 없다");
+    };
+    if line.contains("<까닭>") {
+        Some("`화면 견주기:` 줄의 `<까닭>`을 채우지 않았다")
+    } else if !recorded && !["못 잼(", "없음("].iter().any(|why| line.contains(why)) {
+        Some("`화면 견주기:` 줄은 있는데 기록 `qa/ui.json`이 없다")
+    } else {
+        None
+    }
+}
 
 /// `HEAD` 커밋의 제목이 `fullops: 완료 기록 <KEY> (<R>)`이면 그 키와 역할.
 /// 최근 `depth`개 커밋 가운데 가장 새 완료 기록 커밋의 과제와 역할.
@@ -230,8 +251,8 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
 
     let mut refused = Vec::new();
     let mut evidence = None;
-    // 이번 변경 가운데 UI 파일 수(R-12)
-    let mut ui = 0;
+    // 이번 변경 가운데 UI 파일 수(R-12)와 시험을 뺀 UI 줄 수
+    let (mut ui, mut ui_lines) = (0, 0);
     if failed.is_none() {
         // R-02
         let dirty = git.status(None).yes().map_or(1, |entries| entries.len());
@@ -264,13 +285,19 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             );
             match found.yes().map(|found| (found.set.start, found.set.code)) {
                 Some((start, code)) => {
-                    ui = code
-                        .iter()
-                        .filter(|path| {
-                            let path = path.to_ascii_lowercase();
-                            UI_EXTENSIONS.iter().any(|ext| path.ends_with(ext))
-                        })
-                        .count();
+                    let is_ui = |path: &String| {
+                        let lower = path.to_ascii_lowercase();
+                        UI_EXTENSIONS.iter().any(|ext| lower.ends_with(ext)) && code.contains(path)
+                    };
+                    ui = code.iter().filter(|path| is_ui(path)).count();
+                    if ui > 0 {
+                        let stats = git.numstat(start.as_str(), now_head.as_str());
+                        ui_lines = stats.yes().map_or(0, |stats| {
+                            let shown =
+                                stats.iter().filter(|f| is_ui(&f.path) && !is_test(&f.path));
+                            shown.map(|f| f.added + f.deleted).sum()
+                        });
+                    }
                     evidence = changes::pass_covers(&mut gate, repo, &now_head, Some(&start))
                         .yes()
                         .flatten();
@@ -361,6 +388,16 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                         "`## 완료 보고`에 `디자인 스킬: <스킬>(<단계>), …` 한 줄을 적고 커밋한다(`fullops-frontend` 표). 쓰지 않았으면 `디자인 스킬: 없음(<사유>)`",
                         2,
                     ));
+                }
+                // 화면을 크게 바꾼 과제는 전후를 재어 견준다. 아직 막지 않고 알린다
+                if ui_lines >= BIG_UI_LINES {
+                    let record = layout::qa_report(&key).replace("report.md", "ui.json");
+                    let recorded = repo.root.join(record).is_file();
+                    if let Some(gap) = compare_gap(&report_lines(&text), &template, recorded) {
+                        ctx.note(&format!(
+                            "화면 파일을 {ui_lines}줄 바꿨는데 {gap}. `fullops-frontend`의 `compare.md`대로 전후를 재거나 `화면 견주기: 못 잼(<까닭>)`을 적는다."
+                        ));
+                    }
                 }
             }
             // R-11
@@ -570,7 +607,21 @@ fn written_inboxes(repo: &Repo, config: &Config, role: &RoleId) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{HANDOVER_TEMPLATE, open_items};
+    use super::{HANDOVER_TEMPLATE, compare_gap, open_items, report_lines};
+
+    #[test]
+    fn a_big_screen_change_wants_a_filled_compare_line_and_its_record() {
+        let template = report_lines(HANDOVER_TEMPLATE);
+        assert!(template.iter().any(|line| line.contains("화면 견주기:")));
+        let gap = |line: &str, recorded| compare_gap(&[line], &template, recorded);
+        assert!(compare_gap(&template, &template, true).is_some());
+        assert_eq!(gap("화면 견주기: 통과, 고친 횟수 1", true), None);
+        assert!(gap("화면 견주기: 통과, 고친 횟수 1", false).is_some());
+        assert!(gap("화면 견주기: 남음 잘린 글(<까닭>)", true).is_some());
+        for line in ["못 잼(Playwright가 없다)", "없음(이름만 바꿨다)"] {
+            assert_eq!(gap(&format!("화면 견주기: {line}"), false), None);
+        }
+    }
 
     #[test]
     fn open_items_are_only_unchecked_todo_lines_without_a_reason() {
