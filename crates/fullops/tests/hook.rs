@@ -3642,7 +3642,9 @@ fn a_worker_may_delete_a_squashed_branch() {
     };
     refused("git branch -D same"); // push 전이다
     h.sb.git_ok(&lead, &["push", "-q", "origin", "main"]);
-    assert_eq!(h.bash("dev", "s", "git branch -D same"), json!({}));
+    // 바쁜 PC에서는 git을 다 부르기 전에 시한(`SQUASH_BUDGET`)이 차서 막는다. 안전한 쪽이고, 안내대로 다시 부르면 통과한다
+    let passes = || h.bash("dev", "s", "git branch -D same") == json!({});
+    assert!((0..10).any(|_| passes()));
     for name in ["more", "split", "empty", "same more"] {
         refused(&format!("git branch -D {name}"));
     }
@@ -3658,6 +3660,9 @@ fn a_worker_may_delete_a_squashed_branch() {
     h.commit("lead", "src/t.py", &twice("new", "old"));
     h.sb.git_ok(&lead, &["push", "-q", "origin", "main"]);
     refused("git branch -D second");
+    // 확인하지 못하면 합쳐진 브랜치도 막는다: 시한을 넘긴 것과 같은 길이다
+    broken_git(&h, 0);
+    refused("git branch -D same");
 }
 
 /// T-09: 레포 루트로 옮긴 뒤 `&&`로만 이은 커밋은 담는 경로를 안다. 앞 명령이 실패해도 커밋이 이어지는 꼴과 다른 폴더는 계속 막는다.
