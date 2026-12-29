@@ -4,7 +4,7 @@ use super::hold::{known, load_state, refused, value};
 use crate::cli::{CliError, Ctx, EXIT_OK};
 use fullops_core::layout;
 use fullops_core::messages::merge as msg;
-use fullops_core::model::{RoleId, Sha, State, path_text, same_path};
+use fullops_core::model::{Config, RoleId, Sha, State, path_text, same_path};
 use fullops_ext::{Git, GitCli, MergeMode, MergeOutcome, Worktree};
 use lexopt::prelude::*;
 use serde_json::json;
@@ -19,15 +19,10 @@ pub(super) enum Synced {
     Conflict,
 }
 
-/// 기본 브랜치를 그 워크트리에 반영한다: ff, 아니면 병합 커밋. 강제 reset과 삭제는 쓰지 않는다.
-fn merge_base_into(worktree: &Path, role: Option<&RoleId>, base_tip: &Sha) -> Synced {
+/// 커밋들을 그 워크트리에 차례로 반영한다: ff, 아니면 병합 커밋. 강제 reset과 삭제는 쓰지 않는다.
+fn merge_into(worktree: &Path, steps: &[String]) -> Synced {
     let git = GitCli::cli(worktree.to_path_buf());
-    // 역할 워크트리는 dispatch의 4단계와 같은 순서로 병합한다(병합 전 재오픈이 옮긴 커밋이 먼저다)
-    let steps = match role {
-        Some(role) => super::dispatch::merge_steps(worktree, role, base_tip),
-        None => vec![base_tip.to_string()],
-    };
-    for rev in &steps {
+    for rev in steps {
         if git.merge(worktree, rev, MergeMode::FfOnly).is_ok() {
             continue;
         }
@@ -78,7 +73,15 @@ pub(super) fn sync_role(
     base_tip: &Sha,
     main: &Path,
 ) -> Synced {
-    let synced = sync_role_inner(state, role, worktree, base_tip);
+    let looked = look(state, role, worktree, base_tip);
+    apply(worktree, &looked, main)
+}
+
+fn apply(worktree: &Worktree, looked: &Looked, main: &Path) -> Synced {
+    let synced = match looked {
+        Ok(steps) => merge_into(&worktree.path, steps),
+        Err(why) => Synced::Pending(why),
+    };
     if matches!(synced, Synced::Done) {
         tidy_legacy(&worktree.path);
         super::env::link_env(main, &worktree.path);
@@ -86,7 +89,11 @@ pub(super) fn sync_role(
     synced
 }
 
-fn sync_role_inner(state: &State, role: &RoleId, worktree: &Worktree, base_tip: &Sha) -> Synced {
+/// 반영할 커밋들이나 반영하지 못하는 까닭.
+type Looked = Result<Vec<String>, &'static str>;
+
+/// 역할 워크트리를 지금 동기화할 수 있는지 본다. 아무 커밋도 반영하지 않는다.
+fn look(state: &State, role: &RoleId, worktree: &Worktree, base_tip: &Sha) -> Looked {
     // 지난 동기화가 잔재를 옮기지 못했으면 깨끗하지 않다고 남기 전에 다시 옮긴다
     tidy_legacy(&worktree.path);
     let path = path_text(&worktree.path);
@@ -94,14 +101,15 @@ fn sync_role_inner(state: &State, role: &RoleId, worktree: &Worktree, base_tip: 
         d.settled.is_none() && !d.is_reservation() && same_path(&d.worktree, &path)
     };
     if state.dispatches.iter().any(working) {
-        return Synced::Pending("정산되지 않은 dispatch가 있다");
+        return Err("정산되지 않은 dispatch가 있다");
     }
     match GitCli::cli(worktree.path.clone()).status(None).yes() {
+        // dispatch의 4단계와 같은 순서로 병합한다(병합 전 재오픈이 옮긴 커밋이 먼저다)
         Some(changes) if changes.is_empty() => {
-            merge_base_into(&worktree.path, Some(role), base_tip)
+            Ok(super::dispatch::merge_steps(&worktree.path, role, base_tip))
         }
-        Some(_) => Synced::Pending("커밋하지 않은 변경이 있다"),
-        None => Synced::Pending("워크트리 상태를 읽지 못했다"),
+        Some(_) => Err("커밋하지 않은 변경이 있다"),
+        None => Err("워크트리 상태를 읽지 못했다"),
     }
 }
 
@@ -135,31 +143,77 @@ pub(super) fn sync_roles(
     let worktrees = known(git.worktrees(), "워크트리 목록")?;
     let state = load_state(ctx)?;
     let main = super::dispatch::main_checkout(ctx.repo()?);
-    let mut report = SyncReport::default();
-    for (role, def) in &config.roles {
-        if only.is_some_and(|only| !only.contains(role)) || def.branch == config.base {
-            continue;
-        }
+    let looked = look_all(config, &state, &worktrees, &base_tip, only);
+    let report = apply_all(looked, &main);
+    ctx.update_state(None, |state| settle(state, &report, &base_tip))?;
+    Ok(report)
+}
+
+/// 여러 워크트리의 일을 함께 한다. 워크트리와 브랜치가 서로 달라 부딪히지 않는다.
+fn each<T: Send, R: Send>(items: Vec<T>, work: impl Fn(T) -> R + Sync) -> Vec<Option<R>> {
+    let work = &work;
+    std::thread::scope(|s| {
+        let running = items.into_iter().map(|item| s.spawn(move || work(item)));
+        let running: Vec<_> = running.collect();
+        running.into_iter().map(|t| t.join().ok()).collect()
+    })
+}
+
+/// 동기화할 수 있는지 본 역할 워크트리.
+pub(super) struct Target<'a> {
+    role: &'a RoleId,
+    worktree: &'a Worktree,
+    looked: Looked,
+}
+
+/// 등록 역할의 워크트리마다 동기화할 수 있는지 본다.
+pub(super) fn look_all<'a>(
+    config: &'a Config,
+    state: &State,
+    worktrees: &'a [Worktree],
+    base_tip: &Sha,
+    only: Option<&[RoleId]>,
+) -> Vec<Target<'a>> {
+    let wanted = config.roles.iter().filter(|(role, def)| {
+        only.is_none_or(|only| only.contains(role)) && def.branch != config.base
+    });
+    let found = wanted.filter_map(|(role, def)| {
         let checkout = |w: &&Worktree| w.branch.as_deref() == Some(def.branch.as_str());
-        let Some(worktree) = worktrees.iter().find(checkout) else {
-            continue;
-        };
-        match sync_role(&state, role, worktree, &base_tip, &main) {
-            Synced::Done => report.done.push(role.clone()),
-            Synced::Pending(why) => report.pending.push((role.clone(), why)),
-            Synced::Conflict => report.conflict.push(role.clone()),
+        Some((role, worktrees.iter().find(checkout)?))
+    });
+    let looked = each(found.collect(), |(role, worktree)| Target {
+        role,
+        worktree,
+        looked: look(state, role, worktree, base_tip),
+    });
+    looked.into_iter().flatten().collect()
+}
+
+/// 본 대로 동기화한다. 결과는 `settle`로 적는다.
+pub(super) fn apply_all(targets: Vec<Target>, main: &Path) -> SyncReport {
+    let roles: Vec<RoleId> = targets.iter().map(|t| t.role.clone()).collect();
+    let done = each(targets, |t| apply(t.worktree, &t.looked, main));
+    let mut report = SyncReport::default();
+    for (role, synced) in roles.into_iter().zip(done) {
+        match synced {
+            Some(Synced::Done) => report.done.push(role),
+            Some(Synced::Pending(why)) => report.pending.push((role, why)),
+            Some(Synced::Conflict) => report.conflict.push(role),
+            None => report.pending.push((role, "동기화가 끝나지 못했다")),
         }
     }
-    ctx.update_state(None, |state| {
-        for role in &report.done {
-            state.sync_pending.remove(role);
-        }
-        let left = report.pending.iter().map(|(r, _)| r);
-        for role in left.chain(&report.conflict) {
-            state.sync_pending.insert(role.clone(), base_tip.clone());
-        }
-    })?;
-    Ok(report)
+    report
+}
+
+/// 동기화한 결과를 `sync_pending`에 적는다.
+pub(super) fn settle(state: &mut State, report: &SyncReport, base_tip: &Sha) {
+    for role in &report.done {
+        state.sync_pending.remove(role);
+    }
+    let left = report.pending.iter().map(|(r, _)| r);
+    for role in left.chain(&report.conflict) {
+        state.sync_pending.insert(role.clone(), base_tip.clone());
+    }
 }
 
 pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
@@ -181,7 +235,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             git.rev_parse(&format!("refs/heads/{}", config.base)),
             "기본 브랜치 tip",
         )?;
-        return match merge_base_into(&repo.root, None, &base_tip) {
+        return match merge_into(&repo.root, &[base_tip.to_string()]) {
             Synced::Done => {
                 ctx.print(
                     "이 체크아웃에 기본 브랜치를 반영했습니다.",

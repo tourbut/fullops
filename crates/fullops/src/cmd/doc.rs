@@ -1,5 +1,7 @@
 //! `fullops doc`: 산출물 문서 검사와 front matter 갱신(설계 8.12절).
 
+pub mod sync;
+
 use crate::cli::{CliError, Ctx, EXIT_OK, EXIT_REFUSED};
 use fullops_core::frontmatter::{
     FmValue, FrontMatter, FrontMatterError, parse_front_matter, unread_line,
@@ -7,6 +9,7 @@ use fullops_core::frontmatter::{
 use fullops_core::layout;
 use fullops_core::lint_rules::{self as rules, DOC_STATUSES};
 use fullops_core::model::{DeliverableRow, path_text};
+use fullops_ext::{Git, GitCli};
 use fullops_store::Repo;
 use lexopt::prelude::*;
 use serde_json::json;
@@ -20,16 +23,16 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         Some(Value(sub)) if sub == "check" => check(ctx, args),
         Some(Value(sub)) if sub == "stamp" => stamp(ctx, args),
         _ => Err(CliError::Usage(
-            "사용법: fullops doc check [--id <Dnn>] [--strict] | fullops doc stamp --path <경로> [--owner <담당>] [--summary <요약>](처음 쓸 때 빠지면 부른 역할과 제목으로 채운다) [--task <KEY>] [--status draft|review|approved]".into(),
+            "사용법: fullops doc check [--id <Dnn>] [--strict] | fullops doc check --changed [--from <ref>] [--to <ref>] | fullops doc check --stale | fullops doc stamp --path <경로> [--owner <담당>] [--summary <요약>](처음 쓸 때 빠지면 부른 역할과 제목으로 채운다) [--describes <경로나 ID>]... [--task <KEY>] [--status draft|review|approved]".into(),
         )),
     }
 }
 
-fn read_lossy(path: &Path) -> std::io::Result<String> {
+pub(super) fn read_lossy(path: &Path) -> std::io::Result<String> {
     Ok(String::from_utf8_lossy(&std::fs::read(path)?).into_owned())
 }
 
-fn index_rows(repo: &Repo) -> Option<Vec<DeliverableRow>> {
+pub(super) fn index_rows(repo: &Repo) -> Option<Vec<DeliverableRow>> {
     let text = read_lossy(&repo.root.join(INDEX)).ok()?;
     Some(rules::parse_deliverable_index(&text))
 }
@@ -48,7 +51,7 @@ fn markdown_under(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 /// 인덱스의 원천 경로가 파일이면 그 파일, 폴더면 그 안의 Markdown 파일들이다.
-fn source_files(repo: &Repo, source: &str) -> Vec<PathBuf> {
+pub(super) fn source_files(repo: &Repo, source: &str) -> Vec<PathBuf> {
     let path = repo.root.join(source);
     let mut files = Vec::new();
     if path.is_dir() {
@@ -92,12 +95,42 @@ fn deploy_table_missing(text: &str) -> bool {
 /// 인덱스의 D01–D13 행마다 원천 문서의 존재, 조립 문서의 로컬 링크, front matter, 상태의 일치를 본다.
 fn check(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let (mut selected, mut strict) = (None, false);
+    let (mut changed, mut stale, mut from, mut to) = (false, false, None, None);
     while let Some(arg) = args.next()? {
         match arg {
             Long("id") => selected = Some(args.value()?.string()?),
             Long("strict") => strict = true,
+            Long("changed") => changed = true,
+            Long("stale") => stale = true,
+            Long("from") => from = Some(args.value()?.string()?),
+            Long("to") => to = Some(args.value()?.string()?),
             other => return Err(other.unexpected().into()),
         }
+    }
+    if changed as u8 + stale as u8 + (selected.is_some() || strict) as u8 > 1
+        || (!changed && (from.is_some() || to.is_some()))
+    {
+        return Err(CliError::Usage(
+            "`--changed [--from <ref>] [--to <ref>]`, `--stale`, `--id`·`--strict`는 따로 쓴다."
+                .into(),
+        ));
+    }
+    if stale {
+        return sync::stale(ctx);
+    }
+    if changed {
+        let to = to.unwrap_or_else(|| "HEAD".into());
+        let from = match from {
+            Some(from) => from,
+            None => {
+                let head = GitCli::cli(ctx.repo()?.root.clone()).rev_parse("HEAD");
+                let head = head
+                    .yes()
+                    .ok_or_else(|| CliError::External("HEAD를 읽지 못했다.".into()))?;
+                super::lint::default_start(ctx, &head)?.to_string()
+            }
+        };
+        return sync::changed(ctx, &from, &to);
     }
     let repo = ctx.repo()?;
     let rows = index_rows(repo)
@@ -225,6 +258,7 @@ fn check(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
 /// front matter를 정해진 순서로 다시 쓰고 `updated`를 오늘로, `--task`를 `tasks`에 더한다. 본문은 건드리지 않는다.
 fn stamp(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let (mut path, mut owner, mut summary, mut task, mut status) = (None, None, None, None, None);
+    let mut describes = Vec::new();
     while let Some(arg) = args.next()? {
         let slot = match arg {
             Long("path") => &mut path,
@@ -232,6 +266,10 @@ fn stamp(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             Long("summary") => &mut summary,
             Long("task") => &mut task,
             Long("status") => &mut status,
+            Long("describes") => {
+                describes.push(args.value()?.string()?);
+                continue;
+            }
             other => return Err(other.unexpected().into()),
         };
         *slot = Some(args.value()?.string()?);
@@ -294,6 +332,9 @@ fn stamp(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         if let Some(value) = value {
             fm.set(name, FmValue::Text(value.trim().to_string()));
         }
+    }
+    if !describes.is_empty() {
+        fm.set("describes", FmValue::List(describes));
     }
     if text_of(&fm, "title").is_empty() {
         let heading = body.lines().find_map(|l| l.strip_prefix("# "));

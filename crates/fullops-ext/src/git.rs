@@ -242,6 +242,24 @@ impl GitCli {
         }
     }
 
+    /// `push`와 같다. 등록된 원격 이름인 것을 부른 쪽이 이미 확인했다.
+    pub fn send(&self, remote: &str, refspec: &str) -> Result<(), ExtError> {
+        // 브랜치 이름만 받으면 온전한 ref로 넘긴다. `+`로 시작하는 refspec은 강제 push다
+        let refspec = match refspec.contains(':') {
+            true => refspec.to_string(),
+            false => format!("refs/heads/{refspec}:refs/heads/{refspec}"),
+        };
+        if !plain(&[remote, &refspec]) || refspec.starts_with('+') {
+            return Err(refused(&refspec));
+        }
+        self.write(
+            &self.repo_root,
+            &["push", "--quiet", "--", remote, &refspec],
+            self.slow(),
+        )
+        .map(drop)
+    }
+
     /// `cat-file --batch`의 출력을 요청 수만큼 읽는다. `(종류, 크기, 내용)`이고 없는 객체는 `None`이다.
     fn batch(
         &self,
@@ -772,20 +790,7 @@ impl Git for GitCli {
 
     fn push(&self, remote: &str, refspec: &str) -> Result<(), ExtError> {
         self.remote(remote)?;
-        // 브랜치 이름만 받으면 온전한 ref로 넘긴다. `+`로 시작하는 refspec은 강제 push다
-        let refspec = match refspec.contains(':') {
-            true => refspec.to_string(),
-            false => format!("refs/heads/{refspec}:refs/heads/{refspec}"),
-        };
-        if !plain(&[&refspec]) || refspec.starts_with('+') {
-            return Err(refused(&refspec));
-        }
-        self.write(
-            &self.repo_root,
-            &["push", "--quiet", "--", remote, &refspec],
-            self.slow(),
-        )
-        .map(drop)
+        self.send(remote, refspec)
     }
 
     fn fetch(&self, remote: &str, branch: &str) -> Result<(), ExtError> {

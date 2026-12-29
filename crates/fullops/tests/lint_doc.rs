@@ -350,6 +350,10 @@ fn lint_keeps_logs_and_reports_setup_problems() {
 
 // ---- doc ----
 
+fn read(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
 fn squad(sb: &Sandbox) -> PathBuf {
     sb.path("lead").join(".fullops")
 }
@@ -907,4 +911,198 @@ fn a_failed_lint_run_keeps_its_logs_past_the_next_pass() {
             .unwrap()
             .contains("error")
     );
+}
+
+/// 산출물 맞추기(설계 8.12절)를 실제 `doc check --changed`·`done`으로 본다: 코드만, 설계만, 도중의 설계 변경, 머리글만,
+/// 기능 삭제, 대체된 문서, 막는 설정, 산출물이 없는 레포.
+#[test]
+fn deliverables_follow_code_and_design_changes() {
+    let sb = Sandbox::with(&Setup {
+        mode: "dev".into(),
+        primary_role: Some("dev".into()),
+        ..Setup::default()
+    });
+    let lead = sb.path("lead");
+    let base = squad(&sb);
+    let put = |path: &str, text: &str| sb.write(&lead.join(path), text);
+    let commit = |what: &str| {
+        sb.git_ok(&lead, &["add", "-A"]);
+        sb.git_ok(&lead, &["commit", "-qm", what]);
+        sb.git_ok(&lead, &["rev-parse", "HEAD"]).trim().to_string()
+    };
+    let changed = |from: &str| {
+        let out = sb.cli(&lead, &["doc", "check", "--changed", "--from", from]);
+        assert_eq!(out.code, Some(0), "{}", out.stderr);
+        out.stdout
+    };
+    let head = |id: &str, more: &str| {
+        format!(
+            "---\nid: {id}\ntitle: 문서\nstatus: draft\nupdated: 2026-01-01\nowner: dev\n{more}summary: 요약\n---\n\n"
+        )
+    };
+    let api = ".fullops/docs/design-docs/interface-design.md";
+    let module = ".fullops/docs/design-docs/module-design.md";
+    let table = ".fullops/docs/generated/db-schema.md";
+
+    // 산출물이 없는 레포: 조용하다
+    put("src/pay.py", "def pay_order(order_id):\n    return 1\n");
+    let empty = commit("코드");
+    assert!(changed(&format!("{empty}^")).contains("영향받는 산출물: 없음"));
+
+    put(
+        ".fullops/docs/deliverables/README.md",
+        &index_with(&[("D05", "draft"), ("D08", "draft"), ("D10", "draft")]),
+    );
+    put(
+        api,
+        &format!(
+            "{}# API\n\n- API-12 `pay_order`\n",
+            head("D05", "downstream: [D10]\n")
+        ),
+    );
+    put(
+        module,
+        &format!(
+            "{}# 모듈\n\n`src/pay.py`의 `pay_order`. API-12를 맡는다.\n",
+            head("D10", "")
+        ),
+    );
+    put(
+        table,
+        &format!("{}# 표\n\n| order |\n", head("D08", "describes: [db/**]\n")),
+    );
+    put(
+        ".fullops/docs/planning/refund.md",
+        "---\ntitle: 환불\nstatus: draft\nupdated: 2026-01-01\nowner: dev\nsummary: 환불\n---\n\n`src/refund.py`를 설명한다.\n",
+    );
+    put("src/refund.py", "def refund_order():\n    return 1\n");
+    let start = commit("산출물");
+
+    // 코드만 바꿈: 경로와 이름이 함께 이어진 문서와, 머리글에 적은 경로의 문서
+    put("src/pay.py", "def pay_order_v2(order_id):\n    return 1\n");
+    put("db/001.sql", "create table orders();\n");
+    commit("코드만");
+    let out = changed(&start);
+    assert!(out.contains("[안 고침] D10(module-design.md)"), "{out}");
+    assert!(
+        out.contains("[안 고침] D08(db-schema.md): 머리글에 적은 `db/001.sql`"),
+        "{out}"
+    );
+
+    // 머리글과 날짜만 고침: 고친 것이 아니다. 본문을 고치면 고침이다
+    sb.write(
+        &lead.join(module),
+        &read(&lead.join(module)).replace("2026-01-01", "2026-02-02"),
+    );
+    commit("날짜");
+    assert!(
+        changed(&start).contains("[안 고침] D10"),
+        "{}",
+        changed(&start)
+    );
+    sb.write(
+        &lead.join(module),
+        &read(&lead.join(module)).replace("`pay_order`", "`pay_order_v2`"),
+    );
+    let fixed = commit("본문");
+    assert!(
+        changed(&start).contains("[고침] D10"),
+        "{}",
+        changed(&start)
+    );
+
+    // 도중에 설계가 바뀜: 설계만 바꾼 커밋에서 같은 ID를 맡는 뒤 문서가 나온다. ID는 그대로고 내용만 바뀌었다
+    let text = read(&lead.join(api)).replace("`pay_order`", "`pay_order`, 응답에 영수증을 더한다");
+    sb.write(&lead.join(api), &text);
+    commit("설계만");
+    let out = changed(&fixed);
+    let want = "[안 고침] D10(module-design.md): interface-design.md의 `API-12`";
+    assert!(out.contains(want), "{out}");
+    assert!(!out.contains("db-schema.md"), "{out}");
+
+    // 기능을 없앰: 그 코드만 설명하던 문서를 함께 처리하게 한다. 대체됨을 적으면 처리한 것이다
+    std::fs::remove_file(lead.join("src/refund.py")).unwrap();
+    let removed = commit("환불 삭제");
+    let out = changed(&format!("{removed}^"));
+    assert!(
+        out.contains("[안 고침] refund.md: 설명하던 코드가 모두 없어진 문서"),
+        "{out}"
+    );
+    let stale = sb.cli(&lead, &["doc", "check", "--stale"]).stdout;
+    assert!(
+        stale.contains("refund.md: 설명하던 코드가 없어짐: `src/refund.py`"),
+        "{stale}"
+    );
+    let old = lead.join(".fullops/docs/planning/refund.md");
+    sb.write(
+        &old,
+        &read(&old).replace(
+            "`src/refund.py`를",
+            "> 대체됨: [API](../design-docs/interface-design.md)\n\n`src/refund.py`를",
+        ),
+    );
+    commit("대체됨");
+    assert!(changed(&format!("{removed}^")).contains("[고침] refund.md"));
+    let stale = sb.cli(&lead, &["doc", "check", "--stale"]).stdout;
+    assert!(stale.contains("refund.md: 새 문서로 대체됨"), "{stale}");
+    assert!(old.exists());
+
+    // 과제를 끝낼 때: 기본은 알리고 지나가며, 설정을 켠 뒤 시작한 과제만 막는다
+    let finish = |key: &str, require: bool, answer: &str| {
+        if require {
+            let toml = base.join("fullops.toml");
+            sb.write(
+                &toml,
+                &format!("{}\n[deliverables]\nrequire = true\n", read(&toml)),
+            );
+            commit("설정");
+        }
+        // 이 과제의 시작점: 원격 기본 브랜치에 있는 커밋까지는 이번 변경이 아니다
+        sb.git_ok(&lead, &["push", "-q", "origin", "main"]);
+        let new = sb.cli(
+            &lead,
+            &[
+                "task", "new", "--role", "dev", "--key", key, "--goal", "결제",
+            ],
+        );
+        assert_eq!(new.code, Some(0), "{}", new.stderr);
+        let pay = lead.join("src/pay.py");
+        sb.write(
+            &pay,
+            &read(&pay)
+                .replace("pay_order_v2", "pay_order_v3")
+                .replace("return 1", "return pay_order_v2"),
+        );
+        put(&format!("db/{key}.sql"), "alter table orders;\n");
+        let inbox = base.join("inbox/to_dev.md");
+        sb.write(&inbox, &format!("{}\n마쳤다.\n{answer}\n", read(&inbox)));
+        commit("구현");
+        sb.cli(&lead, &["done", "--no-checks", "시험"])
+    };
+    let noticed = finish("A-1", false, "");
+    assert_eq!(noticed.code, Some(0), "{}", noticed.stderr);
+    assert!(
+        noticed.stderr.contains("D08(db-schema.md)"),
+        "{}",
+        noticed.stderr
+    );
+    let refused = finish("A-2", true, "산출물: D10 고칠 필요 없음 — 이름만 바뀌었다");
+    assert_eq!(refused.code, Some(2), "{}", refused.stderr);
+    assert!(
+        refused.stderr.contains("FullOps[R-14]") && refused.stderr.contains("D08"),
+        "{}",
+        refused.stderr
+    );
+    assert!(!refused.stderr.contains("D10("), "{}", refused.stderr);
+    let inbox = base.join("inbox/to_dev.md");
+    sb.write(
+        &inbox,
+        &format!(
+            "{}산출물: D08 고칠 필요 없음 — 표의 열은 그대로다\n",
+            read(&inbox)
+        ),
+    );
+    commit("까닭");
+    let done = sb.cli(&lead, &["done", "--no-checks", "시험"]);
+    assert_eq!(done.code, Some(0), "{}", done.stderr);
 }

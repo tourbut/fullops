@@ -14,8 +14,8 @@ fullops route <KEY> --tuple-only --role <역할|reviewer> --agent … --model �
     ),
     (
         "task",
-        "fullops task new    --role <R> --key <KEY> --goal \"<한 줄>\" [--base <ref>]
-fullops task reopen --role <R> --key <KEY> --goal \"<수정 목표>\" [--base <ref>]
+        "fullops task new    --role <R> --key <KEY> --goal \"<한 줄>\" [--base <ref>] [--ui] [--deploy]
+fullops task reopen --role <R> --key <KEY> --goal \"<수정 목표>\" [--base <ref>] [--ui] [--deploy]
 fullops task recover --role <R> --key <KEY>",
     ),
     (
@@ -30,7 +30,8 @@ fullops plan compact [--days N] [--dry-run]",
         "fullops dispatch <KEY> [--role <R>] [--purpose build|fix|review|research] [--run <ID>]
         [--terminal <핸들>] [--agent <CLI> --model <모델> --effort <effort>] [--why \"<이유>\"]
         [--sha <40자>] [--reason limit|credit|conflict|lost|other] [--brief \"<글>\"] [--dry-run]
-fullops dispatch <KEY> --reason <원인> --wait-until \"<리셋 시각>\"",
+fullops dispatch <KEY> --reason <원인> --wait-until \"<리셋 시각>\"
+fullops dispatch --next [--role <R>]   # `[integration] take_next`를 켠 레포: 미리 써 둔 다음 지시서를 쉬는 역할에 배정",
     ),
     (
         "wait",
@@ -42,9 +43,9 @@ fullops dispatch <KEY> --reason <원인> --wait-until \"<리셋 시각>\"",
     ),
     (
         "merge",
-        "fullops merge <KEY> [--completion <메시지 ID>] [--accept-missing-lint \"<사유>\"] [--no-push] [--continue | --abort]
-fullops merge <KEY> <KEY>… [--background] [--accept-missing-lint \"<사유>\"] [--no-push]
-fullops merge --status\n(--job <ID>는 --background 작업의 하위 프로세스만 쓴다)",
+        "fullops merge <KEY> [--completion <메시지 ID>] [--accept-missing-lint \"<사유>\"] [--no-push] [--foreground] [--alone] [--continue | --abort]   # --alone: 모으지 않고 이 과제만 리뷰한다
+fullops merge <KEY> <KEY>… [--background | --foreground] [--accept-missing-lint \"<사유>\"] [--no-push]   # 모은 커밋에서 검사를 한 번 돌린다. 검사가 길면 뒤에서 돌고 끝나면 알린다
+fullops merge --status\n(--job <ID>는 --background 작업의, --ahead는 미리 하는 검사의 하위 프로세스만 쓴다)",
     ),
     (
         "hold",
@@ -59,18 +60,21 @@ fullops hold --all --reason \"<사유>\" --owner \"<담당>\" --resume \"<재개
     ("settle", "fullops settle"),
     (
         "completion",
-        "fullops completion set-sha <메시지 ID> <SHA> [--key <KEY>] | completion close <메시지 ID> --as abandoned|superseded --reason <사유> [--decision <ID>]",
+        "fullops completion set-sha <메시지 ID> <SHA> [--key <KEY>] | completion close <메시지 ID> --as abandoned|superseded --reason <사유> [--decision <ID>]
+fullops completion land <KEY> --sha <기본 브랜치의 커밋> [--completion <메시지 ID>] [--reason \"<사유>\"]   # `fullops merge`를 거치지 않은 병합(PR, squash)을 완료 기록에 남긴다",
     ),
     ("sync", "fullops sync [--role <R>] [--self]"),
     (
         "review",
         "fullops review need [<KEY>] [--from <ref>] [--to <ref>]   # 키가 없으면 기준 브랜치와 HEAD의 갈림점부터 HEAD까지. 키와 함께 준 범위는 그 과제의 기본값(완료 보고의 SHA)을 대신한다
+fullops review batch   # 모은 과제의 리뷰를 지금 시작하거나, 연 묶음의 다음 할 일을 알린다
 fullops review snapshot <KEY> [--sha <SHA>] [--implementer-session <ID>]
 fullops review check <KEY> [--sha <SHA>]
 fullops review waive <KEY> --decision <ID> --reason \"<사용자 지시 요지>\"
 fullops review cleanup <KEY> [--sha <SHA>] (--finished | --abandon --reason \"<사유>\")
 fullops review supersede <KEY> --old <head 12자> --new <head 12자>
-fullops review prune",
+fullops review prune
+fullops review note <KEY> --by subagent|pr --text \"<어디서 했고 결론이 무엇인가>\" [--sha <SHA>]   # 기록만 한다. 독립 리뷰를 대신하지 않는다",
     ),
     (
         "decision",
@@ -78,9 +82,13 @@ fullops review prune",
         [--sha <SHA>] [--risk <위험>]... [--origin user|bot] [--allow <허용>]... [--repository <레포>]
 fullops decision add --approve \"<명령>\" [--standing [--days <일>]] [--sha <SHA>]
         배포·공개·삭제의 승인을 묻는 결정(T-21). 답은 `승인`이나 `거절`이다. --standing은 `*`(낱말 안)와 `**`(남은 낱말)를 쓴 꼴을 기한 동안 묻지 않는다
+fullops decision add --approve \"<명령>\" --approve \"<명령>\"... --undo \"<되돌리는 방법>\" [--sha <SHA>]
+        배포·공개를 다섯 개까지 묶어 한 번에 묻는다. 삭제이거나 삭제인지 분명하지 않은 것은 묶지 못한다. 승인 뒤 적힌 차례대로 `&&`로 이은 한 줄로 한 번 실행한다
+fullops decision add --key <KEY> --question \"<무엇을>\" --chose \"<고른 것>\" --why \"<까닭>\" --undo \"<되돌리는 방법>\"
+        묻지 않고 추천안으로 정한 것을 적는다. 사람의 승인이 아니고, `fullops done`이 완료 보고에 모아 싣는다
 fullops decision answer <ID> --answer \"<답>\" [--by <사람>] [--via user|bot] [--sha <SHA>]
 fullops decision drop <ID> --reason \"<사유>\"
-fullops decision list [--open]",
+fullops decision list [--open]\n(notify <ID>는 `[decision] notify`를 켠 레포에서 기다리는 하위 프로세스만 쓴다)",
     ),
     (
         "lint",
@@ -89,7 +97,10 @@ fullops decision list [--open]",
     (
         "doc",
         "fullops doc check [--id <Dnn>] [--strict]
-fullops doc stamp --path <경로> [--owner <담당>] [--summary \"<요약>\"] [--task <KEY>] [--status draft|review|approved]",
+fullops doc check --changed [--from <ref>] [--to <ref>]   # 바뀐 코드·설계에서 영향받는 산출물
+fullops doc check --stale   # 정리 후보(지우지 않는다)
+fullops doc stamp --path <경로> [--owner <담당>] [--summary \"<요약>\"] [--task <KEY>] [--status draft|review|approved]
+        [--describes <경로 glob이나 ID>]...",
     ),
     (
         "rsi",
@@ -119,6 +130,10 @@ fullops rsi resume [--autonomy agent]   (사람이 터미널에서 직접)",
         "fullops why [--session <sid>] [--last <N>] [--rule <ID>]",
     ),
     ("mode", "fullops mode dev --primary-role <R>"),
+    (
+        "light",
+        "fullops light [--days <N>] [--keep <이름>]... [--write]",
+    ),
     ("upgrade", "fullops upgrade [--verify | --templates [--apply]]"),
     ("rules", "fullops rules [--markdown]"),
     (
@@ -211,6 +226,7 @@ mod tests {
             "status" => include_str!("status.rs"),
             "why" => include_str!("why.rs"),
             "mode" => include_str!("mode.rs"),
+            "light" => include_str!("light.rs"),
             "upgrade" => include_str!("upgrade.rs"),
             "rules" => include_str!("rules.rs"),
             "init" => include_str!("init.rs"),

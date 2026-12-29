@@ -294,6 +294,10 @@ pub fn run(ctx: &Ctx, dry_run: bool) -> Result<u8, CliError> {
         layout::config_toml().to_string(),
         layout::guide("orca-agents.md"),
     );
+    let _base = match dry_run {
+        true => None,
+        false => super::merge::base_lock(ctx)?,
+    };
     let refuse = |why: String| {
         CliError::Refused(vec![Refusal {
             rule: "migrate",

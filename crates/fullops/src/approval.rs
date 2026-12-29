@@ -42,6 +42,8 @@ pub struct Merged {
     pub policy: Option<Policy>,
     /// git이 기본 브랜치의 설정을 답하지 못했고 기억해 둔 것도 없다.
     pub unread: bool,
+    /// 기본 브랜치의 설정을 읽었거나, 기억해 둔 것이 있거나, 읽을 기본 브랜치가 없다.
+    pub certain: bool,
 }
 
 /// 작업 트리와 기본 브랜치의 `[approval]`을 합친 것. 기본 브랜치를 읽지 못하면 마지막으로 읽은 것을 쓰고, 그것도 없으면 `pass`를 듣지 않는다.
@@ -51,7 +53,7 @@ pub fn policy(
     config: &Config,
     show: impl FnOnce(&Sha) -> Known<Option<String>>,
 ) -> Merged {
-    let mut unread = false;
+    let (mut unread, mut certain) = (false, true);
     let cached = cached(repo);
     let tip = ref_sha(repo, &config.base_ref());
     let mut own = config.approval.clone();
@@ -76,6 +78,7 @@ pub fn policy(
                 }
                 (None, Some(cached)) => cached.policy,
                 (None, None) => {
+                    certain = false;
                     own.iter_mut().for_each(|p| p.pass.clear());
                     None
                 }
@@ -89,6 +92,7 @@ pub fn policy(
     Merged {
         policy: Policy::with_base(own, base),
         unread,
+        certain,
     }
 }
 
@@ -102,6 +106,13 @@ pub fn show(git: &GitCli, sha: &Sha) -> Known<Option<String>> {
 }
 
 /// `[approval]`에 적을 만한 것: 손으로 돌리는 워크플로, 패키지 스크립트, 배포 스크립트의 이름에서 찾는다.
+/// 배포·공개에 쓰는 이름인가(`deploy`·`release`·`publish`·`rollback`이 낱말로 있다).
+pub fn outward(name: &str) -> bool {
+    let name = name.to_lowercase();
+    name.split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|w| ["deploy", "release", "publish", "rollback"].contains(&w))
+}
+
 fn candidates(root: &Path) -> Vec<String> {
     let names = |dir: &str| -> Vec<String> {
         let entries = std::fs::read_dir(root.join(dir)).into_iter().flatten();
@@ -109,12 +120,6 @@ fn candidates(root: &Path) -> Vec<String> {
             .flatten()
             .filter_map(|e| e.file_name().into_string().ok())
             .collect()
-    };
-    let outward = |name: &str| {
-        let name = name.to_lowercase();
-        let word = |w: &&str| ["deploy", "release", "publish", "rollback"].contains(w);
-        name.split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|w| word(&w))
     };
     let mut out: Vec<String> = Vec::new();
     for file in names(".github/workflows").iter().filter(|n| outward(n)) {
@@ -144,6 +149,13 @@ fn candidates(root: &Path) -> Vec<String> {
 pub fn current(repo: &Repo, config: &Config) -> Option<Policy> {
     let git = GitCli::cli(repo.root.clone());
     policy(repo, config, |sha| show(&git, sha)).policy
+}
+
+/// [`current`]와 같되 절이 없으면 빈 정책이고, 기본 브랜치의 설정을 읽지 못했으면 `None`이다: 사람 없이 정하는 일은 그때 멈춘다.
+pub fn certain(repo: &Repo, config: &Config) -> Option<Policy> {
+    let git = GitCli::cli(repo.root.clone());
+    let merged = policy(repo, config, |sha| show(&git, sha));
+    merged.certain.then(|| merged.policy.unwrap_or_default())
 }
 
 /// `[approval]`이 없는 레포에 무엇을 적을지 알린다. 있으면 `None`이다.

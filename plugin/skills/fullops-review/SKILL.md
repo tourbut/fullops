@@ -14,12 +14,22 @@ description: FullOps 레포에서 병합 전 독립 리뷰를 준비하거나 �
 `fullops merge <KEY>`가 병합 전에 스스로 판정한다. 미리 보려면 `fullops review need <KEY>`(또는 `--from <ref> --to <ref>`)를 쓴다. 기준 시점(merge-base 커밋)의 `fullops.toml`의 `[review]`를 읽으므로 작업 브랜치가 기준을 낮추지 못한다. 기본값은 코드 400줄 이상, 코드 파일 15개 이상, `always` 경로다.
 
 - `skip`: 리뷰하지 않는다. `merge`가 그대로 진행하고 판정 사유를 병합 기록 커밋에 남긴다.
-- `ask`: `merge`가 결정을 열고 종료 코드 3으로 끝난다. 사용자에게 판정 사유, 예상 비용(별도 리뷰어 세션), 선택지(진행 / 생략)를 묻고 답을 `fullops decision answer <ID> --answer "<진행|생략>" --sha <SHA>`로 기록한다.
+- `ask`: `[review] auto = false`인 레포다. `merge`나 `review batch`가 결정을 열고(묶음에 한 번) 종료 코드 3으로 끝난다. 사용자에게 판정 사유, 예상 비용(별도 리뷰어 세션), 선택지(진행 / 생략)를 묻고 답을 `fullops decision answer <ID> --answer "<진행|생략>" --sha <SHA>`로 기록한다.
   - 진행: 아래 리뷰 절차를 따른다.
   - 생략: `fullops review waive <KEY> --decision <ID> --reason "<사용자 지시 요지>"`로 면제 기록을 남긴 뒤 `fullops merge <KEY>`를 다시 실행한다. 면제는 수락이 아니라 사용자 결정의 기록이다. lead가 스스로 면제를 정하지 않는다.
-- `review`: `[review].auto`가 참이면 묻지 않고 리뷰한다.
+- `review`: 기본값이다. 묻지 않고 리뷰한다.
 
 dev 모드 주 담당의 직접 작업도 같은 기준을 넘으면 다른 세션의 독립 리뷰나 면제 기록이 있어야 턴을 끝낼 수 있다.
+
+하위 에이전트나 PR에서 한 리뷰는 `fullops review note <KEY> --by subagent|pr --text "<어디서, 결론>"`으로 완료 기록에 남긴다. 필요한 독립 리뷰를 대신하지 않는다.
+
+## 모아서 한 번에
+
+리뷰가 필요한 과제는 도는 구현이 남아 있으면 `fullops merge <KEY>`가 모아 둔다. 도는 구현이 없거나 과제 수·줄 수·시간 상한(`[review] batch_max_*`)이 차면 `fullops review batch`로 묶음을 연다. 배포나 릴리스 전에도 먼저 부른다. 혼자인 과제는 모으지 않고 아래 절차로 바로 간다.
+
+1. `fullops review batch`가 과제들을 합친 커밋 하나를 고정하고 키 `REVIEW-BATCH-<n>`의 snapshot과 리뷰 폴더를 만든다. 다음 할 일을 함께 낸다. 언제 다시 불러도 이어 간다.
+2. `fullops dispatch REVIEW-BATCH-<n> --purpose review --sha <SHA>`로 배정한다. 리뷰어의 일은 아래 3~6번과 같고, finding마다 `task`에 고칠 과제 키를 적는다.
+3. `fullops review check REVIEW-BATCH-<n>`이 과제별 결과를 낸다. 통과한 과제는 나온 `fullops merge <KEY>…`로 넣는다. 거절된 과제만 수정 배정하고, 재리뷰는 그 뒤 달라진 파일만 본다.
 
 ## 리뷰 절차
 
@@ -29,8 +39,8 @@ dev 모드 주 담당의 직접 작업도 같은 기준을 넘으면 다른 세�
 4. 리뷰어는 요구사항·설계·지시서의 완료 기준(인박스에 없으면 `.fullops/tasks/<KEY>/`의 끝난 지시서 `<역할>.r<차수>.md`에서 찾는다), `.fullops/guide/rules/common/`의 규칙, `targets.json`의 경로별 규칙 문장을 읽고 `merge_base`와 `head` 사이의 diff를 검토한다. 내부 코드는 관련 파일을 직접 읽고, 외부 SDK 근거는 Context7로 확인한다.
 5. 리뷰어는 lead 체크아웃의 리뷰 폴더에 결과를 쓴다. `result.json`의 모든 파일에 `review_status`(`reviewed` 또는 `skipped`)를 적고 `skipped`에는 `reason`을 적는다. `reviewer_session`에 자기 세션 ID를, `conclusion`에 `accept` 또는 `reject`를 적는다. finding마다 `path`, `content`, `severity`(`critical`·`high`·`medium`·`low`), `resolved`, 줄 범위를 적는다. `report.md`에는 적용한 규칙과 기준 커밋, 예외, 검증 근거, 검토 결론을 적는다. `report.md`만 쓰고 `result.json`을 뼈대 그대로 두면 lead의 `check`가 실패한다.
 6. 리뷰어는 보고하기 전에 snapshot 안에서 `fullops review check <KEY>`를 반드시 실행한다(lead 체크아웃의 리뷰 폴더를 찾아 검사한다). 기록이 완전하면 결론이 `accept`든 `reject`든 통과한다. 통과하지 못하면 알려 준 항목을 고쳐 통과할 때까지 다시 실행한다. 통과한 뒤 Orca preamble의 `worker_done`을 한 번 보낸다. 본문은 `[리뷰] <KEY> | SHA <head> | 결론 accept|reject | high <n>`이다. 리뷰어는 `fullops done`을 쓰지 않는다.
-7. lead가 `fullops wait --run <R>`로 보고를 받고 `fullops review check <KEY>`를 실행한다. 기록이 대상 목록과 맞는지, 리뷰어와 구현자의 세션이 다른지, snapshot이 깨끗한지, 미해결 critical·high가 없는지, lint 증거가 그 SHA를 덮는지를 본다. 통과하고 결론이 `accept`면 `accepted.json`이 생긴다.
-8. 수락이면 `fullops merge <KEY>`가 통과하고 리뷰 보고의 처리 표시와 snapshot 정리도 함께 한다. 거절이거나 미해결 critical·high가 있으면 수정 배정으로 간다: `fullops task reopen` 뒤 `fullops dispatch <KEY> --purpose fix`. 수정 커밋 뒤에는 새 SHA로 다시 리뷰한다(이전 SHA의 리뷰로는 병합되지 않는다).
+7. lead가 `fullops wait --run <R>`로 리뷰어의 보고를 받은 뒤 `fullops review check <KEY>`를 실행한다(그 전에 부르면 아직 도는 중이라고만 답한다). 기록이 대상 목록과 맞는지, 리뷰어와 구현자의 세션이 다른지, snapshot이 깨끗한지, 미해결 critical·high가 없는지, lint 증거가 그 SHA를 덮는지를 본다. 통과하고 결론이 `accept`면 `accepted.json`이 생긴다.
+8. 수락이면 `fullops merge <KEY>`가 통과하고 리뷰 보고의 처리 표시와 snapshot 정리도 함께 한다. 거절이거나 미해결 critical·high가 있으면 수정 배정으로 간다: `fullops task reopen` 뒤 `fullops dispatch <KEY> --purpose fix`. 수정 커밋 뒤에는 새 SHA로 다시 리뷰하되 대상은 앞선 리뷰 뒤 달라진 파일과 미해결 지적의 파일이다(이전 SHA의 리뷰로는 병합되지 않는다).
 
 ## 리뷰 정책
 

@@ -225,6 +225,18 @@ pub fn run(ctx: &Ctx, mut parser: lexopt::Parser) -> Result<u8, CliError> {
     }
 
     let mut raised = false;
+    let mut text = text;
+    // 증거 규칙(R-15)의 날짜는 처음 적용한 날 한 번만 적는다
+    let undated = fullops_store::parse_config(&text).is_ok_and(|c| c.evidence_since.is_none());
+    if verify && failed.is_empty() && triple(current) >= triple(&applied) && undated {
+        let today = fullops_store::now();
+        text = init::set_top_key(&text, "evidence_since", &super::task::date_of(today));
+        fullops_store::write_atomic(&path, text.as_bytes())?;
+        lines.push(format!(
+            "증거 규칙(R-15)을 적용한 날을 적었다. {}부터 검증 보고에 명령과 결과가 없는 완료를 막는다. 변경을 커밋한다.",
+            super::task::date_of(today + 14 * 86_400)
+        ));
+    }
     if verify && failed.is_empty() && triple(current) > triple(&applied) {
         let next = init::set_top_key(&text, "applied_version", current);
         fullops_store::write_atomic(&path, next.as_bytes())?;

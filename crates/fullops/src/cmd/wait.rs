@@ -2,6 +2,7 @@
 //! 미리 보기(`--peek`)로 받은 것을 `state.json`에 기록한 다음에만 소비형 `check`를 부른다.
 
 use super::dispatch::{step_refusal, usage, value};
+use super::{merge::auto, merge_jobs};
 use crate::cli::{CliError, Ctx, EXIT_OK, session_handle};
 use fullops_core::flow::{self, body_shas};
 use fullops_core::model::{
@@ -721,6 +722,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let mut received = Received::default();
     record_missed(ctx, &git, &orca, &run, &mut received)?;
     let (mut idle_timeout, mut expired, mut lost) = (false, false, Vec::new());
+    let mut swept = auto::Swept::default();
     loop {
         // 5·6. 받기: 미리 보기를 기록한 뒤에 소비한다
         let peeked = retry(ctx, &orca, &run, take, handle.as_deref(), || {
@@ -748,13 +750,31 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                 }
             }
         }
+        // 단순한 완료는 뒤에서 병합하고, 리뷰가 필요한 것은 병합을 불러 보기 전에 리뷰로 보낸다
+        if caller.actor.is_lead() && owner == RunOwner::Lead {
+            match auto::sweep(ctx, &git, &run) {
+                Ok(more) => {
+                    swept.job = more.job.or(swept.job);
+                    swept.notes.extend(more.notes);
+                    swept.review = more.review;
+                }
+                Err(e) => ctx.note(&format!("보고를 미리 가르지 못했다: {}", e.message())),
+            }
+        }
+        // 죽은 병합의 보고는 이 자리에서 다시 통합 대기로 돌아온다
+        merge_jobs::sweep(ctx);
         // 7. 반환 판단
         let now = fullops_store::read_state(repo).yes().unwrap_or_default();
+        let job = swept
+            .job
+            .as_ref()
+            .and_then(|j| merge_jobs::finished(repo, &j.id));
         if !waiting
+            || job.is_some()
             || now
                 .messages
                 .iter()
-                .any(|m| m.run == run && m.acked_at.is_none())
+                .any(|m| m.run == run && m.acked_at.is_none() && !merging(&now, m))
         {
             break;
         }
@@ -791,7 +811,12 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         }
         // 8. 기다리기. keepalive 줄은 stderr라 읽고 버려진다
         let left = limit.saturating_sub(started.elapsed());
-        let slice = left.clamp(Duration::from_secs(1), WAIT_SLICE);
+        // 뒤에서 도는 자동 병합의 결과는 Orca가 깨우지 않는 세션에 메시지로 오지 않는다
+        let most = match swept.job {
+            Some(_) => Duration::from_secs(5),
+            None => WAIT_SLICE,
+        };
+        let slice = left.clamp(Duration::from_secs(1), most);
         retry(ctx, &orca, &run, take, handle.as_deref(), || {
             orca.check(
                 Some(&run),
@@ -806,7 +831,31 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
 
     let state = fullops_store::read_state(repo).yes().unwrap_or_default();
     let left = super::dispatch::leftover(repo, config, &state, &caller.actor);
-    let (actionable, next) = report(&state, &run, &received, wakes, &left);
+    // 병합할 과제가 모이는 대로 합친 커밋을 뒤에서 검사해 둔다. 자동 병합이 맡은 것은 거기서 검사한다
+    if caller.actor.is_lead() && owner == RunOwner::Lead && !received.seen.is_empty() {
+        super::merge::ahead::kick(ctx);
+    }
+    let (actionable, next) = report(&state, &run, &received, wakes, &left, &swept.review);
+    // 스스로 모으거나 병합한 보고는 메시지를 보이지 않는다. 그 보고가 확인하라고 한 것은 따로 보인다
+    let shown = |id: &MessageId| actionable.iter().any(|m| m["id"] == json!(id));
+    let hidden = received.seen.iter().filter(|(id, _)| !shown(id));
+    let hidden: Vec<String> = hidden
+        .flat_map(|(id, seen)| unseen(&state, id, seen))
+        .collect();
+    swept.notes.extend(hidden);
+    let due = caller
+        .actor
+        .is_lead()
+        .then(|| super::review::batch::due(ctx, &git, &state))
+        .flatten();
+    let next = match due {
+        Some(why) => format!("{why}: `fullops review batch`로 모은 과제를 리뷰한다. {next}"),
+        None => next,
+    };
+    let merged = swept
+        .job
+        .as_ref()
+        .map(|j| merge_jobs::finished(repo, &j.id).unwrap_or(j.clone()));
     // 생존 확인으로 끝난 것을 알아낸 배정은 이번에 정산돼 다음 wait에는 나오지 않는다. 지금 다시 배정하게 명령을 준다
     let redispatch: Vec<String> = lost
         .iter()
@@ -826,6 +875,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let out = json!({
         "run": run, "idle_timeout": idle_timeout, "check_minutes": minutes, "actionable": actionable,
         "absorbed": {"heartbeats": received.heartbeats.len(), "status": received.status.len()},
+        "auto_merge": merged, "notes": swept.notes,
         "lost": lost, "unstarted": unstarted, "orca_wakes": wakes, "next": next,
     });
     let mut human: Vec<String> = actionable
@@ -855,6 +905,20 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             line
         })
         .collect();
+    human.extend(swept.notes.iter().map(|n| format!("알림: {n}")));
+    if let Some(job) = &merged {
+        human.push(match job.finished_at {
+            Some(_) => format!("자동 병합 결과: {}", merge_jobs::results_text(job)),
+            None => {
+                let keys: Vec<&str> = job.keys.iter().map(TaskKey::as_str).collect();
+                format!(
+                    "단순한 완료라 뒤에서 병합한다: {}. {}",
+                    keys.join(", "),
+                    merge_jobs::told(job)
+                )
+            }
+        });
+    }
     if actionable.is_empty() {
         human.push("처리할 메시지가 없다.".into());
     }
@@ -906,6 +970,34 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     Ok(EXIT_OK)
 }
 
+/// 보이지 않는 완료 보고에서 lead가 알아야 할 것: 기록할 때 생긴 알림과 본문의 `확인 필요`(R-14, 화면 견주기)와 `묻지 않고 정한 것` 칸.
+fn unseen(state: &State, id: &MessageId, seen: &(OrcaMessage, Vec<String>)) -> Vec<String> {
+    let of = |c: &&fullops_core::model::Completion| &c.id == id;
+    let Some(key) = state
+        .completions
+        .iter()
+        .find(of)
+        .and_then(|c| c.key.as_ref())
+    else {
+        return Vec::new();
+    };
+    let body = seen.0.body.as_deref().unwrap_or_default().lines();
+    let asks = body.flat_map(|line| line.split(" | "));
+    let asks = asks.filter(|p| p.starts_with("확인 필요:") || p.starts_with("묻지 않고 정한 것:"));
+    let notes = seen.1.iter().map(String::as_str);
+    notes
+        .chain(asks)
+        .map(|n| format!("{key}: {}", n.trim()))
+        .collect()
+}
+
+/// 뒤에서 병합하는 중인 보고의 메시지인가. 끝나면 결과가 따로 온다.
+fn merging(state: &State, m: &fullops_core::model::Message) -> bool {
+    let now = fullops_store::now();
+    let mut done = state.completions.iter().filter(|c| c.id == m.id);
+    done.any(|c| c.merging(now))
+}
+
 /// 그 Run의 처리 표시가 없는 메시지 전부와 다음 할 일(설계 8.6절의 반환).
 fn report(
     state: &State,
@@ -913,6 +1005,8 @@ fn report(
     received: &Received,
     wakes: bool,
     left: &[String],
+    // 병합 대신 바로 리뷰로 보낼 과제와 그 명령
+    review: &[(TaskKey, String)],
 ) -> (Vec<Json>, String) {
     let (mut merges, mut ack_ids): (Vec<String>, Vec<&str>) = (Vec::new(), Vec::new());
     let mut questions = Vec::new();
@@ -922,7 +1016,7 @@ fn report(
     for m in state
         .messages
         .iter()
-        .filter(|m| &m.run == run && m.acked_at.is_none())
+        .filter(|m| &m.run == run && m.acked_at.is_none() && !merging(state, m))
     {
         let dispatch = m.dispatch.as_ref().and_then(|id| state.dispatch(id));
         let completion = state.completions.iter().find(|c| c.id == m.id);
@@ -969,6 +1063,10 @@ fn report(
     let mut next: Vec<String> = by_key
         .iter()
         .map(|(key, ids)| match ids.as_slice() {
+            _ if review.iter().any(|(k, _)| k == *key) => {
+                let found = review.iter().find(|(k, _)| k == *key);
+                found.map(|(_, next)| next.clone()).unwrap_or_default()
+            }
             [.., last] if state.pending().filter(|c| c.key.as_ref() == Some(*key)).count() > 1 => format!(
                 "`fullops merge {key} --completion {last}`(처리 표시까지 한다. 그 SHA에 담긴 앞선 보고도 함께 닫는다)"
             ),

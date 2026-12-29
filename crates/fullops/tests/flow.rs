@@ -1184,16 +1184,20 @@ fn done_without_hooks_reaches_the_lead_with_a_sha() {
             .into(),
         ..Setup::default()
     });
-    // 세션 핸들이 dispatch의 터미널과 같은 worker
-    steps(
+    // 세션 핸들이 dispatch의 터미널과 같은 worker. 묻지 않고 정한 것은 보고 본문에 모인다
+    let sent = steps(
         &mut d,
         &format!(
-            "{DISPATCH}[[step]]\nact = \"file\"\nwho = \"dev\"\npath = \"src/a.py\"\ncontent = \"print(1)\\n\"\n{}\
+            "{DISPATCH}[[step]]\nact = \"runs_fullops\"\nwho = \"dev\"\nraw = true\nargs = [\"decision\", \"add\", \"--key\", \"A-1\", \"--question\", \"정렬\", \"--chose\", \"최신순\", \"--why\", \"목록이 짧다\", \"--undo\", \"정렬 값 하나\"]\nexpect = {{ verdict = \"pass\" }}\n\
+             [[step]]\nact = \"file\"\nwho = \"dev\"\npath = \"src/a.py\"\ncontent = \"print(1)\\n\"\n{}\
              [[step]]\nact = \"runs_fullops\"\nwho = \"dev\"\nraw = true\nargs = [\"done\", \"--no-checks\", \"시험\", \"--followup\", \"qa: 독립 QA\"]\nexpect = {{ verdict = \"pass\" }}\n",
             report("dev")
         ),
     );
+    let picked = " | 묻지 않고 정한 것: 정렬 → 최신순 (까닭: 목록이 짧다, 되돌리기: 정렬 값 하나)";
+    assert!(sent.last().unwrap().output.contains(picked));
     let st = state(&d.sb);
+    assert_eq!(st["decisions"], json!([]), "사람의 결정으로 적지 않는다");
     let reported = &st["dispatches"][0]["reported"];
     assert_eq!(
         (reported["sha"].clone(), reported["branch"].clone()),
@@ -3632,6 +3636,41 @@ fn done_wants_the_design_skill_line_for_ui_files() {
     );
 }
 
+/// 화면을 크게 바꾼 과제가 전후를 재지 않았으면 알리고 통과한다. 작은 변경과 까닭을 적은 과제에는 조용하다.
+#[test]
+fn done_tells_a_big_screen_change_to_compare_and_never_blocks() {
+    let done = |lines: usize, compare: &str, device: &str| {
+        let mut d = Driver::new(&Setup {
+            mode: "dev".into(),
+            primary_role: Some("dev".into()),
+            ..Setup::default()
+        });
+        steps(
+            &mut d,
+            "[[step]]\nact = \"runs_fullops\"\nargs = [\"task\", \"new\", \"--role\", \"dev\", \"--key\", \"A-1\", \"--goal\", \"화면\"]\nexpect = { verdict = \"pass\" }\n",
+        );
+        let (sb, lead) = (&d.sb, d.sb.path("lead"));
+        let inbox = lead.join(".fullops/inbox/to_dev.md");
+        let report = format!("## 완료 보고\n\n디자인 스킬: 없음(시험)\n{compare}\n");
+        sb.write(&inbox, &read(&inbox).replacen("## 완료 보고\n", &report, 1));
+        sb.write(&lead.join("web/app.css"), &"a { top: 0 }\n".repeat(lines));
+        sb.write(
+            &lead.join("DESIGN.md"),
+            &format!("| {device} | PC 전용 |\n"),
+        );
+        sb.git_ok(&lead, &["add", "-A"]);
+        sb.git_ok(&lead, &["commit", "-qm", "화면"]);
+        let run = sb.cli(&lead, &["done", "--no-checks", "시험"]);
+        assert_eq!(run.code, Some(0), "{}", said(&run));
+        ["화면 견주기", "쓰는 기기"].map(|word| run.stderr.contains(word))
+    };
+    let excused = "화면 견주기: 못 잼(Playwright가 없다)";
+    assert_eq!(done(30, "", "전체"), [true, false]);
+    assert_eq!(done(29, "", "`/admin`"), [false, false]);
+    assert_eq!(done(30, excused, "`/admin`"), [false, true]);
+    assert_eq!(done(30, excused, "전체"), [false, false]);
+}
+
 /// R-13: 할 일을 다 확인하지 않은 과제는 다른 거절과 함께 한 번에 돌아오고, 문구대로 고치면 다음 `done`이 통과한다.
 #[test]
 fn done_returns_unchecked_items_once_with_the_other_refusals() {
@@ -5096,10 +5135,8 @@ fn design_round(session: &str, doc: &str, brief: bool, message: &str) -> String 
 fn designed_report(d: &mut Driver) -> String {
     let lead = d.sb.path("lead");
     let config = lead.join(".fullops/fullops.toml");
-    let text = format!(
-        "{}\n[review]\nalways = [\".fullops/docs/design-docs/**\"]\n",
-        read(&config)
-    );
+    let always = "[review]\nalways = [\".fullops/docs/design-docs/**\"]";
+    let text = read(&config).replace("[review]", always);
     d.sb.write(&config, &text);
     d.sb.git_ok(&lead, &["commit", "-q", "-am", "설계 문서도 리뷰"]);
     d.sb.git_ok(&lead, &["push", "-q", "origin", "main"]);
@@ -6421,4 +6458,195 @@ fn dispatch_uses_the_run_this_session_holds() {
     let start = &calls(sb, "worker-start")[0];
     assert_eq!(flag(start, "--run").as_deref(), Some("run_mine"));
     assert!(calls(sb, "run-create").is_empty() && calls(sb, "run-use").is_empty());
+}
+
+/// 모아 둔 과제와 스스로 병합한 과제의 산출물·화면 알림도 lead에게 보이고, 모아 둔 과제 위에서 한 다음 과제의 것으로 세지 않는다.
+#[test]
+fn notices_reach_the_lead_for_gathered_and_auto_merged_tasks() {
+    let mut d = Driver::new(&roles(&[("dev", "worker"), ("api", "worker")]));
+    let lead = d.sb.path("lead");
+    let toml = lead.join(".fullops/fullops.toml");
+    let text = read(&toml).replace("auto = false", "auto = true");
+    d.sb.write(
+        &toml,
+        &format!("{text}\n[integration]\nauto_merge_on_accept = true\n"),
+    );
+    d.sb.write(
+        &lead.join(".fullops/docs/design-docs/ui.md"),
+        "---\nid: D04\ntitle: 화면\nstatus: draft\nupdated: 2026-01-01\nowner: dev\ndescribes: [web/**]\nsummary: 화면\n---\n\n# 화면\n",
+    );
+    d.sb.git_ok(&lead, &["add", "-A"]);
+    d.sb.git_ok(&lead, &["commit", "-qm", "설정과 산출물"]);
+    d.sb.git_ok(&lead, &["push", "-q", "origin", "main"]);
+    d.sb.orca_rule(json!({ "when": ["terminal", "list"], "stdout": orca_shapes::terminals(&[]) }));
+
+    let start = |d: &mut Driver, key: &str, role: &str| {
+        steps(
+            d,
+            &format!(
+                "[[step]]\nact = \"lead_dispatches\"\nkey = \"{key}\"\nrole = \"{role}\"\nexpect = {{ verdict = \"pass\" }}\n"
+            ),
+        );
+    };
+    // worker가 일하고 `done`이 낸 본문 그대로 보고한다. `done`의 출력과 `wait`의 출력을 돌려준다
+    let finish = |d: &mut Driver, key: &str, role: &str, path: &str, lines: usize| {
+        let report = report(role).replace(
+            "구현과 확인을 마쳤다.",
+            "구현과 확인을 마쳤다.\\n디자인 스킬: 없음(시험)",
+        );
+        let work = format!(
+            "[[step]]\nact = \"worker_works\"\nrole = \"{role}\"\nkey = \"{key}\"\npath = \"{path}\"\nlines = {lines}\n{report}\
+             [[step]]\nact = \"worker_lints\"\nrole = \"{role}\"\nexpect = {{ verdict = \"pass\" }}\n\
+             [[step]]\nact = \"worker_finishes\"\nrole = \"{role}\"\nexpect = {{ verdict = \"pass\" }}\n"
+        );
+        let done = steps(d, &work).pop().unwrap().output;
+        let body = done.lines().find(|l| l.starts_with("[완료]")).unwrap();
+        let st = state(&d.sb);
+        let mine = |x: &&Value| x["key"] == json!(key);
+        let dispatch = st["dispatches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(mine)
+            .unwrap();
+        let (id, task) = (&dispatch["id"], &dispatch["task_id"]);
+        let wait = format!(
+            "[[step]]\nact = \"orca_sends\"\nid = \"msg_{key}\"\ndispatch = {id}\ntask = {task}\nbody = {}\n\
+             [[step]]\nact = \"lead_waits\"\nno_wait = true\nexpect = {{ verdict = \"pass\" }}\n",
+            json!(body)
+        );
+        (done.clone(), steps(d, &wait).pop().unwrap().output)
+    };
+
+    start(&mut d, "C-1", "api");
+    start(&mut d, "A-1", "dev");
+    let (_, waited) = finish(&mut d, "A-1", "dev", "web/app.css", 450);
+    for want in [
+        "A-1: 리뷰가 필요해 모아 두었습니다",
+        "A-1: 확인 필요: 산출물 ui.md; 화면 견주기",
+    ] {
+        assert!(waited.contains(want), "{want}\n{waited}");
+    }
+
+    // 같은 역할이 모아 둔 과제 위에서 이어 한다
+    start(&mut d, "B-1", "dev");
+    let (done, waited) = finish(&mut d, "B-1", "dev", "src/b.py", 3);
+    assert!(
+        !done.contains("산출물") && !done.contains("화면"),
+        "앞 과제의 것이다: {done}"
+    );
+    // B-1의 커밋에는 아직 리뷰하지 않은 A-1이 들어 있다: 작아도 먼저 들어가지 않는다
+    assert!(waited.contains("B-1: 리뷰가 필요해 모아"), "{waited}");
+
+    let (_, waited) = finish(&mut d, "C-1", "api", "web/c.css", 31);
+    for want in [
+        "뒤에서 병합한다: C-1",
+        "C-1: 확인 필요: 산출물 ui.md; 화면 견주기",
+    ] {
+        assert!(waited.contains(want), "{want}\n{waited}");
+    }
+    let from = std::time::Instant::now();
+    while !d
+        .sb
+        .cli(&lead, &["merge", "--status"])
+        .stdout
+        .contains("끝남")
+    {
+        assert!(from.elapsed().as_secs() < 60, "병합이 끝나지 않는다");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    let main =
+        d.sb.git_ok(&lead, &["ls-tree", "-r", "--name-only", "origin/main"]);
+    assert!(main.contains("web/c.css") && !main.contains("web/app.css"));
+}
+
+/// `take_next`: 두 역할의 과제를 함께 병합하면 미리 써 둔 다음 과제가 역할마다 한 번씩 배정된다. 배정이 실패해도 병합은 끝난 것이다.
+#[test]
+fn next_briefs_start_once_per_landed_task_and_never_fail_the_merge() {
+    let mut d = Driver::new(&roles(&[("dev", "worker"), ("app", "worker")]));
+    let lead = d.sb.path("lead");
+    let config = lead.join(".fullops/fullops.toml");
+    let text = format!("{}\n[integration]\ntake_next = true\n", read(&config));
+    d.sb.write(&config, &text);
+    let save = |sb: &Sandbox, message: &str| {
+        sb.git_ok(&lead, &["add", "-A"]);
+        sb.git_ok(&lead, &["commit", "-qm", message]);
+        sb.git_ok(&lead, &["push", "-q", "origin", "main"]);
+    };
+    save(&d.sb, "설정");
+    let report = |key: &str, role: &str| {
+        format!(
+            "[[step]]\nact = \"worker_reports\"\nkey = \"{key}\"\nrole = \"{role}\"\nexpect = {{ verdict = \"pass\" }}\n"
+        )
+    };
+    let dispatch = DISPATCH.replace("\"dev\"", "\"app\"").replace("A-1", "B-1");
+    steps(&mut d, &format!("{DISPATCH}{dispatch}"));
+    // 두 역할이 일하는 동안 다음 지시서를 써 둔다
+    for (key, role) in [("C-1", "dev"), ("D-1", "app")] {
+        steps(
+            &mut d,
+            &format!("[[step]]\nact = \"lead_routes\"\nkey = \"{key}\"\nrole = \"{role}\"\n"),
+        );
+        let new = [
+            "task",
+            "new",
+            "--role",
+            role,
+            "--key",
+            key,
+            "--goal",
+            "다음 일",
+        ];
+        let run = d.sb.cli(&lead, &new);
+        assert_eq!(run.code, Some(0), "{}", said(&run));
+        let add = [
+            "plan",
+            "add",
+            key,
+            "--goal",
+            "다음 일",
+            "--source",
+            "시험",
+            "--role",
+            role,
+        ];
+        let run = d.sb.cli(&lead, &add);
+        assert_eq!(run.code, Some(0), "{}", said(&run));
+        let file = lead.join(format!(".fullops/tasks/{key}/{role}.next.md"));
+        let mut brief = read(&file).replace("구체적 작업과 수정할 파일", "src/next.py를 고친다");
+        for name in ["목표 숫자:", "확인 명령:", "낮추지 않을 조건:", "멈출 때:"]
+        {
+            brief = brief.replace(name, &format!("{name} `python -V`"));
+        }
+        d.sb.write(&file, &brief);
+    }
+    save(&d.sb, "다음 지시서");
+    steps(
+        &mut d,
+        &format!("{}{}", report("A-1", "dev"), report("B-1", "app")),
+    );
+
+    let sb = &d.sb;
+    let before = calls(sb, "worker-start").len();
+    sb.orca_rule(json!({"when": ["orchestration", "worker-start"], "times": 1,
+                        "stdout": orca_shapes::worker_started("run_1", "ctx_next", "task_next", Some("term_next"))}));
+    sb.orca_rule(
+        json!({"when": ["orchestration", "worker-start"], "times": 1, "exit": 1,
+                        "stdout": orca_shapes::error("runtime_error", "시작하지 못했다")}),
+    );
+    let run = sb.cli(&lead, &["merge", "A-1", "B-1", "--foreground"]);
+    assert_eq!(run.code, Some(0), "{}", said(&run));
+    assert!(
+        run.stderr.contains("다음 일을 배정하지 못했습니다"),
+        "{}",
+        said(&run)
+    );
+    let starts = calls(sb, "worker-start").split_off(before);
+    assert_eq!(starts.len(), 2, "{starts:?}");
+    let st = state(sb);
+    let landed: Vec<_> = st["completions"].as_array().into_iter().flatten().collect();
+    assert!(landed.is_empty(), "{landed:?}");
+    let next = st["dispatches"].as_array().unwrap().iter();
+    let next: Vec<_> = next.filter(|d| d["id"] == "ctx_next").collect();
+    assert_eq!(next.len(), 1);
 }

@@ -61,6 +61,7 @@
 2. 기존 린터·포매터·타입 검사의 기준을 유지하고 누락된 연결을 보완한다. 도구가 없으면 프로젝트 정본·호환 버전에 맞는 최소 개발 의존성과 설정을 만든다. Python은 기존 ruff 설정, JS/TS는 기존 ESLint/Oxlint 설정처럼 스택의 실제 도구를 확인한다. 포매터는 검사 모드로 연결한다. 미사용 규칙도 프로젝트 관례에 맞게 설정한다.
 3. 디자인·테마 린트가 있으면 동일 `commands`에 등록한다. 예: 이미 설정된 shadcn 플러그인을 실행하는 `{"name":"design-lint","kind":"lint","run":["npm","run","lint:design"],"cwd":"apps/web"}`. shadcn은 독립 실행 파일이 아니라 ESLint/Oxlint 플러그인이다. 기존 lint가 이를 포함하면 별도 중복 명령을 만들지 않는다.
 4. 테스트 명령을 `kind: test`로 연결하고 기존 변경 경로용 명령과 전체 회귀의 최소 `level`을 실제 프로젝트 기준으로 구분한다. `required: true`와 레벨 없는 기존 명령은 임의로 약화하지 않는다. 각 명령의 담당·시점을 정하고 실제 cwd에서 필요한 검사를 수행한다. 결과의 name·run·cwd·exit_code·미실행 사유와 정본 경로를 project.md에 기록한다. 커밋 후 같은 HEAD에서 `fullops lint`를 실행해 게이트 연계도 확인한다. 도구·설정이 부족하면 빈 commands로 완료하지 않고 미완료 사유와 남은 구성을 보고한다.
+5. 코드에서 뽑는 산출물(테이블정의서 등)의 생성 명령이 레포에 있으면 "다시 만들어 다르면 실패"로 등록한다. 예: 생성 뒤 `git diff --exit-code -- .fullops/docs/generated`를 하는 스크립트를 `{"name":"schema-doc","run":["npm","run","check:schema-doc"],"paths":["db/**"]}`로 둔다. 생성 명령이 없으면 등록하지 않는다.
 
 ## shadcn 디자인 린트
 
@@ -92,7 +93,7 @@ DESIGN-001은 줄 처음의 CSS custom property 선언을 토큰 정의로 허�
 dev 주 담당자의 직접 구현은 현재 HEAD의 lint 통과가 필요하다. 기준은 세션 시작 SHA다. `git.remote`가 있으면 원격 기본 브랜치에 이미 올라간 커밋은 뺀다. `fullops review need`가 리뷰 필요로 판정하면 다른 세션의 고정 SHA 독립 리뷰나 사용자 면제(`fullops review waive`) 기록도 필요하다. 배정된 dev worker는 기존 worker 게이트를 따른다. 직접 구현의 누락·잘못된 리뷰 기록은 반복 Stop으로 생략할 수 없다. 정상 snapshot 정리 후에는 동일 SHA·작성자 세션의 이미 수락한 cleanup 영수증과 증거 hash를 확인한다. 신규 수락은 live snapshot 검사다. 잘못된 운영 정책이나 중단된 모드 전환은 복구 또는 새 세션 전까지 작업을 차단한다.
 
 - 세션 안: 플러그인의 Stop hook이 이 세션에서 코드를 바꿨는데 현재 HEAD의 `fullops lint` 통과 기록(`<git dir>/fullops/lint/pass.json`)이 없으면 종료를 한 번 막는다. 아무것도 바꾸지 않고 다시 끝내면 경고만 하고 통과한다. 이 체크아웃에서 직접 만든 커밋과 미커밋 변경만 보므로 fast-forward로 받은 커밋은 해당하지 않는다. hook 오류는 종료를 막지 않는다.
-- worker는 완료 보고 전에 실행한다. ERROR를 모두 고치고, 결과 요약(HEAD·ERROR·WARNING·실행 불가와 사유)을 완료 보고의 검증 항목에 적는다.
+- worker는 완료 보고 전에 실행한다. ERROR를 모두 고친다. 결과 요약은 `fullops done`이 보고 본문에 싣는다. 실행하지 못한 검사와 까닭은 QA 보고서에 적는다.
 - 검토자는 리뷰 디렉터리에 `lint.json`을 남긴다. `fullops review check`는 lint 결과가 없거나 SHA·설정이 다르거나, ERROR가 남아 있거나, 실행 불가 명령에 `reason`이 비어 있으면 실패한다.
 - 등록된 검사 명령의 실행 증거가 없거나 중복·추가되거나 통과 종료코드가 0이 아니면 review check가 실패한다. 테스트 실패·시간 초과는 기존 ERROR 경로로 차단한다. 실행 불가는 아래 예외 기록을 따른다.
 - SIZE-002가 있으면 지시서의 예상 변경 규모와 실제 차이를 확인한다. DEP-001이 있으면 완료 보고의 의존성 변경 이유를 확인한다. 누락이면 리뷰 수정 요청으로 남기고 수락하지 않는다.

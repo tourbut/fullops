@@ -40,6 +40,9 @@ pub struct Route {
     #[serde(default)]
     pub tuples: BTreeMap<String, RouteTuple>,
     pub created_at: i64,
+    /// 이 과제를 부탁한 입력의 시각. 재분류해도 처음 값을 잇는다. 모르면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_at: Option<i64>,
     /// 재분류 전의 객체들. 각 원소의 `history`는 비운다.
     #[serde(default)]
     pub history: Vec<Route>,

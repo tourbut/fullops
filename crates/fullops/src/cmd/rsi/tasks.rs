@@ -234,7 +234,7 @@ pub(super) fn handoff_body(item: &Item, granted: Option<&Grant>, release: Option
             grant.t
         ));
         body.push(format!(
-            "사람을 기다리지 않기: 병합의 리뷰 판정이 '물음'이면 `fullops merge {id}`가 사람에게 묻지 않고 리뷰 진행으로 처리합니다(`fullops review snapshot {id}`). 리뷰 면제는 그때도 사람만 합니다. worker의 범위·제품 질문은 lead가 추천안으로 답하고 `fullops rsi set {id} --note \"질문: <요지> / 답: <추천안>\"`로 남깁니다. 수정 차수가 예산을 넘으면 사람에게 올리지 않고 `fullops rsi set {id} --status rejected --note \"<왜>\"`로 닫습니다. 위 '사람 승인' 항목은 그때도 멈춥니다."
+            "사람을 기다리지 않기: 병합의 리뷰 판정이 '물음'이면 `fullops merge {id}`가 사람에게 묻지 않고 리뷰 진행으로 처리합니다(다른 과제와 모아 한 번에 리뷰합니다). 리뷰 면제는 그때도 사람만 합니다. worker의 범위·제품 질문은 lead가 추천안으로 답하고 `fullops rsi set {id} --note \"질문: <요지> / 답: <추천안>\"`로 남깁니다. 수정 차수가 예산을 넘으면 사람에게 올리지 않고 `fullops rsi set {id} --status rejected --note \"<왜>\"`로 닫습니다. 위 '사람 승인' 항목은 그때도 멈춥니다."
         ));
         let merge = format!(
             "병합과 릴리스: 주인이 맡겼습니다. 리뷰와 범위 검사를 통과한 완료 보고는 사용자에게 묻지 않고 `fullops merge {id}`로 병합하고 push합니다."
@@ -484,6 +484,8 @@ pub(super) fn check_cmd(
                 && d.status == fullops_core::model::DecisionStatus::Answered
                 && d.key.as_ref().is_some_and(|k| k.as_str() == id)
                 && d.sha.as_ref().is_some_and(|s| s.as_str() == c.sha)
+                // 배포·공개의 승인은 이 면제의 승인이 아니다
+                && d.approval().is_none()
         });
         let Some(d) = approved else {
             return halt(

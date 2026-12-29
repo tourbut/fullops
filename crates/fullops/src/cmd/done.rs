@@ -1,16 +1,19 @@
 //! `fullops done`: 완료 기록 보존, 검사, push, 보낼 본문 출력(설계 8.7절). 보내지는 않는다: 전송은 preamble의 `worker_done`이다.
 
+use super::brief;
 use super::dispatch::{usage, value};
-use crate::assets::HANDOVER_TEMPLATE;
+use crate::assets::{HANDOVER_TEMPLATE, LEGACY_REPORT_LINES};
 use crate::cli::{CliError, Ctx, EXIT_OK};
 use crate::hook::changes::{self, GitGate};
+use fullops_core::deliverables;
 use fullops_core::flow::refusal;
 use fullops_core::layout;
+use fullops_core::lint_rules::is_test;
 use fullops_core::messages;
 use fullops_core::model::{
     Completion, Config, Dispatch, Extra, Followup, HeadRef, Known, LintResult, MessageId, Refusal,
-    Reported, RoleId, RoleKind, Seat, ShaSource, State, TaskKey, TestLevel, WorkOutcome, path_text,
-    same_path,
+    Reported, RoleId, RoleKind, Seat, Sha, ShaSource, State, TaskKey, TestLevel, WorkOutcome,
+    path_text, same_path,
 };
 use fullops_ext::{Git, GitCli};
 use fullops_store::Repo;
@@ -73,10 +76,82 @@ fn open_items(text: &str) -> Vec<String> {
     items
 }
 
+/// 양식의 자리표시가 아닌 할 일이 있는가.
+pub(super) fn has_todo(text: &str) -> bool {
+    let stock = open_items(HANDOVER_TEMPLATE);
+    open_items(text).iter().any(|item| !stock.contains(item))
+}
+
 /// R-12가 디자인 스킬 사용 기록을 요구하는 UI 파일 확장자. 코드 확장자(`[code]`)를 거친 변경 파일에만 댄다.
 const UI_EXTENSIONS: [&str; 8] = [
     ".tsx", ".jsx", ".vue", ".svelte", ".css", ".scss", ".less", ".html",
 ];
+
+/// 화면을 크게 바꾼 것으로 보는 줄 수: 시험을 뺀 UI 파일의 더한 줄과 지운 줄의 합. `fullops-frontend`의 기준과 같다.
+const BIG_UI_LINES: u32 = 30;
+
+/// 화면을 크게 바꾼 과제의 완료 보고에서 전후 견주기에 빠진 것. 다 있으면 `None`. `recorded`는 `qa/ui.json`이 있는가다.
+fn compare_gap(report: &[&str], template: &[&str], recorded: bool) -> Option<&'static str> {
+    let line = report
+        .iter()
+        .find(|line| line.contains("화면 견주기:") && !template.contains(line));
+    let Some(line) = line else {
+        return Some("완료 보고에 `화면 견주기:` 줄이 없다");
+    };
+    if line.contains("<까닭>") {
+        Some("`화면 견주기:` 줄의 `<까닭>`을 채우지 않았다")
+    } else if !recorded && !["못 잼(", "없음("].iter().any(|why| line.contains(why)) {
+        Some("`화면 견주기:` 줄은 있는데 기록 `qa/ui.json`이 없다")
+    } else {
+        None
+    }
+}
+
+/// `start` 뒤에 있고 `head`가 담고 있는, 아직 병합되지 않은 다른 과제의 가장 늦은 보고 커밋.
+/// 묶음 리뷰를 기다리는 동안 같은 역할이 다음 과제를 하면 생긴다.
+fn stacked_on(git: &GitCli, state: &State, key: &TaskKey, start: &Sha, head: &Sha) -> Option<Sha> {
+    let other = |c: &&Completion| {
+        !c.direct
+            && c.key.as_ref() != Some(key)
+            && c.outcome == WorkOutcome::Succeeded
+            && c.landed_at.is_none()
+    };
+    let has = |old: &Sha, new: &Sha| git.is_ancestor(old.as_str(), new.as_str()).yes();
+    let mut open: Vec<&Completion> = state.completions.iter().filter(other).collect();
+    open.sort_by_key(|c| std::cmp::Reverse(c.received_at));
+    open.into_iter()
+        .filter_map(|c| c.sha.as_ref())
+        .find(|sha| has(sha, head) == Some(true) && has(sha, start) == Some(false))
+        .cloned()
+}
+
+/// 화면설계서(D04)나 `DESIGN.md`에 레포 전체의 `쓰는 기기` 값이 있는가. 읽는 꼴은 `measure.mjs`와 같다.
+fn device_written(repo: &Repo) -> bool {
+    let rows = super::doc::index_rows(repo).unwrap_or_default();
+    let mut sources: Vec<String> = rows
+        .into_iter()
+        .filter(|row| row.id == "D04")
+        .flat_map(|row| row.sources)
+        .collect();
+    sources.push("DESIGN.md".into());
+    let files = sources
+        .iter()
+        .flat_map(|source| super::doc::source_files(repo, source));
+    files
+        .filter_map(|file| super::doc::read_lossy(&file).ok())
+        .any(|text| text.lines().any(is_device_default))
+}
+
+/// `| 전체 | <값> | … |` 줄인가.
+fn is_device_default(line: &str) -> bool {
+    let mut cells = line
+        .trim()
+        .trim_start_matches('|')
+        .split('|')
+        .map(str::trim);
+    cells.next() == Some("전체")
+        && ["PC 전용", "PC와 모바일", "모바일 전용"].contains(&cells.next().unwrap_or_default())
+}
 
 /// `HEAD` 커밋의 제목이 `fullops: 완료 기록 <KEY> (<R>)`이면 그 키와 역할.
 /// 최근 `depth`개 커밋 가운데 가장 새 완료 기록 커밋의 과제와 역할.
@@ -170,6 +245,8 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             2,
         )]));
     };
+    // 기본 브랜치에서 직접 한 일이면 검사하느라 떼어 둔 커밋을 자기 것으로 보고하지 않는다
+    let _base = super::merge::base_lock(ctx)?;
     let direct = actor.direct_dev;
     let design = config
         .roles
@@ -230,8 +307,16 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
 
     let mut refused = Vec::new();
     let mut evidence = None;
-    // 이번 변경 가운데 UI 파일 수(R-12)
-    let mut ui = 0;
+    // 이번 변경 가운데 UI 파일 수(R-12)와 시험을 뺀 UI 줄 수
+    let (mut ui, mut ui_lines) = (0, 0);
+    // 고치지도 까닭을 적지도 않은 산출물(R-14)
+    let mut undone: Vec<String> = Vec::new();
+    let mut from = None;
+    // 아직 병합되지 않은 앞 과제 위에서 했으면 그 커밋. 앞 과제의 화면과 산출물을 이 과제의 것으로 세지 않는다
+    let mut under: Option<Sha> = None;
+    // 화면을 크게 바꿨는데 전후를 재지 않았다
+    let mut unmeasured = false;
+    let mut todo: Vec<String> = Vec::new();
     if failed.is_none() {
         // R-02
         let dirty = git.status(None).yes().map_or(1, |entries| entries.len());
@@ -264,13 +349,28 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             );
             match found.yes().map(|found| (found.set.start, found.set.code)) {
                 Some((start, code)) => {
-                    ui = code
-                        .iter()
-                        .filter(|path| {
-                            let path = path.to_ascii_lowercase();
-                            UI_EXTENSIONS.iter().any(|ext| path.ends_with(ext))
-                        })
-                        .count();
+                    from = Some(start.clone());
+                    under = stacked_on(&git, &state, &key, &start, &now_head);
+                    // 읽지 못하면 거르지 않는다
+                    let since = under
+                        .as_ref()
+                        .and_then(|old| git.diff_names(old.as_str(), now_head.as_str()).yes());
+                    let is_ui = |path: &String| {
+                        let lower = path.to_ascii_lowercase();
+                        UI_EXTENSIONS.iter().any(|ext| lower.ends_with(ext))
+                            && code.contains(path)
+                            && since.as_ref().is_none_or(|names| names.contains(path))
+                    };
+                    ui = code.iter().filter(|path| is_ui(path)).count();
+                    if ui > 0 {
+                        let own = under.as_ref().unwrap_or(&start);
+                        let stats = git.numstat(own.as_str(), now_head.as_str());
+                        ui_lines = stats.yes().map_or(0, |stats| {
+                            let shown =
+                                stats.iter().filter(|f| is_ui(&f.path) && !is_test(&f.path));
+                            shown.map(|f| f.added + f.deleted).sum()
+                        });
+                    }
                     evidence = changes::pass_covers(&mut gate, repo, &now_head, Some(&start))
                         .yes()
                         .flatten();
@@ -314,28 +414,29 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                 }
                 None => ctx.note("변경 범위를 계산하지 못해 lint 통과 기록을 확인하지 않았다."),
             }
-            if inbox.is_some() {
-                // 읽지 못한 본문은 빈 완료 보고로 본다(R-04가 거절한다)
-                let text = fullops_store::read_text(&repo.inbox_path(&role))
-                    .yes()
-                    .flatten()
-                    .unwrap_or_default();
+            // 읽지 못한 본문은 빈 완료 보고로 본다(R-04가 거절한다)
+            let inbox_text = inbox.as_ref().map(|_| {
+                let text = fullops_store::read_text(&repo.inbox_path(&role));
+                text.yes().flatten().unwrap_or_default()
+            });
+            if let Some(text) = &inbox_text {
                 // R-04
-                let template = report_lines(HANDOVER_TEMPLATE);
-                if !report_lines(&text)
+                let mut template = report_lines(HANDOVER_TEMPLATE);
+                template.extend(LEGACY_REPORT_LINES.lines());
+                if !report_lines(text)
                     .iter()
                     .any(|line| !template.contains(line))
                 {
                     refused.push(refusal(
                         "R-04",
                         &[],
-                        "인박스의 `## 완료 보고`에 브랜치·SHA·검증 결과를 적고 커밋한다",
+                        "인박스의 `## 완료 보고`에 증거 링크와 남은 일(없으면 없음)을 적고 커밋한다",
                         2,
                     ));
                 }
                 // R-13: 할 일을 다 확인했다(체크하거나 못 한 까닭을 적었다). 양식의 자리표시 줄은 할 일이 아니다
                 let stock = open_items(HANDOVER_TEMPLATE);
-                let items = open_items(&text);
+                let items = open_items(text);
                 let left: Vec<&str> = items
                     .iter()
                     .filter(|item| !stock.contains(item))
@@ -351,7 +452,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                 }
                 // R-12: UI를 바꾼 과제는 어느 디자인 스킬을 어느 단계에서 불렀는지 남긴다(안 썼으면 없음과 사유)
                 if ui > 0
-                    && !report_lines(&text)
+                    && !report_lines(text)
                         .iter()
                         .any(|line| line.contains("디자인 스킬:") && !template.contains(line))
                 {
@@ -361,6 +462,115 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                         "`## 완료 보고`에 `디자인 스킬: <스킬>(<단계>), …` 한 줄을 적고 커밋한다(`fullops-frontend` 표). 쓰지 않았으면 `디자인 스킬: 없음(<사유>)`",
                         2,
                     ));
+                }
+                // R-14: 실제 바뀐 파일에서 영향받는 산출물과 지시서에 고치기로 적은 산출물을 처리했다
+                let hits = from.as_ref().map(|start| {
+                    let under = under.as_ref().map(Sha::as_str);
+                    super::doc::sync::for_task(
+                        &git,
+                        start.as_str(),
+                        under,
+                        &text,
+                        HANDOVER_TEMPLATE,
+                    )
+                });
+                match hits {
+                    Some(Ok(hits)) => {
+                        let report: Vec<&str> = report_lines(&text)
+                            .into_iter()
+                            .filter(|line| !template.contains(line))
+                            .collect();
+                        undone = hits
+                            .iter()
+                            .filter(|h| h.sure && !h.fixed && !deliverables::excused(h, &report))
+                            .map(|h| format!("{}: {}", h.label(), h.why))
+                            .collect();
+                    }
+                    Some(Err(_)) => ctx.note("영향받는 산출물을 계산하지 못했다."),
+                    None => {}
+                }
+                if !undone.is_empty() {
+                    let require = from.as_ref().is_some_and(|start| {
+                        let item = [(start.to_string(), layout::config_toml().to_string())];
+                        let blob = git.show_blobs(&item).yes().and_then(|mut b| b.pop()?);
+                        let toml = blob.and_then(|b| String::from_utf8(b).ok());
+                        fullops_store::baseline(toml.as_deref()).require_deliverables
+                    });
+                    let args: Vec<&str> = undone.iter().map(String::as_str).collect();
+                    let refusal = refusal(
+                        "R-14",
+                        &args,
+                        "본문을 고친다(머리글·날짜만 바꾼 것은 치지 않는다). 고칠 것이 없으면 `## 완료 보고`에 `산출물: <ID나 파일 이름> 고칠 필요 없음 — <까닭>`을 적는다. 커밋한다",
+                        2,
+                    );
+                    if require {
+                        refused.push(refusal);
+                    } else {
+                        todo.push(format!("{} {}", refusal.reason, refusal.escape));
+                    }
+                }
+                // 화면을 크게 바꾼 과제는 전후를 재어 견준다. 아직 막지 않고 알린다
+                if ui_lines >= BIG_UI_LINES {
+                    let record = layout::qa_report(&key).replace("report.md", "ui.json");
+                    let recorded = repo.root.join(record).is_file();
+                    let mut left = Vec::new();
+                    if !device_written(repo) {
+                        left.push(
+                            "화면설계서(D04)에 레포 전체의 `쓰는 기기` 값이 없다. 적는다"
+                                .to_string(),
+                        );
+                    }
+                    if let Some(gap) = compare_gap(&report_lines(&text), &template, recorded) {
+                        unmeasured = true;
+                        left.push(format!(
+                            "{gap}. 전후를 재거나 `화면 견주기: 못 잼(<까닭>)`을 적는다"
+                        ));
+                    }
+                    if !left.is_empty() {
+                        todo.push(format!(
+                            "화면 파일을 {ui_lines}줄 바꿨는데 {}(`fullops-frontend`의 `compare.md`).",
+                            left.join(". ")
+                        ));
+                    }
+                }
+            }
+            // R-15: 네 칸이 있는 지시서는 확인한 명령과 결과를 검증 보고에 남긴다. 옛 양식으로 진행 중인 과제는 보지 않는다
+            if let Some([_, checks, ..]) = inbox_text.as_deref().and_then(brief::boxes) {
+                let file = layout::qa_report(&key);
+                let report = fullops_store::read_text(&repo.root.join(&file)).yes();
+                let ran = evidence.as_ref().and_then(|pass| {
+                    fullops_store::read_json::<LintResult>(&repo.lint_dir().join("result.json"))
+                        .yes()
+                        .flatten()
+                        .filter(|r| r.head == pass.head)
+                });
+                let ran = ran.map(|r| r.commands).unwrap_or_default();
+                if !brief::has_evidence(&report.flatten().unwrap_or_default())
+                    && !brief::lint_proves(&checks, evidence.is_some(), &ran)
+                {
+                    let now = fullops_store::now();
+                    let gate = brief::evidence_gate(config.evidence_since.as_deref(), now);
+                    let missing = refusal(
+                        "R-15",
+                        &[],
+                        &format!(
+                            "`{file}`에 확인한 명령과 실제 결과를 `` `<명령>` → <결과> `` 한 줄로 적고 커밋한다"
+                        ),
+                        2,
+                    );
+                    match gate {
+                        Some((_, true)) => refused.push(missing),
+                        Some((from, false)) => todo.push(format!(
+                            "{} {}. {}부터는 막는다(R-15).",
+                            missing.reason,
+                            missing.escape,
+                            super::task::date_of(from)
+                        )),
+                        None => todo.push(format!(
+                            "{} {}. 이 규칙을 적용한 날(`fullops.toml`의 `evidence_since`)을 읽지 못해 막지 않는다. `fullops upgrade --verify`가 적는다(R-15).",
+                            missing.reason, missing.escape
+                        )),
+                    }
                 }
             }
             // R-11
@@ -380,6 +590,16 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                     2,
                 ));
             }
+        }
+        // 막지 않는 것은 한 번에 보인다
+        match todo.as_slice() {
+            [] => {}
+            [one] => ctx.note(one),
+            all => ctx.note(&format!(
+                "막지는 않지만 고칠 것이 {}가지다:\n- {}",
+                all.len(),
+                all.join("\n- ")
+            )),
         }
         if !refused.is_empty() {
             return Err(CliError::Refused(refused));
@@ -522,6 +742,19 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                 "[{}] {key} | 브랜치 {branch} | SHA {sha} | 검증: {check} | 후속: {follow}",
                 if design { "설계" } else { "완료" }
             );
+            // lead가 확인할 것은 한 칸에 모은다
+            let mut asks = Vec::new();
+            if !undone.is_empty() {
+                let names = undone.iter().filter_map(|u| Some(u.split_once(": ")?.0));
+                let names: Vec<&str> = names.collect();
+                asks.push(format!("산출물 {}", names.join(", ")));
+            }
+            if unmeasured {
+                asks.push("화면 견주기".into());
+            }
+            if !asks.is_empty() {
+                body.push_str(&format!(" | 확인 필요: {}", asks.join("; ")));
+            }
             if design {
                 body.push_str(&format!(
                     " | 지시서: {}",
@@ -531,6 +764,25 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             body
         }
     };
+    // 이번 배정에서 묻지 않고 정한 것을 모아 한 번 알린다
+    let since = target.as_ref().map_or(0, |d| d.started_at);
+    let choices = state.choices.iter();
+    let choices = choices.filter(|c| c.key == key && c.at >= since);
+    let choices: Vec<String> = choices.map(super::decision::chosen).collect();
+    let mut body = body;
+    // shortcut: 본문에는 앞의 셋만 적는다, 나머지는 `decision list`에 있다
+    let more = choices.len().saturating_sub(3);
+    let choices = choices[..choices.len() - more].join("; ");
+    let choices = match more {
+        0 => choices,
+        n => format!("{choices} 외 {n}건(`fullops decision list`)"),
+    };
+    if !choices.is_empty() {
+        body.push_str(&format!(" | 묻지 않고 정한 것: {choices}"));
+        if direct {
+            ctx.note(&format!("묻지 않고 정한 것을 사용자에게 알린다: {choices}"));
+        }
+    }
     let human = match (&moved, direct) {
         (Some(old), _) => format!("완료 기록 SHA를 옮겼다: {key} ({} → {sha})", old.short(12)),
         (None, true) => format!("완료를 기록했다: {key} ({sha})"),
@@ -570,7 +822,28 @@ fn written_inboxes(repo: &Repo, config: &Config, role: &RoleId) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{HANDOVER_TEMPLATE, open_items};
+    use super::{HANDOVER_TEMPLATE, compare_gap, is_device_default, open_items};
+
+    #[test]
+    fn a_device_default_is_the_whole_repo_row_with_a_known_value() {
+        assert!(is_device_default("| 전체 | PC 전용 | 에이전트 | 까닭 |"));
+        assert!(!is_device_default("| `/admin` | PC 전용 | 사람 | 까닭 |"));
+        assert!(!is_device_default("| 전체 | <PC 전용 또는 모바일 전용> |"));
+    }
+
+    #[test]
+    fn a_big_screen_change_wants_a_filled_compare_line_and_its_record() {
+        // 진행 중인 지시서에 양식의 안내 줄이 남아 있어도 worker의 글로 세지 않는다
+        let template = ["화면 견주기: 통과나 남음 한 줄을 적는다."];
+        let gap = |line: &str, recorded| compare_gap(&[line], &template, recorded);
+        assert!(compare_gap(&template, &template, true).is_some());
+        assert_eq!(gap("화면 견주기: 통과, 고친 횟수 1", true), None);
+        assert!(gap("화면 견주기: 통과, 고친 횟수 1", false).is_some());
+        assert!(gap("화면 견주기: 남음 잘린 글(<까닭>)", true).is_some());
+        for line in ["못 잼(Playwright가 없다)", "없음(이름만 바꿨다)"] {
+            assert_eq!(gap(&format!("화면 견주기: {line}"), false), None);
+        }
+    }
 
     #[test]
     fn open_items_are_only_unchecked_todo_lines_without_a_reason() {

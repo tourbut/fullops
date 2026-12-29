@@ -57,6 +57,18 @@ fn text(id: &str, case: &str, a: &[&str]) -> Option<(String, String)> {
             format!("{}의 완료 보고가 보류 중입니다.", v(0)),
             format!("`fullops resume {}`", v(0)),
         ),
+        ("M-02", "changed") => (
+            format!("검사하는 동안 {}의 완료 보고가 바뀌어 넣지 않았습니다.", v(0)),
+            format!("`fullops status`로 지금 보고를 확인한 뒤 `fullops merge {}`", v(0)),
+        ),
+        ("M-02", "gate") => (
+            format!("검사하는 동안 병합 보류가 걸려 {}를 넣지 않았습니다({}).", v(0), v(1)),
+            "보류를 풀 때 `fullops resume --all --merge`".into(),
+        ),
+        ("M-02", "asked") => (
+            format!("검사하는 동안 {}의 결정 {}가 열려 넣지 않았습니다.", v(0), v(1)),
+            format!("답을 `fullops decision answer {}`로 적은 뒤 `fullops merge {}`", v(1), v(0)),
+        ),
         ("M-02", "many") => (
             format!("{}의 통합 대기 완료 보고가 여럿입니다: {}.", v(0), v(1)),
             "`--completion <메시지 ID>`로 하나를 고릅니다.".into(),
@@ -151,6 +163,10 @@ fn text(id: &str, case: &str, a: &[&str]) -> Option<(String, String)> {
                 v(3)
             ),
         ),
+        ("M-05", "evidence") => (
+            format!("{}의 lint 결과가 리뷰의 증거가 되지 못합니다: {}", v(0), v(1)),
+            format!("worker 워크트리에서 `fullops lint`를 다시 돌린 뒤 `fullops merge {}`", v(0)),
+        ),
         ("M-05", _) => (
             format!("{} {}을 덮는 lint 통과 기록이 없습니다.", v(0), v(1)),
             format!(
@@ -175,6 +191,26 @@ fn text(id: &str, case: &str, a: &[&str]) -> Option<(String, String)> {
                 v(0),
                 v(0)
             ),
+        ),
+        ("M-07", "group") => (
+            format!("모은 커밋의 검사가 {} 때문에 통과하지 못해 이 과제만 뺐습니다. {}", v(0), v(1)),
+            format!(
+                "고칠 것이면 수정 배정한 뒤 다시 병합하고, 미룰 것이면 `fullops hold {} --reason … --owner … --resume …`",
+                v(0)
+            ),
+        ),
+        ("M-07", "group_env") => (
+            format!("모은 커밋을 검사할 등록 명령이 이 PC에서 시작하지 못해 병합하지 않았습니다(LINT-ENV). {}", v(1)),
+            format!("`fullops doctor`로 실행 파일을 확인해 환경을 고친 뒤 `fullops merge {}`", v(0)),
+        ),
+        ("M-07", "kept") => (
+            format!(
+                "{}는 이 명령 전에 `{}`에 들어와 있었고, 원격에 없는 커밋의 lint가 통과하지 못했습니다. push하지 않았고 `{1}`는 그대로 두었습니다. {}",
+                v(0),
+                v(1),
+                v(2)
+            ),
+            format!("`{}`에서 고쳐 커밋한 뒤 `fullops merge {}`를 다시 실행합니다.", v(1), v(0)),
         ),
         ("M-07", _) => (
             format!(
@@ -218,6 +254,26 @@ fn text(id: &str, case: &str, a: &[&str]) -> Option<(String, String)> {
         ("HD-02", "sha") => (
             format!("`{}`를 커밋으로 풀지 못했습니다.", v(0)),
             "이 레포에 있는 커밋의 SHA를 줍니다.".into(),
+        ),
+        ("HD-02", "not_landed") => (
+            format!("{}가 기본 브랜치({})에 없습니다.", v(0), v(1)),
+            "`git fetch` 뒤 기본 브랜치에 들어간 커밋(병합 커밋이나 squash 커밋)을 줍니다. 아직 들어가지 않았으면 `fullops merge <KEY>`".into(),
+        ),
+        ("HD-02", "lead") => (
+            "통합을 손으로 적는 것은 lead만 합니다.".into(),
+            "lead 세션에서 실행합니다.".into(),
+        ),
+        ("HD-02", "many") => (
+            format!("{}의 닫히지 않은 완료 보고가 여럿입니다: {}.", v(0), v(1)),
+            "이 커밋으로 들어간 보고를 `--completion <메시지 ID>`로 고릅니다. 나머지는 `fullops completion close <메시지 ID> --as superseded --reason \"<사유>\"`".into(),
+        ),
+        ("HD-02", "differs") => (
+            format!("{}에는 {}가 보고한 커밋 {}이 담겨 있지 않습니다.", v(0), v(1), v(2)),
+            "squash처럼 다른 커밋으로 들어간 것이 맞으면 `--reason \"<PR 주소나 까닭>\"`을 함께 줍니다. 보고한 커밋은 완료 기록에 함께 남습니다.".into(),
+        ),
+        ("HD-02", "no_key") => (
+            format!("{}의 커밋 메시지에 {}가 없어 그 과제의 병합인지 알 수 없습니다.", v(0), v(1)),
+            "맞는 커밋이면 `--reason \"<PR 주소나 까닭>\"`을 함께 줍니다.".into(),
         ),
         ("DC-00", _) => (
             format!("결정 {}를 찾지 못했습니다.", v(0)),
@@ -281,9 +337,17 @@ fn text(id: &str, case: &str, a: &[&str]) -> Option<(String, String)> {
             format!("`{}`에 값을 모르는 변수나 치환이 있어 무엇에 대한 승인인지 정할 수 없습니다.", v(0)),
             "변수 자리에 실제 값을 적은 명령을 주고, 실행도 그 글로 합니다. `$`가 값의 글자면 막힌 원래 명령을 그대로 줍니다.".into(),
         ),
+        ("DC-05", "most") => (
+            format!("승인 하나에 명령을 {}개까지 묶습니다.", v(0)),
+            "나눠서 묻습니다.".into(),
+        ),
+        ("DC-05", "apart") => (
+            format!("묶어 물을 수 없습니다. {}", v(0)),
+            "그 명령은 `--approve` 하나로 따로 묻고, 나머지는 다시 묶습니다.".into(),
+        ),
         ("DC-05", _) => (
             "승인이 필요한 명령이 둘 이상입니다. 승인은 명령마다 받습니다.".into(),
-            "`--approve`에 명령 하나씩 적습니다.".into(),
+            "`--approve`마다 명령 하나씩 적습니다.".into(),
         ),
         ("RV-00", "implementer") => (
             format!("{}의 구현자 세션을 알 수 없습니다.", v(0)),

@@ -513,7 +513,30 @@ fn decided(state: &State) -> BTreeSet<TaskKey> {
 
 /// 그 완료 보고가 병합 전에 무엇을 기다리는 중인가: 열린 결정, 또는 살아 있는 리뷰·재작업(X-05와 X-06이 함께 쓴다).
 fn in_progress(facts: &mut dyn Facts, decided: &BTreeSet<TaskKey>, done: &Completion) -> bool {
-    done.key.as_ref().is_some_and(|key| decided.contains(key)) || followed(facts, done)
+    done.key.as_ref().is_some_and(|key| decided.contains(key))
+        || done.merging(facts.now())
+        || followed(facts, done)
+}
+
+/// 묶음 리뷰를 기다리는 보고에 lead가 할 일이 남았는가: 모은 것을 리뷰할 때가 됐거나, 연 묶음의 리뷰가 돌지도 묻지도 않는다.
+fn stalled(facts: &mut dyn Facts, decided: &BTreeSet<TaskKey>, done: &Completion) -> bool {
+    let Some(gathered) = done.gathered() else {
+        return false;
+    };
+    let Some(key) = gathered.key else {
+        let now = facts.now();
+        let policy = facts.config().map(|c| c.review.clone());
+        let state = facts.state().yes();
+        return policy
+            .ok()
+            .zip(state)
+            .is_some_and(|(policy, state)| crate::batch::due(state, &policy, now).is_some());
+    };
+    let review = Completion {
+        key: Some(key),
+        ..done.clone()
+    };
+    !in_progress(facts, decided, &review)
 }
 
 /// X-06
@@ -528,14 +551,24 @@ pub(super) fn x06(input: &HookInput, facts: &mut dyn Facts) -> Finding {
         .filter(|c| c.outcome == WorkOutcome::Succeeded && c.landed_at.is_none())
         .cloned()
         .collect();
+    let mut batch = Vec::new();
     let open: Vec<(MessageId, Option<TaskKey>, Option<Sha>, bool)> = open
         .into_iter()
         .map(|c| {
-            let held = c.hold.is_some() || c.direct || in_progress(facts, &decided, &c);
+            if stalled(facts, &decided, &c) {
+                batch.extend(c.key.as_ref().map(|k| k.to_string()));
+            }
+            let held = !c.is_pending() || in_progress(facts, &decided, &c);
             (c.id, c.key, c.sha, held)
         })
         .collect();
     let (mut landed, mut left) = (Vec::new(), Vec::new());
+    if !batch.is_empty() {
+        left.push(format!(
+            "{}(묶음 리뷰 차례, `fullops review batch`)",
+            batch.join("·")
+        ));
+    }
     for (id, key, sha, held) in open {
         // 키가 없는 건은 `merge <KEY>`·`hold <KEY>`로 가리킬 수 없다: 탈출구가 쓰는 메시지 ID를 적는다
         let label = |what: String| match &key {

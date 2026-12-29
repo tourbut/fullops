@@ -3,6 +3,7 @@
 use crate::cli::{CliError, Ctx};
 
 mod board;
+mod brief;
 mod decision;
 mod dispatch;
 mod doc;
@@ -11,14 +12,18 @@ mod done;
 mod env;
 pub mod help;
 mod hold;
+pub(crate) use hold::archive_done;
 mod init;
 mod install;
+mod light;
 mod lint;
 mod merge;
-mod merge_jobs;
+pub(crate) mod merge_jobs;
 mod migrate;
 mod mode;
 mod models;
+mod next;
+mod notify;
 mod plan;
 mod relocate;
 mod retire;
@@ -26,6 +31,8 @@ mod review;
 mod route;
 mod rsi;
 mod rules;
+mod spent;
+pub(crate) use spent::closing;
 mod status;
 mod sync;
 mod task;
@@ -98,7 +105,7 @@ pub static COMMANDS: &[Command] = &[
     ),
     command(
         "merge",
-        "리뷰 판정, 병합, lint, push, 기록, 동기화. 여러 과제는 차례로, --background는 lead 턴 밖에서, --status는 작업 조회",
+        "리뷰 판정, 병합, lint, push, 기록, 동기화. 여러 과제는 한 번에 검사해, 긴 검사는 뒤에서, --status는 작업 조회",
         merge::run,
     ),
     command("hold", "통합 보류", hold::run),
@@ -108,7 +115,7 @@ pub static COMMANDS: &[Command] = &[
     command("sync", "예약된 워크트리 동기화", sync::run),
     command(
         "review",
-        "리뷰(need, snapshot, check, waive, cleanup, supersede, prune)",
+        "리뷰(need, batch, snapshot, check, waive, cleanup, supersede, prune)",
         review::run,
     ),
     command(
@@ -134,6 +141,11 @@ pub static COMMANDS: &[Command] = &[
     )),
     recovery(command("why", "hook 추적과 이벤트별 실행 표식", why::run)),
     recovery(command("mode", "dev 모드 전환", mode::run)),
+    command(
+        "light",
+        "최근 Claude Code 세션이 쓴 적 없는 스킬·플러그인·연결을 레포 설정에서 빼기(--write 전에는 보여 주기만)",
+        light::run,
+    ),
     recovery(command(
         "upgrade",
         "릴리스 노트와 필수 적용 검사",
@@ -179,4 +191,5 @@ pub(crate) use decision::{
     Ask, floor as decision_floor, mentions as mentions_decision, note_relay, open as open_decision,
 };
 pub use install::{platform_binary, runtime_stage};
+pub(crate) use notify::announce;
 pub(crate) use task::date_of;

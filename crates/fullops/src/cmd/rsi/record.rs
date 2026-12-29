@@ -301,7 +301,11 @@ pub(super) fn record_cmd(
     }
     // lead 세션에서 돈 회차(`handoff --self`)는 바로 커밋한다
     let landed = match ctx.caller().is_ok_and(|c| c.actor.is_lead()) {
-        true => land(repo)?,
+        // 기록은 이미 적었다: 지금 커밋하지 못하면 까닭을 알리고 기다리는 기록으로 남긴다
+        true => land_apart(ctx).unwrap_or_else(|e| {
+            ctx.note(&e.message());
+            0
+        }),
         false => 0,
     };
     let path = format!("{CYCLES}/{file}");
@@ -357,6 +361,16 @@ pub(super) fn land(repo: &Repo) -> Result<usize, CliError> {
     Ok(paths.len())
 }
 
+/// 커밋할 것이 있으면 병합과 엇갈리지 않게 [`land`]를 한다.
+fn land_apart(ctx: &Ctx) -> Result<usize, CliError> {
+    let repo = ctx.repo()?;
+    if waiting(repo).is_empty() && score::rubric_to_land(repo).is_none() {
+        return Ok(0);
+    }
+    let _base = super::super::merge::base_lock(ctx)?;
+    land(repo)
+}
+
 fn on_branch(repo: &Repo) -> bool {
     let head = fullops_store::head(repo);
     matches!(head, Ok(fullops_core::model::HeadRef::Branch(_)))
@@ -374,7 +388,7 @@ pub(in crate::cmd) fn land_waiting(ctx: &Ctx, key: &str) {
     if !config.rsi.enabled || !(lead || on_base) || read_ledger(repo).item(key).is_none() {
         return;
     }
-    match land(repo) {
+    match land_apart(ctx) {
         Ok(0) => {}
         Ok(n) => ctx.note(&format!("쌓인 RSI 회차 기록 {n}건을 커밋했습니다.")),
         Err(e) => ctx.note(&format!(
@@ -397,7 +411,7 @@ pub(super) fn land_cmd(ctx: &Ctx) -> Result<u8, CliError> {
             ),
         );
     }
-    let n = land(ctx.repo()?)?;
+    let n = land_apart(ctx)?;
     ctx.print(
         &match n {
             0 => "커밋할 회차 기록이 없습니다.".to_string(),

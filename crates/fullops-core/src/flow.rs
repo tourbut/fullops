@@ -273,12 +273,20 @@ pub fn check_dispatch(req: &DispatchRequest, facts: &mut dyn Facts) -> Vec<Refus
     let class = route.as_ref().map(|r| r.class);
     match &found.role {
         None => out.push(refusal("D-05", &["none"], "`--role <역할>`", 2)),
-        Some(role) if !config.roles.contains_key(role) => out.push(refusal(
-            "D-05",
-            &["role", role.as_str()],
-            "`fullops.toml`의 `[roles]`에 등록된 역할을 준다",
-            2,
-        )),
+        // 묶음 리뷰는 리뷰 사본에서 돈다: 모은 과제의 역할을 주면 그 역할이 일하는 동안 D-10에 걸려 시작하지 못한다
+        Some(role)
+            if !config.roles.contains_key(role)
+                && !(review
+                    && crate::batch::is_batch(&req.key)
+                    && role.as_str() == crate::batch::REVIEWER) =>
+        {
+            out.push(refusal(
+                "D-05",
+                &["role", role.as_str()],
+                "`fullops.toml`의 `[roles]`에 등록된 역할을 준다",
+                2,
+            ))
+        }
         Some(role) => {
             if let (Some(RouteClass::Direct), Some(Some(routed))) =
                 (class, route.as_ref().map(|r| r.role.as_ref()))
@@ -328,9 +336,11 @@ pub fn check_dispatch(req: &DispatchRequest, facts: &mut dyn Facts) -> Vec<Refus
         }
     }
 
-    // D-03: 다른 키의 통합 대기
+    // D-03: 다른 키의 통합 대기. 뒤에서 도는 병합이 맡은 보고는 기다리지 않는다: 끝나면 알리고, 실패하면 다시 대기로 돌아온다
+    let now = facts.now();
     let others: Vec<&Completion> = state
         .pending()
+        .filter(|c| !c.merging(now))
         .filter(|c| c.key.as_ref() != Some(&req.key))
         .collect();
     if let Some(first) = others.first() {
@@ -365,8 +375,17 @@ pub fn check_dispatch(req: &DispatchRequest, facts: &mut dyn Facts) -> Vec<Refus
                 }
             }
         }
-        let implementer =
-            |d: &Dispatch| d.key == req.key && d.is_work() && d.counts() && d.terminal.is_some();
+        // 묶음이면 그 안의 과제를 구현한 세션 모두다
+        let inside: Vec<&TaskKey> = state
+            .completions
+            .iter()
+            .filter(|c| c.gathered().and_then(|g| g.key).as_ref() == Some(&req.key))
+            .filter_map(|c| c.key.as_ref())
+            .chain([&req.key])
+            .collect();
+        let implementer = |d: &Dispatch| {
+            inside.contains(&&d.key) && d.is_work() && d.counts() && d.terminal.is_some()
+        };
         if req.terminal.is_some()
             && state
                 .dispatches

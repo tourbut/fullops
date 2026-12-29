@@ -82,6 +82,15 @@ pub fn last_failed<'a>(key: &TaskKey, state: &'a State) -> Option<&'a Completion
         .filter(|c| c.outcome == WorkOutcome::Failed && !succeeded(c))
 }
 
+/// 그 과제의 보고가 묶음 리뷰나 뒤에서 도는 병합을 기다리는가. 기본 브랜치에 아직 없으므로 그 과제에 기대는 행은 준비되지 않았다.
+pub fn in_train(key: &TaskKey, state: &State) -> bool {
+    state.completions.iter().any(|c| {
+        c.key.as_ref() == Some(key)
+            && c.landed_at.is_none()
+            && (c.gathered().is_some() || c.extra.contains_key("merging"))
+    })
+}
+
 /// 준비된 행의 키를 표 순서대로 돌려준다. `inbox_exists`는 lead 체크아웃에 그 역할의 인박스가 있는지다.
 pub fn ready(
     plan: &Plan,
@@ -97,10 +106,11 @@ pub fn ready(
             row.status == PlanStatus::Ready
                 && !row.source.is_empty()
                 && !row.role.as_ref().is_some_and(inbox_exists)
-                && row
-                    .after
-                    .iter()
-                    .all(|k| stage(k) >= Stage::Reported && last_failed(k, state).is_none())
+                && row.after.iter().all(|k| {
+                    stage(k) >= Stage::Reported
+                        && last_failed(k, state).is_none()
+                        && !in_train(k, state)
+                })
                 && stage(&row.key) < Stage::Assigned
         })
         .map(|row| row.key.clone())

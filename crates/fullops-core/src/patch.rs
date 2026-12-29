@@ -269,6 +269,7 @@ mod tests {
 
     fn tool(kind: ToolKind) -> ToolCall {
         ToolCall {
+            id: None,
             name: "t".into(),
             kind,
             command: None,

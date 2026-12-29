@@ -198,6 +198,18 @@ pub fn run(
     env: &[(&str, &str)],
     stdin: Option<&[u8]>,
 ) -> ProcResult {
+    run_until(argv, cwd, timeout, env, stdin, &|| false)
+}
+
+/// `run`과 같다. 도는 동안 `stop`이 참이 되면 제한 시간이 지난 것처럼 끝낸다.
+pub fn run_until(
+    argv: &[String],
+    cwd: &Path,
+    timeout: Duration,
+    env: &[(&str, &str)],
+    stdin: Option<&[u8]>,
+    stop: &dyn Fn() -> bool,
+) -> ProcResult {
     let Some((program, args)) = argv.split_first() else {
         return failed(ProcStatus::NotFound);
     };
@@ -273,7 +285,7 @@ pub fn run(
                     stderr: take(&err),
                 };
             }
-            Ok(None) if Instant::now() < until => {
+            Ok(None) if Instant::now() < until && !stop() => {
                 if closed {
                     std::thread::sleep(Duration::from_millis(1));
                 }

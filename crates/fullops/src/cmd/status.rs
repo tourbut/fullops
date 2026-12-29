@@ -25,6 +25,10 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             other => return Err(other.unexpected().into()),
         }
     }
+    super::merge_jobs::sweep(ctx);
+    if let Some(left) = super::merge::left_apart(ctx.repo()?) {
+        ctx.note(&left);
+    }
     if summary {
         return print_summary(ctx);
     }
@@ -159,6 +163,13 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                 } else {
                     ""
                 }
+            ));
+        }
+        let notes = config.map_or(Vec::new(), |c| super::task::open_notes(repo, c));
+        if !notes.is_empty() {
+            out.push(format!(
+                "공유 문서에 옮기지 않은 메모: {}. 옮긴 줄은 `- [x]`로 바꾼다.",
+                notes.join(", ")
             ));
         }
         for d in &status.decisions {
@@ -298,6 +309,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                 .unwrap_or_default()
         ));
     }
+    out.extend(super::review::batch::lines(ctx, &state));
     let m = &status.metrics;
     out.push(format!(
         "지표: 사람 턴 {}, 완료 과제 {}{}, 이어진 배정 {}(과제 {}), 서브에이전트 호출 {}, 워크플로 실행 {}, 하위 배정 {} — {METRICS_CAVEAT}",
@@ -314,17 +326,16 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     Ok(EXIT_OK)
 }
 
-/// `fullops status --summary`: 과제별 자리(진행·리뷰·병합 대기·배포 대기·결정 대기)와 놀고 있는 역할. 읽기 전용이다.
+/// `fullops status --summary`: 과제별 자리(진행·리뷰·병합 대기·배포 대기·결정 대기)와 놀고 있는 역할.
 fn print_summary(ctx: &Ctx) -> Result<u8, CliError> {
     let repo = ctx.repo()?;
     let state = fullops_store::read_state(repo).yes().unwrap_or_default();
     let plan = fullops_store::read_plan(repo, PLANS_MD)
         .yes()
         .unwrap_or_default();
+    let batches = super::review::batch::all(repo);
     let accepted = |c: &fullops_core::model::Completion| match (&c.key, &c.sha) {
-        (Some(key), Some(sha)) => {
-            super::review::accepted(&repo.review_dir(key, sha)).is_some_and(|a| &a.head == sha)
-        }
+        (Some(key), Some(sha)) => super::review::passed(repo, &batches, key, sha),
         _ => false,
     };
     let rows = super::board::rows(&state, &plan, &accepted);
@@ -337,7 +348,7 @@ fn print_summary(ctx: &Ctx) -> Result<u8, CliError> {
         let jobs = &jobs[..jobs.len().min(3)];
         ctx.print(
             "",
-            json!({ "tasks": rows, "idle": idle, "merge_jobs": jobs, "merge_gate": state.merge_gate }),
+            json!({ "tasks": rows, "idle": idle, "merge_jobs": jobs, "merge_gate": state.merge_gate, "review_batch": super::review::batch::lines(ctx, &state) }),
         );
         return Ok(EXIT_OK);
     }
@@ -379,6 +390,7 @@ fn print_summary(ctx: &Ctx) -> Result<u8, CliError> {
             idle_text.join(", ")
         }
     ));
+    out.extend(super::review::batch::lines(ctx, &state));
     if let Some(g) = &state.merge_gate {
         out.push(format!(
             "병합 보류 중: {} (담당 {}, 재개 조건 {}). 해제와 한꺼번에 병합은 `fullops resume --all --merge`",

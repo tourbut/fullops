@@ -185,7 +185,7 @@ fn deps_row(report: &mut Report, root: Option<&Path>, present: &[HostId]) -> Vec
 }
 
 /// 환경 변수가 가리키는 설정 폴더, 없으면 홈 아래의 기본 폴더.
-fn config_dir(var: &str, dir: &str) -> Option<PathBuf> {
+pub(super) fn config_dir(var: &str, dir: &str) -> Option<PathBuf> {
     std::env::var_os(var)
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
@@ -206,6 +206,16 @@ fn orca_data() -> Option<PathBuf> {
     } else {
         home.join(".config/orca")
     })
+}
+
+/// 이 PC의 Claude Code 홈 전부: 지금 환경이 보는 것 먼저.
+pub(super) fn claude_homes() -> Vec<PathBuf> {
+    let others = other_homes().into_iter();
+    let others = others.filter(|(_, host, _)| *host == HostId::Claude);
+    config_dir("CLAUDE_CONFIG_DIR", ".claude")
+        .into_iter()
+        .chain(others.map(|(_, _, path)| path))
+        .collect()
 }
 
 /// 지금 환경이 보지 않는 Claude Code·Codex 홈 `(환경 변수, 호스트, 폴더)`. 있는지만 본다(안에 인증 정보가 있어 읽지 않는다).

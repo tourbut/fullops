@@ -86,9 +86,28 @@ pub struct State {
     /// 역할 없이 작업한 체크아웃의 검사 통과. 완료 보고도 리뷰 기록도 아니다.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lint_passes: Vec<DirectPass>,
+    /// 에이전트가 묻지 않고 정한 것. 사람의 결정(`decisions`)과 섞지 않는다: 승인을 찾는 코드는 여기를 보지 않는다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<Choice>,
     #[serde(flatten)]
     pub extra: Extra,
 }
+
+/// `choices[]`의 한 줄.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Choice {
+    pub key: TaskKey,
+    pub question: String,
+    pub picked: String,
+    pub why: String,
+    pub undo: String,
+    pub at: i64,
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+
+/// 남기는 `choices`의 수.
+const CHOICES: usize = 200;
 
 /// `lint_passes[]`의 한 줄: 무엇을 어느 기준에서 검사해 통과했는가.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,6 +126,12 @@ pub struct DirectPass {
 const LINT_PASSES: usize = 100;
 
 impl State {
+    pub fn add_choice(&mut self, choice: Choice) {
+        self.choices.push(choice);
+        let over = self.choices.len().saturating_sub(CHOICES);
+        self.choices.drain(..over);
+    }
+
     /// 통과를 적는다. 같은 브랜치(분리된 HEAD면 같은 커밋)의 앞 줄은 바꾼다: 병합된 것에 가까운 마지막 통과만 뜻이 있다.
     pub fn add_lint_pass(&mut self, pass: DirectPass) {
         let same = |p: &DirectPass| match &pass.branch {
@@ -140,6 +165,7 @@ impl Default for State {
             next_decision: 1,
             merge_gate: None,
             lint_passes: Vec::new(),
+            choices: Vec::new(),
             extra: Extra::new(),
         }
     }
@@ -302,7 +328,12 @@ impl Dispatch {
 
     /// lead가 `fullops hold`로 멈춰 둔 배정이면 그 보류다(X-03이 막지 않는다).
     pub fn hold(&self) -> Option<Hold> {
-        serde_json::from_value(self.extra.get("hold")?.clone()).ok()
+        self.noted("hold")
+    }
+
+    /// `extra`에 적어 둔 값. 없거나 모양이 다르면 `None`.
+    pub fn noted<T: serde::de::DeserializeOwned>(&self, name: &str) -> Option<T> {
+        serde_json::from_value(self.extra.get(name)?.clone()).ok()
     }
 
     /// 과제의 배정으로 세는가: 예약 기록도 하위 배정도 아니다(`stage_of`, D-03, D-10).
@@ -371,13 +402,45 @@ pub struct Completion {
 }
 
 impl Completion {
-    /// 통합 대기인가: 직접 작업이 아니고, 성공했고, 보류가 없고, 아직 통합되지 않았다.
+    /// 통합 대기인가: 직접 작업이 아니고, 성공했고, 보류가 없고, 아직 통합되지 않았고, 뒤 보고에 자리를 내주지 않았다.
     pub fn is_pending(&self) -> bool {
         !self.direct
             && self.outcome == WorkOutcome::Succeeded
             && self.hold.is_none()
             && self.landed_at.is_none()
+            && !self.replaced()
     }
+
+    /// 같은 과제의 뒤 보고가 이 커밋을 담고 있고, 그 보고를 묶음 리뷰로 모았는가. 뒤 보고가 닫히면 풀린다.
+    pub fn replaced(&self) -> bool {
+        self.extra.contains_key("replaced")
+    }
+
+    /// 묶음 리뷰를 기다리는 보류인가(`hold.batch`. 설계 8.9절). 사람이 적은 보류에는 이 표시가 없다.
+    pub fn gathered(&self) -> Option<Gathered> {
+        serde_json::from_value(self.hold.as_ref()?.extra.get("batch")?.clone()).ok()
+    }
+
+    /// 뒤에서 도는 병합 작업이 맡고 있는가. 작업이 죽어 표시가 남아도 `MERGING_LIMIT`이 지나면 아니다.
+    pub fn merging(&self, now: i64) -> bool {
+        self.extra
+            .get("merging")
+            .and_then(serde_json::Value::as_i64)
+            .is_some_and(|at| (0..MERGING_LIMIT).contains(&(now - at)))
+    }
+}
+
+/// 병합 작업 하나를 믿고 기다리는 시간(초).
+pub const MERGING_LIMIT: i64 = 3600;
+
+/// `hold.batch`: 묶음 리뷰를 기다리는 보고.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Gathered {
+    /// 그 과제가 바꾼 코드 줄 수.
+    pub lines: u32,
+    /// 리뷰가 끝나지 않은 묶음의 키. 아직 묶음에 들지 않았으면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<TaskKey>,
 }
 
 /// 보류. 사유·담당·재개 조건 셋을 다 가진다(설계 5절 불변식 4).
@@ -542,6 +605,58 @@ pub struct ArchivedTask {
     /// 병합 전에 받은 실패 보고(직접 보고 제외)의 시각. 없으면 쓰지 않는다.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failed: Vec<i64>,
+    /// `fullops merge`를 거치지 않은 병합이라 리뷰와 lint를 판정하지 않았다(`completion land`, `rsi land --sha`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub outside: bool,
+    /// 손으로 적은 통합(`outside`)의 커밋과 다른, worker가 보고한 커밋.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reported: Vec<Sha>,
+    /// 하위 에이전트나 PR에서 한 리뷰의 기록. 독립 리뷰를 대신하지 않는다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reviews: Vec<ReviewNote>,
+    /// 사람이 부탁한 시각과 처음 분류한 시각(`route.json`). 모르면 쓰지 않는다. 아래 `ArchivedDispatch`의 선택 필드도 같다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routed_at: Option<i64>,
+}
+
+/// `fullops review note`가 적는 리뷰 하나.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReviewNote {
+    /// `subagent` 또는 `pr`.
+    pub by: String,
+    /// 어디에 있는가(PR 주소, 세션, 보고서 경로)와 결론.
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha: Option<Sha>,
+    pub at: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct TaskTokens {
+    pub input: u64,
+    pub output: u64,
+    pub cache_read: u64,
+    pub cache_write: u64,
+}
+
+/// 배정 하나가 쓴 것. 호스트의 세션 기록에서 센 숫자와 시각뿐이다.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Spent {
+    pub tokens: TaskTokens,
+    /// 모델 응답 수(하위 에이전트 포함).
+    pub turns: u64,
+    /// 첫 응답이 읽은 토큰: 일을 시작할 때의 문맥 크기.
+    pub first_context: u64,
+    pub first_at: Option<i64>,
+}
+
+/// 배정 전에 그 역할이 쉰 시간과 까닭(`human`·`no_work`·`assign`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Idle {
+    pub secs: i64,
+    pub why: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -552,6 +667,17 @@ pub struct ArchivedDispatch {
     /// 하위 배정이었다.
     #[serde(default)]
     pub sub: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<RoleId>,
+    /// `done`이 완료를 준비한 시각과 배정이 정산된 시각.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reported_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settled_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle: Option<Idle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spent: Option<Spent>,
 }
 
 /// `status.json`(설계 6.2.3절). token, 본문, 프롬프트는 넣지 않는다.

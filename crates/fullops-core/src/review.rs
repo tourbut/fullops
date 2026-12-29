@@ -153,6 +153,9 @@ pub struct ResultFile {
 pub struct ReviewFinding {
     pub path: String,
     pub content: String,
+    /// 묶음 리뷰에서 그 지적을 고칠 과제의 키.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub task: String,
     pub severity: String,
     pub resolved: bool,
     pub start_line: Option<u32>,
@@ -215,9 +218,13 @@ pub fn result_skeleton(
 impl ReviewResult {
     /// 미해결 critical·high가 있다.
     pub fn blocking(&self) -> bool {
-        self.findings
-            .iter()
-            .any(|f| !f.resolved && matches!(f.severity.as_str(), "critical" | "high"))
+        self.findings.iter().any(ReviewFinding::blocking)
+    }
+}
+
+impl ReviewFinding {
+    pub fn blocking(&self) -> bool {
+        !self.resolved && matches!(self.severity.as_str(), "critical" | "high")
     }
 }
 
@@ -349,13 +356,20 @@ mod tests {
     #[test]
     fn need_follows_baseline_policy() {
         let policy = ReviewPolicy::default();
-        // 399줄은 skip, 400줄은 ask. 추가와 삭제를 더한다
+        // 399줄은 skip, 400줄은 review. 추가와 삭제를 더한다
         let small = need(&policy, &[("src/a.py", 300, 99)]);
         assert_eq!(
             (small.required, small.action, small.code_lines),
             (false, NeedAction::Skip, 399)
         );
         let large = need(&policy, &[("src/a.py", 300, 100)]);
+        assert_eq!((large.required, large.action), (true, NeedAction::Review));
+        // `auto = false`면 사람에게 묻는다
+        let asking = ReviewPolicy {
+            auto: false,
+            ..ReviewPolicy::default()
+        };
+        let large = need(&asking, &[("src/a.py", 300, 100)]);
         assert_eq!((large.required, large.action), (true, NeedAction::Ask));
         // 15파일
         let names: Vec<String> = (0..15).map(|i| format!("src/f{i}.rs")).collect();

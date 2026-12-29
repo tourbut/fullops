@@ -65,6 +65,9 @@ impl Default for CodeDef {
 pub struct RawConfig {
     pub schema: u32,
     pub applied_version: String,
+    /// 증거 규칙(R-15)을 이 레포에 적용한 날(`YYYY-MM-DD`). `init`과 `upgrade --verify`가 한 번 적는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence_since: Option<String>,
     pub mode: Mode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub primary_role: Option<RoleId>,
@@ -96,6 +99,22 @@ pub struct RawConfig {
     pub wiki: WikiConfig,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval: Option<Policy>,
+    #[serde(default, skip_serializing_if = "RawDeliverables::is_default")]
+    pub deliverables: RawDeliverables,
+}
+
+/// `[deliverables]`. 생략하면 `done`이 알리기만 한다.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RawDeliverables {
+    /// 참이면 `done`이 처리하지 않은 산출물이 있는 과제를 거절한다(R-14).
+    #[serde(default)]
+    pub require: bool,
+}
+
+impl RawDeliverables {
+    fn is_default(&self) -> bool {
+        !self.require
+    }
 }
 
 /// `[rsi] autonomy`: RSI 과제를 고르고 배정하고 버리는 판단을 누가 하는가(설계 8.16절 "과제 선택 권한").
@@ -208,9 +227,18 @@ impl RsiConfig {
 /// `[integration]`(이슈 #89). 생략하면 모두 꺼짐이다.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RawIntegration {
-    /// 참이면 lead의 `review check`가 수락 기록을 쓴 뒤 그 과제를 백그라운드로 병합한다.
+    /// 참이면 `wait`가 받은 단순한 완료 보고와 `review check`가 수락한 과제를 백그라운드로 병합한다.
     #[serde(default)]
     pub auto_merge_on_accept: bool,
+    /// 병합 검사를 돌리는 통합 워크트리에 의존성을 까는 명령(셸 없이 실행한다). 만들 때와 의존성 파일이 바뀐 때 돈다.
+    #[serde(default)]
+    pub setup: Vec<String>,
+    /// 참이면 미리 써 둔 다음 지시서를 `merge`가 끝에 이어 배정한다(`dispatch --next`).
+    #[serde(default)]
+    pub take_next: bool,
+    /// 여러 과제가 함께 고치는 문서(경로나 glob). worker는 `tasks/<KEY>/notes.md`에 적고 lead가 옮긴다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared_docs: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -229,6 +257,9 @@ pub struct RawGit {
 pub struct RawDecision {
     #[serde(default)]
     pub relay: Vec<String>,
+    /// 10분 넘게 열린 결정을 알리는 명령(argv). 끝에 과제 키와 결정 번호가 붙는다. 비면 알리지 않는다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notify: Vec<String>,
 }
 
 /// 정책 오류의 종류. X-00의 지문과 `noticed` 키에 쓴다.
@@ -422,6 +453,7 @@ pub fn validate(raw: RawConfig) -> Result<Config, PolicyError> {
     Ok(Config {
         schema: raw.schema,
         applied_version: raw.applied_version,
+        evidence_since: raw.evidence_since,
         mode: raw.mode,
         primary_role: raw.primary_role,
         primary_branch: raw.primary_branch,
@@ -433,10 +465,15 @@ pub fn validate(raw: RawConfig) -> Result<Config, PolicyError> {
         remote: raw.git.remote,
         push_role_branch: raw.git.push_role_branch,
         relay: raw.decision.relay,
+        notify: raw.decision.notify,
         auto_merge_on_accept: raw.integration.auto_merge_on_accept,
+        integration_setup: raw.integration.setup,
+        take_next: raw.integration.take_next,
+        shared_docs: raw.integration.shared_docs,
         rsi: raw.rsi,
         wiki: raw.wiki,
         approval: raw.approval,
+        require_deliverables: raw.deliverables.require,
         roles: raw.roles,
         review: raw.review,
         code: raw.code,
@@ -457,12 +494,14 @@ pub fn baseline(parsed: Option<Result<Config, PolicyError>>) -> Baseline {
             review: config.review,
             code: config.code,
             test_level: config.test_level,
+            require_deliverables: config.require_deliverables,
             fell_back: false,
         },
         other => Baseline {
             review: ReviewPolicy::default(),
             code: CodeDef::default(),
             test_level: DEFAULT_TEST_LEVEL,
+            require_deliverables: false,
             fell_back: other.is_some(),
         },
     }

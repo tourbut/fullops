@@ -7,6 +7,11 @@ pub const PLANS_MD: &str = include_str!("../assets/repo/PLANS.md");
 
 /// 인박스 본문의 내장 템플릿. `task new`가 쓰고 `done`의 R-04가 템플릿 안내 문장을 가리는 데 쓴다.
 pub const HANDOVER_TEMPLATE: &str = include_str!("../assets/repo/templates/handover.md");
+/// `task new --ui`·`--deploy`가 `## 갱신할 산출물` 앞에 붙이는 절.
+pub const HANDOVER_UI: &str = include_str!("../assets/handover/ui.md");
+pub const HANDOVER_DEPLOY: &str = include_str!("../assets/handover/deploy.md");
+/// 2.16.0까지의 양식이 `## 완료 보고`에 두던 안내 줄 전부. 옛 양식의 인박스를 끝낼 때 `done`이 이 줄을 worker의 글로 세지 않는다.
+pub const LEGACY_REPORT_LINES: &str = include_str!("../assets/handover/legacy-report.txt");
 /// RSI 회차 기록 양식. `rsi record`가 채운다. 레포에 사본을 깔지 않는다(실행본의 글만 쓴다).
 pub const RSI_CYCLE_TEMPLATE: &str = include_str!("../assets/repo/templates/rsi-cycle.md");
 
@@ -219,14 +224,16 @@ pub const TEMPLATE_SHA256: &[(&str, &str, &str)] = &[
     ("guide/project.md", "5a122abc5927e1a9367d953fd1b837b696c66fabf75e1a09a2195932b6e9d275", "2.2.4"),
     ("guide/project.md", "f519222b201582e06afcf2e2d12c86407d3f935d49cc853b85d6995f7bf3079b", "2.9.23"),
     ("guide/project.md", "cc0bdae97dc7acd75324791bd6b7859ec859ddb32dca26aa303052c1683912b8", "2.14.1"),
-    ("guide/project.md", "7db711bb48bf6fe4c21948e215c8029a65b8a8f185411bb40e9740b900f9d5b6", ""),
+    ("guide/project.md", "7db711bb48bf6fe4c21948e215c8029a65b8a8f185411bb40e9740b900f9d5b6", "2.16.0"),
+    ("guide/project.md", "3ee3e8999ee13a38fdf84a87bd6f9879fef39ac10e85a704ba5e1fca58927522", ""),
     ("guide/lint.md", "41c2d64f0fcbc9bff869f1be8b237696caf03bcc3b6e63a9d68bddbdd5ad20d5", "2.2.3"),
     ("guide/lint.md", "837f8b589ee1e5ad0e1d0eb277aaae3c59d20305115ba821938695bed1b4b634", "2.3.3"),
     ("guide/lint.md", "0e8fc8b0d581d03e9618751be8796a0564481e46b6e5b08cbb49f41eb846e67a", "2.9.21"),
     ("guide/lint.md", "8192c7445374769dc79005f75a3943c9b6c752e1deef599c1a096446190b3703", "2.10.3"),
     ("guide/lint.md", "46db85ac86c9693868bbb60a47a16bc702eba77046b599ff0e417073abdc7af3", "2.14.1"),
     ("guide/lint.md", "d565de8e983bb636b18d9d8f112a884e58442be5b172dc17ab28fbecf8e90be2", "2.15.0"),
-    ("guide/lint.md", "be6e9313796c3ff39c71a847e01c6a40fb52ccc66b30269bfe52fad0c5d5b07e", ""),
+    ("guide/lint.md", "be6e9313796c3ff39c71a847e01c6a40fb52ccc66b30269bfe52fad0c5d5b07e", "2.16.0"),
+    ("guide/lint.md", "1f7fcf80e46899e8cac4833b6086231170f424db1adfb60f89c5ac6650b2da20", ""),
     ("guide/rules/delegation.md", "72ec4e3b43d12641d847546645b317687539eb245f279169ccbfc633af125ba0", "2.2.4"),
     ("guide/rules/delegation.md", "ed492bde324786adfc6a5cf6ce758939e9ef10a706563896e482ce346c529674", "2.3.0"),
     ("guide/rules/delegation.md", "dd17471ca797547ec5c3c631b1e747837c5aa7c2c42570e7bdbcb25c9758515c", "2.14.1"),
@@ -237,7 +244,8 @@ pub const TEMPLATE_SHA256: &[(&str, &str, &str)] = &[
     ("guide/rules/common/security.md", "d50e6f431b037879e67f303da3a8bd0c1b6e2750c6d7721e2894d66643cd6674", ""),
     ("guide/rules/common/testing.md", "4bcef2204b99a63b52427cdb1c84e79d7c46096fd5c7c259bb058cb2a3f689d2", "2.9.25"),
     ("guide/rules/common/testing.md", "9890b0aab2131b87957bf0f9ea25a34a8827dad9184ae0a80d7e39f0a27caa40", "2.14.1"),
-    ("guide/rules/common/testing.md", "1349d012175b00f2d0789b8eaad8fa5c49a5252c4fa29a22ff16f7a3f523d851", ""),
+    ("guide/rules/common/testing.md", "1349d012175b00f2d0789b8eaad8fa5c49a5252c4fa29a22ff16f7a3f523d851", "2.16.0"),
+    ("guide/rules/common/testing.md", "21ebf4de015568442a3d584b368ae685e2713f4ca1df55627e53d2d574002f69", ""),
     ("guide/rules/common/ECC-LICENSE.txt", "326146379f01bb137c0a5d3c54770c1aa31076705c8b88a7f6b26a460f6221b2", "2.14.1"),
     ("guide/rules/common/ECC-LICENSE.txt", "bf74f23fea6a0ce8da7be58eef007ce0a1d6624464fe3d14f76ce2c5da090053", ""),
     ("guide/agents/document-writing.md", "c567b0811576f1ef42a6b61c22c52c272387c5a1e3f0bc9d7265f32e9cc02b60", "2.10.3"),
@@ -259,12 +267,14 @@ pub const TEMPLATE_SHA256: &[(&str, &str, &str)] = &[
     ("templates/handover.md", "89308d842e21673a4e35e917075235ad4ef120e2487ddd642cc62e0f07d5d9a7", "2.13.0"),
     ("templates/handover.md", "8032b56b01983d2ffdcc2154002c6d66415bcae67d44c61aaadff737948502b8", "2.14.1"),
     ("templates/handover.md", "a9d5349432bdbbd75b9b5d56e0256f0d55ab16152fab40c1cb14e5bb75b6a5da", "2.15.1"),
-    ("templates/handover.md", "7500eb0507b2bdd71e243f3fdd930b56dee4fdcc91b9c228751adf02c6f7ecbc", ""),
+    ("templates/handover.md", "7500eb0507b2bdd71e243f3fdd930b56dee4fdcc91b9c228751adf02c6f7ecbc", "2.16.0"),
+    ("templates/handover.md", "3eb06d700016f72b4ac66feea1c9c6721748fdcc3b7e17bd6905d5c80444a176", ""),
     ("templates/review-report.md", "0db6d863e938dd35fcb1dec0fc192a516abc1f21e628d5594e1299dc663f1764", ""),
     ("templates/intent.md", "6fcf4460b27e04391c097bd50f8fa64f1a57dff2f0c895e6d5445025939dc688", ""),
     ("docs/deliverables/README.md", "ef5ac8c0a70a51793cbbdb37849104066d8ee8af6aca528d2bfc0c3146a7b318", "2.0.4"),
     ("docs/deliverables/README.md", "219497c72d19423590fe20931e72350115c150dc8c58090a917f46ed1c565638", "2.9.27"),
-    ("docs/deliverables/README.md", "b3c3ce975906e899cb8b266607d36996502e10a68fa105445a82b761e52cf4b1", ""),
+    ("docs/deliverables/README.md", "b3c3ce975906e899cb8b266607d36996502e10a68fa105445a82b761e52cf4b1", "2.16.0"),
+    ("docs/deliverables/README.md", "af613750415feef0c669f4a4d08802632002a8d99c14dc835d020f8ec477449d", ""),
 ];
 
 /// 빈 채로 두는 폴더. `init`이 `.gitkeep`을 둔다.
@@ -374,6 +384,7 @@ pub const RELEASES: &[(&str, &str)] = &[
     ("2.15.0", include_str!("../assets/releases/2.15.0.md")),
     ("2.15.1", include_str!("../assets/releases/2.15.1.md")),
     ("2.16.0", include_str!("../assets/releases/2.16.0.md")),
+    ("2.17.0", include_str!("../assets/releases/2.17.0.md")),
 ];
 
 #[cfg(test)]

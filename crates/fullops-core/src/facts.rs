@@ -226,6 +226,7 @@ mod tests {
         Config {
             schema: 2,
             applied_version: "2.0.0".into(),
+            evidence_since: None,
             mode,
             primary_role: (mode == Mode::Dev).then(|| RoleId::new("worker").unwrap()),
             primary_branch: (mode == Mode::Dev).then(|| "main".to_string()),
@@ -238,9 +239,14 @@ mod tests {
             push_role_branch: false,
             relay: Vec::new(),
             auto_merge_on_accept: false,
+            integration_setup: Vec::new(),
+            take_next: false,
+            shared_docs: Vec::new(),
+            notify: Vec::new(),
             rsi: Default::default(),
             wiki: Default::default(),
             approval: None,
+            require_deliverables: false,
             roles: [RoleKind::Worker, RoleKind::Design, RoleKind::Coordinator]
                 .map(|kind| (RoleId::new(kind.as_str()).unwrap(), role(kind)))
                 .into(),

@@ -259,7 +259,12 @@ pub struct ReviewPolicy {
     pub min_code_lines: u32,
     pub min_code_files: u32,
     pub always: Vec<String>,
+    /// 필요하면 묻지 않고 리뷰한다. 거짓이면 사람에게 진행·생략을 묻는다.
     pub auto: bool,
+    /// 묶음 리뷰의 상한: 과제 수, 바뀐 코드 줄 수, 처음 모은 뒤의 시간. 하나라도 차면 남은 과제를 기다리지 않고 리뷰한다.
+    pub batch_max_tasks: u32,
+    pub batch_max_lines: u32,
+    pub batch_max_hours: u32,
 }
 
 impl Default for ReviewPolicy {
@@ -268,7 +273,10 @@ impl Default for ReviewPolicy {
             min_code_lines: 400,
             min_code_files: 15,
             always: Vec::new(),
-            auto: false,
+            auto: true,
+            batch_max_tasks: 5,
+            batch_max_lines: 4000,
+            batch_max_hours: 4,
         }
     }
 }
@@ -304,6 +312,8 @@ impl Default for WaitConfig {
 pub struct Config {
     pub schema: u32,
     pub applied_version: String,
+    /// 증거 규칙(R-15)을 적용한 날. 없거나 읽히지 않으면 알리기만 한다.
+    pub evidence_since: Option<String>,
     pub mode: Mode,
     pub primary_role: Option<RoleId>,
     pub primary_branch: Option<String>,
@@ -317,14 +327,22 @@ pub struct Config {
     pub push_role_branch: bool,
     /// `[decision].relay`. 사람의 답을 중계하는 Orca 발신자 주소(P-02·T-11의 `human-relay`, T-14, DC-04).
     pub relay: Vec<String>,
-    /// `[integration].auto_merge_on_accept`. 참이면 lead의 `review check` 수락 뒤 백그라운드 병합을 띄운다(이슈 #89).
+    /// `[integration].auto_merge_on_accept`. 참이면 단순한 완료 보고(`wait`)와 수락된 과제(`review check`)를 묻지 않고 백그라운드로 병합한다(이슈 #89).
     pub auto_merge_on_accept: bool,
+    /// `[integration].setup`. 통합 워크트리에 의존성을 까는 명령.
+    pub integration_setup: Vec<String>,
+    /// `[integration].take_next`·`shared_docs`, `[decision].notify`. 기본은 모두 꺼짐이다.
+    pub take_next: bool,
+    pub shared_docs: Vec<String>,
+    pub notify: Vec<String>,
     /// `[rsi]`. 기본은 꺼짐이다(설계 8.16절).
     pub rsi: crate::config::RsiConfig,
     /// `[wiki]`. 기본은 꺼짐이다.
     pub wiki: crate::config::WikiConfig,
     /// `[approval]`. 없으면 T-21이 꺼져 있다.
     pub approval: Option<crate::rules::approval::Policy>,
+    /// `[deliverables].require`. 참이면 `done`이 처리하지 않은 산출물을 거절한다(R-14).
+    pub require_deliverables: bool,
     pub roles: BTreeMap<RoleId, Role>,
     pub review: ReviewPolicy,
     pub code: CodeDef,
@@ -547,6 +565,7 @@ pub struct Baseline {
     pub review: ReviewPolicy,
     pub code: CodeDef,
     pub test_level: TestLevel,
+    pub require_deliverables: bool,
     /// 그 커밋의 설정을 읽지 못해 내장 기본값을 썼다. `lint`·`review need`·`merge`가 한 줄 알린다.
     pub fell_back: bool,
 }

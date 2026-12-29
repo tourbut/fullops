@@ -472,7 +472,7 @@ fn python_lines(text: &str) -> usize {
 // ---- 추가된 줄 ----
 
 /// git이 따옴표로 감싼 경로를 푼다.
-fn unquote(text: &str) -> String {
+pub(crate) fn unquote(text: &str) -> String {
     let Some(inner) = text.strip_prefix('"').and_then(|t| t.strip_suffix('"')) else {
         return text.to_string();
     };
@@ -508,7 +508,7 @@ fn unquote(text: &str) -> String {
 }
 
 /// `@@ -a,b +c,d @@`에서 (옛 줄 수, 새 시작 줄, 새 줄 수).
-fn hunk(line: &str) -> Option<(u32, u32, u32)> {
+pub(crate) fn hunk(line: &str) -> Option<(u32, u32, u32)> {
     let mut parts = line.strip_prefix("@@ -")?.split(' ');
     let count = |range: &str| match range.split_once(',') {
         Some((_, n)) => n.parse().ok(),

@@ -14,7 +14,7 @@ pub use orca::{
     CheckMode, CheckResult, Orca, OrcaCli, StartFailure, StartOutcome, StartRequest, StartTarget,
     Started, WorkerView, orca_program,
 };
-pub use proc::{ProcResult, ProcStatus, run};
+pub use proc::{ProcResult, ProcStatus, find_program, run, run_until};
 
 /// 바깥 도구 호출의 실패. CLI는 종료 코드 4로 끝낸다(설계 8.1절).
 #[derive(Debug, Clone, PartialEq, Eq)]

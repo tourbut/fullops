@@ -69,6 +69,8 @@ fullops init --roles <역할,…> [--kind <역할>=<worker|design|tester|coordin
    write = "wiki_ingest"               # 선택. 있어도 사용자가 그 세션에서 요청할 때만 쓴다
    ```
 
+7. Claude Code를 쓰던 레포면 `fullops light`로 최근 세션이 안 쓴 스킬·플러그인·연결과 레포 설정에 더할 글을 보여 준다. 디자인·시험·문서 찾기처럼 곧 쓸 것은 `--keep <이름>`으로 남긴다. 사용자가 목록에 동의하면 같은 명령에 `--write`를 붙이고 `.claude/settings.json`만 따로 커밋한다. 되돌리는 방법(그 커밋의 `git revert`)을 함께 알린다. 세션이 적다고 거절하면 건너뛴다.
+
 ## 4. 모드 전환과 이행
 
 - coor에서 dev로: `fullops mode dev --primary-role <역할>`. 떠 있는 세션은 정책 오류가 되므로 새 세션을 연다. dev에서 coor로 돌아가는 전환은 없다.

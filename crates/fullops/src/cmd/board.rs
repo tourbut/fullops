@@ -131,6 +131,11 @@ pub fn rows(state: &State, plan: &Plan, accepted: &dyn Fn(&Completion) -> bool) 
         } else if let Some(c) = report {
             let sha = c.sha.as_ref().map_or("SHA 없음", |s| s.short(7));
             match &c.hold {
+                Some(_) if c.gathered().is_some() => (
+                    Lane::Review,
+                    c.role.clone(),
+                    format!("{sha} | 묶음 리뷰를 기다림"),
+                ),
                 Some(h) => (
                     Lane::Merge,
                     c.role.clone(),

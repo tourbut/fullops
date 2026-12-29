@@ -47,7 +47,7 @@ cargo xtask dist [--root <폴더>] [--target <타깃>]... [--prebuilt <폴더>] 
 | `bin/fullops.exe`, `bin/fullops-darwin-arm64`, `bin/fullops-darwin-x64`, `bin/fullops-linux-x64`, `bin/fullops-linux-arm64` | 타깃별 릴리스 바이너리 |
 | `deps.toml`, `INSTALL.md`, `releases/*.md`, `VERSION`, `LICENSE` | `plugin/deps.toml`, `plugin/INSTALL.md`, `crates/fullops/assets/releases/`, 워크스페이스 버전, 저장소 루트의 `LICENSE`(있을 때) |
 
-끝에 G4를 검사한다. 두 배포 폴더에서 `.py`·`.js`·`.cjs`·`.mjs`를 찾아 `skills/fullops-motion/render.mjs` 밖의 것이 있으면 실패한다. 검사 대상은 두 배포 폴더뿐이다. Orca 패널(`panel/`)은 hook·CLI와 따로 배포하는 Orca 플러그인이라 배포 폴더에 복사하지 않으므로 그 안의 `.mjs`·`.js`는 이 검사에 걸리지 않는다. 시나리오 구동기(`scenarios/drivers/py_driver.py`)도 배포 폴더에 들어가지 않는다.
+끝에 G4를 검사한다. 두 배포 폴더에서 `.py`·`.js`·`.cjs`·`.mjs`를 찾아 `skills/fullops-motion/render.mjs`와 `skills/fullops-frontend/measure.mjs` 밖의 것이 있으면 실패한다. 검사 대상은 두 배포 폴더뿐이다. Orca 패널(`panel/`)은 hook·CLI와 따로 배포하는 Orca 플러그인이라 배포 폴더에 복사하지 않으므로 그 안의 `.mjs`·`.js`는 이 검사에 걸리지 않는다. 시나리오 구동기(`scenarios/drivers/py_driver.py`)도 배포 폴더에 들어가지 않는다.
 
 ### 타깃별 바이너리
 

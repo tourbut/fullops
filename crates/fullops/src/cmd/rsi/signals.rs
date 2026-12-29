@@ -129,7 +129,8 @@ pub(super) fn read_records(repo: &Repo) -> (State, Vec<ArchivedTask>) {
             ArchiveLine::Decision { .. } => None,
         })
         .collect();
-    for t in &tasks {
+    // 게이트 밖에서 들어간 것(`rsi land --sha`)은 완료 보고가 아니다: 레저의 기록이 정본이다
+    for t in tasks.iter().filter(|t| !t.outside) {
         let Ok(id) = MessageId::new(format!("archive:{}", t.key)) else {
             continue;
         };
@@ -285,7 +286,22 @@ pub(super) fn from_reviews(repo: &Repo, s: &mut Signals) {
         return;
     };
     let git = GitCli::cli(repo.root.clone());
-    for key in keys.filter_map(Result::ok) {
+    let mut push = |path: &str, t: i64| {
+        let top = path.split('/').next().unwrap_or("").to_string();
+        s.push(format!("review:{top}"), t, 2, || {
+            format!("`{top}/`의 미해결 critical·high 리뷰 지적")
+        });
+    };
+    // 묶음은 과제마다 뒤 리뷰가 다르므로 과제별로 센다
+    for (finding, t) in crate::cmd::review::batch::open_findings(repo) {
+        push(&finding.path, t);
+    }
+    let batch = |e: &std::fs::DirEntry| {
+        let name = e.file_name();
+        name.to_string_lossy()
+            .starts_with(fullops_core::batch::PREFIX)
+    };
+    for key in keys.filter_map(Result::ok).filter(|e| !batch(e)) {
         let Ok(heads) = std::fs::read_dir(key.path().join("reviews")) else {
             continue;
         };
@@ -312,10 +328,7 @@ pub(super) fn from_reviews(repo: &Repo, s: &mut Signals) {
                 if f.resolved || !matches!(f.severity.as_str(), "critical" | "high") {
                     continue;
                 }
-                let top = f.path.split('/').next().unwrap_or("").to_string();
-                s.push(format!("review:{top}"), t, 2, || {
-                    format!("`{top}/`의 미해결 critical·high 리뷰 지적")
-                });
+                push(&f.path, t);
             }
         }
     }
