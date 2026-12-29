@@ -217,6 +217,7 @@ pub fn host_of_agent(orca_agent: &str) -> Option<HostId>;  // "claude"·"codex"�
 ```toml
 schema = 2
 applied_version = "2.0.0"
+evidence_since = "2026-01-01"  # 증거 규칙(R-15)을 이 레포에 적용한 날. `init`과 `upgrade --verify`가 한 번 적는다. 14일 뒤부터 막는다
 mode = "coor"                 # "coor" | "dev"
 primary_role = "dev"          # dev 모드에서 필수. 등록 역할이어야 한다
 primary_branch = "main"       # dev 모드에서 필수
@@ -232,6 +233,7 @@ push_role_branch = false      # 참이면 `done`이 역할 브랜치를 원격�
 
 [decision]                    # 생략 가능(2.4.0)
 relay = ["orca_session_id:<조율자 세션 ID>"]   # 사람의 답을 중계하는 Orca 발신자 주소. P-02·T-11·`wait`의 `human-relay` 턴, T-14, DC-04
+notify = ["notify.sh"]        # 10분 넘게 답이 없는 결정을 알리는 명령(argv). 끝에 과제 키와 결정 번호가 붙는다(8.10절). 생략하면 알리지 않는다
 
 [approval]                    # 생략 가능. 사람의 승인이 있어야 도는 명령(7.5절 T-21). 절이 없으면 이 규칙은 꺼져 있다
 deploy = ["ssh prod.example.com bash deploy-*.sh"]   # 운영 배포. 적은 낱말이 순서대로 나오는 명령이 걸린다. `*`는 낱말 안이고 `/`를 넘지 않는다
@@ -241,6 +243,8 @@ pass = ["bash scripts/deploy.sh staging **"]     # 위에 걸려도 통과시킬
 
 [integration]                 # 생략 가능(이슈 #89)
 auto_merge_on_accept = false  # 참이면 lead의 `review check`가 수락 기록을 쓴 뒤 그 과제를 백그라운드로 병합한다. `hold --all`이 걸려 있으면 병합하지 않고 같은 사유로 보류한다
+take_next = false             # 참이면 미리 써 둔 다음 지시서를 `merge`가 끝에 이어 배정한다(8.5절)
+shared_docs = []              # 여러 과제가 함께 고치는 문서. worker는 `tasks/<KEY>/notes.md`에 적고 lead가 옮긴다(8.4절)
 
 [rsi]                         # 생략 가능. RSI 모드(8.16절)의 브레이크. 생략하면 꺼짐
 enabled = false
@@ -492,7 +496,7 @@ parallel: on
 - `decisions[]`: 필드 뜻은 8.10절. 답한 결정에는 `human_turn`(bool)이 붙는다: 결정을 연 뒤의 사람 턴을 확인하고 받은 답이면 참이다(DC-04. 8.10절). 예시에 없는 필드라 모르는 필드처럼 보존되는 자리(`extra`)에 쓴다. 질문 카드로 물은 결정에는 `card: true`가 같은 자리에 붙는다(T-16. 7.5절).
 - `v`가 바이너리가 아는 값보다 크면 읽는 쪽은 `Unknown`으로 본다. 모르는 필드는 보존한다(`serde(flatten)`으로 받아 다시 쓴다).
 
-통합되고 열린 dispatch가 없는 과제는 `merge`·`settle`이 `archive.jsonl`로 옮긴다. 줄 형식은 `{"key","role","sha","received_at","landed_at","rounds","dispatches":[{"purpose","started_at","reason","sub":bool}],"direct":bool,"failed":[시각]}`이다. `sub`는 하위 배정이었는지다. `failed`는 병합 전에 받은 실패 보고(직접 보고 제외)의 시각이고 없으면 쓰지 않는다(8.16절의 관찰이 읽는다). 13.2절 4단계가 넣는 줄은 `landed_at`에 전환 시각을 쓴다(`stage_of` 1번은 `landed_at`이 있는 줄만 본다). `archive_keys`는 줄마다 `key`와 `landed_at`만 뽑는 줄 훑기로 읽는다(줄 전체를 타입으로 풀지 않는다).
+통합되고 열린 dispatch가 없는 과제는 `merge`·`settle`이 `archive.jsonl`로 옮긴다. 줄 형식은 `{"key","role","sha","received_at","landed_at","rounds","dispatches":[{"purpose","started_at","reason","sub":bool}],"direct":bool,"failed":[시각]}`이다. `sub`는 하위 배정이었는지다. `failed`는 병합 전에 받은 실패 보고(직접 보고 제외)의 시각이고 없으면 쓰지 않는다(8.16절의 관찰이 읽는다). 과제와 배정에는 부탁받은 시각, 단계별 시각, 쉰 시간과 까닭, 쓴 토큰도 남는다(칸은 `docs/formats.md` 4.2절). 숫자와 시각뿐이고 대화는 옮기지 않는다. 토큰은 정산할 때 호스트의 세션 기록에서 `message.id`마다 한 번씩 세고, 하위 에이전트의 것을 더한다. 읽지 못하면 칸을 비우고 정산은 그대로 한다. 지금 읽는 호스트는 Claude Code뿐이다. 13.2절 4단계가 넣는 줄은 `landed_at`에 전환 시각을 쓴다(`stage_of` 1번은 `landed_at`이 있는 줄만 본다). `archive_keys`는 줄마다 `key`와 `landed_at`만 뽑는 줄 훑기로 읽는다(줄 전체를 타입으로 풀지 않는다).
 
 #### 6.2.2 `turns.jsonl`
 
@@ -551,7 +555,7 @@ token, 이슈 본문, 댓글, 프롬프트는 넣지 않는다. 필드는 두 �
 - `rules`: 평가한 규칙마다 `<ID>:<결과>`. 결과는 `pass`(평가했고 걸리지 않음), `effect`(조용히 처리한 효과 규칙), `context`, `warn`(한 번 막기를 이미 막은 뒤의 경고), `deny`, `block`, `unknown`(사실을 몰라 건너뜀)이다. 대상(7.5절 표의 "대상" 칸)이 아닌 호출자에게는 평가하지 않으므로 그 ID가 없다. `deny`가 나면 뒤 규칙은 평가하지 않는다. X-07은 앞 규칙이 막거나 경고하면 평가하지 않는다. agy처럼 프롬프트 이벤트가 없는 호스트에서는 P 규칙이 다른 이벤트 줄에 함께 실린다.
 - `rules`가 없는 `hook` 줄: 규칙을 평가하지 않은 호출이다. 대부분은 규칙 후보가 없는 PreToolUse(7.4절 끝)이고, 그 밖에는 정상 종료가 아닌 Stop이다.
 - 활성 레포를 찾지 못한 hook 호출(비활성 레포. S-06만 도는 새 세션)은 쓸 자리가 없어 남지 않는다.
-- `cli`: 8.2절 명령 이름(`resume`·`settle`·`completion`도 각자 이름이다). `sub`: 첫 인자가 알려진 하위 명령 낱말(`new`·`check`·`snapshot`·`answer`·`stamp` 등)일 때만 있다. `exit`: 종료 코드. `reason`: 종료 코드가 0이 아닐 때의 고정 사유 코드다. 실패한 lint는 error finding의 규칙 ID와 실패한 레포 명령의 상태(`failed`·`timeout`·`unrunnable`)를 정렬해 3개까지 `+`로 잇는다(`[A-Z]+-숫자` 꼴이 아닌 레포 코드는 `OTHER`). lint 거절은 `dirty-tree`·`review-copy`, 그 밖의 거절은 거절 규칙 ID 묶음, 오류는 `error.kind`(`usage`·`internal`·`inactive`·`policy`·`external`)나 `human`, `rsi` 멈춤은 멈춤 코드, 명령이 정하지 않은 것은 `other`다. 문구·경로는 넣지 않는다. 2.7.1까지의 줄에는 없다. 활성 레포를 찾은 호출만 남는다. `hook`·`help`·`--version`은 남지 않는다. `merge`가 띄운 `lint`도 따로 한 줄이다.
+- `cli`: 8.2절 명령 이름(`resume`·`settle`·`completion`도 각자 이름이다). `sub`: 첫 인자가 알려진 하위 명령 낱말(`new`·`check`·`snapshot`·`answer`·`stamp` 등)일 때만 있다. `exit`: 종료 코드. `reason`: 종료 코드가 0이 아닐 때의 고정 사유 코드다. 실패한 lint는 error finding의 규칙 ID와 실패한 레포 명령의 상태(`failed`·`timeout`·`unrunnable`)를 정렬해 모두 `+`로 잇는다(`[A-Z]+-숫자` 꼴이 아닌 레포 코드는 `OTHER`). lint 거절은 `dirty-tree`·`review-copy`, 그 밖의 거절은 거절 규칙 ID 묶음, 오류는 `error.kind`(`usage`·`internal`·`inactive`·`policy`·`external`)나 `human`, `rsi` 멈춤은 멈춤 코드, 명령이 정하지 않은 것은 `other`다. 문구·경로는 넣지 않는다. 2.7.1까지의 줄에는 없다. 활성 레포를 찾은 호출만 남는다. `hook`·`help`·`--version`은 남지 않는다. `merge`가 띄운 `lint`도 따로 한 줄이다.
 - `lint`: 한 실행의 finding 코드별 개수(`[A-Z]+-숫자` 꼴이 아닌 레포 코드는 `OTHER`로 센다). `cmds`: 레포 명령의 상태별 수. `passed`: 통과. 거절로 끝난 실행(더러운 작업 트리, 리뷰 사본)은 `lint` 줄 없이 `cli` 줄만 남는다.
 
 읽는 법. 기간의 날 파일을 이어 읽어 센다. 사용량 감사의 재현 스크립트 `usage.py`(레포 밖 감사 보고서 폴더의 `scripts/`)도 같은 셈이다.
@@ -1407,7 +1411,7 @@ fullops task recover --role <R> --key <KEY>
 | H-03 | `inbox/to_<R>.md`가 이 체크아웃에 있다. 탈출구: 같은 과제면 본문을 고치고, 다른 과제면 `fullops plan add` |
 | H-04 | `tasks/<KEY>/<R>.`로 시작하는 기록이 있다. 탈출구: `fullops task reopen` |
 
-통과하면 내장 템플릿으로 인박스를 만든다. `## 먼저 읽을 문서`의 안내 문단 뒤에 두 줄을 넣는다(6.1.6절). `guide/roles/<R>.md`에 front matter·제목·빈 줄 말고 내용이 있으면 그 경로를 넣고, `guide/project.md`의 `## 자주 틀리는 것` 절에 `- `·`* ` 항목이 있으면 그 절을 넣는다. 없거나 비면 넣지 않는다. `reopen`도 같다. `base`는 `--base`를 40자로 푼 값이고 기본은 `refs/heads/<base 브랜치>`의 tip이다. `from`은 lead면 `lead`, 아니면 호출자의 역할 ID다. `test_level`·`parallel`은 현재 설정 값이다(기록이다. 판정은 작업 트리의 `fullops.toml`을 본다). 커밋하지 않는다(`dispatch`의 준비 커밋에 들어간다).
+통과하면 내장 템플릿으로 인박스를 만든다. `--ui`를 주거나 분류의 산출물에 D04가 있으면 화면 절을, `--deploy`를 주면 운영 배포 절을 붙인다(`assets/handover/`). `shared_docs`가 있으면 그 문서를 바로 고치지 말고 `tasks/<KEY>/notes.md`에 `- [ ] <문서> <절>: <내용>`으로 적으라는 줄을 넣고, 옮기지 않은 줄은 `status`가 보인다. H-03 하나만 걸렸고 `take_next`가 켜졌으면 거절하지 않고 `tasks/<KEY>/<R>.next.md`에 다음 지시서로 쓴다(8.5절). `## 먼저 읽을 문서` 첫머리에 두 줄을 넣는다(6.1.6절). `guide/roles/<R>.md`에 front matter·제목·빈 줄 말고 내용이 있으면 그 경로를 넣고, `guide/project.md`의 `## 자주 틀리는 것` 절에 `- `·`* ` 항목이 있으면 그 절을 넣는다. 없거나 비면 넣지 않는다. `reopen`도 같다. `base`는 `--base`를 40자로 푼 값이고 기본은 `refs/heads/<base 브랜치>`의 tip이다. `from`은 lead면 `lead`, 아니면 호출자의 역할 ID다. `test_level`·`parallel`은 현재 설정 값이다(기록이다. 판정은 작업 트리의 `fullops.toml`을 본다). 커밋하지 않는다(`dispatch`의 준비 커밋에 들어간다).
 
 `task reopen`: H-01을 같게 검사하고, 인박스가 없어야 하며, `tasks/<KEY>/<R>.r<n>.md`가 있어야 한다. H-02는 lead면 class와 관계없이 통과한다(반려·lint 실패의 수정 차수는 lead가 연다. 1.24.0의 `work.py reopen`에서 coordinator가 수정 지시를 쓰는 것과 같다. 설계 역할은 코드를 고치지 않는다. 검증 보고 R4-1). `round`는 가장 큰 n + 1이다. `state.json`의 `tasks[KEY].rounds`를 1 올린다. `rounds > budget`이면 "같은 과제의 수정·재검증이 예산(<budget>)을 넘었다. 사용자에게 올려라"를 출력한다(거절이 아니다). 반복 예산은 인박스 front matter의 `budget`(기본 2)이다.
 
@@ -1435,7 +1439,17 @@ fullops dispatch <KEY> [--role <R>] [--purpose build|fix|review|research] [--run
         [--terminal <핸들>] [--agent <CLI> --model <모델> --effort <effort>] [--why "<이유>"]
         [--sha <40자>] [--reason limit|credit|conflict|lost|other] [--brief "<글>"] [--dry-run]
 fullops dispatch <KEY> --reason <원인> --wait-until "<리셋 시각>"
+fullops dispatch --next [--role <R>]
 ```
+
+**다음 일 이어 받기**(`--next`). `[integration] take_next`가 참인 레포에서 `merge`가 끝에 부른다. worker 세션은 자기에게 배정하지 못하므로(D-04. 보고는 Run을 맡은 lead에게 간다) 병합이 잇고, lead 모델의 턴은 쓰지 않는다. 준비된 행을 차례로 보고 첫 과제 하나를 배정한다.
+
+- 조건: `tasks/<KEY>/<R>.next.md`가 커밋돼 있고 `to_<R>.md`가 없다. 할 일과 완료 기준 네 칸이 찼다. 앞 과제가 병합됐고, 그 과제에 걸린 열린 결정이 없다. 배포·공개·삭제·돈·발송을 뜻하는 낱말이나 T-21이 승인을 요구하는 명령이 목표와 지시서에 없다(하지 말라는 문장도 걸린다). D-02를 뺀 보통 배정의 검사를 모두 통과한다. `PLANS.md`나 과제 기록을 읽지 못하면 고르지 않는다.
+- 하나라도 어기면 까닭을 말하고 다음 행으로 간다. 받을 것이 없어도 종료 코드는 0이다.
+- 겹침: `state.json`의 잠금 안에서 과제와 역할을 `next_claims`에 함께 찜한다. 둘째 프로세스는 찜이나 열린 배정을 보고 물러난다. 죽은 프로세스의 찜은 600초 뒤에 풀린다.
+- 찜한 뒤 지시서를 인박스로 옮기며 `base`를 지금의 기본 브랜치 끝으로 바꾸고 커밋한 다음, 보통 배정을 부른다. 병합은 이미 끝났으므로 실패는 알리기만 한다.
+
+완료 기준 네 칸이 있는 지시서에 빈칸이 있으면 `dispatch`가 이름을 알린다. 막지 않고 worker가 정해 채운다.
 
 재배정 원인(이슈 #89): `--reason`은 dispatch 기록의 `reason`에 남는다. 원인을 적은 Build·Fix 재배정은 D-10의 같은 배정 검사를 건너뛴다(앞 worker가 끝내지 못한다는 뜻이다). D-07(같은 모델, 2회까지)은 `limit`에만 걸린다. 같은 과제에 같은 원인이 이미 있으면 배정 전에 알림 한 줄을 낸다: 몇 번째인지, 그 역할의 `[models]` 후보 가운데 지금과 다른 모델, 놀고 있는 같은 kind 역할, `limit`·`credit`이면 `--wait-until` 안내. `--wait-until`은 배정하지 않고 `tasks[<KEY>].reset_wait`(`reason`, `until`, `at`)를 적는다. `status --summary`가 그 과제를 "재배정 대기"로 보이고, 그 과제를 다시 배정하면 지운다. 한도·크레딧 화면을 알아채는 일은 이 명령이 하지 않는다(이슈 #83).
 
@@ -1646,6 +1660,7 @@ worker·설계 역할·dev 주 담당이 자기 워크트리에서 실행한다.
 | R-11 | 대상 dispatch(R-08의 정의: 호출자에 묶인 dispatch, 없으면 R-08의 둘째 길로 찾은 dispatch)의 하위 작업 남음(6.6절. `State::sub_open`)이 거짓이다. `state.json`만 본다. 대상 dispatch가 없으면 검사하지 않는다. R-04 다음, R-06 전에 검사한다. 세션에 묶이지 않은 하위 worker 세션이 부모의 워크트리에서 `done`을 치면 대상 dispatch가 부모의 것이 되고, 자기 하위 dispatch가 정산 전이라 여기서 거절된다 | 거절. 탈출구: `fullops wait --run <R>`로 하위 worker의 보고를 받고, 결과를 확인해 커밋한 뒤 `fullops wait --run <R> --ack <ID> --no-wait`. 1.24.0에는 없던 거절이다(DF-23) |
 | R-12 | 변경 범위(R-03과 같은 코드 파일 집합)에 UI 파일(`.tsx`·`.jsx`·`.vue`·`.svelte`·`.css`·`.scss`·`.less`·`.html`)이 있으면, 자기 인박스의 `## 완료 보고` 절에 템플릿 안내 문장이 아니면서 `디자인 스킬:`을 담은 줄이 있다. R-04와 같은 자리에서 검사한다. `--failed`는 보지 않는다 | 거절. 탈출구: `디자인 스킬: <스킬>(<단계>), …` 한 줄(쓰지 않았으면 `디자인 스킬: 없음(<사유>)`)을 적고 커밋. 2.9.27에 더했다 |
 | R-13 | 자기 인박스의 `## 해야 할 일`로 시작하는 절에 체크하지 않은 항목(`- [ ]`)이 없다. 항목의 글(빈 줄 전까지 이어진 줄 포함)에 `못 함: <까닭>`이 있으면 확인한 것으로 본다. 템플릿의 자리표시 줄, 글이 없는 항목, 코드 블록 안의 글, 다른 절은 보지 않는다. R-04와 같은 자리에서 검사해 다른 거절과 함께 낸다. `--failed`는 보지 않는다 | 거절. 남은 수와 앞의 다섯 항목을 보인다. 탈출구: 항목마다 원래 요구와 결과를 맞춰 보고 `- [x]`로 체크하거나 그 줄 끝에 `못 함: <까닭>`을 적고 커밋 |
+| R-15 | 자기 인박스에 완료 기준 네 칸이 있으면 `tasks/<KEY>/qa/report.md`에 명령과 결과가 한 쌍 이상 있다(`` `명령` → 결과 `` 줄, 표의 행, `$ 명령` 뒤에 출력이 있는 코드 블록). 지시서의 확인 명령을 모두 이 `HEAD`의 lint가 돌려 통과했으면 그 기록이 증거다. 결과가 참인지는 보지 않는다. 네 칸이 없는 옛 지시서와 `--failed`는 보지 않는다 | `evidence_since`부터 14일 전에는 막기 시작하는 날짜와 함께 알리고, 그 뒤에는 거절한다. 그 날짜가 없거나 읽지 못하거나 시계보다 하루 넘게 앞서면 알리기만 한다 |
 | R-06 | 자기 인박스가 있으면 `git mv inbox/to_<R>.md tasks/<KEY>/<R>.r<round>.md` 뒤 커밋 하나(`fullops: 완료 기록 <KEY> (<R>)`) | 종료 코드 1 |
 | R-07 | 원격이 있고 `[git].push_role_branch`가 참이면 `git push <remote> HEAD:refs/heads/<역할 브랜치>`. force는 쓰지 않는다. 그 브랜치가 기본 브랜치(직접 작업)면 승인 전이라 push하지 않고 한 줄로 알린다. 기본(거짓)은 push하지 않는다(2.4.0): lead의 `merge`는 같은 저장소의 로컬 커밋(보고 SHA)을 병합하고, 원격 반영은 M-09나 사람이 한다. 원격 push 승인 때문에 `done`을 미루고 X-03에 막히던 길을 없앤다 | 종료 코드 4. 다시 실행하면 R-06을 건너뛴다 |
 | R-08 | `state.json`: 대상 dispatch가 있으면 그 dispatch에 `reported = { branch, sha: HEAD, lint_head, followups, at }`를 쓴다. 대상 dispatch는 호출자에 묶인 dispatch(8.1절)다. 묶인 것이 없으면(hook이 돌지 않은 세션, 세션 핸들이 없는 세션, 채팅 방식 worker) `worktree`가 이 워크트리이고 `key`가 이 과제의 키이며 `settled`가 없고 하위 배정이 아닌(`sub_of`가 `null`이다. 예약 기록도 뺀다) Build·Fix dispatch가 정확히 하나일 때 그것이다(둘째 길). 하위 배정을 빼는 이유: 하위 dispatch는 부모와 키·워크트리·목적이 같아서, 넣으면 둘이 되어 부모의 `reported`가 기록되지 않는다. 대상 dispatch는 R-01 전에 한 번 정하고 R-11과 R-08이 같은 값을 쓴다. 이때 세션에 묶지는 않는다(`reported`는 세션이 아니라 이 워크트리의 과제 결과를 적는 값이라, 사람이 연 세션이 쳐도 틀린 기록이 되지 않는다). 그런 dispatch도 없으면 `reported`를 쓰지 않고 "dispatch를 찾지 못해 완료 기록을 state에 남기지 않았다. SHA는 본문으로 전달되고 후속 요청은 본문의 `후속:`으로만 전달된다"를 알린다. dev 직접 작업이면 `completions`에 `direct: true`인 기록을 더한다 | 종료 코드 1 |
@@ -1832,6 +1847,8 @@ fullops decision list [--open]
 - 사람 턴 확인과 카드: 카드의 답은 UserPromptSubmit이 아니라 도구 결과로 돌아와 `human` 턴을 남기지 않는다. 그래서 `card: true`인 결정은 사람 턴이 없어도 `answer`를 받고 `human_turn: false`로 남긴다. `sha`가 있는 결정(리뷰 면제)은 예외 없이 사람 턴을 요구한다: `card`는 카드를 띄울 때 적히므로 카드가 거절되거나 화면이 없는 세션에서 도구가 실패해도 남는다(R1-5의 구멍을 다시 열지 않는다). 한계: SHA 고정 결정을 카드로 물으면 사용자가 채팅에 한 줄을 입력한 뒤에야 닫힌다.
 
 **중계 답**(2.4.0, H22). `[decision].relay` 발신자의 메시지가 남긴 `human-relay` 턴(7.5절 P-02)은 `sha`가 없는 결정에서, 그 글에 결정 ID를 적었을 때만 사람 턴으로 센다. ID가 없거나 다른 ID만 적은 답은 세지 않는다. 턴은 ID를 여덟 개까지만 적으므로 더 많으면 나눠 답한다. 사람이 lead 세션에 직접 친 답은 ID가 없어도 센다. `sha`를 고정한 결정(리뷰 면제)은 세지 않는다: Orca CLI는 발신자를 부르는 쪽의 `ORCA_AGENT_SESSION_ID`·`--from`·`ORCA_TERMINAL_HANDLE`로 정하고(`docs/contracts/orca.md` 4절. `--from`은 주입된 세션 ID가 없으면 검사 없이 그대로 쓰고, 환경 변수는 지울 수 있다), 채팅 머리는 터미널에 넣을 수 있는 글이라 다른 에이전트가 중계자를 꾸밀 수 있다. 그래서 리뷰 생략은 lead 터미널의 사람 입력이 있어야 닫힌다.
+
+**결정 알리기**(`[decision] notify`). 설정이 있는 레포에서 결정이 열리면 기다리는 프로세스(`decision notify <ID>`, 안에서만 쓴다)를 하나 띄운다. 10분 뒤에도 열려 있으면 적힌 명령을 부른다. 넘기는 것은 과제 키(없으면 `-`)와 결정 번호뿐이다. 부르기 전에 `notified`를 적으므로 한 결정에 한 번만 간다. 명령이 실패해도 다시 부르지 않는다. PC가 꺼져 기다리던 프로세스가 죽었으면 다음 `fullops` 명령이 다시 띄운다. 실패는 부른 명령을 막지 않는다.
 
 **사람 턴 확인**(검증 뒤 수정 R1-5. M-04가 연 리뷰 결정을 lead 에이전트가 스스로 닫던 것). `turns.jsonl`에 줄이 있으면(hook이 도는 레포) 결정의 `asked_at`보다 뒤(같은 초는 아니다)의 `human` 턴이 있어야 `answer`를 받는다. 없으면 `DC-04`이고 탈출구는 '사용자에게 물어 답을 받은 뒤 다시 실행'이다. `human` 턴은 lead 세션의 사람 입력만 그 종류로 적히므로 세션을 따로 맞추지 않는다. `--via bot`도 이 확인을 건너뛰지 않는다(전에는 `origin`이 `bot`이면 건너뛰어, 에이전트가 `--origin bot`으로 열고 스스로 답할 수 있었다). 봇이 옮긴 답은 `[decision].relay`에 등록된 중계 채팅으로 받는다. 턴 기록이 없으면 답을 받되 stderr에 알리고 결정에 `human_turn: false`를 남긴다(6.2.1절). 한계: 사람이 터미널에서 직접 `decision answer`를 쳐도 lead 세션에 사람 입력이 없으면 거절된다. `turns.jsonl`은 지울 수 있는 로컬 파일이라 지우면 '턴 기록 없음' 길로 들어온다. 그렇게 받은 답은 `human_turn: false`라 리뷰 면제(`review waive`)와 보호 경로 면제(`rsi check --decision`)에는 쓰지 못한다. 17절 H22.
 
