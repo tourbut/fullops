@@ -92,7 +92,10 @@ fullops decision list [--open]",
     (
         "doc",
         "fullops doc check [--id <Dnn>] [--strict]
-fullops doc stamp --path <경로> [--owner <담당>] [--summary \"<요약>\"] [--task <KEY>] [--status draft|review|approved]",
+fullops doc check --changed [--from <ref>] [--to <ref>]   # 바뀐 코드·설계에서 영향받는 산출물
+fullops doc check --stale   # 정리 후보(지우지 않는다)
+fullops doc stamp --path <경로> [--owner <담당>] [--summary \"<요약>\"] [--task <KEY>] [--status draft|review|approved]
+        [--describes <경로 glob이나 ID>]...",
     ),
     (
         "rsi",

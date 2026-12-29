@@ -61,6 +61,7 @@
 2. 기존 린터·포매터·타입 검사의 기준을 유지하고 누락된 연결을 보완한다. 도구가 없으면 프로젝트 정본·호환 버전에 맞는 최소 개발 의존성과 설정을 만든다. Python은 기존 ruff 설정, JS/TS는 기존 ESLint/Oxlint 설정처럼 스택의 실제 도구를 확인한다. 포매터는 검사 모드로 연결한다. 미사용 규칙도 프로젝트 관례에 맞게 설정한다.
 3. 디자인·테마 린트가 있으면 동일 `commands`에 등록한다. 예: 이미 설정된 shadcn 플러그인을 실행하는 `{"name":"design-lint","kind":"lint","run":["npm","run","lint:design"],"cwd":"apps/web"}`. shadcn은 독립 실행 파일이 아니라 ESLint/Oxlint 플러그인이다. 기존 lint가 이를 포함하면 별도 중복 명령을 만들지 않는다.
 4. 테스트 명령을 `kind: test`로 연결하고 기존 변경 경로용 명령과 전체 회귀의 최소 `level`을 실제 프로젝트 기준으로 구분한다. `required: true`와 레벨 없는 기존 명령은 임의로 약화하지 않는다. 각 명령의 담당·시점을 정하고 실제 cwd에서 필요한 검사를 수행한다. 결과의 name·run·cwd·exit_code·미실행 사유와 정본 경로를 project.md에 기록한다. 커밋 후 같은 HEAD에서 `fullops lint`를 실행해 게이트 연계도 확인한다. 도구·설정이 부족하면 빈 commands로 완료하지 않고 미완료 사유와 남은 구성을 보고한다.
+5. 코드에서 뽑는 산출물(테이블정의서 등)의 생성 명령이 레포에 있으면 "다시 만들어 다르면 실패"로 등록한다. 예: 생성 뒤 `git diff --exit-code -- .fullops/docs/generated`를 하는 스크립트를 `{"name":"schema-doc","run":["npm","run","check:schema-doc"],"paths":["db/**"]}`로 둔다. 생성 명령이 없으면 등록하지 않는다.
 
 ## shadcn 디자인 린트
 

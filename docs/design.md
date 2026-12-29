@@ -243,6 +243,9 @@ pass = ["bash scripts/deploy.sh staging **"]     # 위에 걸려도 통과시킬
 setup = []                    # 병합 검사를 돌리는 통합 워크트리에 의존성을 까는 명령(argv. 8.8절). 예: ["npm", "ci"]
 auto_merge_on_accept = false  # 참이면 `wait`가 받은 단순한 완료(8.6절)와 `review check`가 수락한 과제를 백그라운드로 병합한다. `hold --all`이 걸려 있으면 병합하지 않고 같은 사유로 보류한다
 
+[deliverables]                # 생략 가능
+require = false               # 참이면 영향받는 산출물을 처리하지 않은 과제를 `done`이 거절한다(R-14). 거짓이면 알리기만 한다
+
 [rsi]                         # 생략 가능. RSI 모드(8.16절)의 브레이크. 생략하면 꺼짐
 enabled = false
 max_cycles_per_day = 6        # UTC 하루 회차(`rsi tick`) 상한
@@ -1660,6 +1663,7 @@ worker·설계 역할·dev 주 담당이 자기 워크트리에서 실행한다.
 | R-11 | 대상 dispatch(R-08의 정의: 호출자에 묶인 dispatch, 없으면 R-08의 둘째 길로 찾은 dispatch)의 하위 작업 남음(6.6절. `State::sub_open`)이 거짓이다. `state.json`만 본다. 대상 dispatch가 없으면 검사하지 않는다. R-04 다음, R-06 전에 검사한다. 세션에 묶이지 않은 하위 worker 세션이 부모의 워크트리에서 `done`을 치면 대상 dispatch가 부모의 것이 되고, 자기 하위 dispatch가 정산 전이라 여기서 거절된다 | 거절. 탈출구: `fullops wait --run <R>`로 하위 worker의 보고를 받고, 결과를 확인해 커밋한 뒤 `fullops wait --run <R> --ack <ID> --no-wait`. 1.24.0에는 없던 거절이다(DF-23) |
 | R-12 | 변경 범위(R-03과 같은 코드 파일 집합)에 UI 파일(`.tsx`·`.jsx`·`.vue`·`.svelte`·`.css`·`.scss`·`.less`·`.html`)이 있으면, 자기 인박스의 `## 완료 보고` 절에 템플릿 안내 문장이 아니면서 `디자인 스킬:`을 담은 줄이 있다. R-04와 같은 자리에서 검사한다. `--failed`는 보지 않는다 | 거절. 탈출구: `디자인 스킬: <스킬>(<단계>), …` 한 줄(쓰지 않았으면 `디자인 스킬: 없음(<사유>)`)을 적고 커밋. 2.9.27에 더했다 |
 | R-13 | 자기 인박스의 `## 해야 할 일`로 시작하는 절에 체크하지 않은 항목(`- [ ]`)이 없다. 항목의 글(빈 줄 전까지 이어진 줄 포함)에 `못 함: <까닭>`이 있으면 확인한 것으로 본다. 템플릿의 자리표시 줄, 글이 없는 항목, 코드 블록 안의 글, 다른 절은 보지 않는다. R-04와 같은 자리에서 검사해 다른 거절과 함께 낸다. `--failed`는 보지 않는다 | 거절. 남은 수와 앞의 다섯 항목을 보인다. 탈출구: 항목마다 원래 요구와 결과를 맞춰 보고 `- [x]`로 체크하거나 그 줄 끝에 `못 함: <까닭>`을 적고 커밋 |
+| R-14 | 과제의 시작 커밋부터 HEAD까지의 변경에 영향받는 산출물(8.12절의 `확실`)과 지시서의 `## 갱신할 산출물`에 적힌 ID마다, 본문이 바뀌었거나 자기 인박스의 `## 완료 보고`에 `산출물: <ID나 파일 이름> 고칠 필요 없음 — <까닭>` 줄이 있다. `.fullops/docs/`에 문서가 없으면 검사하지 않는다. `--failed`는 보지 않는다. 계산하지 못하면 알리고 통과한다 | 기본은 알림: stderr에 보이고 본문 끝에 `\| 산출물 확인 필요: …`를 붙인다. 시작 커밋의 `fullops.toml`에 `[deliverables] require = true`가 있으면 거절. 탈출구: 본문을 고치거나 그 줄을 적고 커밋 |
 | R-06 | 자기 인박스가 있으면 `git mv inbox/to_<R>.md tasks/<KEY>/<R>.r<round>.md` 뒤 커밋 하나(`fullops: 완료 기록 <KEY> (<R>)`) | 종료 코드 1 |
 | R-07 | 원격이 있고 `[git].push_role_branch`가 참이면 `git push <remote> HEAD:refs/heads/<역할 브랜치>`. force는 쓰지 않는다. 그 브랜치가 기본 브랜치(직접 작업)면 승인 전이라 push하지 않고 한 줄로 알린다. 기본(거짓)은 push하지 않는다(2.4.0): lead의 `merge`는 같은 저장소의 로컬 커밋(보고 SHA)을 병합하고, 원격 반영은 M-09나 사람이 한다. 원격 push 승인 때문에 `done`을 미루고 X-03에 막히던 길을 없앤다 | 종료 코드 4. 다시 실행하면 R-06을 건너뛴다 |
 | R-08 | `state.json`: 대상 dispatch가 있으면 그 dispatch에 `reported = { branch, sha: HEAD, lint_head, followups, at }`를 쓴다. 대상 dispatch는 호출자에 묶인 dispatch(8.1절)다. 묶인 것이 없으면(hook이 돌지 않은 세션, 세션 핸들이 없는 세션, 채팅 방식 worker) `worktree`가 이 워크트리이고 `key`가 이 과제의 키이며 `settled`가 없고 하위 배정이 아닌(`sub_of`가 `null`이다. 예약 기록도 뺀다) Build·Fix dispatch가 정확히 하나일 때 그것이다(둘째 길). 하위 배정을 빼는 이유: 하위 dispatch는 부모와 키·워크트리·목적이 같아서, 넣으면 둘이 되어 부모의 `reported`가 기록되지 않는다. 대상 dispatch는 R-01 전에 한 번 정하고 R-11과 R-08이 같은 값을 쓴다. 이때 세션에 묶지는 않는다(`reported`는 세션이 아니라 이 워크트리의 과제 결과를 적는 값이라, 사람이 연 세션이 쳐도 틀린 기록이 되지 않는다). 그런 dispatch도 없으면 `reported`를 쓰지 않고 "dispatch를 찾지 못해 완료 기록을 state에 남기지 않았다. SHA는 본문으로 전달되고 후속 요청은 본문의 `후속:`으로만 전달된다"를 알린다. dev 직접 작업이면 `completions`에 `direct: true`인 기록을 더한다 | 종료 코드 1 |
@@ -1944,12 +1948,19 @@ fullops lint [--from <ref>] [--level <레벨>] [--out <경로>]
 
 ```
 fullops doc check [--id <Dnn>] [--strict]
-fullops doc stamp --path <경로> [--owner <담당>] [--summary "<요약>"] [--task <KEY>] [--status draft|review|approved]
+fullops doc check --changed [--from <커밋>] [--to <커밋>]
+fullops doc check --stale
+fullops doc stamp --path <경로> [--owner <담당>] [--summary "<요약>"] [--task <KEY>] [--status draft|review|approved] [--describes <경로나 ID>]…
 ```
 
-- 공통 front matter 필수 필드: `id`, `title`, `status`(`draft`·`review`·`approved`), `updated`(`YYYY-MM-DD`), `owner`, `summary`. 목록 필드: `tasks`, `upstream`, `downstream`. 쓰는 순서는 `id, title, status, statuses, updated, owner, tasks, upstream, downstream, summary`이고 모르는 키는 그 뒤에 이름순으로 둔다(1.24.0과 같다). 문법은 6.1.3절이다. `id`가 목록인 문서(산출물 여럿을 한 파일이 가진다)와 `statuses` 객체(산출물 ID → 상태)는 1.24.0의 뜻 그대로 읽고 쓴다: 산출물 하나의 상태는 `statuses[<ID>]`, 없으면 `status`다.
+- 공통 front matter 필수 필드: `id`, `title`, `status`(`draft`·`review`·`approved`), `updated`(`YYYY-MM-DD`), `owner`, `summary`. 목록 필드: `tasks`, `upstream`, `downstream`, `describes`(이 문서가 설명하는 코드 경로나 ID. 선택). 쓰는 순서는 `id, title, status, statuses, updated, owner, tasks, upstream, downstream, describes, summary`이고 모르는 키는 그 뒤에 이름순으로 둔다(1.24.0과 같다). 문법은 6.1.3절이다. `id`가 목록인 문서(산출물 여럿을 한 파일이 가진다)와 `statuses` 객체(산출물 ID → 상태)는 1.24.0의 뜻 그대로 읽고 쓴다: 산출물 하나의 상태는 `statuses[<ID>]`, 없으면 `status`다.
 - `stamp`는 그 순서로 front matter를 다시 쓰고 `updated`를 오늘(지역 시간대. 날짜 크레이트 없이 `git var GIT_COMMITTER_IDENT` 끝의 `+0900` 같은 오프셋을 쓰고, 읽지 못하면 UTC다. 인박스의 `updated`와 배정 기록의 시각도 같다. `state.json`의 `*_at`은 에폭 초 그대로다)로, `--task`를 `tasks`에 더한다. 본문은 건드리지 않는다.
 - `check`: 인덱스(`docs/deliverables/README.md`)의 D01–D13 행마다 원천 문서의 존재, 로컬 링크의 존재, front matter 필수 필드, 인덱스 상태와 문서 상태의 일치를 본다. 인덱스 표의 열 문법은 묶음 D가 확정했다(`docs/formats.md` 3.6절): 행은 `|`로 시작하고 칸이 정확히 다섯(`ID | 단계 | 산출물 | 원천 | 상태`)이며 첫 칸이 `D`+숫자 두 자리다. 원천 칸의 백틱 안 글마다 첫 공백 앞까지가 `.fullops/` 기준 경로이고 `/`로 끝나면 그 폴더 아래의 `.md` 파일 전부다. 같은 ID가 두 번이면 뒤 행이 이긴다.
+- `check --changed`: 영향받는 산출물을 보인다. 판정은 `fullops-core::deliverables::impact`이고 바뀐 파일과 문서의 글만 본다(모델과 코드 그래프를 쓰지 않는다). 시험 파일과 `.md`는 바뀐 코드로 세지 않는다. 고쳤는지는 머리글·개정이력·날짜·공백을 뺀 본문으로 본다.
+  - `확실`(답이 필요하다): 머리글 `describes`가 바뀐 파일이나 ID에 맞는다. 없어진 파일을 가리킨다. 가리키는 파일에서 더하거나 뺀 이름을 두 개 이상 쓴다. 드문 이름을 세 개 이상 쓴다. 바뀐 설계 문서의 ID를 함께 쓴다. 앞 문서가 바뀌었고 바뀐 이름을 쓴다. 인덱스에서 빠졌거나 설명하던 코드가 모두 없어졌다.
+  - `참고`(답하지 않아도 된다): 경로나 앞뒤 관계만 이어진다. 한 줄로 이름만 보인다.
+  - 과제 키는 요구사항 ID와 꼴이 같아 뺀다(과제 폴더, 머리글 `tasks`, 문서 이름에 있는 것).
+- `check --stale`: 정리 후보와 `모름`을 까닭과 함께 보인다. 지우지 않고 종료 코드는 0이다. 후보는 설명하던 코드가 모두 없어진 것, 머리에 `대체됨: <새 문서>` 표시가 있고 새 문서가 있는 것, 아무 데서도 가리키지 않는 것, 본문이 다른 문서와 같은 것, 양식만 남은 것, 끝난 과제의 폴더다. 과제 기록만 가리키는 것, 승인된 문서, 끝난 기록이 없는 과제의 폴더는 `모름`이다. 인덱스의 원천, 진행 중인 과제의 문서, ADR, 운영·배포 기록, 승인 기록, 라이선스는 어느 쪽에도 넣지 않는다. git에 없는 파일은 따로 알린다.
 - 의미 추적성(요구사항 → 화면 → 모듈 → QA)은 자동으로 검사하지 않는다. 스킬 문서의 수동 점검이다.
 - 운영 배포 확인(2.4.0, `--id` 없이 돌 때): 인박스와 `tasks/` 아래 `.md`에 `배포 뒤 확인` 제목 줄이 있으면 그 절(다음 제목 줄 앞까지)에 표 줄(`|`로 시작)이 있어야 한다. 없으면 경고(`--strict`면 문제)다. 표의 내용(배포본·설치본 버전 대조)은 보지 않는다.
 

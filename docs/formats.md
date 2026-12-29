@@ -118,6 +118,7 @@
 | `[wait] log_limit` | 정수 | 선택, 기본 30 | |
 | `[integration] auto_merge_on_accept` | 불 | 선택, 기본 `false` | 참이면 `wait`가 받은 단순한 완료(설계 8.6절)와 `review check`가 수락한 과제를 백그라운드로 병합한다 |
 | `[integration] setup` | 글 목록(argv) | 선택, 기본 `[]` | 병합 검사를 돌리는 통합 워크트리에 의존성을 까는 명령. 만들 때와 의존성 파일이 바뀐 때 돈다 |
+| `[deliverables] require` | 불 | 선택, 기본 `false` | 참이면 영향받는 산출물을 처리하지 않은 과제를 `done`이 거절한다(설계 8.7절 R-14). 과제의 시작 커밋에 있는 값만 듣는다 |
 | `[rsi]` | 표 | 선택, 기본은 꺼짐 | RSI 모드의 브레이크. 키와 기본값은 설계 6.1.1절, 뜻은 8.16절 |
 | `[wiki] servers`, `search`, `read`, `write` | 글 목록, 글 셋 | 선택, 기본은 꺼짐 | 레포 지식을 두는 위키의 MCP 서버 이름과 도구 이름. fullops는 위키를 부르지 않고 `status`와 RSI 회차에 한 줄로 알린다(`fullops_core::wiki`) |
 | `[models] <역할 또는 reviewer>` | `{ agent, model, effort, about? }` 목록 | 선택 | 모델 후보(설계 6.1.1절). 약하고 싼 것부터 적는다 |
@@ -178,7 +179,7 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 | 글 값 | 다음 가운데 하나면 JSON 문자열로 감싸고 아니면 그대로 쓴다: 비었다, `:`·`#`·`[`·`]`·`{`·`}`·`,`·`"`·`'`·줄바꿈이 들었다, 첫 글자가 `-`·`?`·`&`·`*`·`!`·`\|`·`>`·`@`·`%`·백틱 가운데 하나다, 앞뒤에 공백이 있다, `true`·`false`·`yes`·`no`·`null`·`~`다(대소문자 무시) |
 | 목록 | 원소 가운데 감싸야 하는 것이 있으면 JSON 배열(`["a, b", "c"]`. 원소 사이는 `, `), 아니면 `[a, b]` |
 | 객체 | 키를 정렬한 JSON 한 줄(`{"D06": "review", "D07": "draft"}`. 구분은 `, `와 `: `) |
-| 순서 | `fields`의 순서대로 쓴다. 문서 공통 필드의 순서(`id, title, status, statuses, updated, owner, tasks, upstream, downstream, summary`, 모르는 키는 그 뒤에 이름순)는 `doc stamp`(묶음 D)가 맞춘다 |
+| 순서 | `fields`의 순서대로 쓴다. 문서 공통 필드의 순서(`id, title, status, statuses, updated, owner, tasks, upstream, downstream, describes, summary`, 모르는 키는 그 뒤에 이름순)는 `doc stamp`(묶음 D)가 맞춘다 |
 
 | 필드 | 타입 | 뜻 | 쓰는 주체 |
 |---|---|---|---|
@@ -189,7 +190,7 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 | `updated` | `YYYY-MM-DD` | | 같음 |
 | `owner` | 글 | | 같음 |
 | `summary` | 글 | | 같음 |
-| `tasks`, `upstream`, `downstream` | 목록 | 산출물 문서의 목록 필드(설계 8.12절) | `doc stamp` |
+| `tasks`, `upstream`, `downstream`, `describes` | 목록 | 산출물 문서의 목록 필드(설계 8.12절) | `doc stamp` |
 | `key` | `TaskKey` | 과제 키. 인박스 전용 | `task new\|reopen`만 |
 | `role` | `RoleId` | 담당 역할. 인박스 전용 | 같음 |
 | `goal` | 글 | 한 줄 목표. 인박스 전용 | 같음 |
@@ -728,7 +729,7 @@ pub fn host_for(arg: &str) -> Option<Box<dyn Host>>;   // 인자만 본다
 | Stop | X-00, X-01, X-03 ~ X-07 |
 | StopFailure | F-01 |
 
-CLI의 거절 ID(`Refusal.rule`)는 hook 규칙 ID와 겹치지 않는다: `route`는 RT-01~RT-06, `task`는 H-01~H-04, `dispatch`는 D-01~D-14, `done`은 R-01~R-13, `merge`와 통합 명령은 M-01~M-13, 탐색의 J-01~J-04는 `context`·`find`와 함께 뗐다(J-03과 J-10~J-17, `dispatch`의 D-12, `done`의 R-10, `review`의 RV-10은 2.1.0에서 패킷과 함께 뗐고 번호를 다시 쓰지 않는다), `review`는 RV-00~RV-09(RV-01~RV-09는 `review check`의 실패 항목 번호, RV-00은 그 밖의 거절), `resume`·`completion set-sha`는 HD-01·HD-02, `decision`은 DC-00~DC-05이다(DC-04는 결정을 연 뒤의 사람 턴이 없다. DC-05는 배포·공개·삭제의 승인으로 받을 수 없는 명령이나 답이다). `sync`가 반영하지 못한 역할은 M-11, `hold`의 대상 없음은 M-02로 낸다. 번호 없이 단계 이름을 쓰는 거절도 있다: `publish`·`sync`(`dispatch` 3·4단계), `wait`(열린 Run이 여럿), `LINT`(`lint`의 더러운 작업 트리), `install`(마켓플레이스 출처 충돌), `migrate`(전제 위반), 검증 뒤 수정에서 더한 `reopen`(병합 전 `task reopen`이 기록을 덮어쓰게 되는 경우)과 `init`(Python판 레포의 `init`). `wait`는 남의 Run을 `--run`으로 준 경우에도 쓴다. CLI의 거절 ID는 `fullops rules`의 표에 나오지 않는다(그 표는 hook 규칙만 담는다). 정본은 설계 8절의 명령별 절이다.
+CLI의 거절 ID(`Refusal.rule`)는 hook 규칙 ID와 겹치지 않는다: `route`는 RT-01~RT-06, `task`는 H-01~H-04, `dispatch`는 D-01~D-14, `done`은 R-01~R-14, `merge`와 통합 명령은 M-01~M-13, 탐색의 J-01~J-04는 `context`·`find`와 함께 뗐다(J-03과 J-10~J-17, `dispatch`의 D-12, `done`의 R-10, `review`의 RV-10은 2.1.0에서 패킷과 함께 뗐고 번호를 다시 쓰지 않는다), `review`는 RV-00~RV-09(RV-01~RV-09는 `review check`의 실패 항목 번호, RV-00은 그 밖의 거절), `resume`·`completion set-sha`는 HD-01·HD-02, `decision`은 DC-00~DC-05이다(DC-04는 결정을 연 뒤의 사람 턴이 없다. DC-05는 배포·공개·삭제의 승인으로 받을 수 없는 명령이나 답이다). `sync`가 반영하지 못한 역할은 M-11, `hold`의 대상 없음은 M-02로 낸다. 번호 없이 단계 이름을 쓰는 거절도 있다: `publish`·`sync`(`dispatch` 3·4단계), `wait`(열린 Run이 여럿), `LINT`(`lint`의 더러운 작업 트리), `install`(마켓플레이스 출처 충돌), `migrate`(전제 위반), 검증 뒤 수정에서 더한 `reopen`(병합 전 `task reopen`이 기록을 덮어쓰게 되는 경우)과 `init`(Python판 레포의 `init`). `wait`는 남의 Run을 `--run`으로 준 경우에도 쓴다. CLI의 거절 ID는 `fullops rules`의 표에 나오지 않는다(그 표는 hook 규칙만 담는다). 정본은 설계 8절의 명령별 절이다.
 
 검증 뒤 수정에서 바뀐 CLI 꼴(설계 8절): `fullops hold --completion <메시지 ID> --reason … --owner … --resume …`는 KEY 없이 받는다(키 없는 보고. `merge`·`resume`은 KEY가 필요하다). `fullops merge --json`의 성공 출력에 `ungated`(불. 병합 기록 커밋 없이 이미 통합 기준 ref에 들어가 리뷰·lint를 판정하지 못한 SHA)가 있다. `task new`·`task reopen`의 다음 명령 안내는 `fullops dispatch <KEY> --role <R>`(reopen이면 `--purpose fix`)다.
 
@@ -748,7 +749,7 @@ CLI의 거절 ID(`Refusal.rule`)는 hook 규칙 ID와 겹치지 않는다: `rout
 | 활성 표식 없음 | "활성 레포가 아닙니다", 종료 코드 2. `init`·`install`·`doctor`·`migrate`·`rules`는 제외 |
 | 정책 오류 | 종료 코드 2. `doctor`·`mode`·`init`·`migrate`·`upgrade`·`status`·`why`·`install`·`rules`는 받는다(T-00의 통과 목록과 같다) |
 | 미구현 명령 | 종료 코드 1과 "아직 구현되지 않았습니다"(`CliError::unimplemented`). 명령 표의 명령은 모두 구현됐다 |
-| 명령별 `--json`의 예외 | `lint`는 미통과여도 `{"ok": <passed>, "result": <경로>, …result.json의 필드}`를 낸다. `doc check`는 `{ok, checked, unwritten, errors[], warnings[]}`다 |
+| 명령별 `--json`의 예외 | `lint`는 미통과여도 `{"ok": <passed>, "result": <경로>, …result.json의 필드}`를 낸다. `doc check`는 `{ok, checked, unwritten, errors[], warnings[]}`다. `--changed`는 `{ok, from, hits[]}`, `--stale`은 `{ok, found[], unknown[], untracked[]}`다 |
 | 오프라인 | `FULLOPS_OFFLINE=1`이면 `merge`·`settle`의 fetch, `doctor`·`install --check`의 호스트 CLI 조회를 건너뛴다. `merge`의 M-09 push는 오프라인에서도 한다 |
 | 호출자 판정 | `Ctx::caller()`. `current.json`(10분 이내)의 `sid`로 세션을 찾고 `facts::resolve_actor`(설계 7.3절)로 정한다. 세션이 없으면 브랜치만으로 좌석을 정하고 dispatch는 세션 핸들로만 묶는다 |
 | 세션 핸들 | `cli::session_handle()`: `ORCA_AGENT_SESSION_ID`, 없으면 `ORCA_TERMINAL_HANDLE`. hook(`Facts::session_handle`)과 CLI가 함께 쓴다 |

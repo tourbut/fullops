@@ -149,6 +149,16 @@ pub fn reason(id: &str, args: &[String]) -> Option<String> {
                 shown.join(" / ")
             )
         }
+        // `args`는 산출물마다 `<이름>: <근거>`다
+        ("R-14", _) => format!(
+            "이번 변경에 영향받는 산출물 {}개를 처리하지 않았다: {}{}.",
+            args.len(),
+            args[..args.len().min(5)].join(" / "),
+            match args.len().saturating_sub(5) {
+                0 => String::new(),
+                n => format!(" 외 {n}개"),
+            }
+        ),
         _ => return None,
     })
 }
