@@ -189,6 +189,7 @@ fn adopt_record(
     message: &str,
 ) -> Result<(), CliError> {
     let repo = ctx.repo()?;
+    let _base = super::merge::base_lock(ctx)?;
     let inbox = layout::inbox(role);
     // 커밋하지 않은 이전 인박스의 글(lead가 미리 적은 수정 지시)을 말없이 버리지 않는다
     if git.status(Some(&inbox)).yes().is_none_or(|e| !e.is_empty()) {

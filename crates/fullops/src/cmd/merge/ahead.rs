@@ -358,7 +358,8 @@ pub(super) fn run(ctx: &Ctx) -> Result<u8, CliError> {
     }
     fullops_store::write_json(&path(repo), &next)?;
     let stop = next.stop_file(repo);
-    let passed = group::check(ctx, &git, &next.base, &next.tip, &stop);
+    let from = unchecked(&git, config, &next.base)?.unwrap_or_else(|| next.base.clone());
+    let passed = group::check(ctx, &git, &from, &next.tip, &stop);
     let kept = !stop.exists() && {
         let names: Vec<String> = programs(&git, &next.base);
         stamps(repo, names.into_iter()) == next.tools

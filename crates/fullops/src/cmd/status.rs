@@ -26,6 +26,9 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         }
     }
     super::merge_jobs::sweep(ctx);
+    if let Some(left) = super::merge::left_apart(ctx.repo()?) {
+        ctx.note(&left);
+    }
     if summary {
         return print_summary(ctx);
     }

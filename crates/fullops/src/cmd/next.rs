@@ -134,7 +134,9 @@ fn release(ctx: &Ctx, key: &TaskKey) -> Result<(), CliError> {
 }
 
 /// 준비한 지시서를 인박스로 옮겨 커밋한다. 기준 커밋은 지금의 기본 브랜치 끝으로 바꾼다. 커밋하지 못하면 되돌린다.
-fn promote(repo: &Repo, config: &Config, key: &TaskKey, role: &RoleId) -> Result<(), CliError> {
+fn promote(ctx: &Ctx, key: &TaskKey, role: &RoleId) -> Result<(), CliError> {
+    let (repo, config) = (ctx.repo()?, ctx.config()?);
+    let _base = super::merge::base_lock(ctx)?;
     let git = GitCli::cli(repo.root.clone());
     let (from, to) = (layout::next_brief(key, role), layout::inbox(role));
     let (old, new) = (repo.root.join(&from), repo.root.join(&to));
@@ -270,7 +272,7 @@ pub(super) fn take(ctx: &Ctx, only: Option<&RoleId>) -> Result<Option<u8>, CliEr
                 continue;
             }
             let args = [key.as_str(), "--role", role.as_str()];
-            let out = promote(repo, config, &key, role)
+            let out = promote(ctx, &key, role)
                 .and_then(|()| super::dispatch::run(ctx, lexopt::Parser::from_args(args)));
             release(ctx, &key)?;
             return out.map(Some);

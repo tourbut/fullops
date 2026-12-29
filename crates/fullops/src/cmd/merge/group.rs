@@ -442,7 +442,6 @@ fn full(ctx: &Ctx, keys: &[TaskKey], opts: &Options, since: i64) -> Result<Outco
     if catch_up(ctx, &git, &base, config)? {
         group.theirs = git.rev_parse(&config.base_ref()).yes();
     }
-    let from = group.theirs.clone();
     let before = known(base.rev_parse("HEAD"), "기본 브랜치 tip")?;
     let Some(start) = group.start(&before)? else {
         // 충돌을 남겨 사람이 풀게 한다. 충돌하지 않았으면 검사하지 않은 것이니 되돌린다
@@ -463,8 +462,13 @@ fn full(ctx: &Ctx, keys: &[TaskKey], opts: &Options, since: i64) -> Result<Outco
     let mut pushed = None;
     if !items.is_empty() {
         let mut tries = 0;
-        let (before, tip) = loop {
+        let (before, tip, behind) = loop {
             let before = known(base.rev_parse("HEAD"), "기본 브랜치 tip")?;
+            let behind = match &group.theirs {
+                Some(_) => None,
+                None => unchecked(&git, config, &before)?,
+            };
+            let from = group.theirs.clone().or(behind.clone());
             let Some(start) = group.start(&before)? else {
                 return Err(moved());
             };
@@ -486,7 +490,7 @@ fn full(ctx: &Ctx, keys: &[TaskKey], opts: &Options, since: i64) -> Result<Outco
             let single = matches!(good.as_slice(), [_]) && from.is_none();
             if good.is_empty() || (single && records_only(&git, &items[good[0]].sha, &tip)) {
                 landed = good;
-                break (before, tip);
+                break (before, tip, behind);
             }
             linted = true;
             // 커밋을 직접 만들 수 없는 레포도 미리 검사한 것과 기준 커밋과 파일이 모두 같으면 다시 검사하지 않는다
@@ -513,12 +517,16 @@ fn full(ctx: &Ctx, keys: &[TaskKey], opts: &Options, since: i64) -> Result<Outco
                 continue;
             }
             if now == before || records_only(&git, &before, &now) {
-                break (before, tip);
+                break (before, tip, behind);
             }
             tries += 1;
             group.keep = tries >= RETRIES;
         };
         for (i, tail) in std::mem::take(&mut group.failed) {
+            let tail = match &behind {
+                Some(from) => blame_earlier(from, &tail),
+                None => tail,
+            };
             results.push(JobResult::failed(&items[i].key, &tail));
         }
         if let Some(tail) = &group.env {

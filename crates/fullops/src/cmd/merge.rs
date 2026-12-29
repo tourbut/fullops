@@ -260,6 +260,32 @@ pub(super) fn landing_lock(
     Ok(guard)
 }
 
+/// 이 체크아웃이 기본 워크트리면, 여기에 커밋하는 동안 병합과 같은 잠금을 잡는다. 다른 체크아웃은 병합과 엇갈리지 않으므로 `None`이다.
+pub(super) fn base_lock(ctx: &Ctx) -> Result<Option<fullops_store::LockGuard>, CliError> {
+    let (repo, base) = (ctx.repo()?, &ctx.config()?.base);
+    let here = fullops_store::head(repo)?;
+    let here = matches!(here, fullops_core::model::HeadRef::Branch(b) if &b == base);
+    here.then(|| landing_lock(repo, fullops_store::CLI_WAIT))
+        .transpose()
+}
+
+/// 검사가 끊겨 기본 워크트리가 브랜치에서 떨어진 채 남았으면 그 사실을 알리는 글. git을 부르지 않는다.
+pub(super) fn left_apart(repo: &fullops_store::Repo) -> Option<String> {
+    let parked = fullops_store::parked(repo)?;
+    // 잠금이 잡혀 있으면 아직 검사하는 중이다
+    let lock = repo.shared().join("landing.lock");
+    let _free = fullops_store::lock::acquire(&lock, Duration::ZERO).ok()?;
+    let here = fullops_store::discover(&parked.root).ok().flatten()?;
+    let head = fullops_store::raw_head(&here).ok()?;
+    matches!(head, fullops_core::model::HeadRef::Detached(_)).then(|| {
+        format!(
+            "병합의 검사가 끊겨 기본 워크트리({})가 `{}`에서 떨어져 있습니다. 여기에 커밋하지 말고 하던 `fullops merge`를 다시 실행합니다. 먼저 `{1}`로 돌아온 뒤 다시 검사합니다.",
+            path_text(&parked.root),
+            parked.branch
+        )
+    })
+}
+
 /// 검사하느라 떼어 둔 기본 워크트리를 기본 브랜치로 되돌린다. 이미 브랜치에 있으면 표시만 지우고 `false`다.
 /// 그 사이에 생긴 커밋이나 함께 옮길 수 없는 변경이 있으면 아무것도 건드리지 않고 멈춰 알린다.
 fn come_back(repo: &fullops_store::Repo) -> Result<bool, CliError> {
@@ -291,14 +317,29 @@ fn come_back(repo: &fullops_store::Repo) -> Result<bool, CliError> {
         Duration::from_secs(300),
     );
     if !out.ok() {
-        let left = GitCli::cli(root.clone()).status(None).yes();
-        let left: Vec<String> = left.into_iter().flatten().map(|e| e.path).take(5).collect();
+        let git = GitCli::cli(root.clone());
+        let trees = git.worktrees().yes().unwrap_or_default();
+        let taken = trees
+            .iter()
+            .find(|w| w.branch.as_ref() == Some(branch) && !same_path(&path_text(&w.path), &path));
+        let left = git.status(None).yes().unwrap_or_default();
+        let left: Vec<String> = left.into_iter().map(|e| e.path).take(5).collect();
         let why = out.stderr_text();
-        return Err(CliError::External(format!(
-            "검사하는 동안 기본 워크트리({path})의 파일이 바뀌어 `{branch}`로 돌아오지 못했습니다({}). 그 변경과 `{branch}`는 건드리지 않았고 병합하지 않았습니다. 커밋하지 않고 치운 뒤 다시 실행합니다. {}",
-            left.join(", "),
-            why.lines().next().unwrap_or_default()
-        )));
+        let why = why.lines().next().unwrap_or_default();
+        let kept = format!("`{branch}`는 건드리지 않았고 병합하지 않았습니다.");
+        return Err(CliError::External(match taken {
+            Some(w) => format!(
+                "검사하는 동안 다른 워크트리({})가 `{branch}`를 꺼내 기본 워크트리({path})가 돌아오지 못했습니다. {kept} 그 워크트리에서 `git switch --detach`를 한 뒤 다시 실행합니다.",
+                path_text(&w.path)
+            ),
+            None if left.is_empty() => {
+                format!("기본 워크트리({path})가 `{branch}`로 돌아오지 못했습니다. {kept} {why}")
+            }
+            None => format!(
+                "검사하는 동안 기본 워크트리({path})의 파일이 바뀌어 `{branch}`로 돌아오지 못했습니다({}). 그 변경과 {kept} 쓰던 글이면 다른 곳에 옮기고, 검사 명령이 고친 것이면 `git restore -- <파일>`로 되돌린 뒤 다시 실행합니다. 검사 명령이 매번 고치는 파일이면 함께 병합은 늘 여기서 멈춥니다. `fullops merge <KEY> --foreground`로 하나씩 병합하고, 과제마다 그 전에 고쳐진 파일을 되돌립니다. {why}",
+                left.join(", ")
+            ),
+        }));
     }
     forget()?;
     Ok(true)
@@ -401,8 +442,47 @@ fn lint_ok(
     })
 }
 
+/// 통합 기준 ref 위에 검사한 기록이 없는 변경이 쌓여 있으면 그 ref의 커밋. 다음 병합과 함께 push되므로 거기부터 검사한다.
+/// 첫 부모 줄기의 마지막 병합 기록까지는 `fullops merge`가 검사한 것이다. 배정이 커밋하는 기록 파일은 검사할 것이 아니다.
+fn unchecked(
+    git: &GitCli,
+    config: &fullops_core::model::Config,
+    tip: &Sha,
+) -> Result<Option<Sha>, CliError> {
+    let Some(upstream) = ahead::upstream(git, config).filter(|up| up != tip) else {
+        return Ok(None);
+    };
+    let argv = [
+        "log",
+        "--first-parent",
+        "--max-count=1",
+        "--format=%H",
+        "--grep=^fullops: 병합 기록 ",
+        &format!("{upstream}..{tip}"),
+    ];
+    let log = git_in(&git.repo_root, &argv, Duration::from_secs(30));
+    let seen = Sha::new(log.stdout_text().trim()).unwrap_or_else(|_| upstream.clone());
+    let names = known(git.diff_names(seen.as_str(), tip.as_str()), "바뀐 파일")?;
+    let ours = |p: &String| {
+        record_path(p) || (p.starts_with(".fullops/tasks/") && p.ends_with("/qa/report.md"))
+    };
+    Ok((!names.iter().all(ours)).then_some(upstream))
+}
+
+/// 앞선 커밋까지 검사하다 실패했을 때 그 과제만 탓하지 않게 붙이는 글.
+fn blame_earlier(from: &Sha, tail: &str) -> String {
+    format!(
+        "(원격에 없고 검사한 기록도 없는 앞선 커밋이 있어 {}부터 검사했습니다. 그 커밋의 문제일 수 있습니다) {tail}",
+        from.short(7)
+    )
+}
+
 /// 기본 워크트리에서 `fullops lint --from <병합 전 tip>`을 한 번 돌린다(M-07). 실패하면 출력의 끝 몇 줄을 돌려준다.
 fn run_lint(base: &Path, from: &Sha, env: &[(&str, &str)]) -> Result<(), String> {
+    // 시작하지 못하고 끝나면 lint가 옛 결과를 지우지 못한다: 앞선 결과를 이번 것으로 읽지 않게 먼저 지운다
+    if let Some(repo) = fullops_store::discover(base).ok().flatten() {
+        let _ = std::fs::remove_file(repo.lint_dir().join("result.json"));
+    }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let argv = [
         exe.to_string_lossy().into_owned(),
@@ -1188,6 +1268,8 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let ungated = landed && !recorded;
     let mut body = Vec::new();
     let mut map = Vec::new();
+    // 검사한 기록이 없는 앞선 커밋이 있으면 검사를 시작할 통합 기준 ref
+    let mut behind = None;
     if ungated {
         body.push(
             "리뷰 판정: 병합 기록 커밋 없이 통합된 SHA라 리뷰·lint를 판정하지 못했다".to_string(),
@@ -1231,6 +1313,10 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                 return Ok(EXIT_OK);
             }
         }
+        behind = match (&rejoined, merged) {
+            (None, false) => unchecked(&git, config, &before)?,
+            _ => None,
+        };
         // 병합 뒤 검사가 오래 도는 병합은 뒤로 보낸다: lead는 그동안 배정과 다른 일을 이어 간다
         if !foreground
             && !merged
@@ -1238,7 +1324,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             && id.is_none()
             && rejoined.is_none()
             && merge_jobs::lead_address().is_some()
-            && group::heavy(&git, &before, &sha)?
+            && (behind.is_some() || group::heavy(&git, &before, &sha)?)
         {
             drop(landing_guard);
             let opts = merge_jobs::Options {
@@ -1273,10 +1359,14 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let (pre, back) = match (&rejoined, merged) {
         (Some(local), _) => (git.rev_parse(&upstream).yes(), Some(local.clone())),
         _ if recorded || landed => (None, None),
-        (None, false) => (Some(before.clone()), Some(before.clone())),
+        (None, false) => (
+            behind.clone().or(Some(before.clone())),
+            Some(before.clone()),
+        ),
         (None, true) if base.rev_parse("HEAD^2").yes().as_ref() == Some(&sha) => {
-            let first = base.rev_parse("HEAD^1").yes();
-            (first.clone(), first)
+            let first = known(base.rev_parse("HEAD^1"), "병합 전 tip")?;
+            behind = unchecked(&git, config, &first)?;
+            (behind.clone().or(Some(first.clone())), Some(first))
         }
         (None, true) => (git.rev_parse(&upstream).yes(), None),
     };
@@ -1288,9 +1378,15 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             .is_some_and(|names| names.iter().all(|p| record_path(p)))
     };
     if let Some(pre) = pre
-        && (rejoined.is_some() || (tree("HEAD") != tree(sha.as_str()) && !records_only()))
+        && (rejoined.is_some()
+            || behind.is_some()
+            || (tree("HEAD") != tree(sha.as_str()) && !records_only()))
     {
         if let Err(tail) = run_lint(&base_wt, &pre, &[]) {
+            let tail = match &behind {
+                Some(from) => blame_earlier(from, &tail),
+                None => tail,
+            };
             // 등록 명령이 이 PC에서 시작하지 못했을 뿐이면 코드 실패가 아니다: 병합을 그대로 두고 보류를 권한다
             if env_only(&base_wt) {
                 return Err(refused("M-07", "env", &[k, &tail]));

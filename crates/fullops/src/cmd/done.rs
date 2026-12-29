@@ -245,6 +245,8 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             2,
         )]));
     };
+    // 기본 브랜치에서 직접 한 일이면 검사하느라 떼어 둔 커밋을 자기 것으로 보고하지 않는다
+    let _base = super::merge::base_lock(ctx)?;
     let direct = actor.direct_dev;
     let design = config
         .roles
