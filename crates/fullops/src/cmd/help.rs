@@ -45,7 +45,7 @@ fullops dispatch --next [--role <R>]   # `[integration] take_next`를 켠 레포
         "merge",
         "fullops merge <KEY> [--completion <메시지 ID>] [--accept-missing-lint \"<사유>\"] [--no-push] [--foreground] [--alone] [--continue | --abort]   # --alone: 모으지 않고 이 과제만 리뷰한다
 fullops merge <KEY> <KEY>… [--background | --foreground] [--accept-missing-lint \"<사유>\"] [--no-push]   # 모은 커밋에서 검사를 한 번 돌린다. 검사가 길면 뒤에서 돌고 끝나면 알린다
-fullops merge --status\n(--job <ID>는 --background 작업의 하위 프로세스만 쓴다)",
+fullops merge --status\n(--job <ID>는 --background 작업의, --ahead는 미리 하는 검사의 하위 프로세스만 쓴다)",
     ),
     (
         "hold",
