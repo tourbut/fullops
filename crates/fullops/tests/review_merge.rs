@@ -3234,7 +3234,7 @@ fn a_check_ahead_does_not_stand_in_for_the_review() {
     assert!(
         files
             .lines()
-            .any(|f| f.contains("REVIEW-BATCH-1") && f.ends_with("accepted.json")),
+            .any(|f| f.contains("REVIEW-BATCH-1") && f.ends_with("verdict.json")),
         "{files}"
     );
 }
