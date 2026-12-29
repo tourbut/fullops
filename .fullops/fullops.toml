@@ -7,6 +7,7 @@ primary_branch = "main"
 routing = "legacy"
 test_level = "lite"
 parallel = "read"
+evidence_since = "2026-12-29"
 
 [git]
 base = "main"
