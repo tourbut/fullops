@@ -71,7 +71,11 @@ impl Facts {
 /// git 설정과 신원(`git var -l`). 읽지 못하면 비어 있다.
 fn vars(base: &GitCli) -> Vec<(String, String)> {
     let out = git_in(&base.repo_root, &["var", "-l"], Duration::from_secs(30));
-    let text = out.ok().then(|| out.stdout_text()).unwrap_or_default();
+    let text = if out.ok() {
+        out.stdout_text()
+    } else {
+        String::new()
+    };
     let pairs = text.lines().filter_map(|l| l.split_once('='));
     pairs.map(|(k, v)| (k.into(), v.into())).collect()
 }
@@ -101,7 +105,7 @@ fn idents(base: &GitCli, vars: &[(String, String)]) -> Option<(String, String)> 
     let hooked =
         |name: &&str| folder.join(name).exists() || folder.join(format!("{name}.exe")).exists();
     // `~`로 시작하는 경로는 풀지 않는다: 모르면 `git`에 맡긴다
-    if get("core.hookspath").is_some_and(|p| p.starts_with('~')) || HOOKS.iter().any(|h| hooked(&h))
+    if get("core.hookspath").is_some_and(|p| p.starts_with('~')) || HOOKS.iter().any(|h| hooked(h))
     {
         return None;
     }
@@ -355,7 +359,7 @@ impl Records {
         let mut moved = Vec::new();
         if !same_path(&path_text(lead), &path_text(root)) {
             let tasks = layout::tasks_dir();
-            let status = GitCli::cli(lead.clone()).status(Some(&tasks));
+            let status = GitCli::cli(lead.clone()).status(Some(tasks));
             for e in known(status, "lead 체크아웃 상태")? {
                 if ours(&e.path) {
                     if !simple(&e) || own.contains(&e.path) {
