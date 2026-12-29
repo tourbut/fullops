@@ -33,6 +33,8 @@ const SUBS: &[&str] = &[
     "cleanup",
     "supersede",
     "prune",
+    "note",
+    "land",
     "answer",
     "drop",
     "stamp",

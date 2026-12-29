@@ -233,6 +233,13 @@ impl Hooks {
         .unwrap();
     }
 
+    /// 완료 기록(`archive.jsonl`)에 남은 과제.
+    fn recorded(&self) -> Vec<String> {
+        let landed = fullops_store::archive_landed(&self.repo("lead"));
+        let keys = landed.yes().unwrap().into_keys();
+        keys.map(|key| key.to_string()).collect()
+    }
+
     fn state(&self) -> State {
         fullops_store::read_state(&self.repo("lead")).yes().unwrap()
     }
@@ -833,10 +840,10 @@ fn lead_stop_rules_follow_state() {
         &handle,
     );
     assert!(reason(&h.stop("lead", "late", &handle)).contains("push 남음"));
-    // 날것 push로 통합한 뒤: 통과하고 통합 시각과 처리 표시가 남는다
+    // 날것 push로 통합한 뒤: 통과하고 완료 기록 줄이 남는다
     h.sb.git_ok(&h.sb.path("lead"), &["push", "-q", "origin", "main"]);
     assert_eq!(h.stop("lead", "owner", &handle), json!({}));
-    assert!(h.state().completions[0].landed_at.is_some());
+    assert_eq!(h.recorded(), ["A-1"]);
 
     // J2: 로컬 기본 브랜치가 뒤처져도 원격에 들어가 있으면 막지 않는다
     let sha = h.commit("dev", "src/b.py", "print(2)\n");
@@ -1398,7 +1405,7 @@ fn direct_completion_lands_without_blocking() {
     assert!(h.state().completions[0].landed_at.is_none());
     h.sb.git_ok(&h.sb.path("lead"), &["push", "-q", "origin", "main"]);
     assert_eq!(h.stop("lead", "s", &[]), json!({}));
-    assert!(h.state().completions[0].landed_at.is_some());
+    assert_eq!(h.recorded(), ["RSI-1"]);
 }
 
 #[test]
@@ -3367,7 +3374,8 @@ fn x04_counts_a_later_completion_as_done() {
         json!({"source": "startup"}),
         &[],
     );
-    let sha = h.head("lead");
+    // push하지 않은 커밋이라 통합되지 않은 보고로 남는다
+    let sha = h.commit("lead", ".fullops/PLANS.md", "# 계획\n");
     let set = |outcome: &str| {
         h.set_state(json!({"v": 1, "completions": [{"id": "direct:1", "dispatch": null, "key": "C-3", "role": "dev",
             "branch": "other", "sha": sha, "sha_source": "done", "outcome": outcome, "received_at": 40, "direct": true}]}))

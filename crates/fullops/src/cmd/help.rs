@@ -59,7 +59,8 @@ fullops hold --all --reason \"<사유>\" --owner \"<담당>\" --resume \"<재개
     ("settle", "fullops settle"),
     (
         "completion",
-        "fullops completion set-sha <메시지 ID> <SHA> [--key <KEY>] | completion close <메시지 ID> --as abandoned|superseded --reason <사유> [--decision <ID>]",
+        "fullops completion set-sha <메시지 ID> <SHA> [--key <KEY>] | completion close <메시지 ID> --as abandoned|superseded --reason <사유> [--decision <ID>]
+fullops completion land <KEY> --sha <기본 브랜치의 커밋> [--reason \"<사유>\"]   # `fullops merge`를 거치지 않은 병합(PR, squash)을 완료 기록에 남긴다",
     ),
     ("sync", "fullops sync [--role <R>] [--self]"),
     (
@@ -71,7 +72,8 @@ fullops review check <KEY> [--sha <SHA>]
 fullops review waive <KEY> --decision <ID> --reason \"<사용자 지시 요지>\"
 fullops review cleanup <KEY> [--sha <SHA>] (--finished | --abandon --reason \"<사유>\")
 fullops review supersede <KEY> --old <head 12자> --new <head 12자>
-fullops review prune",
+fullops review prune
+fullops review note <KEY> --by subagent|pr --text \"<어디서 했고 결론이 무엇인가>\" [--sha <SHA>]   # 기록만 한다. 독립 리뷰를 대신하지 않는다",
     ),
     (
         "decision",

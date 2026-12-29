@@ -568,6 +568,24 @@ pub struct ArchivedTask {
     /// 병합 전에 받은 실패 보고(직접 보고 제외)의 시각. 없으면 쓰지 않는다.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failed: Vec<i64>,
+    /// `fullops merge`를 거치지 않은 병합이라 리뷰와 lint를 판정하지 않았다(`completion land`, `rsi land --sha`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub outside: bool,
+    /// 하위 에이전트나 PR에서 한 리뷰의 기록. 독립 리뷰를 대신하지 않는다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reviews: Vec<ReviewNote>,
+}
+
+/// `fullops review note`가 적는 리뷰 하나.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReviewNote {
+    /// `subagent` 또는 `pr`.
+    pub by: String,
+    /// 어디에 있는가(PR 주소, 세션, 보고서 경로)와 결론.
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha: Option<Sha>,
+    pub at: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

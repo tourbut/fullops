@@ -234,6 +234,14 @@ fn text(id: &str, case: &str, a: &[&str]) -> Option<(String, String)> {
             format!("`{}`를 커밋으로 풀지 못했습니다.", v(0)),
             "이 레포에 있는 커밋의 SHA를 줍니다.".into(),
         ),
+        ("HD-02", "not_landed") => (
+            format!("{}가 기본 브랜치({})에 없습니다.", v(0), v(1)),
+            "`git fetch` 뒤 기본 브랜치에 들어간 커밋(병합 커밋이나 squash 커밋)을 줍니다. 아직 들어가지 않았으면 `fullops merge <KEY>`".into(),
+        ),
+        ("HD-02", "no_key") => (
+            format!("{}의 커밋 메시지에 {}가 없어 그 과제의 병합인지 알 수 없습니다.", v(0), v(1)),
+            "맞는 커밋이면 `--reason \"<PR 주소나 까닭>\"`을 함께 줍니다.".into(),
+        ),
         ("DC-00", _) => (
             format!("결정 {}를 찾지 못했습니다.", v(0)),
             "`fullops decision list`".into(),

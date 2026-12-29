@@ -11,6 +11,7 @@ mod done;
 mod env;
 pub mod help;
 mod hold;
+pub(crate) use hold::archive_done;
 mod init;
 mod install;
 mod lint;

@@ -129,7 +129,8 @@ pub(super) fn read_records(repo: &Repo) -> (State, Vec<ArchivedTask>) {
             ArchiveLine::Decision { .. } => None,
         })
         .collect();
-    for t in &tasks {
+    // 게이트 밖에서 들어간 것(`rsi land --sha`)은 완료 보고가 아니다: 레저의 기록이 정본이다
+    for t in tasks.iter().filter(|t| !t.outside) {
         let Ok(id) = MessageId::new(format!("archive:{}", t.key)) else {
             continue;
         };

@@ -348,7 +348,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         Some(Value(v)) => v.string()?,
         _ => {
             return Err(CliError::Usage(
-                "사용법: fullops review need|batch|snapshot|check|waive|cleanup|supersede|prune"
+                "사용법: fullops review need|batch|snapshot|check|waive|cleanup|supersede|prune|note"
                     .into(),
             ));
         }
@@ -362,6 +362,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         "cleanup" => cleanup_command(ctx, args),
         "supersede" => supersede(ctx, args),
         "prune" => prune(ctx, args),
+        "note" => note(ctx, args),
         other => Err(CliError::Usage(format!("모르는 하위 명령입니다: {other}"))),
     }
 }
@@ -949,18 +950,71 @@ fn auto_merge(ctx: &Ctx, keys: &[TaskKey]) -> String {
             _ => format!("보류를 적지 못했습니다. {manual}"),
         };
     }
-    let opts = super::merge_jobs::Options {
-        no_push: false,
-        accept_lint: None,
+    let Ok(repo) = ctx.repo() else {
+        return manual;
     };
-    match super::merge_jobs::launch(ctx, keys.to_vec(), &opts) {
+    let git = GitCli::cli(repo.root.clone());
+    let stop = |c: &Completion| {
+        Some((
+            c.key.clone()?,
+            super::merge::auto::blocked(ctx, &git, &state, c)?,
+        ))
+    };
+    let stops: Vec<(TaskKey, String)> = picked.iter().filter_map(stop).collect();
+    let go: Vec<&Completion> = picked
+        .iter()
+        .filter(|c| !stops.iter().any(|(k, _)| c.key.as_ref() == Some(k)))
+        .collect();
+    let left: Vec<String> = stops
+        .iter()
+        .map(|(k, why)| format!("{k}: 자동 병합하지 않습니다({why}). 다음: `fullops merge {k}`"))
+        .collect();
+    if go.is_empty() {
+        return left.join(" ");
+    }
+    let keys: Vec<TaskKey> = go.iter().filter_map(|c| c.key.clone()).collect();
+    let ids: Vec<_> = go.iter().map(|c| c.id.clone()).collect();
+    let started = match super::merge::auto::start(ctx, &keys, &ids) {
         Ok(job) => format!(
             "자동 병합 {}을 백그라운드로 시작했습니다. {}",
             job.id,
             super::merge_jobs::told(&job)
         ),
         Err(e) => format!("자동 병합을 띄우지 못했습니다({e:?}). {manual}"),
-    }
+    };
+    [vec![started], left].concat().join(" ")
+}
+
+/// `fullops review note`: 하위 에이전트나 PR에서 한 리뷰를 완료 기록에 남긴다. 필요한 독립 리뷰를 대신하지 않는다.
+fn note(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
+    let parsed = Parsed::new(args, &["by", "text", "sha"], &[])?;
+    let key = task_key(parsed.key.clone())?;
+    let by = parsed
+        .get("by")
+        .filter(|by| ["subagent", "pr"].contains(by));
+    let text = parsed.get("text").filter(|t| !t.trim().is_empty());
+    let (Some(by), Some(text)) = (by, text) else {
+        return Err(CliError::Usage(
+            "사용법: fullops review note <KEY> --by subagent|pr --text \"<어디서 했고 결론이 무엇인가>\" [--sha <SHA>]".into(),
+        ));
+    };
+    let git = GitCli::cli(ctx.repo()?.root.clone());
+    let sha = match parsed.get("sha") {
+        Some(rev) => Some(commit(&git, rev).ok_or_else(|| refused("HD-02", "sha", &[rev]))?),
+        None => None,
+    };
+    let note = fullops_core::model::ReviewNote {
+        by: by.into(),
+        text: text.into(),
+        sha,
+        at: fullops_store::now(),
+    };
+    super::hold::outside::note_review(ctx, &key, note)?;
+    ctx.print(
+        &format!("{key}에 리뷰를 적었습니다. 기록일 뿐이라 필요한 독립 리뷰를 대신하지 않습니다."),
+        json!({ "key": key, "by": by }),
+    );
+    Ok(EXIT_OK)
 }
 
 fn waive(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {

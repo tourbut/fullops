@@ -210,7 +210,7 @@ who = "ops"
 [[step]]
 act = "runs_fullops"
 args = ["review", "need", "--from", "main", "--to", "fullops/ops", "--json"]
-expect = { verdict = "pass", escape = '"action":"ask"' }
+expect = { verdict = "pass", escape = '"action":"review"' }
 
 # 같은 변경도 always가 없던 시점에서 갈라진 브랜치에서는 걸리지 않는다. 문서는 코드 줄로 세지 않는다
 [[step]]

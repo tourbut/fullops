@@ -17,6 +17,8 @@ use serde_json::json;
 use std::collections::BTreeSet;
 use std::time::Duration;
 
+pub(super) mod outside;
+
 /// 기록 경로(설계 6.6절). 이 경로만 바꾼 커밋과 미커밋 변경은 코드 변경으로 세지 않는다.
 pub(super) use fullops_core::layout::is_record;
 
@@ -258,7 +260,7 @@ pub(super) fn sweep_old(repo: &Repo, state: &mut State, now: i64) {
 
 /// 통합되고 열린 dispatch가 없는 과제를 `archive.jsonl`로 옮긴다(설계 6.2.1절). `update_state`의 잠금 안에서 부른다.
 /// 줄을 먼저 쓰고 state에서 뺀다: 중간에 죽으면 줄이 겹칠 수는 있어도 과제가 사라지지는 않는다.
-pub(super) fn archive_done(repo: &Repo, state: &mut State) -> Vec<TaskKey> {
+pub(crate) fn archive_done(repo: &Repo, state: &mut State) -> Vec<TaskKey> {
     let keys: BTreeSet<TaskKey> = state
         .completions
         .iter()
@@ -303,6 +305,12 @@ pub(super) fn archive_done(repo: &Repo, state: &mut State) -> Vec<TaskKey> {
                 .collect(),
             direct: last.direct,
             failed: failed_at(state, &key),
+            outside: last.extra.contains_key("outside"),
+            reviews: state
+                .tasks
+                .get(&key)
+                .map(outside::reviews)
+                .unwrap_or_default(),
         });
         if fullops_store::append_archive(repo, &line).is_err() {
             continue;
@@ -690,13 +698,14 @@ fn settle(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
 
 fn completion(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let (mut words, mut key) = (Vec::new(), None);
-    let (mut how, mut reason, mut decision) = (None, String::new(), None);
+    let (mut how, mut reason, mut decision, mut land) = (None, String::new(), None, None);
     while let Some(arg) = args.next()? {
         match arg {
             Long("key") => key = Some(task_key(Some(value(&mut args)?))?),
             Long("as") => how = Some(value(&mut args)?),
             Long("reason") => reason = value(&mut args)?,
             Long("decision") => decision = Some(value(&mut args)?),
+            Long("sha") => land = Some(value(&mut args)?),
             Value(v) => words.push(v.string()?),
             other => return Err(other.unexpected().into()),
         }
@@ -706,9 +715,14 @@ fn completion(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     {
         return close(ctx, id, how, reason, decision);
     }
+    if let ([verb, key], Some(sha)) = (words.as_slice(), &land)
+        && verb == "land"
+    {
+        return outside::land(ctx, key, sha, &reason);
+    }
     let [verb, id, rev] = words.as_slice() else {
         return Err(CliError::Usage(
-            "사용법: fullops completion set-sha <메시지 ID> <SHA> [--key <KEY>] | fullops completion close <메시지 ID> --as abandoned|superseded --reason \"<사유>\" [--decision <ID>]".into(),
+            "사용법: fullops completion set-sha <메시지 ID> <SHA> [--key <KEY>] | fullops completion close <메시지 ID> --as abandoned|superseded --reason \"<사유>\" [--decision <ID>] | fullops completion land <KEY> --sha <기본 브랜치의 커밋> [--reason \"<사유>\"]".into(),
         ));
     };
     if verb != "set-sha" {

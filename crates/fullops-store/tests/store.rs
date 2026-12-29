@@ -192,7 +192,7 @@ kind = \"worker\"\nabout = \"서버 코드\"\n\n[roles.architecture]\nbranch = \
             config.review.min_code_files,
             config.review.auto
         ),
-        (400, 15, false)
+        (400, 15, true)
     );
     assert_eq!(
         (

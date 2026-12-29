@@ -178,6 +178,18 @@ pub fn job_line(job: &Job) -> String {
     )
 }
 
+/// 끝난 작업이면 그 기록.
+pub fn finished(repo: &Repo, id: &str) -> Option<Job> {
+    let job: Job = fullops_store::read_json(&path(repo, id)).yes().flatten()?;
+    job.finished_at.is_some().then_some(job)
+}
+
+/// 과제별 결과의 글.
+pub fn results(job: &Job) -> String {
+    let one = |r: &JobResult| format!("{}: {} {}", r.key, outcome_label(&r.outcome), r.message);
+    job.results.iter().map(one).collect::<Vec<_>>().join(" / ")
+}
+
 /// `fullops merge --status`.
 pub fn print_status(ctx: &Ctx) -> Result<u8, CliError> {
     let jobs = jobs(ctx.repo()?);

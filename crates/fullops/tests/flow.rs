@@ -5096,10 +5096,8 @@ fn design_round(session: &str, doc: &str, brief: bool, message: &str) -> String 
 fn designed_report(d: &mut Driver) -> String {
     let lead = d.sb.path("lead");
     let config = lead.join(".fullops/fullops.toml");
-    let text = format!(
-        "{}\n[review]\nalways = [\".fullops/docs/design-docs/**\"]\n",
-        read(&config)
-    );
+    let always = "[review]\nalways = [\".fullops/docs/design-docs/**\"]";
+    let text = read(&config).replace("[review]", always);
     d.sb.write(&config, &text);
     d.sb.git_ok(&lead, &["commit", "-q", "-am", "설계 문서도 리뷰"]);
     d.sb.git_ok(&lead, &["push", "-q", "origin", "main"]);

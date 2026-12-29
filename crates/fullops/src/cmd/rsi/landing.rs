@@ -163,6 +163,9 @@ pub(super) fn land_sha_cmd(ctx: &Ctx, now: i64, id: String, sha: &str) -> Result
             ..Line::default()
         },
     )?;
+    if let (Ok(key), Ok(sha)) = (TaskKey::new(&*id), fullops_core::model::Sha::new(&*c.sha)) {
+        super::super::hold::outside::record(ctx, &key, &sha)?;
+    }
     let mut human = vec![format!(
         "{id}의 병합을 레저에 적었습니다: {}..{} ({note}: {} 게이트를 거쳤는지 하네스가 모릅니다). 범위 검사 위반 {}건.",
         &c.base[..c.base.len().min(12)],

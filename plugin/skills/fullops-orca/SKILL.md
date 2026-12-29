@@ -63,7 +63,7 @@ worker 질문(`actionable`의 `question`)은 터미널에 붙여 넣지 않고 `
 
 RSI 세션(`fullops-rsi`)이 보낸 `handoff`는 본문대로 등록·배정한다. 병합 전에 `fullops rsi check <KEY>`를 돌리고 종료 코드 2면 병합하지 않는다(`fullops merge`도 같은 검사로 막는다). 무엇을 묻지 않고 하고 무엇이 사람 승인인지(과제 선택 권한, 삭제, 병합·push, 릴리스)는 본문에 적혀 온다. 본문의 권한은 보낸 때의 것이다: 묻지 않고 병합·push·삭제·릴리스하기 전에 `fullops rsi observe`의 `autonomy`가 지금도 `agent`인지 보고, 아니면 사용자에게 묻는다. 대행과 회차 기록 커밋은 `fullops-rsi` 스킬의 `operate.md`를 본다.
 
-worker의 완료 보고는 `fullops done`이 출력한 본문으로 Orca preamble의 `worker_done`을 한 번 보내는 것이다(`fullops-work`). 보고에 SHA가 없어 기록이 비면 `fullops completion set-sha <메시지 ID> <SHA> [--key <KEY>]`로 채운다.
+worker의 완료 보고는 `fullops done`이 출력한 본문으로 Orca preamble의 `worker_done`을 한 번 보내는 것이다(`fullops-work`). PR이나 squash로 들어가 보고와 이어지지 않는 과제는 `fullops completion land <KEY> --sha <기본 브랜치의 커밋>`으로 완료 기록을 남긴다. 보고에 SHA가 없어 기록이 비면 `fullops completion set-sha <메시지 ID> <SHA> [--key <KEY>]`로 채운다.
 
 ## merge: 병합 책임자
 
@@ -75,7 +75,7 @@ fullops merge <KEY> [<KEY>…] [--completion <메시지 ID>] [--accept-missing-l
 2. 종료 코드 3은 사람 손이 필요하다는 뜻이다. 리뷰 결정이 열렸거나(`fullops-review`) 충돌이다. 충돌이면 기본 워크트리에서 해결한 뒤 `fullops merge <KEY> --continue`, 포기는 `--abort`다.
 3. 종료 코드 4(fetch·push 실패)는 다시 실행하면 남은 단계만 한다.
 4. 병합 뒤 lint가 실패하면 병합이 되돌려진다. 수정 배정(`fullops task reopen` 뒤 `fullops dispatch <KEY> --purpose fix`)이나 보류로 간다. 등록 명령이 이 PC에서 시작조차 못 한 것(`LINT-ENV`: 실행 파일 없음, 종료 127)은 코드 실패가 아니라 병합을 되돌리지 않는다. 환경을 고칠 때까지 `fullops hold`로 미루고 `fullops doctor`로 실행 파일을 확인한다.
-5. 지금 병합하지 않을 보고는 `fullops hold <KEY> --reason "<사유>" --owner "<담당>" --resume "<재개 조건>"`으로 보류한다. 재개는 `fullops resume <KEY>`다. 보류는 병합 완료가 아니다. 보고 전의 worker에게 기다리라고 할 때도 같은 명령이다: 적어 두면 그 worker의 종료가 막히지 않는다. 풀 때 `resume`하고 이어 가라고 알린다. 레포 정책으로 병합을 한동안 미뤄야 하면 `fullops hold --all --reason … --owner … --resume …`로 레포 전체를 보류하고, 풀 때 `fullops resume --all --merge`로 한꺼번에 백그라운드 병합한다. `fullops.toml`의 `[integration] auto_merge_on_accept = true`면 lead의 `fullops review check`가 수락 뒤 바로 백그라운드 병합을 띄운다(기본 꺼짐).
+5. 지금 병합하지 않을 보고는 `fullops hold <KEY> --reason "<사유>" --owner "<담당>" --resume "<재개 조건>"`으로 보류한다. 재개는 `fullops resume <KEY>`다. 보류는 병합 완료가 아니다. 보고 전의 worker에게 기다리라고 할 때도 같은 명령이다: 적어 두면 그 worker의 종료가 막히지 않는다. 풀 때 `resume`하고 이어 가라고 알린다. 레포 정책으로 병합을 한동안 미뤄야 하면 `fullops hold --all --reason … --owner … --resume …`로 레포 전체를 보류하고, 풀 때 `fullops resume --all --merge`로 한꺼번에 백그라운드 병합한다. `fullops.toml`의 `[integration] auto_merge_on_accept = true`면 `fullops wait`가 받은 단순한 완료와 `fullops review check`가 수락한 과제를 바로 백그라운드로 병합한다(기본 꺼짐). 조건이 하나라도 빠지면 까닭과 함께 넘어오니 전처럼 처리한다.
 6. 예약된 워크트리 동기화는 `fullops sync [--role <역할>]`이고 lead 자신의 브랜치는 `fullops sync --self`다. 강제 reset과 삭제는 쓰지 않는다.
 7. 미통합 완료 보고를 두고 턴을 끝내면 종료가 막힌다. 병합하거나 보류한다.
 

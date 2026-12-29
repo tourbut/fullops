@@ -81,6 +81,8 @@ impl Setup {
         if self.remote {
             out.push_str("remote = \"origin\"\n");
         }
+        // 사람에게 묻는 흐름도 시험한다. 기본값은 참이다
+        out.push_str("\n[review]\nauto = false\n");
         for (id, kind) in &self.roles {
             out.push_str(&format!(
                 "\n[roles.{id}]\nbranch = \"fullops/{id}\"\nkind = \"{kind}\"\n"

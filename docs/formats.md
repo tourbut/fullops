@@ -108,7 +108,7 @@
 | `[review] min_code_lines` | 정수 | 선택, 기본 400 | |
 | `[review] min_code_files` | 정수 | 선택, 기본 15 | |
 | `[review] always` | 글 목록(glob) | 선택, 기본 `[]` | |
-| `[review] auto` | 불 | 선택, 기본 `false` | |
+| `[review] auto` | 불 | 선택, 기본 `true` | 참이면 필요한 리뷰를 묻지 않고 한다. 거짓이면 사람에게 진행·생략을 묻는다 |
 | `[review] batch_max_tasks` | 정수 | 선택, 기본 5 | 한 번에 리뷰할 과제 수의 상한. 1이면 모으지 않고 과제마다 리뷰한다 |
 | `[review] batch_max_lines` | 정수 | 선택, 기본 4000 | 모은 코드 줄 수의 상한 |
 | `[review] batch_max_hours` | 정수 | 선택, 기본 4 | 첫 과제를 모은 뒤 기다리는 시간의 상한 |
@@ -116,7 +116,7 @@
 | `[wait] check_minutes` | 정수 | 선택, 기본 60 | |
 | `[wait] ready_timeout_seconds` | 정수 | 선택, 기본 90 | |
 | `[wait] log_limit` | 정수 | 선택, 기본 30 | |
-| `[integration] auto_merge_on_accept` | 불 | 선택, 기본 `false` | 참이면 lead의 `review check`가 수락을 적은 뒤 그 과제를 백그라운드로 병합한다 |
+| `[integration] auto_merge_on_accept` | 불 | 선택, 기본 `false` | 참이면 `wait`가 받은 단순한 완료(설계 8.6절)와 `review check`가 수락한 과제를 백그라운드로 병합한다 |
 | `[integration] setup` | 글 목록(argv) | 선택, 기본 `[]` | 병합 검사를 돌리는 통합 워크트리에 의존성을 까는 명령. 만들 때와 의존성 파일이 바뀐 때 돈다 |
 | `[rsi]` | 표 | 선택, 기본은 꺼짐 | RSI 모드의 브레이크. 키와 기본값은 설계 6.1.1절, 뜻은 8.16절 |
 | `[wiki] servers`, `search`, `read`, `write` | 글 목록, 글 셋 | 선택, 기본은 꺼짐 | 레포 지식을 두는 위키의 MCP 서버 이름과 도구 이름. fullops는 위키를 부르지 않고 `status`와 RSI 회차에 한 줄로 알린다(`fullops_core::wiki`) |
@@ -384,6 +384,7 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 | `received_at` | 시각 | | 같음 |
 | `hold` | `Hold` \| null | 보류 | `hold` |
 | `hold.batch` | `{lines, key}` | 묶음 리뷰를 기다린다는 표시. `lines`는 그 과제의 코드 줄 수, `key`는 든 묶음(아직 열지 않았으면 null). 옛 판은 보통 보류로 읽는다 | `merge`, `review` |
+| `auto_merge` | 글 | 자동 병합을 띄운 작업 ID. 있으면 다시 자동으로 병합하지 않는다 | `wait`, `review` |
 | `merging` | 정수 | 백그라운드 병합에 든 시각. 한 시간이 지나면 무시한다. 있을 때만 있는 필드다 | `merge` |
 | `released_hold` | `Hold` \| null | 재개했거나 통합된 보류. 지우지 않고 여기로 옮긴다 | `resume`, `merge`·`settle`·X-06 효과 |
 | `landed_at` | 시각 \| null | 통합이 처음 확인된 시각. 한 번 쓰면 다시 계산하지 않는다 | `merge`, `settle`, `status`, X-06 효과 |
@@ -443,11 +444,11 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 
 ### 4.2 `archive.jsonl`
 
-추가만 한다(`fullops_store::append_archive`). 쓰는 주체는 `merge`·`settle`·`migrate`다. 타입은 `ArchiveLine`이고 줄은 둘 가운데 하나다.
+추가만 한다(`fullops_store::append_archive`). 쓰는 주체는 `merge`·`settle`·`completion land`·`rsi land --sha`·`migrate`와, 날것 병합을 알아낸 종료 hook이다. 타입은 `ArchiveLine`이고 줄은 둘 가운데 하나다.
 
 | 줄 | 필드 |
 |---|---|
-| 과제 | `key`(`TaskKey`), `role`(`RoleId` \| null), `sha`(`Sha` \| null), `received_at`(시각), `landed_at`(시각 \| null), `rounds`(정수), `dispatches[]`(`purpose`, `started_at`, `reason`, `sub`(불. 하위 배정이었다)), `direct`(불) |
+| 과제 | `key`(`TaskKey`), `role`(`RoleId` \| null), `sha`(`Sha` \| null), `received_at`(시각), `landed_at`(시각 \| null), `rounds`(정수), `dispatches[]`(`purpose`, `started_at`, `reason`, `sub`(불. 하위 배정이었다)), `direct`(불), `outside`(불. `fullops merge`를 거치지 않아 리뷰와 lint를 판정하지 않았다), `reviews[]`(`by`: `subagent` \| `pr`, `text`, `sha`?, `at`. 기록일 뿐이다). 뒤의 둘은 값이 있을 때만 있다 |
 | 결정 | `{"decision": <Decision 객체>}` |
 
 `stage_of`의 `archive` 인자는 `landed_at`이 있는 과제 줄의 키 집합이다. `fullops_store::archive_keys(repo) -> Known<BTreeSet<TaskKey>>`가 줄마다 `key`와 `landed_at`만 뽑아 만든다(줄 전체를 타입으로 풀지 않는다. 풀리지 않는 줄은 건너뛴다). 줄 전체를 읽는 `read_archive(repo)`는 `status`와 `merge`가 지표를 계산할 때 잠금 밖에서만 부른다.

@@ -102,6 +102,13 @@ pub fn show(git: &GitCli, sha: &Sha) -> Known<Option<String>> {
 }
 
 /// `[approval]`에 적을 만한 것: 손으로 돌리는 워크플로, 패키지 스크립트, 배포 스크립트의 이름에서 찾는다.
+/// 배포·공개에 쓰는 이름인가(`deploy`·`release`·`publish`·`rollback`이 낱말로 있다).
+pub fn outward(name: &str) -> bool {
+    let name = name.to_lowercase();
+    name.split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|w| ["deploy", "release", "publish", "rollback"].contains(&w))
+}
+
 fn candidates(root: &Path) -> Vec<String> {
     let names = |dir: &str| -> Vec<String> {
         let entries = std::fs::read_dir(root.join(dir)).into_iter().flatten();
@@ -109,12 +116,6 @@ fn candidates(root: &Path) -> Vec<String> {
             .flatten()
             .filter_map(|e| e.file_name().into_string().ok())
             .collect()
-    };
-    let outward = |name: &str| {
-        let name = name.to_lowercase();
-        let word = |w: &&str| ["deploy", "release", "publish", "rollback"].contains(w);
-        name.split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|w| word(&w))
     };
     let mut out: Vec<String> = Vec::new();
     for file in names(".github/workflows").iter().filter(|n| outward(n)) {

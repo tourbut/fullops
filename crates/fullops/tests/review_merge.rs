@@ -2292,7 +2292,7 @@ impl World {
         self.commit(
             "lead",
             ".fullops/fullops.toml",
-            &format!("{text}\n[review]\nauto = true\n"),
+            &text.replace("auto = false", "auto = true"),
         );
         self.git("lead", &["push", "-q", "origin", "main"]);
     }
@@ -2598,4 +2598,223 @@ fn a_heavy_merge_runs_behind_and_tells_the_lead_once() {
         !w.cli(&["merge", "--status"]).stdout.contains("진행 중")
     });
     assert!(sent() <= 2 && w.git("lead", &["status", "--porcelain"]).is_empty());
+}
+
+// 단순한 완료의 자동 병합과 완료 기록
+
+const BRIEF: &str = "# 과제\n\n## 해야 할 일\n\n- [x] 코드를 고친다\n";
+
+impl World {
+    fn auto_merge(&self) {
+        let path = self.lead().join(".fullops/fullops.toml");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let text = format!("{text}\n[integration]\nauto_merge_on_accept = true\n");
+        self.commit("lead", ".fullops/fullops.toml", &text);
+        self.git("lead", &["push", "-q", "origin", "main"]);
+    }
+
+    /// 지시서까지 커밋한 과제의 완료 보고.
+    fn briefed(&mut self, key: &str, brief: &str, files: &[(&str, usize)]) -> Sha {
+        self.git("dev", &["checkout", "-q", "--detach", "main"]);
+        let path = format!(".fullops/tasks/{key}/dev.r1.md");
+        self.commit("dev", &path, &format!("{brief}\n과제 키 {key}\n"));
+        self.on(key, files)
+    }
+
+    fn wait(&self) -> fullops_testkit::Run {
+        let lead = [("ORCA_AGENT_SESSION_ID", "lead-session")];
+        let args = ["wait", "--run", "run_1", "--take", "--no-wait"];
+        self.sb.fullops(&self.lead(), &args, &lead, b"")
+    }
+
+    fn until(&self, what: &str, done: impl Fn(&State) -> bool) {
+        let from = std::time::Instant::now();
+        while !done(&self.state()) {
+            assert!(from.elapsed().as_secs() < 90, "{what}을 기다리다 끝났다");
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+    }
+}
+
+/// 조건이 모두 맞는 보고는 받은 순서대로 한 작업에서 병합된다. 실패한 것은 빠지고, lead가 알고, 되풀이하지 않는다.
+#[test]
+fn simple_reports_merge_in_order_and_a_failure_reaches_the_lead() {
+    let mut w = World::new();
+    w.no_terminals();
+    w.commit(
+        "lead",
+        "tools/check.py",
+        "import os,sys\nsys.exit(os.path.exists('src/bad.py'))\n",
+    );
+    let lint = r#"{"schema_version":1,"commands":[{"name":"check","run":["python","tools/check.py"]}],"exclude":[],"rules":[]}"#;
+    w.commit("lead", ".fullops/config/lint.json", lint);
+    w.auto_merge();
+    let a = w.briefed("A-1", BRIEF, &[("src/a.py", 3)]);
+    let bad = w.briefed("A-2", BRIEF, &[("src/bad.py", 3)]);
+    let c = w.briefed("A-3", BRIEF, &[("src/c.py", 3)]);
+    expect(
+        &w.wait(),
+        0,
+        &["뒤에서 병합한다: A-1, A-2, A-3", "처리할 메시지가 없다"],
+    );
+    w.until("자동 병합", |s| {
+        let left: Vec<_> = s.pending().collect();
+        left.len() == 1 && !left[0].merging(fullops_store::now())
+    });
+    assert!(w.contains(a.as_str(), "origin/main") && w.contains(c.as_str(), "origin/main"));
+    assert!(!w.contains(bad.as_str(), "origin/main"));
+    let log = subjects(&w, "lead");
+    let at = |key: &str| log.iter().position(|s| s.ends_with(key)).unwrap();
+    assert!(at("병합 기록 A-3") < at("병합 기록 A-1"), "{log:?}");
+    w.until("알림", |_| {
+        let sent = w.sb.orca_calls().into_iter().map(|c| c.to_string());
+        sent.filter(|c| c.contains("merge_ready"))
+            .any(|c| c.contains("A-2: 검사 실패"))
+    });
+    // 다음 `wait`는 그 보고를 lead에게 주고 다시 병합하지 않는다
+    expect(
+        &w.wait(),
+        0,
+        &[
+            "A-2: 자동 병합하지 않습니다(앞서 한 자동 병합이",
+            "`fullops merge A-2`",
+        ],
+    );
+    assert_eq!(w.archive().len(), 2);
+}
+
+/// 조건이 하나라도 빠지면 병합하지 않고 까닭과 함께 lead에게 준다.
+#[test]
+fn a_report_missing_any_condition_waits_for_the_lead() {
+    let mut w = World::new();
+    w.auto_review();
+    // 켜지 않은 레포에서는 아무것도 하지 않는다. 리뷰가 필요한 것은 병합을 불러 보기 전에 리뷰로 보낸다
+    w.briefed("L-1", BRIEF, &[("src/l.py", 500)]);
+    expect(&w.wait(), 0, &["`fullops review snapshot L-1`"]);
+    let small = w.briefed("S-1", BRIEF, &[("src/s.py", 3)]);
+    expect(&w.wait(), 0, &["`fullops merge S-1`"]);
+    assert_eq!(w.state().pending().count(), 2);
+    w.edit(|s| s.completions.clear());
+
+    w.auto_merge();
+    let deploy = format!("{BRIEF}\n### 운영 배포 작업\n\n서버에 올린다\n");
+    let publish = format!("{BRIEF}\n끝나면 `gh release create v1`을 부른다\n");
+    w.briefed("N-1", &deploy, &[("src/n1.py", 3)]);
+    w.briefed("N-2", &publish, &[("src/n2.py", 3)]);
+    w.briefed("N-3", BRIEF, &[("scripts/deploy.py", 3)]);
+    w.task("N-4", &[("src/n4.py", 3)]);
+    w.briefed("N-5", BRIEF, &[("src/n5.py", 3)]);
+    w.briefed("N-6", BRIEF, &[("src/n6.py", 3)]);
+    w.briefed("N-7", BRIEF, &[("src/n7.py", 3)]);
+    w.running("N-7");
+    w.briefed("N-8", BRIEF, &[("src/n8.py", 500)]);
+    let question = ["decision", "add", "--key", "N-5", "--question", "합칠까?"];
+    expect(&w.cli(&question), 0, &[]);
+    w.edit(|s| {
+        let of = |d: &&mut Dispatch| d.key.as_str() == "N-6";
+        let found = s.dispatches.iter_mut().find(of).unwrap();
+        found.reported.as_mut().unwrap().lint_head = None;
+    });
+    let run = w.wait();
+    expect(
+        &run,
+        0,
+        &[
+            "N-1: 자동 병합하지 않습니다(지시서에 운영 배포",
+            "N-2: 자동 병합하지 않습니다(지시서에 승인이 필요한 명령",
+            "N-3: 자동 병합하지 않습니다(배포·공개",
+            "N-4: 자동 병합하지 않습니다(지시서를 찾지 못해",
+            "N-5: 자동 병합하지 않습니다(답을 기다리는 결정",
+            "N-6: 자동 병합하지 않습니다(그 SHA를 덮는 lint",
+            "N-7: 자동 병합하지 않습니다(그 과제의 배정이",
+            "N-8: 리뷰가 필요해 모아 두었습니다",
+        ],
+    );
+    assert!(!run.stdout.contains("뒤에서 병합한다"), "{}", run.stdout);
+    assert_eq!(w.state().pending().count(), 7);
+    // 보류한 보고와 레포 전체 보류
+    let hold = ["--reason", "r", "--owner", "lead", "--resume", "나중"];
+    w.edit(|s| s.completions.clear());
+    w.briefed("H-1", BRIEF, &[("src/h1.py", 3)]);
+    expect(&w.cli(&[&["hold", "--all"][..], &hold].concat()), 0, &[]);
+    w.briefed("H-2", BRIEF, &[("src/h2.py", 3)]);
+    expect(&w.wait(), 0, &["병합 보류 중(r)"]);
+    assert!(!w.contains(small.as_str(), "main"));
+    assert_eq!(
+        w.git("lead", &["log", "--oneline", "--grep", "병합 기록"]),
+        ""
+    );
+}
+
+/// `fullops merge`를 거치지 않은 병합도 완료 기록에 한 줄이 남는다. 적은 리뷰는 독립 리뷰를 대신하지 않는다.
+#[test]
+fn merges_outside_the_gate_leave_a_record() {
+    let mut w = World::new();
+    w.auto_review();
+    // 날것 git으로 넣었다: 종료 hook이 남긴다
+    let raw = w.task("R-1", &[("src/r.py", 3)]);
+    w.git("lead", &["merge", "-q", "--no-edit", raw.as_str()]);
+    w.git("lead", &["push", "-q", "origin", "main"]);
+    w.hook("lead", "SessionStart", json!({ "source": "startup" }));
+    w.hook("lead", "Stop", json!({ "stop_hook_active": false }));
+    assert_eq!(w.archive().len(), 1, "{:?}", w.state().completions);
+
+    // squash로 넣은 PR: 보고한 SHA는 기본 브랜치에 없다
+    let big = w.task("P-1", &[("src/p.py", 500)]);
+    let note = [
+        "review",
+        "note",
+        "P-1",
+        "--by",
+        "pr",
+        "--text",
+        "PR에서 리뷰했고 통과",
+    ];
+    expect(&w.cli(&note), 0, &["대신하지 않습니다"]);
+    expect(&w.cli(&["merge", "P-1"]), 2, &["FullOps[M-04]"]);
+    let land = |sha: &str, more: &[&str]| {
+        w.cli(&[&["completion", "land", "P-1", "--sha", sha][..], more].concat())
+    };
+    expect(
+        &land(big.as_str(), &[]),
+        2,
+        &["FullOps[HD-02]", "기본 브랜치"],
+    );
+    w.git("lead", &["merge", "-q", "--squash", big.as_str()]);
+    w.git("lead", &["commit", "-q", "-m", "큰 변경 (#7)"]);
+    w.git("lead", &["push", "-q", "origin", "main"]);
+    let squash = w.git("lead", &["rev-parse", "HEAD"]);
+    expect(&land(&squash, &[]), 2, &["P-1가 없어"]);
+    expect(
+        &land(&squash, &["--reason", "PR #7"]),
+        0,
+        &["한 줄을 남겼습니다"],
+    );
+    expect(
+        &land(&squash, &["--reason", "PR #7"]),
+        0,
+        &["이미 적혀 있습니다"],
+    );
+    // 완료 보고가 없던 과제
+    let none = [
+        "completion",
+        "land",
+        "Q-1",
+        "--sha",
+        &squash,
+        "--reason",
+        "하위 에이전트가 했다",
+    ];
+    expect(&w.cli(&none), 0, &[]);
+    let lines = w.archive();
+    assert_eq!(lines.len(), 3);
+    assert_eq!(
+        (
+            &lines[1]["outside"],
+            &lines[1]["sha"],
+            &lines[1]["reviews"][0]["by"]
+        ),
+        (&json!(true), &json!(squash), &json!("pr"))
+    );
+    assert_eq!(w.state().pending().count(), 0);
 }

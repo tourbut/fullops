@@ -14,12 +14,14 @@ description: FullOps 레포에서 병합 전 독립 리뷰를 준비하거나 �
 `fullops merge <KEY>`가 병합 전에 스스로 판정한다. 미리 보려면 `fullops review need <KEY>`(또는 `--from <ref> --to <ref>`)를 쓴다. 기준 시점(merge-base 커밋)의 `fullops.toml`의 `[review]`를 읽으므로 작업 브랜치가 기준을 낮추지 못한다. 기본값은 코드 400줄 이상, 코드 파일 15개 이상, `always` 경로다.
 
 - `skip`: 리뷰하지 않는다. `merge`가 그대로 진행하고 판정 사유를 병합 기록 커밋에 남긴다.
-- `ask`: `merge`나 `review batch`가 결정을 열고(묶음에 한 번) 종료 코드 3으로 끝난다. 사용자에게 판정 사유, 예상 비용(별도 리뷰어 세션), 선택지(진행 / 생략)를 묻고 답을 `fullops decision answer <ID> --answer "<진행|생략>" --sha <SHA>`로 기록한다.
+- `ask`: `[review] auto = false`인 레포다. `merge`나 `review batch`가 결정을 열고(묶음에 한 번) 종료 코드 3으로 끝난다. 사용자에게 판정 사유, 예상 비용(별도 리뷰어 세션), 선택지(진행 / 생략)를 묻고 답을 `fullops decision answer <ID> --answer "<진행|생략>" --sha <SHA>`로 기록한다.
   - 진행: 아래 리뷰 절차를 따른다.
   - 생략: `fullops review waive <KEY> --decision <ID> --reason "<사용자 지시 요지>"`로 면제 기록을 남긴 뒤 `fullops merge <KEY>`를 다시 실행한다. 면제는 수락이 아니라 사용자 결정의 기록이다. lead가 스스로 면제를 정하지 않는다.
-- `review`: `[review].auto`가 참이면 묻지 않고 리뷰한다.
+- `review`: 기본값이다. 묻지 않고 리뷰한다.
 
 dev 모드 주 담당의 직접 작업도 같은 기준을 넘으면 다른 세션의 독립 리뷰나 면제 기록이 있어야 턴을 끝낼 수 있다.
+
+하위 에이전트나 PR에서 한 리뷰는 `fullops review note <KEY> --by subagent|pr --text "<어디서, 결론>"`으로 완료 기록에 남긴다. 필요한 독립 리뷰를 대신하지 않는다.
 
 ## 모아서 한 번에
 

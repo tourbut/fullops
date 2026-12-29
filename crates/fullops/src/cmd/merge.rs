@@ -3,6 +3,7 @@
 //! 여러 과제와 백그라운드 병합은 `merge/group.rs`가 한 번에 검사해 넣는다.
 //! 기록 커밋 없이 기본 브랜치에 들어와 있는 SHA(날것 `git merge`)는 push 전이면 M-04·M-05를 다시 판정한다.
 
+pub(super) mod auto;
 pub(super) mod group;
 
 use super::decision::{self, Ask};

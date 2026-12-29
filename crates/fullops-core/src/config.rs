@@ -208,7 +208,7 @@ impl RsiConfig {
 /// `[integration]`(이슈 #89). 생략하면 모두 꺼짐이다.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RawIntegration {
-    /// 참이면 lead의 `review check`가 수락 기록을 쓴 뒤 그 과제를 백그라운드로 병합한다.
+    /// 참이면 `wait`가 받은 단순한 완료 보고와 `review check`가 수락한 과제를 백그라운드로 병합한다.
     #[serde(default)]
     pub auto_merge_on_accept: bool,
     /// 병합 검사를 돌리는 통합 워크트리에 의존성을 까는 명령(셸 없이 실행한다). 만들 때와 의존성 파일이 바뀐 때 돈다.

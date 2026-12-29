@@ -507,6 +507,13 @@ pub fn after_output(facts: &mut RealFacts, effects: &[Effect], errors: &mut Vec<
         for write in &writes {
             apply(facts, state, write, now);
         }
+        // 날것 git이나 PR로 들어간 과제도 완료 기록을 남긴다. `merge`와 `settle`만 남기면 그 둘을 부르지 않는 레포에서 빠진다
+        if writes
+            .iter()
+            .any(|w| matches!(w, Write::Landed(_) | Write::Settled(..)))
+        {
+            crate::cmd::archive_done(&facts.repo, state);
+        }
     });
     if let Err(e) = written {
         errors.push(kind(&e));
