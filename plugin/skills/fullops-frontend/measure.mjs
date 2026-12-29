@@ -3,13 +3,21 @@
 // 도구가 없으면 숫자를 만들지 않고 `못 잼` 줄을 낸 뒤 0으로 끝난다. 쓰는 법은 compare.md에 있다.
 import { execFileSync } from 'node:child_process'
 import { randomInt } from 'node:crypto'
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
-const SIZES = [[390, 844], [1280, 800]]
+const HEIGHT = { 390: 844, 1280: 800, 1920: 1080 }
+// 쓰는 기기마다 재는 폭과 눈으로 볼 것. 1280은 흔한 PC 화면 가운데 가장 좁고 1920은 가장 흔하다
+const DEVICES = {
+  'PC 전용': [[1280, 1920], '넓은 폭의 활용, 표와 많은 정보, 마우스와 키보드로 쓰기. 휴대폰 배치는 만들지 않는다'],
+  'PC와 모바일': [[390, 1280], '두 폭에서 같은 일을 끝까지 할 수 있는가'],
+  '모바일 전용': [[390, 1280], '한 손으로 닿는 자리의 주된 단추, 누르는 크기, 화면 키보드에 가리는 입력칸'],
+}
+const KEYBOARD = 336 // shortcut: 휴대폰 화면 키보드의 높이를 하나로 어림한다. 기기마다 다르면 실제 기기에서 본다
+const LOOSE = ['overflow', 'clipped', 'contrast', 'axe', 'zoomed'] // 모바일 전용 화면은 PC 폭에서 이것만 본다
 const SHOT_HEIGHT = 1600 // shortcut: 위에서 이만큼만 찍는다(숫자는 쪽 전체). 아래쪽이 바뀌었으면 URL에 `#앵커`를 붙인다
 const MAX_FIXES = 2
 const REF = '.fullops/docs/design-docs/reference'
@@ -24,18 +32,35 @@ export const METRICS = [
   ['targets', '작고 붙어 있는 누르는 영역', 0],
   ['cls', '화면 밀림(CLS)', 0.1],
   ['axe', '접근성 위반(axe)', 0],
+  ['zoomed', '200%로 확대하면 잘리는 글', 0],
+  ['covered', '화면 키보드에 가린 입력칸', 0],
+  ['touch', '44px보다 작은 누르는 영역', null],
   ['misaligned', '1~4px 어긋난 줄', null],
   ['offscale', 'var() 없이 바로 쓴 간격·글꼴', null],
 ]
 const INFO = [['sizes', '글자 크기 가짓수'], ['colors', '색 가짓수'], ['fonts', '글꼴 가짓수']]
 
-/** 한 화면의 전후를 견준다. 잴 수 없던 값(null)은 어느 쪽으로도 세지 않는다. */
-export function judge(before, after) {
+/** 한 화면의 전후를 견준다. 잴 수 없던 값(null)은 어느 쪽으로도 세지 않는다. `loose`면 크게 깨진 것만 본다. */
+export function judge(before, after, loose) {
   const known = v => typeof v === 'number'
-  const worse = METRICS.filter(([k, , limit]) =>
+  const metrics = METRICS.filter(([k]) => !loose || LOOSE.includes(k))
+  const worse = metrics.filter(([k, , limit]) =>
     before && known(before[k]) && known(after[k]) && after[k] > Math.max(before[k], k === 'cls' ? limit : 0))
-  const left = METRICS.filter(([k, , limit]) => limit !== null && known(after[k]) && after[k] > limit)
+  const left = metrics.filter(([k, , limit]) => limit !== null && known(after[k]) && after[k] > limit)
   return { worse: worse.map(m => m[0]), left: left.map(m => m[0]) }
+}
+
+/** `쓰는 기기` 표의 줄(`| 화면 | 쓰는 기기 | … |`). 화면은 `전체`나 URL 경로(끝의 `*`는 그 아래 전부)다. */
+export function deviceRows(text) {
+  return text.split('\n').map(line => line.trim().replace(/^\||\|$/g, '').split('|').map(cell => cell.trim().replace(/`/g, '')))
+    .filter(cells => cells.length > 1 && cells[1] in DEVICES).map(([screen, device]) => [screen, device])
+}
+
+/** 화면 하나의 값: 그 화면을 가리키는 가장 긴 줄, 없으면 `전체`. */
+export function deviceOf(rows, page) {
+  const path = page.split(/[?#]/)[0]
+  const own = rows.filter(([screen]) => (screen.endsWith('*') ? path.startsWith(screen.slice(0, -1)) : path === screen))
+  return (own.sort((a, b) => b[0].length - a[0].length)[0] ?? rows.find(([screen]) => screen === '전체'))?.[1]
 }
 
 /** 화면 파일의 글에서 var()를 거치지 않고 쓴 색과 간격·글꼴을 센다. 토큰을 정하는 줄(`--이름: 값`)은 뺀다. */
@@ -51,8 +76,18 @@ export function rawStyles(text) {
   return { colors: colors?.length ?? 0, raw, tokens }
 }
 
+/** 쪽 안에서 돈다. 키보드가 올라온 높이에서 입력칸마다 초점을 주고, 그 자리에 다른 것이 덮였거나 화면 밖이면 센다. */
+function coveredInputs() {
+  const typing = [...document.querySelectorAll('input:not([type=hidden],[type=checkbox],[type=radio],[type=button],[type=submit],[type=file],[type=range],[type=color]),textarea')]
+  return typing.filter(el => !el.disabled && el.checkVisibility({ visibilityProperty: true })).filter(el => {
+    el.focus()
+    const r = el.getBoundingClientRect(), top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+    return !(top && (top === el || el.contains(top)))
+  }).map(el => el.name || el.id || el.placeholder || el.type)
+}
+
 /** 쪽 안에서 돈다. 화면 하나의 숫자와 고칠 자리의 보기를 돌려준다. */
-function inspect() {
+function inspect(touching) {
   const vw = document.documentElement.clientWidth
   const all = [...document.body.querySelectorAll('*')].filter(el => !['SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT', 'BR'].includes(el.tagName))
   const css = new Map(), style = el => css.get(el) ?? css.set(el, getComputedStyle(el)).get(el)
@@ -163,6 +198,8 @@ function inspect() {
     return Math.hypot(Math.max(o.r.left - x, 0, x - o.r.right), Math.max(o.r.top - y, 0, y - o.r.bottom)) < 12
   })).map(({ el, r }) => [el, `${Math.round(r.width)}×${Math.round(r.height)}`])
 
+  const touch = buttons.filter(({ r }) => r.width < 44 || r.height < 44).map(({ el, r }) => [el, `${Math.round(r.width)}×${Math.round(r.height)}`])
+
   // 줄 맞춤: 이웃한 형제의 왼쪽(위아래로 쌓임)이나 위쪽(옆으로 놓임)이 1px 넘게 4px까지 어긋나고 가운데와 끝도 안 맞으면 센다
   const near = d => Math.abs(d) > 1 && Math.abs(d) <= 4
   const misaligned = shown.flatMap(el => {
@@ -177,7 +214,7 @@ function inspect() {
   const kinds = values => new Set(values).size
   return {
     numbers: {
-      overflow: count('넘침', overflow), clipped: count('잘림', clipped), contrast: count('대비', contrast), targets: count('누르는 영역', targets),
+      overflow: count('넘침', overflow), clipped: count('잘림', clipped), contrast: count('대비', contrast), targets: count('누르는 영역', targets), touch: touching ? count('44px 미만', touch) : null,
       misaligned: count('줄 맞춤', misaligned), cls: Math.round((window.__cls ?? 0) * 1000) / 1000, skipped,
       sizes: kinds(texts.map(([el]) => Math.round(parseFloat(style(el).fontSize) * 10))), fonts: kinds(texts.map(([el]) => style(el).fontFamily.split(',')[0])),
       colors: kinds([...texts.map(([el]) => style(el).color), ...shown.map(el => style(el).backgroundColor).filter(c => rgba(c)[3] > 0)]),
@@ -195,6 +232,35 @@ const read = path => (existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) 
 const write = (path, value) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, `${JSON.stringify(value, null, 1)}\n`) }
 const git = (...args) => { try { return execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1 << 28 }) } catch { return null } }
 class Unmeasured extends Error {}
+const pageOf = url => {
+  const { protocol, pathname, search, hash } = new URL(url)
+  // 파일로 연 쪽은 이 PC의 경로를 기록에 남기지 않는다
+  return (protocol === 'file:' ? `/${basename(pathname)}` : pathname) + search + hash
+}
+
+/** 쓰는 기기를 적는 문서들: 산출물 인덱스의 화면설계서(D04) 원천, 다음은 `DESIGN.md`. */
+function devices() {
+  const index = '.fullops/docs/deliverables/README.md'
+  const row = (existsSync(index) ? readFileSync(index, 'utf8') : '').split('\n').find(line => /^\|\s*D04\s*\|/.test(line)) ?? ''
+  const sources = [...[...row.matchAll(/`([^`\s]+)[^`]*`/g)].map(m => join('.fullops', m[1])), 'DESIGN.md']
+  const files = sources.filter(existsSync).flatMap(path => (statSync(path).isDirectory() ? readdirSync(path, { recursive: true }).map(f => join(path, f)).filter(f => f.endsWith('.md')).sort() : [path]))
+  const found = files.map(file => [file, deviceRows(readFileSync(file, 'utf8'))]).filter(([, rows]) => rows.length)
+  if (found.length > 1) say(`쓰는 기기가 여러 문서에 있다(${found.map(f => f[0]).join(', ')}). 앞의 것을 쓴다. 한 곳만 남긴다.`)
+  const home = found[0]?.[0] ?? (/\.md$/.test(sources[0]) ? sources[0] : join(sources[0], 'screens.md'))
+  return { rows: found[0]?.[1] ?? [], home: home.replaceAll('\\', '/') }
+}
+
+/** 값이 없을 때: 적을 자리와 모양, 정할 단서를 낸다. */
+function askDevice(home, page) {
+  const styled = (git('grep', '-lE', '--untracked', '@media[^{]*(max|min)-width|["\' ](sm|md):[a-z-]', '--', ...['svelte', 'css', 'scss', 'less', 'tsx', 'jsx', 'vue', 'html', 'tmpl'].map(ext => `*.${ext}`)) ?? '').split('\n').filter(f => f && !f.startsWith('.fullops/'))
+  say(`${page ? `${page}의 ` : ''}쓰는 기기가 적혀 있지 않다. 화면을 고치기 전에 ${home}에 먼저 적는다(새 문서면 머리글은 fullops doc stamp로 단다):
+| 화면 | 쓰는 기기 | 정한 이 | 근거 |
+|---|---|---|---|
+| 전체 | <${Object.keys(DEVICES).join(' 또는 ')}> | 에이전트 | <한 줄> |
+단서: ${styled.length ? `폭에 따라 달라지는 스타일이 있는 파일 ${styled.length}개(${styled.slice(0, 3).join(', ')})` : '폭에 따라 달라지는 스타일을 찾지 못했다'}. 제품 설명과 설계문서도 본다.
+근거가 있으면 정해 적고 계속한다. 근거가 없거나 서로 어긋날 때만 사람에게 한 번 묻고 정한 이를 사람으로 적는다. 답 없이 끝내면 완료 보고에 이 줄을 적는다:
+화면 견주기: 못 잼(쓰는 기기가 정해지지 않았다)`)
+}
 
 /** 레포의 Playwright로 연 브라우저와 axe 소스. 없는 것을 설치하지 않는다. */
 async function tools(from) {
@@ -208,14 +274,15 @@ async function tools(from) {
   return { browser, axe: load(['axe-core'])?.source }
 }
 
-async function shoot(pages, { from, setup, theme }, dir) {
+async function shoot(pages, { from, setup, theme }, dir, rows) {
   const { browser, axe } = await tools(from)
   const prepare = setup && (await import(pathToFileURL(resolve(setup)).href)).default
   rmSync(dir, { recursive: true, force: true })
   mkdirSync(dir, { recursive: true })
   const screens = []
   try {
-    for (const [name, url] of pages) for (const [width, height] of SIZES) {
+    for (const [name, url] of pages) for (const width of DEVICES[deviceOf(rows, pageOf(url))][0]) {
+      const device = deviceOf(rows, pageOf(url)), height = HEIGHT[width]
       const context = await browser.newContext({ viewport: { width, height }, colorScheme: theme, reducedMotion: 'reduce', locale: 'ko-KR', timezoneId: 'Asia/Seoul' })
       const page = await context.newPage()
       await page.addInitScript(() => new PerformanceObserver(list => { for (const e of list.getEntries()) if (!e.hadRecentInput) window.__cls = (window.__cls ?? 0) + e.value }).observe({ type: 'layout-shift', buffered: true }))
@@ -227,8 +294,8 @@ async function shoot(pages, { from, setup, theme }, dir) {
       const [tall, top] = await page.evaluate(() => [document.documentElement.scrollHeight, scrollY])
       const clip = { x: 0, y: Math.max(0, Math.min(top, tall - SHOT_HEIGHT)), width, height: Math.min(tall, SHOT_HEIGHT) }
       await page.screenshot({ path: join(dir, `${name}-${width}.png`), fullPage: true, clip, animations: 'disabled' })
-      const { numbers, examples } = await page.evaluate(inspect)
-      numbers.axe = null
+      const { numbers, examples } = await page.evaluate(inspect, device === '모바일 전용' && width === 390)
+      Object.assign(numbers, { axe: null, zoomed: null, covered: null })
       if (axe) {
         await page.evaluate(axe)
         // 대비와 누르는 영역은 위에서 세었다
@@ -236,9 +303,20 @@ async function shoot(pages, { from, setup, theme }, dir) {
         numbers.axe = found.reduce((sum, [, n]) => sum + n, 0)
         for (const [id, , at] of found.slice(0, 3)) examples.push(`axe ${id}: ${at}`)
       }
-      const { protocol, pathname, search, hash } = new URL(url)
-      // 파일로 연 쪽은 이 PC의 경로를 기록에 남기지 않는다
-      screens.push({ page: (protocol === 'file:' ? `/${basename(pathname)}` : pathname) + search + hash, name, width, theme, numbers, examples })
+      if (width === 1280) {
+        // 200% 확대는 폭과 높이가 반인 창과 같다
+        await page.setViewportSize({ width: width / 2, height: height / 2 })
+        const zoomed = await page.evaluate(inspect)
+        numbers.zoomed = zoomed.numbers.clipped
+        examples.push(...zoomed.examples.filter(line => line.startsWith('잘림')).map(line => `200% 확대 ${line}`))
+      }
+      if (device === '모바일 전용' && width === 390) {
+        await page.setViewportSize({ width, height: height - KEYBOARD })
+        const covered = await page.evaluate(coveredInputs)
+        numbers.covered = covered.length
+        examples.push(...covered.slice(0, 3).map(name => `키보드에 가림: ${name}`))
+      }
+      screens.push({ page: pageOf(url), name, width, theme, device, ...(device === '모바일 전용' && width === 1280 && { loose: true }), numbers, examples })
       await context.close()
     }
     const shots = { conditions: { browser: browser.version(), theme, from, setup: setup ?? null }, pages, head: git('rev-parse', 'HEAD')?.trim() ?? null, screens }
@@ -264,39 +342,43 @@ function report(key, qa, raw, before, after, base) {
   const [oldSource, newSource] = sourceCounts(base)
   const same = before && before.conditions.browser === after.conditions.browser
   if (before && !same) say(`전후의 브라우저가 달라 견주지 않는다(${before.conditions.browser} / ${after.conditions.browser}). 전을 다시 찍는다.`)
-  const pair = shot => (same ? before.screens.find(b => b.name === shot.name && b.width === shot.width && b.page === shot.page && b.theme === shot.theme) : undefined)
+  const pair = shot => (same ? before.screens.find(b => b.name === shot.name && b.width === shot.width && b.page === shot.page && b.theme === shot.theme && b.device === shot.device) : undefined)
+  const moved = after.screens.find(shot => before?.screens.some(b => b.page === shot.page && b.device !== shot.device))
+  if (moved) say(`${moved.page}의 쓰는 기기 값이 전을 잴 때와 다르다. 기준 커밋을 띄워 전을 다시 찍는다.`)
   const screens = after.screens.map(shot => {
     const old = pair(shot)
-    return { page: shot.page, name: shot.name, width: shot.width, theme: shot.theme, before: old ? { ...old.numbers, ...oldSource } : null, after: { ...shot.numbers, ...newSource } }
+    return { page: shot.page, name: shot.name, width: shot.width, theme: shot.theme, device: shot.device, ...(shot.loose && { loose: true }), before: old ? { ...old.numbers, ...oldSource } : null, after: { ...shot.numbers, ...newSource } }
   })
   const path = join(qa, 'ui.json'), last = read(path)
   const round = last?.base === base ? last.round + 1 : 0
   write(path, { v: 1, key, round, base, browser: after.conditions.browser, screens })
   const main = after.screens[0].name
-  for (const [width] of SIZES) for (const side of ['before', 'after']) {
+  const widths = screens.filter(s => s.name === main).map(s => s.width)
+  for (const width of widths) for (const side of ['before', 'after']) {
     const from = join(raw, side, `${main}-${width}.png`), to = join(qa, `${main}-${width}-${side}.png`)
     if (side === 'after' || screens.some(s => s.name === main && s.width === width && s.before)) copyFileSync(from, to)
     else rmSync(to, { force: true })
   }
 
   const ref = read(join(REF, 'shots.json'))
+  const models = ref && [...new Set(ref.screens.map(s => s.width))]
   const cell = v => (typeof v === 'number' ? String(v) : '못 잼')
-  say(`| 항목(기준) | ${screens.map(s => `${s.name} ${s.width}`).join(' | ')} |${ref ? ` 기준 화면 ${SIZES.map(s => s[0]).join('/')} |` : ''}`)
+  say(`| 항목(기준) | ${screens.map(s => `${s.name} ${s.width}${s.loose ? '(크게 깨진 것만)' : ''}`).join(' | ')} |${ref ? ` 기준 화면 ${models.join('/')} |` : ''}`)
   say(`|---|${'---|'.repeat(screens.length + (ref ? 1 : 0))}`)
   const quiet = { '모두 0': [], '못 잼': [] }
   for (const [k, label, limit] of [...METRICS, ...INFO]) {
     const values = screens.flatMap(s => [s.before?.[k] ?? s.after[k], s.after[k]])
     const fold = values.every(v => v === 0) ? '모두 0' : values.every(v => typeof v !== 'number') ? '못 잼' : null
     if (fold) { quiet[fold].push(label); continue }
-    const cells = screens.map(s => `${s.before ? `${cell(s.before[k])} → ` : ''}${cell(s.after[k])}${judge(s.before, s.after).worse.includes(k) ? ' 나빠짐' : ''}`)
+    const cells = screens.map(s => `${s.before ? `${cell(s.before[k])} → ` : ''}${cell(s.after[k])}${judge(s.before, s.after, s.loose).worse.includes(k) ? ' 나빠짐' : ''}`)
     const bar = limit === undefined ? '참고' : limit === null ? '늘지 않음' : `${limit} 이하`
-    const model = ref && SIZES.map(([w]) => { const v = ref.screens.find(s => s.width === w)?.numbers[k]; return v === undefined ? '-' : cell(v) }).join('/')
+    const model = ref && models.map(w => { const v = ref.screens.find(s => s.width === w)?.numbers[k]; return v === undefined ? '-' : cell(v) }).join('/')
     say(`| ${label}(${bar}) | ${cells.join(' | ')} |${ref ? ` ${model} |` : ''}`)
   }
   say('')
   for (const [what, labels] of Object.entries(quiet)) if (labels.length) say(`${what}: ${labels.join(', ')}`)
 
-  const verdicts = screens.map(s => judge(s.before, s.after))
+  const verdicts = screens.map(s => judge(s.before, s.after, s.loose))
   const worse = [...new Set(verdicts.flatMap(v => v.worse))], left = [...new Set(verdicts.flatMap(v => v.left))]
   const label = keys => keys.map(k => METRICS.find(m => m[0] === k)[1]).join(', ')
   const done = !worse.length && !left.length, stop = done || round >= MAX_FIXES
@@ -309,22 +391,23 @@ function report(key, qa, raw, before, after, base) {
   if (stop) {
     const verdict = done ? '통과' : [worse.length && `나빠짐 ${label(worse)}(<까닭>)`, left.length && `남음 ${label(left)}(<까닭>)`].filter(Boolean).join(', ')
     say(`\n완료 보고에 적을 줄:\n화면 견주기: ${verdict}, 고친 횟수 ${round}, 기록 qa/ui.json`)
-    say(`qa/report.md에 붙일 그림:\n${SIZES.flatMap(([w]) => ['before', 'after'].map(side => `${main}-${w}-${side}.png`)).filter(f => existsSync(join(qa, f))).map(f => `![${f}](${f})`).join(' ')}`)
+    say(`qa/report.md에 붙일 그림:\n${widths.flatMap(w => ['before', 'after'].map(side => `${main}-${w}-${side}.png`)).filter(f => existsSync(join(qa, f))).map(f => `![${f}](${f})`).join(' ')}`)
   }
 }
 
 function blind(qa, raw) {
-  const main = read(join(qa, 'ui.json'))?.screens.find(s => s.before)?.name
+  const screens = read(join(qa, 'ui.json'))?.screens.filter(s => s.before) ?? [], main = screens[0]?.name
+  const widths = screens.filter(s => s.name === main).map(s => s.width)
   const file = (side, width) => join(qa, `${main}-${width}-${side}.png`)
-  if (!main || !SIZES.every(([w]) => existsSync(file('before', w)) && existsSync(file('after', w)))) fail('전후 그림이 함께 있어야 한다(before와 after를 먼저 찍는다)')
+  if (!main || !widths.every(w => existsSync(file('before', w)) && existsSync(file('after', w)))) fail('전후 그림이 함께 있어야 한다(before와 after를 먼저 찍는다)')
   const sides = randomInt(2) ? { A: 'before', B: 'after' } : { A: 'after', B: 'before' }
   const dir = join(raw, 'blind')
   rmSync(dir, { recursive: true, force: true })
   mkdirSync(dir, { recursive: true })
-  for (const [mark, side] of Object.entries(sides)) for (const [width] of SIZES) copyFileSync(file(side, width), join(dir, `${mark}-${width}.png`))
+  for (const [mark, side] of Object.entries(sides)) for (const width of widths) copyFileSync(file(side, width), join(dir, `${mark}-${width}.png`))
   write(join(raw, 'blind-key.json'), sides) // 보는 이에게 이 파일의 자리를 알리지 않는다
-  say(`Purpose: review. read only. 같은 화면의 시안 A와 B를 견준다. 아래 그림 넷만 열고 다른 파일은 열지 않는다. 어느 쪽이 새것인지는 알려 주지 않는다.
-${['A', 'B'].flatMap(mark => SIZES.map(([w]) => `- ${resolve(dir, `${mark}-${w}.png`)}`)).join('\n')}
+  say(`Purpose: review. read only. 같은 화면의 시안 A와 B를 견준다. 아래 그림만 열고 다른 파일은 열지 않는다. 어느 쪽이 새것인지는 알려 주지 않는다.
+${['A', 'B'].flatMap(mark => widths.map(w => `- ${resolve(dir, `${mark}-${w}.png`)}`)).join('\n')}
 질문마다 A, B, 같음 가운데 하나를 고르고 까닭을 화면의 자리로 한 줄씩 적는다.
 1. 먼저 눈에 들어오는 것이 분명한가 2. 여백과 크기에 리듬이 있는가 3. 흔한 틀 같지 않은가 4. 제품의 분위기와 맞는가
 마지막 줄은 \`고름: A\`, \`고름: B\`, \`고름: same\` 가운데 하나다.`)
@@ -357,11 +440,16 @@ async function main() {
   const before = command === 'after' ? read(join(raw, 'before', 'shots.json')) : null
   const given = args.map(arg => /^([\w-]+)=(.+)$/.exec(arg)?.slice(1) ?? fail(`<이름>=<URL> 꼴이 아니다: ${arg}`))
   const pages = given.length ? given : before?.pages // 후는 전과 같은 쪽과 조건이 기본이다
-  if (!pages) fail(USAGE)
+  if (!pages && command !== 'before') fail(USAGE)
+  const { rows, home } = devices()
+  const unknown = (pages ?? [['', 'http://x/']]).find(([, url]) => !deviceOf(rows, pageOf(url)))
+  if (unknown) return askDevice(home, rows.length && pages ? pageOf(unknown[1]) : '')
+  if (command === 'before') for (const device of new Set((pages ?? [['', 'http://x/']]).map(([, url]) => deviceOf(rows, pageOf(url))))) say(`쓰는 기기: ${device}(${home}). 폭 ${DEVICES[device][0].join(', ')}. 눈으로 볼 것: ${DEVICES[device][1]}`)
+  if (!pages) return
   const was = before?.conditions ?? {}
   const conditions = { from: opt.from ?? was.from ?? '.', setup: opt.setup ?? was.setup ?? undefined, theme: opt.theme ?? was.theme ?? 'light' }
   try {
-    const shots = await shoot(pages, conditions, command === 'ref' ? REF : join(raw, command))
+    const shots = await shoot(pages, conditions, command === 'ref' ? REF : join(raw, command), rows)
     if (command === 'after') report(opt.task, qa, raw, before, shots, opt.base ?? before?.head ?? null)
     else say(`찍고 쟀다: ${shots.screens.map(s => `${s.name}-${s.width}`).join(', ')}`)
   } catch (error) {

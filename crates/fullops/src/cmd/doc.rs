@@ -25,11 +25,11 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     }
 }
 
-fn read_lossy(path: &Path) -> std::io::Result<String> {
+pub(super) fn read_lossy(path: &Path) -> std::io::Result<String> {
     Ok(String::from_utf8_lossy(&std::fs::read(path)?).into_owned())
 }
 
-fn index_rows(repo: &Repo) -> Option<Vec<DeliverableRow>> {
+pub(super) fn index_rows(repo: &Repo) -> Option<Vec<DeliverableRow>> {
     let text = read_lossy(&repo.root.join(INDEX)).ok()?;
     Some(rules::parse_deliverable_index(&text))
 }
@@ -48,7 +48,7 @@ fn markdown_under(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 /// 인덱스의 원천 경로가 파일이면 그 파일, 폴더면 그 안의 Markdown 파일들이다.
-fn source_files(repo: &Repo, source: &str) -> Vec<PathBuf> {
+pub(super) fn source_files(repo: &Repo, source: &str) -> Vec<PathBuf> {
     let path = repo.root.join(source);
     let mut files = Vec::new();
     if path.is_dir() {

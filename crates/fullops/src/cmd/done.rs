@@ -99,6 +99,34 @@ fn compare_gap(report: &[&str], template: &[&str], recorded: bool) -> Option<&'s
     }
 }
 
+/// 화면설계서(D04)나 `DESIGN.md`에 레포 전체의 `쓰는 기기` 값이 있는가. 읽는 꼴은 `measure.mjs`와 같다.
+fn device_written(repo: &Repo) -> bool {
+    let rows = super::doc::index_rows(repo).unwrap_or_default();
+    let mut sources: Vec<String> = rows
+        .into_iter()
+        .filter(|row| row.id == "D04")
+        .flat_map(|row| row.sources)
+        .collect();
+    sources.push("DESIGN.md".into());
+    let files = sources
+        .iter()
+        .flat_map(|source| super::doc::source_files(repo, source));
+    files
+        .filter_map(|file| super::doc::read_lossy(&file).ok())
+        .any(|text| text.lines().any(is_device_default))
+}
+
+/// `| 전체 | <값> | … |` 줄인가.
+fn is_device_default(line: &str) -> bool {
+    let mut cells = line
+        .trim()
+        .trim_start_matches('|')
+        .split('|')
+        .map(str::trim);
+    cells.next() == Some("전체")
+        && ["PC 전용", "PC와 모바일", "모바일 전용"].contains(&cells.next().unwrap_or_default())
+}
+
 /// `HEAD` 커밋의 제목이 `fullops: 완료 기록 <KEY> (<R>)`이면 그 키와 역할.
 /// 최근 `depth`개 커밋 가운데 가장 새 완료 기록 커밋의 과제와 역할.
 fn logged(repo: &Repo, depth: u32) -> Option<(TaskKey, RoleId)> {
@@ -393,6 +421,11 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                 if ui_lines >= BIG_UI_LINES {
                     let record = layout::qa_report(&key).replace("report.md", "ui.json");
                     let recorded = repo.root.join(record).is_file();
+                    if !device_written(repo) {
+                        ctx.note(&format!(
+                            "화면 파일을 {ui_lines}줄 바꿨는데 화면설계서(D04)에 레포 전체의 `쓰는 기기` 값이 없다. `fullops-frontend`의 `compare.md`대로 적는다."
+                        ));
+                    }
                     if let Some(gap) = compare_gap(&report_lines(&text), &template, recorded) {
                         ctx.note(&format!(
                             "화면 파일을 {ui_lines}줄 바꿨는데 {gap}. `fullops-frontend`의 `compare.md`대로 전후를 재거나 `화면 견주기: 못 잼(<까닭>)`을 적는다."
@@ -607,7 +640,14 @@ fn written_inboxes(repo: &Repo, config: &Config, role: &RoleId) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{HANDOVER_TEMPLATE, compare_gap, open_items, report_lines};
+    use super::{HANDOVER_TEMPLATE, compare_gap, is_device_default, open_items, report_lines};
+
+    #[test]
+    fn a_device_default_is_the_whole_repo_row_with_a_known_value() {
+        assert!(is_device_default("| 전체 | PC 전용 | 에이전트 | 까닭 |"));
+        assert!(!is_device_default("| `/admin` | PC 전용 | 사람 | 까닭 |"));
+        assert!(!is_device_default("| 전체 | <PC 전용 또는 모바일 전용> |"));
+    }
 
     #[test]
     fn a_big_screen_change_wants_a_filled_compare_line_and_its_record() {
