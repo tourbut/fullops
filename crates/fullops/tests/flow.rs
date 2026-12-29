@@ -1184,16 +1184,20 @@ fn done_without_hooks_reaches_the_lead_with_a_sha() {
             .into(),
         ..Setup::default()
     });
-    // 세션 핸들이 dispatch의 터미널과 같은 worker
-    steps(
+    // 세션 핸들이 dispatch의 터미널과 같은 worker. 묻지 않고 정한 것은 보고 본문에 모인다
+    let sent = steps(
         &mut d,
         &format!(
-            "{DISPATCH}[[step]]\nact = \"file\"\nwho = \"dev\"\npath = \"src/a.py\"\ncontent = \"print(1)\\n\"\n{}\
+            "{DISPATCH}[[step]]\nact = \"runs_fullops\"\nwho = \"dev\"\nraw = true\nargs = [\"decision\", \"add\", \"--key\", \"A-1\", \"--question\", \"정렬\", \"--chose\", \"최신순\", \"--why\", \"목록이 짧다\", \"--undo\", \"정렬 값 하나\"]\nexpect = {{ verdict = \"pass\" }}\n\
+             [[step]]\nact = \"file\"\nwho = \"dev\"\npath = \"src/a.py\"\ncontent = \"print(1)\\n\"\n{}\
              [[step]]\nact = \"runs_fullops\"\nwho = \"dev\"\nraw = true\nargs = [\"done\", \"--no-checks\", \"시험\", \"--followup\", \"qa: 독립 QA\"]\nexpect = {{ verdict = \"pass\" }}\n",
             report("dev")
         ),
     );
+    let picked = " | 묻지 않고 정한 것: 정렬 → 최신순 (까닭: 목록이 짧다, 되돌리기: 정렬 값 하나)";
+    assert!(sent.last().unwrap().output.contains(picked));
     let st = state(&d.sb);
+    assert_eq!(st["decisions"], json!([]), "사람의 결정으로 적지 않는다");
     let reported = &st["dispatches"][0]["reported"];
     assert_eq!(
         (reported["sha"].clone(), reported["branch"].clone()),

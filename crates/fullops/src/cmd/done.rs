@@ -531,6 +531,21 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             body
         }
     };
+    // 이번 배정에서 묻지 않고 정한 것을 모아 한 번 알린다
+    let since = target.as_ref().map_or(0, |d| d.started_at);
+    let choices = state.choices.iter();
+    let choices = choices.filter(|c| c.key == key && c.at >= since);
+    let choices: Vec<String> = choices.map(super::decision::chosen).collect();
+    let mut body = body;
+    if !choices.is_empty() {
+        body.push_str(&format!(" | 묻지 않고 정한 것: {}", choices.join("; ")));
+        if direct {
+            ctx.note(&format!(
+                "묻지 않고 정한 것을 사용자에게 알린다: {}",
+                choices.join("; ")
+            ));
+        }
+    }
     let human = match (&moved, direct) {
         (Some(old), _) => format!("완료 기록 SHA를 옮겼다: {key} ({} → {sha})", old.short(12)),
         (None, true) => format!("완료를 기록했다: {key} ({sha})"),

@@ -86,9 +86,28 @@ pub struct State {
     /// 역할 없이 작업한 체크아웃의 검사 통과. 완료 보고도 리뷰 기록도 아니다.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lint_passes: Vec<DirectPass>,
+    /// 에이전트가 묻지 않고 정한 것. 사람의 결정(`decisions`)과 섞지 않는다: 승인을 찾는 코드는 여기를 보지 않는다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<Choice>,
     #[serde(flatten)]
     pub extra: Extra,
 }
+
+/// `choices[]`의 한 줄.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Choice {
+    pub key: TaskKey,
+    pub question: String,
+    pub picked: String,
+    pub why: String,
+    pub undo: String,
+    pub at: i64,
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+
+/// 남기는 `choices`의 수.
+const CHOICES: usize = 200;
 
 /// `lint_passes[]`의 한 줄: 무엇을 어느 기준에서 검사해 통과했는가.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,6 +126,12 @@ pub struct DirectPass {
 const LINT_PASSES: usize = 100;
 
 impl State {
+    pub fn add_choice(&mut self, choice: Choice) {
+        self.choices.push(choice);
+        let over = self.choices.len().saturating_sub(CHOICES);
+        self.choices.drain(..over);
+    }
+
     /// 통과를 적는다. 같은 브랜치(분리된 HEAD면 같은 커밋)의 앞 줄은 바꾼다: 병합된 것에 가까운 마지막 통과만 뜻이 있다.
     pub fn add_lint_pass(&mut self, pass: DirectPass) {
         let same = |p: &DirectPass| match &pass.branch {
@@ -140,6 +165,7 @@ impl Default for State {
             next_decision: 1,
             merge_gate: None,
             lint_passes: Vec::new(),
+            choices: Vec::new(),
             extra: Extra::new(),
         }
     }

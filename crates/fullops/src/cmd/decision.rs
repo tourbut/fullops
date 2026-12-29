@@ -3,8 +3,8 @@
 use super::hold::{commit, load_state, refused, task_key, value};
 use crate::cli::{CliError, Ctx, EXIT_OK};
 use fullops_core::model::{
-    Config, Decision, DecisionId, DecisionStatus, Dialect, OrcaMessage, Origin, SessionId, Sha,
-    State, TaskKey, Turn, TurnKind,
+    Choice, Config, Decision, DecisionId, DecisionStatus, Dialect, OrcaMessage, Origin, SessionId,
+    Sha, State, TaskKey, Turn, TurnKind,
 };
 use fullops_core::rules::approval::{
     Act, Approval, Bundle, Gated, NO, Policy, STANDING_DAYS, TTL, YES, bundle, place, reach,
@@ -15,7 +15,7 @@ use lexopt::prelude::*;
 use serde_json::json;
 
 /// 새 결정의 내용. `merge`의 M-04와 hook의 T-16(질문 카드)도 이것으로 연다.
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 pub(crate) struct Ask {
     pub key: Option<TaskKey>,
     pub question: String,
@@ -265,9 +265,52 @@ fn bundled(
     Ok((approval, card))
 }
 
+/// 에이전트가 추천안으로 정한 것을 적는다. 결정 ID를 주지 않는다: 답하거나 승인으로 쓸 수 없다.
+fn choose(ctx: &Ctx, key: TaskKey, texts: [String; 4]) -> Result<u8, CliError> {
+    let [question, picked, why, undo] = texts.map(|text| {
+        let words: Vec<&str> = text.split_whitespace().collect();
+        words.join(" ")
+    });
+    if [&question, &picked, &why, &undo]
+        .iter()
+        .any(|t| t.is_empty())
+    {
+        return Err(CliError::Usage(
+            "`--question`, `--chose`, `--why`, `--undo`에 빈 글을 줄 수 없습니다.".into(),
+        ));
+    }
+    let choice = Choice {
+        key,
+        question,
+        picked,
+        why,
+        undo,
+        at: fullops_store::now(),
+        extra: Default::default(),
+    };
+    ctx.update_state(None, |state| state.add_choice(choice.clone()))?;
+    ctx.print(
+        &format!(
+            "에이전트가 정한 것으로 적었습니다(사람의 승인이 아닙니다): {}",
+            chosen(&choice)
+        ),
+        json!({ "choice": choice }),
+    );
+    Ok(EXIT_OK)
+}
+
+/// 정한 것 한 줄. `decision list`와 완료 보고가 함께 쓴다.
+pub(super) fn chosen(c: &Choice) -> String {
+    format!(
+        "{} → {} (까닭: {}, 되돌리기: {})",
+        c.question, c.picked, c.why, c.undo
+    )
+}
+
 fn add(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let mut ask = Ask::default();
     let (mut approve, mut standing, mut days, mut undo) = (Vec::new(), false, None, None);
+    let (mut chose, mut why) = (None, None);
     while let Some(arg) = args.next()? {
         match arg {
             Long("question") => ask.question = value(&mut args)?,
@@ -281,10 +324,32 @@ fn add(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             Long("repository") => ask.repository = Some(value(&mut args)?),
             Long("approve") => approve.push(value(&mut args)?),
             Long("undo") => undo = Some(value(&mut args)?),
+            Long("chose") => chose = Some(value(&mut args)?),
+            Long("why") => why = Some(value(&mut args)?),
             Long("standing") => standing = true,
             Long("days") => days = Some(args.value()?.parse::<u32>()?),
             other => return Err(other.unexpected().into()),
         }
+    }
+    if chose.is_some() || why.is_some() {
+        // 사람에게 묻는 결정의 옵션과 섞지 않는다: 에이전트가 고른 것이 승인처럼 보이면 안 된다
+        let asks = !approve.is_empty()
+            || standing
+            || days.is_some()
+            || ask
+                != Ask {
+                    question: ask.question.clone(),
+                    key: ask.key.clone(),
+                    ..Ask::default()
+                };
+        return match (ask.key, chose, why, undo) {
+            (Some(key), Some(picked), Some(why), Some(undo)) if !asks => {
+                choose(ctx, key, [ask.question, picked, why, undo])
+            }
+            _ => Err(CliError::Usage(
+                "묻지 않고 정한 것은 `fullops decision add --key <KEY> --question \"<무엇을>\" --chose \"<고른 것>\" --why \"<까닭>\" --undo \"<되돌리는 방법>\"`으로만 적습니다. 사람에게 물을 것이면 `--chose`와 `--why`를 뺍니다.".into(),
+            )),
+        };
     }
     let limit = days.unwrap_or(STANDING_DAYS);
     if (approve.len() < 2) != undo.is_none() || (standing && approve.len() > 1) {
@@ -536,7 +601,9 @@ fn list(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         }
     }
     let now = fullops_store::now();
-    let decisions: Vec<Decision> = load_state(ctx)?
+    let state = load_state(ctx)?;
+    let choices = if only_open { Vec::new() } else { state.choices };
+    let decisions: Vec<Decision> = state
         .decisions
         .into_iter()
         .filter(|d| !only_open || d.status == DecisionStatus::Open)
@@ -559,13 +626,21 @@ fn list(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             }
             line
         })
+        .chain(
+            choices
+                .iter()
+                .map(|c| format!("[에이전트가 정함] {} {}", c.key, chosen(c))),
+        )
         .collect();
     let human = if lines.is_empty() {
         "결정이 없습니다.".to_string()
     } else {
         lines.join("\n")
     };
-    ctx.print(&human, json!({ "decisions": decisions }));
+    ctx.print(
+        &human,
+        json!({ "decisions": decisions, "choices": choices }),
+    );
     Ok(EXIT_OK)
 }
 
