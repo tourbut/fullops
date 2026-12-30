@@ -168,25 +168,57 @@ fn failed_at(state: &State, key: &TaskKey) -> Vec<i64> {
 
 const DAY: i64 = 24 * 60 * 60;
 
+/// 그 배정 뒤에 받은 같은 과제·역할의 보고가 통합됐는가. `closing`은 지금 닫는 보고다.
+fn landed_after(state: &State, d: &Dispatch, closing: &[&MessageId]) -> bool {
+    state.completions.iter().any(|c| {
+        c.key.as_ref() == Some(&d.key)
+            && c.role.as_ref() == Some(&d.role)
+            && (c.landed_at.is_some() || closing.contains(&&c.id))
+            // 앞 차수의 보고는 도는 수정 차수보다 늦게 통합되기도 한다
+            && c.received_at > d.started_at
+    })
+}
+
+/// 병합된 과제에 정산되지 않고 남은 옛 배정(실패하거나 끊겨 다시 배정한 것)을 정산한다(이슈 #216). 남으면 그 역할의 다음 배정이 D-10에 걸린다.
+/// Orca가 끝났다고 답한 것만 닫고, 아직 돌거나 확인하지 못해 남긴 것을 돌려준다.
+pub(super) fn settle_merged(
+    ctx: &Ctx,
+    git: &GitCli,
+    closing: &[&MessageId],
+) -> Result<Vec<DispatchId>, CliError> {
+    let left = |state: &State| -> Vec<(DispatchId, RunId)> {
+        let old =
+            |d: &&Dispatch| d.counts() && d.settled.is_none() && landed_after(state, d, closing);
+        let old = state.dispatches.iter().filter(old);
+        old.map(|d| (d.id.clone(), d.run.clone())).collect()
+    };
+    let old = left(&load_state(ctx)?);
+    if old.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (_, kept) = super::wait::settle_ended(ctx, git, &left)?;
+    // 이때 되찾은 실패 보고는 병합으로 이미 처리된 것이다
+    ctx.update_state(None, |state| {
+        let waits: Vec<MessageId> = state.pending().map(|c| c.id.clone()).collect();
+        ack(state, fullops_store::now(), |m| {
+            m.kind == "worker_done"
+                && old.iter().any(|(id, _)| m.dispatch.as_ref() == Some(id))
+                && !waits.contains(&m.id)
+        });
+    })?;
+    Ok(kept)
+}
+
 /// 오래된 기록을 정리한다(설계 6.8절). `merge`가 `archive_done` 앞에 부른다: 부모를 잃은 하위 dispatch가 열려 있으면
 /// 그 과제가 보관되지 않고 그 워크트리의 동기화가 계속 미뤄진다. 닫힌 snapshot은 M-04의 구현자 확인이 쓰므로 두고,
 /// 예약 기록은 아무것도 막지 않고 지우면 같은 요청 ID로 다시 보낼 수 없어 둔다.
 pub(super) fn sweep_old(repo: &Repo, state: &mut State, now: i64) {
     // 부모가 돌아오지 않는 것이 확실할 때만 고아다: 기록이 없거나, 완료를 보고했거나, 그 배정 뒤에 받은 보고가 통합됐다.
     // 한도·끊김(`escalated`·`lost`)으로 정산된 부모는 이어서 일하거나 다시 배정된다
-    let landed = |parent: &Dispatch| {
-        state.completions.iter().any(|c| {
-            c.key.as_ref() == Some(&parent.key)
-                && c.role.as_ref() == Some(&parent.role)
-                && c.landed_at.is_some()
-                // 앞 차수의 보고는 도는 수정 차수보다 늦게 통합되기도 한다
-                && c.received_at > parent.started_at
-        })
-    };
     let orphaned = |owner: &RunOwner| match owner {
         RunOwner::Dispatch(parent) => state.dispatch(parent).is_none_or(|p| {
             let how = p.settled.as_ref().map(|s| s.how);
-            how == Some(SettledHow::Done) || (how.is_some() && landed(p))
+            how == Some(SettledHow::Done) || (how.is_some() && landed_after(state, p, &[]))
         }),
         RunOwner::Lead => false,
     };
@@ -695,8 +727,13 @@ fn settle(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     fetch(ctx, &git, config)?;
     let state = load_state(ctx)?;
     let (landed, derived) = recompute(repo, &git, config, &state);
-    let now = fullops_store::now();
     let ids: Vec<&MessageId> = landed.iter().map(|(id, _)| id).collect();
+    for id in settle_merged(ctx, &git, &ids)? {
+        ctx.note(&format!(
+            "병합된 과제의 옛 배정 `{id}`은 남겼습니다. 아직 돌고 있거나 Orca에 확인하지 못했습니다. 끝난 뒤 이 명령을 다시 실행합니다."
+        ));
+    }
+    let now = fullops_store::now();
     let spent = super::spent::closing(&state, &ids);
     let archived = ctx.update_state(Some(&derived), |state| {
         for (id, drift) in &landed {

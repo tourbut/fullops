@@ -388,6 +388,19 @@ fn write_inbox(ctx: &Ctx, options: Options, reopen: bool) -> Result<u8, CliError
         ));
     }
     let base_rev = base.unwrap_or_else(|| format!("refs/heads/{}", config.base));
+    // 미리 써 둔 지시서가 있으면 그것을 쓴다. 남겨 두면 같은 과제가 또 배정될 수 있다
+    let written = layout::next_brief(&key, &role);
+    if !reopen && prepared.is_none() && repo.root.join(&written).exists() {
+        super::next::promote(ctx, &key, &role, &base_rev)?;
+        let path = path_text(&repo.inbox_path(&role));
+        ctx.print(
+            &format!(
+                "미리 써 둔 지시서(`{written}`)를 인박스로 옮겨 커밋했다: {path}\n이번에 준 목표와 절 옵션은 넣지 않았다. 고칠 것이 있으면 인박스를 고친 뒤 `fullops dispatch {key} --role {role}`"
+            ),
+            json!({"path": path, "key": key, "role": role, "from": written}),
+        );
+        return Ok(EXIT_OK);
+    }
     let Known::Yes(base) = git.rev_parse(&format!("{base_rev}^{{commit}}")) else {
         return Err(usage(format!("기준 `{base_rev}`를 커밋으로 풀지 못했다.")));
     };
@@ -571,7 +584,7 @@ fn recover(ctx: &Ctx, options: Options) -> Result<u8, CliError> {
             .map(|d| (d.id.clone(), d.run.clone()))
             .collect()
     };
-    let (closed, kept) = super::wait::settle_subs(ctx, &git, &left)?;
+    let (closed, kept) = super::wait::settle_ended(ctx, &git, &left)?;
     for id in closed {
         ctx.note(&format!(
             "하위 배정 `{id}`은 보고 없이 끝나 닫았다. 맡긴 일이 끝났는지 확인한다."

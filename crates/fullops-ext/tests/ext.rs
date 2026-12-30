@@ -280,6 +280,40 @@ fn git_cli_never_passes_values_as_options() {
     assert_eq!(git.diff_names("HEAD", "README.md"), Known::Unknown("git"));
 }
 
+/// `fetch`는 실패로 끝나면 정해진 횟수만 다시 하고, 자격 증명을 묻는 창을 띄우지 않는다.
+#[test]
+fn fetch_tries_again_a_fixed_number_of_times() {
+    let sb = Sandbox::with(&Setup::default());
+    let lead = sb.path("lead");
+    let log = sb.root.join("tries.log");
+    let git = GitCli::cli(lead.clone());
+    // 원격 쪽 프로그램 자리에 `ok`번째부터 통하는 것을 넣는다
+    let serve = |ok: usize| {
+        let _ = std::fs::remove_file(&log);
+        let log = log.to_string_lossy().replace('\\', "/");
+        let pack = format!(
+            "echo \"$GCM_INTERACTIVE $GIT_SSH_COMMAND\" >> '{log}'; test $(wc -l < '{log}') -ge {ok} && git-upload-pack"
+        );
+        sb.git_ok(&lead, &["config", "remote.origin.uploadpack", &pack]);
+    };
+    let tries = || -> Vec<String> {
+        let text = std::fs::read_to_string(&log).unwrap();
+        text.lines().map(str::to_string).collect()
+    };
+    serve(2);
+    assert_eq!(git.fetch("origin", "main"), Ok(()));
+    assert_eq!(tries(), ["never ssh -oBatchMode=yes"; 2]);
+
+    // 사람이 정해 둔 ssh 명령은 그대로 둔다
+    sb.git_ok(&lead, &["config", "core.sshCommand", "ssh -i key"]);
+    serve(9);
+    assert!(matches!(
+        git.fetch("origin", "main"),
+        Err(ExtError::Failed { code: 128, .. })
+    ));
+    assert_eq!(tries(), ["never "; 3]);
+}
+
 // R2-7: 이름만 준 실행 파일은 PATH의 절대 경로 항목에서만 찾는다
 #[test]
 fn programs_are_found_only_in_absolute_path_entries() {

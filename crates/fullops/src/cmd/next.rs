@@ -46,11 +46,77 @@ const OUTWARD: [&str; 22] = [
     "rm -rf",
 ];
 
+/// 물건의 이름에 붙는 말(`배포용 이미지`). 이 말만으로는 배포하라는 뜻이 아니다.
+const NAMING: &str = "배포용";
+
+/// `NAMING`이 있는 글에서 그 물건을 바깥에 내보내거나 돌리라는 표시. 하나라도 있으면 전처럼 lead에게 넘긴다.
+/// 넓게 잡는다: 잘못 걸리면 손으로 한 번 배정하면 되지만, 빠지면 배포 과제가 스스로 시작한다.
+const MOVES: [&str; 52] = [
+    "올리",
+    "올린",
+    "올릴",
+    "올려",
+    "올라",
+    "푸시",
+    "push",
+    "업로드",
+    "upload",
+    "등록",
+    "내보내",
+    "내보낸",
+    "보내",
+    "보낸",
+    "전송",
+    "전달",
+    "옮기",
+    "옮긴",
+    "옮겨",
+    "띄우",
+    "띄운",
+    "띄워",
+    "돌리",
+    "돌린",
+    "돌려",
+    "실행",
+    "기동",
+    "재시작",
+    "restart",
+    "교체",
+    "갈아",
+    "반영",
+    "적용하",
+    "적용한",
+    "적용해",
+    "설치",
+    "출시",
+    "롤아웃",
+    "rollout",
+    "롤백",
+    "서버",
+    "클러스터",
+    "레지스트리",
+    "registry",
+    "스테이징",
+    "production",
+    "고객",
+    "docker run",
+    "compose up",
+    "kubectl",
+    "ssh",
+    "scp",
+];
+
 /// 지시서가 바깥에 닿는 일을 담았으면 걸린 낱말이나 명령.
 fn outward(policy: &Policy, text: &str) -> Option<String> {
     let low = text.to_lowercase();
-    if let Some(word) = OUTWARD.iter().find(|w| low.contains(**w)) {
+    let bare = low.replace(NAMING, " ");
+    if let Some(word) = OUTWARD.iter().find(|w| bare.contains(**w)) {
         return Some(word.to_string());
+    }
+    if bare != low
+        && let Some(word) = MOVES.iter().find(|w| bare.contains(**w))
+    {
+        return Some(format!("{NAMING} … {word}"));
     }
     // `[approval]`이 승인을 요구하는 명령도 같다
     let hit = |command: &&str| {
@@ -133,20 +199,16 @@ fn release(ctx: &Ctx, key: &TaskKey) -> Result<(), CliError> {
     })
 }
 
-/// 준비한 지시서를 인박스로 옮겨 커밋한다. 기준 커밋은 지금의 기본 브랜치 끝으로 바꾼다. 커밋하지 못하면 되돌린다.
-fn promote(ctx: &Ctx, key: &TaskKey, role: &RoleId) -> Result<(), CliError> {
-    let (repo, config) = (ctx.repo()?, ctx.config()?);
+/// 준비한 지시서를 인박스로 옮겨 커밋한다. 기준 커밋은 `base`의 지금 끝으로 바꾼다. 커밋하지 못하면 되돌린다.
+pub(super) fn promote(ctx: &Ctx, key: &TaskKey, role: &RoleId, base: &str) -> Result<(), CliError> {
+    let repo = ctx.repo()?;
     let _base = super::merge::base_lock(ctx)?;
     let git = GitCli::cli(repo.root.clone());
     let (from, to) = (layout::next_brief(key, role), layout::inbox(role));
     let (old, new) = (repo.root.join(&from), repo.root.join(&to));
     let text = std::fs::read_to_string(&old)?;
-    let tip = git.rev_parse(&format!("refs/heads/{}^{{commit}}", config.base));
-    let Known::Yes(tip) = tip else {
-        return Err(CliError::External(format!(
-            "기본 브랜치 `{}`를 읽지 못했다.",
-            config.base
-        )));
+    let Known::Yes(tip) = git.rev_parse(&format!("{base}^{{commit}}")) else {
+        return Err(CliError::External(format!("기준 `{base}`를 읽지 못했다.")));
     };
     // 첫 `base:` 줄은 front matter의 것이다
     let mut changed = false;
@@ -179,11 +241,14 @@ fn promote(ctx: &Ctx, key: &TaskKey, role: &RoleId) -> Result<(), CliError> {
 
 /// `fullops dispatch --next`.
 pub(super) fn run(ctx: &Ctx, only: Option<&RoleId>) -> Result<u8, CliError> {
-    Ok(take(ctx, only)?.unwrap_or(EXIT_OK))
+    Ok(take(ctx, only)?.0.unwrap_or(EXIT_OK))
 }
 
-/// 받을 수 있는 첫 과제를 배정한다. `only`가 있으면 그 역할의 것만 본다. 받을 것이 없으면 `None`이다.
-pub(super) fn take(ctx: &Ctx, only: Option<&RoleId>) -> Result<Option<u8>, CliError> {
+/// 받을 수 있는 첫 과제를 배정한다. `only`가 있으면 그 역할의 것만 본다. 받을 것이 없으면 `None`이다. 그 앞에서 건너뛴 과제와 까닭을 함께 돌려준다.
+pub(super) fn take(
+    ctx: &Ctx,
+    only: Option<&RoleId>,
+) -> Result<(Option<u8>, Vec<String>), CliError> {
     let (repo, config) = (ctx.repo()?, ctx.config()?);
     if !config.take_next {
         return Err(usage(
@@ -199,6 +264,8 @@ pub(super) fn take(ctx: &Ctx, only: Option<&RoleId>) -> Result<Option<u8>, CliEr
             2,
         )]));
     }
+    let git = GitCli::cli(repo.root.clone());
+    super::hold::settle_merged(ctx, &git, &[])?;
     let state = super::hold::load_state(ctx)?;
     // 읽지 못한 기록을 '없음'으로 보면 받으면 안 되는 과제를 받을 수 있다
     let (Known::Yes(plan), Known::Yes(archive)) = (
@@ -209,7 +276,6 @@ pub(super) fn take(ctx: &Ctx, only: Option<&RoleId>) -> Result<Option<u8>, CliEr
             "`PLANS.md`나 과제 기록을 읽지 못해 다음 일을 고르지 않았다.".into(),
         ));
     };
-    let git = GitCli::cli(repo.root.clone());
     let own = |role: &RoleId| {
         config.mode == fullops_core::model::Mode::Dev && config.primary_role.as_ref() == Some(role)
     };
@@ -272,10 +338,11 @@ pub(super) fn take(ctx: &Ctx, only: Option<&RoleId>) -> Result<Option<u8>, CliEr
                 continue;
             }
             let args = [key.as_str(), "--role", role.as_str()];
-            let out = promote(ctx, &key, role)
+            let base = format!("refs/heads/{}", config.base);
+            let out = promote(ctx, &key, role, &base)
                 .and_then(|()| super::dispatch::run(ctx, lexopt::Parser::from_args(args)));
             release(ctx, &key)?;
-            return out.map(Some);
+            return out.map(|exit| (Some(exit), skipped));
         }
     }
     let why = match skipped.is_empty() {
@@ -286,7 +353,7 @@ pub(super) fn take(ctx: &Ctx, only: Option<&RoleId>) -> Result<Option<u8>, CliEr
         &format!("받을 다음 일이 없다.{why}"),
         json!({ "key": null, "skipped": skipped }),
     );
-    Ok(None)
+    Ok((None, skipped))
 }
 
 /// `task new`가 바쁜 역할의 새 과제를 준비해 둘 자리. 꺼져 있거나 같은 과제의 인박스면 `None`이다.
@@ -305,6 +372,37 @@ pub(super) fn prepare(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_is_not_an_order_to_deploy() {
+        let stops = |line: &str| {
+            let brief = crate::assets::HANDOVER_TEMPLATE.replace("구체적 작업", line);
+            outward(&Policy::default(), &brief).is_some()
+        };
+        for name in [
+            "`Dockerfile`을 고친다",
+            "배포용 이미지 이름을 `app:2`로 바꾼다",
+            "배포용 이미지는 `ghcr.io/acme/app`이다. 크기를 줄인다",
+        ] {
+            assert!(!stops(name), "{name}");
+        }
+        for order in [
+            "새 판을 배포한다",
+            "배포용 이미지를 만들어 배포한다",
+            "배포용 이미지를 올린다",
+            "배포용 이미지를 만든다. 다 되면 서버에서 바꿔 끼운다",
+            "배포용 이미지를 `docker push app:2`로 넘긴다",
+            "배포용 스크립트를 실행한다",
+            "배포용 이미지를 고객 장비에 설치한다",
+            "배포용 이미지를 운영에 넣는다",
+            "배포용 이미지를 공개한다",
+            "옛 배포용 이미지를 삭제한다",
+            // 하지 말라는 문장도 전처럼 넘긴다
+            "배포용 이미지만 만들고 배포는 하지 않는다",
+        ] {
+            assert!(stops(order), "{order}");
+        }
+    }
 
     #[test]
     fn one_task_and_one_role_are_claimed_once() {

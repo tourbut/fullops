@@ -380,12 +380,15 @@ pub fn run(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
             "`--brief`는 dispatch를 받은 세션의 하위 배정에만 쓴다. lead의 지시는 인박스에 적는다.",
         ));
     }
+    let git = GitCli::cli(repo.root.clone());
+    if !req.sub {
+        super::hold::settle_merged(ctx, &git, &[])?;
+    }
     let mut facts = CliFacts::new(ctx, &caller)?;
     let mut refused = flow::check_dispatch(&req, &mut facts);
     let found = flow::dispatch_defaults(&req, &mut facts);
     let state = fullops_store::read_state(repo).yes().unwrap_or_default();
     let route = fullops_store::read_route(repo, &req.key).yes().flatten();
-    let git = GitCli::cli(repo.root.clone());
     let key = req.key.clone();
     let review = req.purpose == Purpose::Review;
 

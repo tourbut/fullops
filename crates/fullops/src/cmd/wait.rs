@@ -488,10 +488,10 @@ fn sent_by_its_worker(ctx: &Ctx, orca: &OrcaCli, dispatch: &DispatchId, msg: &Or
     ok
 }
 
-/// 끊긴 부모가 남긴 하위 배정(`left`)을 정산하고 `(보고 없이 닫은 것, 남긴 것)`을 돌려준다.
+/// 남은 배정(`left`: 끊긴 부모의 하위 배정, 병합된 과제의 옛 배정)을 정산하고 `(보고 없이 닫은 것, 남긴 것)`을 돌려준다.
 /// Orca가 끝났다고 하고 그 Run의 메일을 모두 기록한 뒤에만 닫는다: 이어받은 배정이 그 메시지를 읽어야 `fullops done`이 통과한다(R-11).
 /// 도는 것과 Orca에 확인하지 못한 것은 남긴다.
-pub(super) fn settle_subs(
+pub(super) fn settle_ended(
     ctx: &Ctx,
     git: &GitCli,
     left: &dyn Fn(&State) -> Vec<(DispatchId, RunId)>,
