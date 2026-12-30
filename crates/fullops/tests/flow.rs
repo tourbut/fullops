@@ -6761,10 +6761,35 @@ fn frees_a_stuck_repo(by_settle: bool) {
         assert!(told("ctx_live") && told("ctx_dark"), "{}", said(&run));
         assert_eq!(unsettled(&d.sb), kept);
     }
+    // 미리 보기는 아무것도 적지 않는다
+    let before = state(&d.sb);
+    d.sb.cli(&lead, &["dispatch", "A-1", "--role", "dev", "--dry-run"]);
+    assert_eq!(state(&d.sb), before);
+
     steps(&mut d, &DISPATCH.replace("A-1", "B-1"));
     let mut open = unsettled(&d.sb);
     open.pop();
     assert_eq!(open, kept);
+}
+
+/// 병합에 딸린 정산은 배정마다가 아니라 통틀어 잠깐만 Orca를 기다리고, 넘으면 남겨 둔다.
+#[test]
+fn a_slow_orca_does_not_hold_the_merge() {
+    let d = redispatched_after_a_failure();
+    let mut st = state(&d.sb);
+    for id in ["ctx_a", "ctx_b"] {
+        let mut one = st["dispatches"][0].clone();
+        one["id"] = json!(id);
+        st["dispatches"].as_array_mut().unwrap().push(one);
+    }
+    save_state(&d.sb, &st);
+    d.sb.orca_rule(json!({"when": ["worker-show"], "sleep_ms": 60_000, "stdout": {}}));
+    let from = Instant::now();
+    let run =
+        d.sb.cli(&d.sb.path("lead"), &["merge", "A-1", "--foreground"]);
+    assert_eq!(run.code, Some(0), "{}", said(&run));
+    assert!(from.elapsed().as_secs() < 30, "{:?}", from.elapsed());
+    assert_eq!(unsettled(&d.sb), ["ctx_1", "ctx_a", "ctx_b"]);
 }
 
 #[test]
@@ -6828,9 +6853,33 @@ fn a_skipped_brief_is_told_and_then_used_by_task_new() {
     let why = "이어 배정하지 않은 다음 일: C-1: `배포`가 들어 있어";
     assert!(told.contains(why), "{told}");
 
-    let made = new(&d.sb, "딴 목표");
-    assert_eq!(made.code, Some(0), "{}", said(&made));
-    assert!(made.stdout.contains("미리 써 둔 지시서"), "{}", said(&made));
+    // 옵션이 요구하는 절이 미리 쓴 글에 없으면 아무것도 바꾸지 않고 거절한다
+    let at = |sb: &Sandbox| (head(sb, "lead"), state(sb), read(&file));
+    let before = at(&d.sb);
+    for (option, heading) in [
+        ("--deploy", "### 운영 배포 작업"),
+        ("--ui", "### UI 작업의 디자인 기준과 검증"),
+    ] {
+        let args = "task new --role dev --key C-1 --goal 딴".split(' ');
+        let args: Vec<&str> = args.chain([option]).collect();
+        let run = d.sb.cli(&lead, &args);
+        assert_eq!(run.code, Some(2), "{}", said(&run));
+        assert!(run.stderr.contains(heading), "{}", said(&run));
+        assert!(run.stderr.contains("dev.next.md`에 더해"), "{}", said(&run));
+        assert_eq!(at(&d.sb), before);
+        assert_eq!(d.sb.git_ok(&lead, &["status", "--porcelain"]), "");
+    }
+    // 절이 있으면 그대로 옮긴다
+    let brief = brief.replace("## 갱신할 산출물", "### 운영 배포 작업\n\n## 갱신할 산출물");
+    d.sb.write(&file, &brief);
+    let args = "task new --role dev --key C-1 --goal 딴 --deploy --json";
+    let args: Vec<&str> = args.split(' ').collect();
+    let run = d.sb.cli(&lead, &args);
+    let made = out(&run);
+    assert_eq!(
+        (&made["goal"], &made["ignored_goal"]),
+        (&json!("다음 일"), &json!("딴"))
+    );
     // 기준 커밋 줄만 새로 바뀐다
     let body = |text: &str| -> Vec<String> {
         let lines = text.lines().filter(|l| !l.starts_with("base:"));

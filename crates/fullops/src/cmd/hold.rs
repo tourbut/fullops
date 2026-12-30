@@ -168,6 +168,9 @@ fn failed_at(state: &State, key: &TaskKey) -> Vec<i64> {
 
 const DAY: i64 = 24 * 60 * 60;
 
+/// 병합이나 배정에 딸린 정산이 Orca를 기다리는 시간의 합. 병합은 잠금을 쥐고 있다. 넘으면 남겨 두고 다음 `settle`이나 배정이 다시 본다.
+pub(super) const SETTLE_ASIDE: Duration = Duration::from_secs(5);
+
 /// 그 배정 뒤에 받은 같은 과제·역할의 보고가 통합됐는가. `closing`은 지금 닫는 보고다.
 fn landed_after(state: &State, d: &Dispatch, closing: &[&MessageId]) -> bool {
     state.completions.iter().any(|c| {
@@ -180,11 +183,12 @@ fn landed_after(state: &State, d: &Dispatch, closing: &[&MessageId]) -> bool {
 }
 
 /// 병합된 과제에 정산되지 않고 남은 옛 배정(실패하거나 끊겨 다시 배정한 것)을 정산한다(이슈 #216). 남으면 그 역할의 다음 배정이 D-10에 걸린다.
-/// Orca가 끝났다고 답한 것만 닫고, 아직 돌거나 확인하지 못해 남긴 것을 돌려준다.
+/// Orca가 끝났다고 답한 것만 닫고, 아직 돌거나 `limit` 안에 확인하지 못해 남긴 것을 돌려준다.
 pub(super) fn settle_merged(
     ctx: &Ctx,
     git: &GitCli,
     closing: &[&MessageId],
+    limit: Duration,
 ) -> Result<Vec<DispatchId>, CliError> {
     let left = |state: &State| -> Vec<(DispatchId, RunId)> {
         let old =
@@ -196,7 +200,7 @@ pub(super) fn settle_merged(
     if old.is_empty() {
         return Ok(Vec::new());
     }
-    let (_, kept) = super::wait::settle_ended(ctx, git, &left)?;
+    let (_, kept) = super::wait::settle_ended(ctx, git, limit, &left)?;
     // 이때 되찾은 실패 보고는 병합으로 이미 처리된 것이다
     ctx.update_state(None, |state| {
         let waits: Vec<MessageId> = state.pending().map(|c| c.id.clone()).collect();
@@ -728,7 +732,7 @@ fn settle(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let state = load_state(ctx)?;
     let (landed, derived) = recompute(repo, &git, config, &state);
     let ids: Vec<&MessageId> = landed.iter().map(|(id, _)| id).collect();
-    for id in settle_merged(ctx, &git, &ids)? {
+    for id in settle_merged(ctx, &git, &ids, Duration::from_secs(60))? {
         ctx.note(&format!(
             "병합된 과제의 옛 배정 `{id}`은 남겼습니다. 아직 돌고 있거나 Orca에 확인하지 못했습니다. 끝난 뒤 이 명령을 다시 실행합니다."
         ));

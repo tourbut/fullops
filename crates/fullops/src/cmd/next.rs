@@ -3,7 +3,7 @@
 
 use super::dispatch::usage;
 use super::dispatch::{CliFacts, step_refusal};
-use super::{brief, done};
+use super::{brief, done, hold};
 use crate::cli::{CliError, Ctx, EXIT_OK};
 use fullops_core::flow;
 use fullops_core::layout;
@@ -46,77 +46,11 @@ const OUTWARD: [&str; 22] = [
     "rm -rf",
 ];
 
-/// 물건의 이름에 붙는 말(`배포용 이미지`). 이 말만으로는 배포하라는 뜻이 아니다.
-const NAMING: &str = "배포용";
-
-/// `NAMING`이 있는 글에서 그 물건을 바깥에 내보내거나 돌리라는 표시. 하나라도 있으면 전처럼 lead에게 넘긴다.
-/// 넓게 잡는다: 잘못 걸리면 손으로 한 번 배정하면 되지만, 빠지면 배포 과제가 스스로 시작한다.
-const MOVES: [&str; 52] = [
-    "올리",
-    "올린",
-    "올릴",
-    "올려",
-    "올라",
-    "푸시",
-    "push",
-    "업로드",
-    "upload",
-    "등록",
-    "내보내",
-    "내보낸",
-    "보내",
-    "보낸",
-    "전송",
-    "전달",
-    "옮기",
-    "옮긴",
-    "옮겨",
-    "띄우",
-    "띄운",
-    "띄워",
-    "돌리",
-    "돌린",
-    "돌려",
-    "실행",
-    "기동",
-    "재시작",
-    "restart",
-    "교체",
-    "갈아",
-    "반영",
-    "적용하",
-    "적용한",
-    "적용해",
-    "설치",
-    "출시",
-    "롤아웃",
-    "rollout",
-    "롤백",
-    "서버",
-    "클러스터",
-    "레지스트리",
-    "registry",
-    "스테이징",
-    "production",
-    "고객",
-    "docker run",
-    "compose up",
-    "kubectl",
-    "ssh",
-    "scp",
-];
-
 /// 지시서가 바깥에 닿는 일을 담았으면 걸린 낱말이나 명령.
 fn outward(policy: &Policy, text: &str) -> Option<String> {
     let low = text.to_lowercase();
-    let bare = low.replace(NAMING, " ");
-    if let Some(word) = OUTWARD.iter().find(|w| bare.contains(**w)) {
+    if let Some(word) = OUTWARD.iter().find(|w| low.contains(**w)) {
         return Some(word.to_string());
-    }
-    if bare != low
-        && let Some(word) = MOVES.iter().find(|w| bare.contains(**w))
-    {
-        return Some(format!("{NAMING} … {word}"));
     }
     // `[approval]`이 승인을 요구하는 명령도 같다
     let hit = |command: &&str| {
@@ -241,6 +175,8 @@ pub(super) fn promote(ctx: &Ctx, key: &TaskKey, role: &RoleId, base: &str) -> Re
 
 /// `fullops dispatch --next`.
 pub(super) fn run(ctx: &Ctx, only: Option<&RoleId>) -> Result<u8, CliError> {
+    let git = GitCli::cli(ctx.repo()?.root.clone());
+    hold::settle_merged(ctx, &git, &[], hold::SETTLE_ASIDE)?;
     Ok(take(ctx, only)?.0.unwrap_or(EXIT_OK))
 }
 
@@ -265,8 +201,7 @@ pub(super) fn take(
         )]));
     }
     let git = GitCli::cli(repo.root.clone());
-    super::hold::settle_merged(ctx, &git, &[])?;
-    let state = super::hold::load_state(ctx)?;
+    let state = hold::load_state(ctx)?;
     // 읽지 못한 기록을 '없음'으로 보면 받으면 안 되는 과제를 받을 수 있다
     let (Known::Yes(plan), Known::Yes(archive)) = (
         fullops_store::read_plan(repo, crate::assets::PLANS_MD),
@@ -373,32 +308,32 @@ pub(super) fn prepare(
 mod tests {
     use super::*;
 
+    /// `배포용 이미지`처럼 이름에 붙은 말도 건너뛴다. 이름인지 배포하라는 뜻인지는 낱말로 가리지 못한다.
     #[test]
-    fn a_name_is_not_an_order_to_deploy() {
+    fn any_word_of_deploying_leaves_the_task_to_the_lead() {
         let stops = |line: &str| {
             let brief = crate::assets::HANDOVER_TEMPLATE.replace("구체적 작업", line);
             outward(&Policy::default(), &brief).is_some()
         };
-        for name in [
-            "`Dockerfile`을 고친다",
-            "배포용 이미지 이름을 `app:2`로 바꾼다",
-            "배포용 이미지는 `ghcr.io/acme/app`이다. 크기를 줄인다",
-        ] {
-            assert!(!stops(name), "{name}");
-        }
+        assert!(!stops("`Dockerfile`을 고친다"));
+        assert!(stops("배포용 이미지 이름을 바꾼다") && stops("배포는 하지 않는다"));
         for order in [
-            "새 판을 배포한다",
-            "배포용 이미지를 만들어 배포한다",
-            "배포용 이미지를 올린다",
-            "배포용 이미지를 만든다. 다 되면 서버에서 바꿔 끼운다",
-            "배포용 이미지를 `docker push app:2`로 넘긴다",
-            "배포용 스크립트를 실행한다",
-            "배포용 이미지를 고객 장비에 설치한다",
-            "배포용 이미지를 운영에 넣는다",
-            "배포용 이미지를 공개한다",
-            "옛 배포용 이미지를 삭제한다",
-            // 하지 말라는 문장도 전처럼 넘긴다
-            "배포용 이미지만 만들고 배포는 하지 않는다",
+            "배포용 이미지를 올립니다",
+            "배포용 이미지를 올림",
+            "배포용 이미지를 올렸는지 보고한다",
+            "배포용 컨테이너를 띄웁니다",
+            "배포용 스크립트를 돌립니다",
+            "배포용 이미지를 ECR로 푸쉬한다",
+            "배포용 이미지를 프로덕션에 넣는다",
+            "배포용 설정을 실환경에 적용",
+            "배포용 앱을 앱스토어에 제출한다",
+            "배포용 브랜치 `release`에 `main`을 병합한다",
+            "배포용 커밋에 태그를 단다",
+            "배포용 이미지를 `docker compose -f prod.yml up -d`로 켠다",
+            "배포용 이미지로 `helm upgrade`를 한다",
+            "배포용 파일을 `aws s3 sync`로 옮긴다",
+            "Ship the 배포용 image to prod",
+            "| 배포용 이미지 | 프로덕션 | 켜기 |",
         ] {
             assert!(stops(order), "{order}");
         }

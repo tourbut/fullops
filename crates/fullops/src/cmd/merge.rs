@@ -937,7 +937,7 @@ fn close(
         return Ok(places);
     }
     let ids: Vec<_> = closing.iter().map(|(_, c, _)| &c.id).collect();
-    if let Err(e) = super::hold::settle_merged(ctx, git, &ids) {
+    if let Err(e) = super::hold::settle_merged(ctx, git, &ids, super::hold::SETTLE_ASIDE) {
         ctx.note(&format!(
             "병합한 과제의 옛 배정을 정산하지 못했습니다. `fullops settle`로 다시 합니다: {}",
             e.message()

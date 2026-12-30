@@ -314,6 +314,58 @@ fn fetch_tries_again_a_fixed_number_of_times() {
     assert_eq!(tries(), ["never "; 3]);
 }
 
+/// 오래 걸려 끝난 실패는 다시 하지 않는다: 되풀이가 병합을 몇 분씩 붙잡지 않는다.
+#[test]
+fn a_slow_fetch_failure_is_not_tried_again() {
+    let sb = Sandbox::with(&Setup::default());
+    let lead = sb.path("lead");
+    let log = sb.root.join("tries.log");
+    let to = log.to_string_lossy().replace('\\', "/");
+    let pack = format!("echo x >> '{to}'; sleep 11; false");
+    sb.git_ok(&lead, &["config", "remote.origin.uploadpack", &pack]);
+    assert!(GitCli::cli(lead).fetch("origin", "main").is_err());
+    assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
+}
+
+/// 커밋이 실패하면 인덱스는 부르기 전 그대로다: 전에 올려 둔 것도, 올리지 않은 것도.
+#[test]
+fn a_failed_commit_leaves_the_index_as_it_was() {
+    let sb = Sandbox::with(&Setup::default());
+    let lead = sb.path("lead");
+    let write = |name: &str, text: &str| sb.write(&lead.join(name), text);
+    write("gone.md", "지울 것");
+    sb.git_ok(&lead, &["add", "gone.md"]);
+    sb.git_ok(&lead, &["commit", "-qm", "준비"]);
+    // 올려 둔 뒤 또 고친 것, 이 호출과 상관없이 올려 둔 것, 새 파일, 지운 파일
+    write("README.md", "올려 둔 글");
+    write("other.md", "다른 글");
+    sb.git_ok(&lead, &["add", "README.md", "other.md"]);
+    write("README.md", "더 고친 글");
+    write("새 글.md", "새 글");
+    std::fs::remove_file(lead.join("gone.md")).unwrap();
+    let hooks = sb.root.join("hooks");
+    sb.write(&hooks.join("pre-commit"), "#!/bin/sh\nexit 1\n");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let run = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(hooks.join("pre-commit"), run).unwrap();
+    }
+    let hooks = hooks.to_string_lossy().replace('\\', "/");
+    sb.git_ok(&lead, &["config", "core.hooksPath", &hooks]);
+    let now = || {
+        let index = sb.git_ok(&lead, &["ls-files", "--stage"]);
+        (index, sb.git_ok(&lead, &["status", "--porcelain"]))
+    };
+    let before = now();
+    let paths = strings(&["README.md", "새 글.md", "gone.md"]);
+    let git = GitCli::cli(lead.clone());
+    assert!(git.commit_only(&paths, "실패한다").is_err());
+    assert_eq!(now(), before);
+    sb.git_ok(&lead, &["config", "--unset", "core.hooksPath"]);
+    assert!(matches!(git.commit_only(&paths, "된다"), Ok(Some(_))));
+}
+
 // R2-7: 이름만 준 실행 파일은 PATH의 절대 경로 항목에서만 찾는다
 #[test]
 fn programs_are_found_only_in_absolute_path_entries() {

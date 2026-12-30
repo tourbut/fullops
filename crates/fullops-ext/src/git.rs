@@ -100,6 +100,8 @@ pub struct GitCli {
     pub timeout: Duration,
 }
 
+/// `fetch`를 시작하고 이만큼 지나서 끝난 실패는 다시 하지 않는다.
+const FETCH_QUICK: Duration = Duration::from_secs(10);
 /// `fetch`가 실패로 끝났을 때 다시 하기 전에 쉬는 시간. 이 횟수만 다시 한다.
 const FETCH_AGAIN: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(2)];
 /// `fetch`·`push`·`merge`의 제한 시간.
@@ -748,13 +750,26 @@ impl Git for GitCli {
                 .collect();
             self.write(&self.repo_root, &args, self.timeout)
         };
-        if !unstaged.is_empty() {
-            run(&["add", "-A", "--"], &unstaged)?;
+        let staged = run(&["ls-files", "--stage", "-z", "--"], &changed)?.stdout;
+        let committed = match unstaged.is_empty() {
+            true => Ok(()),
+            false => run(&["add", "-A", "--"], &unstaged).map(drop),
         }
-        run(
-            &["commit", "--quiet", "--only", "-m", message, "--"],
-            &changed,
-        )?;
+        .and_then(|()| {
+            let head = ["commit", "--quiet", "--only", "-m", message, "--"];
+            run(&head, &changed).map(drop)
+        });
+        if let Err(e) = committed {
+            // 이 경로들의 인덱스를 부르기 전으로 돌린다: 비운 뒤 그때의 항목을 다시 넣는다
+            let mut before = Vec::new();
+            for path in &changed {
+                before.extend(format!("0 {}\t{path}\0", "0".repeat(40)).into_bytes());
+            }
+            before.extend(staged);
+            let args = ["update-index", "-z", "--index-info"];
+            self.call(&self.repo_root, &args, self.timeout, Some(&before), false);
+            return Err(e);
+        }
         match self.rev_parse("HEAD") {
             Known::Yes(sha) => Ok(Some(sha)),
             Known::Unknown(why) => Err(ExtError::Parse(why.to_string())),
@@ -830,12 +845,16 @@ impl Git for GitCli {
             env.push(("GIT_SSH_COMMAND", "ssh -oBatchMode=yes"));
         }
         let mut waits = FETCH_AGAIN.iter();
+        // 제한 시간은 되풀이 전체의 것이다
+        let started = std::time::Instant::now();
         loop {
-            let out = self.call_with(&self.repo_root, &args, self.slow(), None, &env);
-            // 인증 서버의 잠깐 오류와 진짜 거절은 종료 코드가 같다(128). 제한 시간을 넘긴 것은 다시 하지 않는다
+            let left = self.slow().saturating_sub(started.elapsed());
+            let out = self.call_with(&self.repo_root, &args, left, None, &env);
+            let quick = started.elapsed() < FETCH_QUICK;
+            // 인증 서버의 잠깐 오류와 진짜 거절은 종료 코드가 같다(128)
             match (out.status, waits.next()) {
                 (ProcStatus::Exited(0), _) => return Ok(()),
-                (ProcStatus::Exited(_), Some(wait)) => std::thread::sleep(*wait),
+                (ProcStatus::Exited(_), Some(wait)) if quick => std::thread::sleep(*wait),
                 _ => return Err(fail(out)),
             }
         }
