@@ -816,8 +816,9 @@ impl Git for GitCli {
         }
         let name = format!("refs/heads/{branch}");
         let args = ["fetch", "--quiet", "--", remote, &name];
-        // 자격 증명 창이나 ssh의 암호·호스트 확인 질문을 기다리며 서지 않는다. 사람이 정해 둔 ssh 명령은 바꾸지 않는다
-        let mut env = vec![("GCM_INTERACTIVE", "never")];
+        // 자격 증명 창이나 ssh의 암호·호스트 확인 질문을 기다리며 서지 않는다.
+        // 사람이 정해 둔 ssh 명령과, 토큰을 넘기는 데도 쓰는 `GIT_ASKPASS`는 바꾸지 않는다
+        let mut env = vec![("GCM_INTERACTIVE", "never"), ("SSH_ASKPASS", "")];
         let set = |name: &str| std::env::var_os(name).is_some();
         if !set("GIT_SSH_COMMAND")
             && !set("GIT_SSH")
