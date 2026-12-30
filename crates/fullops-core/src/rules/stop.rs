@@ -5,12 +5,13 @@ use crate::derive::ready;
 use crate::facts::Facts;
 use crate::layout;
 use crate::model::{
-    AckBy, Actor, Completion, DispatchId, HookInput, Known, Landing, MessageId, Plan, RoleId,
-    RunId, RunOwner, Seat, Settled, SettledHow, Sha, State, TaskKey, WorkOutcome, ack_by,
-    orca_wakes,
+    AckBy, Actor, Completion, Dispatch, DispatchId, HookInput, Known, Landing, MessageId, Plan,
+    RoleId, RunId, RunOwner, Seat, Settled, SettledHow, Sha, Snapshot, State, TaskKey, WorkOutcome,
+    ack_by, orca_wakes, same_path,
 };
 use crate::model::{DecisionStatus, Purpose};
 use crate::running::WAIT_LIMIT;
+use std::cmp::Reverse;
 use std::collections::BTreeSet;
 
 /// 하위 작업 남음(설계 6.6절). dispatch가 묶이지 않았거나 `state.json`을 읽지 못하면 거짓이다.
@@ -167,14 +168,26 @@ fn asked(facts: &mut dyn Facts, key: &TaskKey) -> bool {
 
 /// 그 완료 보고의 뒤를 맡은 배정이 돌고 있는가: 과제의 독립 리뷰, 또는 보고 뒤에 같은 역할로 보낸 재작업.
 /// Orca가 살아 있다고 볼 때만이다: 죽은 배정은 병합 남음으로 알린다.
+///
+/// 리뷰어가 승인 창에서 멈췄다는 알림(escalation)은 배정을 `escalated`로 적지만 리뷰는 이어질 수 있다. 그 커밋의 리뷰면 함께 본다.
 fn followed(facts: &mut dyn Facts, done: &Completion) -> bool {
     let Some(state) = facts.state().yes() else {
         return false;
     };
-    let sent: Vec<DispatchId> = state
+    let same_commit = |d: &Dispatch| {
+        let copy = |s: &&Snapshot| same_path(&s.path, &d.worktree);
+        crate::batch::is_batch(&d.key)
+            || state.snapshots.iter().rev().find(copy).map(|s| &s.head) == done.sha.as_ref()
+    };
+    let stuck = |d: &Dispatch| {
+        let how = d.settled.as_ref().map(|s| s.how);
+        how == Some(SettledHow::Escalated) && d.purpose == Purpose::Review && same_commit(d)
+    };
+    let mut sent: Vec<&Dispatch> = state
         .dispatches
         .iter()
-        .filter(|d| done.key.as_ref() == Some(&d.key) && d.settled.is_none() && !d.is_reservation())
+        .filter(|d| done.key.as_ref() == Some(&d.key) && !d.is_reservation())
+        .filter(|d| d.settled.is_none() || stuck(d))
         .filter(|d| {
             d.purpose == Purpose::Review
                 || (d.is_work()
@@ -182,8 +195,10 @@ fn followed(facts: &mut dyn Facts, done: &Completion) -> bool {
                     && done.role.as_ref() == Some(&d.role)
                     && d.started_at > done.received_at)
         })
-        .map(|d| d.id.clone())
         .collect();
+    // Orca에는 한 번만 묻는다: 열린 배정을 먼저, 멈췄다는 것은 늦게 맡긴 것부터 본다
+    sent.sort_by_key(|d| d.settled.as_ref().map(|_| Reverse(d.started_at)));
+    let sent: Vec<DispatchId> = sent.into_iter().map(|d| d.id.clone()).collect();
     sent.iter()
         .any(|id| facts.orca_live(id) == Known::Yes(true))
 }

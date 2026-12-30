@@ -373,6 +373,20 @@ fn text(id: &str, case: &str, a: &[&str]) -> Option<(String, String)> {
             format!("{}의 리뷰할 SHA를 정하지 못했습니다.", v(0)),
             "`--sha <SHA>`로 줍니다(`review need`는 `--to <SHA>`).".into(),
         ),
+        ("RV-00", "landed") => (
+            format!(
+                "{} {}는 병합 커밋 없이 `{}`에 이미 들어 있어 병합 직전의 기준 커밋을 알 수 없습니다.",
+                v(0),
+                v(1),
+                v(2)
+            ),
+            format!(
+                "`git log --first-parent --oneline {}`에서 그 과제의 첫 커밋 바로 앞 커밋을 찾아 `fullops review snapshot {} --sha {} --from <그 커밋>`",
+                v(2),
+                v(0),
+                v(1)
+            ),
+        ),
         ("RV-00", "exists") => (
             format!("리뷰 기록 {}가 이미 있습니다. 덮어쓰지 않습니다.", v(0)),
             "같은 SHA의 리뷰는 그 폴더에서 이어 가고, 새 리뷰는 새 SHA로 엽니다.".into(),

@@ -16,9 +16,9 @@ use fullops_core::layout;
 use fullops_core::lint_rules::config_sha256;
 use fullops_core::messages::merge as msg;
 use fullops_core::model::{
-    Accepted, Completion, Config, HeadRef, LintResult, Need, NeedAction, Purpose, Refusal, RoleId,
-    RoleKind, RunOwner, Sha, Snapshot, SnapshotHold, SnapshotState, State, TaskKey, Waiver,
-    WorkOutcome, path_text, same_path, sha256_hex,
+    Accepted, Baseline, Completion, Config, HeadRef, LintResult, Need, NeedAction, Purpose,
+    Refusal, RoleId, RoleKind, RunOwner, Sha, Snapshot, SnapshotHold, SnapshotState, State,
+    TaskKey, Waiver, WorkOutcome, path_text, same_path, sha256_hex,
 };
 use fullops_core::review::{
     ReviewResult, RuleFile, TargetFile, Targets, check_lint, check_result, result_skeleton,
@@ -63,17 +63,19 @@ fn text(bytes: &Option<Vec<u8>>) -> Option<String> {
         .map(|b| String::from_utf8_lossy(b).into_owned())
 }
 
+/// 그 커밋의 정책과 lint 제외.
+fn policy_at(git: &GitCli, rev: &Sha) -> (Baseline, globset::GlobSet) {
+    let paths = [layout::config_toml().into(), layout::lint_json().into()];
+    let at = blobs(git, rev, &paths);
+    let baseline = fullops_store::baseline(text(&at[0]).as_deref());
+    let exclude = fullops_core::lint_excludes(text(&at[1]).as_deref(), assets::LINT_JSON);
+    (baseline, exclude)
+}
+
 /// 필요 판정(설계 8.9절). 정책과 lint 제외는 merge-base 시점의 것이다. 둘째 값은 그 시점 설정을 읽지 못해 기본값을 썼는가다.
 pub(super) fn need_for(git: &GitCli, base: &Sha, head: &Sha) -> Result<(Need, bool), CliError> {
     let mb = known(git.merge_base(base.as_str(), head.as_str()), "merge-base")?;
-    let at = blobs(
-        git,
-        &mb,
-        &[layout::config_toml().into(), layout::lint_json().into()],
-    );
-    let (config, lint) = (text(&at[0]), text(&at[1]));
-    let baseline = fullops_store::baseline(config.as_deref());
-    let exclude = fullops_core::lint_excludes(lint.as_deref(), assets::LINT_JSON);
+    let (baseline, exclude) = policy_at(git, &mb);
     let numstat = known(git.numstat(mb.as_str(), head.as_str()), "변경 통계")?;
     let need = review_need(
         &baseline.review,
@@ -142,6 +144,31 @@ pub(super) fn incremental(
     })
 }
 
+/// 끝난 리뷰(통과든 거절이든) 뒤에 이 과제가 고친 코드와 그 리뷰의 커밋. 리뷰한 적이 없거나 그 뒤 고친 코드가 없으면 `None`이다.
+/// `mb`는 병합할 변경의 시작이다. 기본 브랜치에서 받은 남의 변경은 세지 않는다.
+pub(super) fn unseen(
+    repo: &Repo,
+    git: &GitCli,
+    key: &TaskKey,
+    mb: &Sha,
+    head: &Sha,
+) -> Result<Option<(Sha, Vec<String>)>, CliError> {
+    let Some(last) = batch::previous(repo, git, key, head) else {
+        return Ok(None);
+    };
+    let fork = |a: &Sha, b: &Sha| known(git.merge_base(a.as_str(), b.as_str()), "merge-base");
+    let names = |a: &Sha, b: &Sha| known(git.diff_names(a.as_str(), b.as_str()), "바뀐 파일");
+    // 묶음은 여러 과제를 합친 커밋을 리뷰한다: 그 가운데 이 커밋이 담은 데까지가 본 것이다
+    let seen = fork(&last.head, head)?;
+    let mut ours = names(mb, head)?;
+    // 리뷰한 변경을 통째로 되돌린 것도 고친 것이다
+    ours.extend(names(&fork(mb, &seen)?, &seen)?);
+    let (baseline, exclude) = policy_at(git, mb);
+    let mut changed = names(&seen, head)?;
+    changed.retain(|p| ours.contains(p) && fullops_core::is_code(p, &baseline.code, &exclude));
+    Ok((!changed.is_empty()).then_some((last.head, changed)))
+}
+
 /// lint를 돌린 head가 `sha`를 덮는가: 같거나, 조상이고 그 사이가 기록 경로뿐이다(설계 8.8절 M-05).
 pub(super) fn covers(git: &GitCli, lint_head: &Sha, sha: &Sha) -> bool {
     let (old, new) = (lint_head.as_str(), sha.as_str());
@@ -153,28 +180,81 @@ pub(super) fn covers(git: &GitCli, lint_head: &Sha, sha: &Sha) -> bool {
                 .is_some_and(|paths| paths.iter().all(|p| is_record(p))))
 }
 
-/// 리뷰의 base: 기본 브랜치와 head의 merge-base. 기본 브랜치 위에서 직접 일해 merge-base가 head 자신이면
-/// 통합 기준 ref, 세션의 anchor 순으로 넘어간다(dev 직접 작업).
-fn review_base(ctx: &Ctx, git: &GitCli, head: &Sha) -> Result<Sha, CliError> {
+/// 리뷰의 base: 기본 브랜치(없으면 통합 기준 ref)와 head의 merge-base. 둘 다 head를 담고 있으면 이미 들어간 커밋이다.
+/// 그때는 `given`(부른 쪽이 준 값), 병합 커밋의 바로 앞 순으로 정하고,
+/// dev 직접 작업만 세션의 anchor를 쓴다. 어느 것도 아니면 추측하지 않고 넣을 값을 알린다.
+fn review_base(
+    ctx: &Ctx,
+    git: &GitCli,
+    state: &State,
+    key: &TaskKey,
+    head: &Sha,
+    given: Option<&Sha>,
+) -> Result<Sha, CliError> {
     let config = ctx.config()?;
-    let anchor = ctx.caller().ok().and_then(|c| c.session?.anchor);
-    let candidates = [
-        Some(format!("refs/heads/{}", config.base)),
-        Some(config.base_ref()),
-        anchor.map(|a| a.to_string()),
-    ];
-    let mut base = None;
-    for rev in candidates.into_iter().flatten() {
-        if let Some(mb) = git.merge_base(&rev, head.as_str()).yes() {
-            if &mb != head {
-                return Ok(mb);
-            }
-            base = Some(mb);
+    let mut landed = None;
+    for rev in [format!("refs/heads/{}", config.base), config.base_ref()] {
+        match git.merge_base(&rev, head.as_str()).yes() {
+            Some(mb) if &mb != head => return Ok(mb),
+            Some(_) => landed = landed.or(Some(rev)),
+            None => {}
         }
     }
-    base.ok_or_else(|| {
-        CliError::External("git이 리뷰의 base(merge-base)에 답하지 못했습니다.".into())
-    })
+    if let (Some(given), Some(_)) = (given, &landed) {
+        return Ok(given.clone());
+    }
+    if let Some(rev) = &landed
+        && let Some(base) = before_merge(git, rev, head)?
+    {
+        return Ok(base);
+    }
+    let caller = ctx.caller()?;
+    if landed.is_none() || (caller.actor.direct_dev && !by_worker(ctx, state, key)?) {
+        let anchor = caller.session.and_then(|s| s.anchor);
+        let from = anchor.and_then(|a| git.merge_base(a.as_str(), head.as_str()).yes());
+        return from.or(landed.map(|_| head.clone())).ok_or_else(|| {
+            CliError::External("git이 리뷰의 base(merge-base)에 답하지 못했습니다.".into())
+        });
+    }
+    let args = [key.as_str(), head.short(12), &config.base];
+    Err(refused("RV-00", "landed", &args))
+}
+
+/// `rev`에 병합 커밋으로 들어간 `head`의 병합 직전 기준. 병합 커밋 없이(fast-forward) 들어갔으면 알 수 없다.
+fn before_merge(git: &GitCli, rev: &str, head: &Sha) -> Result<Option<Sha>, CliError> {
+    let range = format!("{head}..{rev}");
+    let list = |how: &str| {
+        let argv = ["rev-list", how, &range];
+        let out = super::merge::git_in(&git.repo_root, &argv, Duration::from_secs(30));
+        let lines = out.stdout_text();
+        out.ok()
+            .then(|| lines.lines().map(str::to_string).collect::<Vec<_>>())
+            .ok_or_else(|| CliError::External("git이 병합 커밋을 찾지 못했습니다.".into()))
+    };
+    // 기본 브랜치의 줄기에서 head를 담은 가장 앞의 커밋
+    let holds: std::collections::HashSet<String> = list("--ancestry-path")?.into_iter().collect();
+    let trunk = list("--first-parent")?;
+    let Some(merge) = trunk.iter().rev().find(|c| holds.contains(*c)) else {
+        return Ok(None);
+    };
+    let base = known(
+        git.merge_base(&format!("{merge}^1"), head.as_str()),
+        "병합 직전의 기준",
+    )?;
+    Ok((&base != head).then_some(base))
+}
+
+/// worker가 구현한 과제인가. dev 직접 작업에는 구현 배정이 없다.
+fn by_worker(ctx: &Ctx, state: &State, key: &TaskKey) -> Result<bool, CliError> {
+    use fullops_core::model::ArchiveLine;
+    let now = state
+        .dispatches
+        .iter()
+        .any(|d| &d.key == key && d.is_work());
+    let archive = fullops_store::read_archive(ctx.repo()?).yes();
+    let mut old = archive.into_iter().flatten();
+    let landed = |l: ArchiveLine| matches!(l, ArchiveLine::Task(t) if &t.key == key && !t.direct);
+    Ok(now || old.any(landed))
 }
 
 /// 리뷰할 것: head, base, 그 head의 완료 보고.
@@ -187,12 +267,14 @@ struct Subject {
 }
 
 /// head는 `--sha`, 없으면 그 과제의 통합되지 않은 완료 보고의 SHA, dev 직접 작업은 `HEAD`다.
+/// `from`은 이미 병합된 SHA에만 쓰는 기준이다.
 fn subject(
     ctx: &Ctx,
     git: &GitCli,
     state: &State,
     key: &TaskKey,
     sha: Option<&str>,
+    from: Option<&Sha>,
 ) -> Result<Subject, CliError> {
     let open: Vec<&Completion> = state
         .completions
@@ -210,13 +292,21 @@ fn subject(
         (None, [one]) => one.sha.clone(),
         (None, []) if ctx.caller()?.actor.direct_dev => commit(git, "HEAD"),
         (None, []) => None,
-        // 여럿이면 보류되지 않은 가장 최근 보고(수정 회차의 새 보고)다
-        (None, many) => latest_open(many),
+        // 여럿이면 보류되지 않은 가장 최근 보고(수정 회차의 새 보고)다. 보류한 새 보고가 그것을 담고 있거나 모두 보류면 새 보고다
+        (None, many) => {
+            let last = many.iter().max_by_key(|c| c.received_at);
+            let last = last.and_then(|c| c.sha.clone());
+            let inside = |old: &Sha| {
+                let new = last.as_ref().map_or("", |s| s.as_str());
+                git.is_ancestor(old.as_str(), new).yes() == Some(true)
+            };
+            latest_open(many).filter(|open| !inside(open)).or(last)
+        }
     };
     let head = head.ok_or_else(|| refused("RV-00", "nohead", &[key.as_str()]))?;
     let completion = open.iter().find(|c| c.sha.as_ref() == Some(&head));
     Ok(Subject {
-        base: review_base(ctx, git, &head)?,
+        base: review_base(ctx, git, state, key, &head, from)?,
         completion: completion.map(|c| (*c).clone()),
         stale: !open.is_empty() && completion.is_none(),
         head,
@@ -446,7 +536,7 @@ fn need(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
                 }
                 None => None,
             };
-            let subject = subject(ctx, &git, &state, &key, head)?;
+            let subject = subject(ctx, &git, &state, &key, head, from.as_ref())?;
             (from.unwrap_or(subject.base), subject.head)
         }
     };
@@ -482,7 +572,7 @@ fn need(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
 }
 
 fn snapshot(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
-    let parsed = Parsed::new(args, &["sha", "implementer-session"], &[])?;
+    let parsed = Parsed::new(args, &["sha", "implementer-session", "from"], &[])?;
     let key = task_key(parsed.key.clone())?;
     let repo = ctx.repo()?;
     let git = GitCli::cli(repo.root.clone());
@@ -492,7 +582,27 @@ fn snapshot(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
         base,
         completion,
         ..
-    } = subject(ctx, &git, &state, &key, parsed.get("sha"))?;
+    } = {
+        let from = parsed.get("from");
+        let from = from.map(|rev| {
+            commit(&git, rev).ok_or_else(|| {
+                CliError::Usage(format!("--from `{rev}`를 커밋으로 풀지 못했습니다."))
+            })
+        });
+        let from = from.transpose()?;
+        let found = subject(ctx, &git, &state, &key, parsed.get("sha"), from.as_ref())?;
+        if let Some(from) = &from
+            && (from == &found.head
+                || from != &found.base
+                || git.is_ancestor(from.as_str(), found.head.as_str()).yes() != Some(true))
+        {
+            return Err(CliError::Usage(format!(
+                "--from은 이미 병합된 커밋을 리뷰할 때만, 그 커밋의 앞 커밋으로 줍니다. 아직 병합되지 않은 커밋의 기준은 {}입니다.",
+                found.base.short(12)
+            )));
+        }
+        found
+    };
     let caller = ctx.caller()?;
     let own = || {
         caller
@@ -729,7 +839,15 @@ fn check(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
     let repo = ctx.repo()?;
     let git = GitCli::cli(repo.root.clone());
     let state = load_state(ctx)?;
-    let subject = subject(ctx, &git, &state, &key, parsed.get("sha"))?;
+    // 이미 병합된 커밋의 기준은 snapshot을 만들 때 state에 적은 값이다
+    let made = |sha: Sha| {
+        let review = format!("{key}@{}", sha.short(12));
+        let found = state.snapshots.iter().rev().find(|s| s.review == review);
+        found.map(|s| s.base.clone())
+    };
+    let from = parsed.get("sha").and_then(|rev| commit(&git, rev));
+    let from = from.and_then(made);
+    let subject = subject(ctx, &git, &state, &key, parsed.get("sha"), from.as_ref())?;
     let home = record_home(repo, &git, &key, &subject.head);
     let repo = &home;
     let dir = repo.review_dir(&key, &subject.head);
@@ -1061,6 +1179,7 @@ fn waive(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
         &state,
         &key,
         parsed.get("sha").or(pinned.as_deref()),
+        None,
     )?;
     let answered = |d: &&fullops_core::model::Decision| {
         d.id.as_str() == id

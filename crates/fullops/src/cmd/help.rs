@@ -68,7 +68,7 @@ fullops completion land <KEY> --sha <기본 브랜치의 커밋> [--completion <
         "review",
         "fullops review need [<KEY>] [--from <ref>] [--to <ref>]   # 키가 없으면 기준 브랜치와 HEAD의 갈림점부터 HEAD까지. 키와 함께 준 범위는 그 과제의 기본값(완료 보고의 SHA)을 대신한다
 fullops review batch   # 모은 과제의 리뷰를 지금 시작하거나, 연 묶음의 다음 할 일을 알린다
-fullops review snapshot <KEY> [--sha <SHA>] [--implementer-session <ID>]
+fullops review snapshot <KEY> [--sha <SHA>] [--implementer-session <ID>] [--from <SHA>]   # --from: 이미 병합된 커밋의 병합 직전 기준
 fullops review check <KEY> [--sha <SHA>]
 fullops review waive <KEY> --decision <ID> --reason \"<사용자 지시 요지>\"
 fullops review cleanup <KEY> [--sha <SHA>] (--finished | --abandon --reason \"<사유>\")

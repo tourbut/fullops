@@ -198,13 +198,26 @@ fn judge(
     let repo = ctx.repo()?;
     let mb = start_of(ctx, git, sha)?;
     let need = review::incremental(repo, git, key, review::need_for(git, &mb, sha)?.0)?;
-    if need.required
-        && !matches!(
-            review::evidence(repo, key, &need.base, &need.head),
-            Evidence::Accepted
-        )
+    let evidence = review::evidence(repo, key, &need.base, &need.head);
+    if matches!(evidence, Evidence::Rejected)
+        || (need.required && !matches!(evidence, Evidence::Accepted))
     {
         return why("리뷰가 수락되지 않았다");
+    }
+    // 크기가 작아 리뷰를 요구하지 않는 수정분도, 앞선 리뷰가 보지 못한 코드면 사람이나 재리뷰가 봐야 한다
+    if !matches!(evidence, Evidence::Accepted | Evidence::Waived)
+        && let Some((old, files)) = review::unseen(repo, git, key, &mb, sha)?
+    {
+        let shown: Vec<&str> = files.iter().take(3).map(String::as_str).collect();
+        let more = match files.len() - shown.len() {
+            0 => String::new(),
+            n => format!(" 외 {n}개"),
+        };
+        return why(&format!(
+            "리뷰 {} 뒤에 고친 코드를 본 리뷰가 없다: {}{more}. 재리뷰는 `fullops review snapshot {key}`, 직접 보고 넣으려면 `fullops merge {key}`",
+            old.short(7),
+            shown.join(", ")
+        ));
     }
     let worktrees = known(git.worktrees(), "워크트리 목록")?;
     if !lint_ok(git, state, &worktrees, c, &mb, sha) {

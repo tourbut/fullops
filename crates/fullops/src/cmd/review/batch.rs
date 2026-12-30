@@ -185,14 +185,38 @@ pub(super) fn passed_heads(repo: &Repo, key: &TaskKey) -> Vec<(Sha, i64)> {
     all.iter().filter_map(of).collect()
 }
 
-/// 앞서 끝난 리뷰: 그때의 커밋, 읽은 파일, 이 과제에 남은 미해결 critical·high.
+/// 앞서 끝난 리뷰들: 가장 늦은 것의 커밋과 이 과제에 남은 미해결 critical·high, 그리고 리뷰마다 본 파일(늦은 것부터).
 pub(super) struct Previous {
     pub head: Sha,
-    read: Vec<String>,
     findings: Vec<ReviewFinding>,
+    seen: Vec<Seen>,
 }
 
-/// 그 과제의 앞선 리뷰 가운데 `sha`가 담고 있는 가장 늦은 것. 재리뷰는 그 뒤 달라진 파일만 본다.
+/// 리뷰 하나의 커밋과 대상 파일. 둘째 값은 다시 볼 것이 없는가다: 읽었고 거절의 까닭이 아니다.
+struct Seen {
+    head: Sha,
+    files: Vec<(String, bool)>,
+}
+
+impl Seen {
+    fn of(head: Sha, result: &ReviewResult) -> Self {
+        let rejects = result.conclusion.as_deref() == Some("reject");
+        let blamed = |path: &str| {
+            let mut findings = result.findings.iter();
+            rejects && findings.any(|f| !f.resolved && f.path == path)
+        };
+        let done = |f: &fullops_core::review::ResultFile| {
+            f.review_status.as_deref() == Some("reviewed") && !blamed(&f.path)
+        };
+        let files = result.files.iter();
+        Seen {
+            head,
+            files: files.map(|f| (f.path.clone(), done(f))).collect(),
+        }
+    }
+}
+
+/// 그 과제의 앞선 리뷰 가운데 `sha`가 담고 있는 것들. 재리뷰는 그 뒤 달라진 파일만 본다.
 pub(super) fn previous(repo: &Repo, git: &GitCli, key: &TaskKey, sha: &Sha) -> Option<Previous> {
     let before = |old: &Sha| git.is_ancestor(old.as_str(), sha.as_str()).yes() == Some(true);
     // `review check`를 통과한 기록만 기준이 된다
@@ -207,13 +231,7 @@ pub(super) fn previous(repo: &Repo, git: &GitCli, key: &TaskKey, sha: &Sha) -> O
         let result: ReviewResult = read(&dir.join("result.json"))?;
         Some((at, targets, result))
     };
-    let read_files = |r: &ReviewResult| {
-        let seen =
-            |f: &&fullops_core::review::ResultFile| f.review_status.as_deref() == Some("reviewed");
-        let seen = r.files.iter().filter(seen);
-        seen.map(|f| f.path.clone()).collect::<Vec<_>>()
-    };
-    let mut found: Vec<(i64, Previous)> = Vec::new();
+    let mut found: Vec<(i64, Seen, Vec<ReviewFinding>)> = Vec::new();
     for loaded in all(repo) {
         let mine = |m: &&Member| &m.key == key && before(&m.sha);
         if loaded.verdict.is_none() || !loaded.batch.members.iter().any(|m| mine(&m)) {
@@ -225,11 +243,8 @@ pub(super) fn previous(repo: &Repo, git: &GitCli, key: &TaskKey, sha: &Sha) -> O
         let ours = |f: &&ReviewFinding| f.blocking() && f.task == key.as_str();
         found.push((
             loaded.batch.at,
-            Previous {
-                head: loaded.batch.head.clone(),
-                findings: result.findings.iter().filter(ours).cloned().collect(),
-                read: read_files(&result),
-            },
+            Seen::of(loaded.batch.head.clone(), &result),
+            result.findings.iter().filter(ours).cloned().collect(),
         ));
     }
     let dirs = std::fs::read_dir(repo.root.join(layout::reviews_dir(key)));
@@ -240,18 +255,23 @@ pub(super) fn previous(repo: &Repo, git: &GitCli, key: &TaskKey, sha: &Sha) -> O
         let open = |f: &&ReviewFinding| f.blocking();
         found.push((
             at,
-            Previous {
-                head: targets.head,
-                findings: result.findings.iter().filter(open).cloned().collect(),
-                read: read_files(&result),
-            },
+            Seen::of(targets.head, &result),
+            result.findings.iter().filter(open).cloned().collect(),
         ));
     }
-    found.into_iter().max_by_key(|(at, _)| *at).map(|(_, p)| p)
+    found.sort_by_key(|(at, ..)| *at);
+    let findings = found.last()?.2.clone();
+    let seen: Vec<Seen> = found.into_iter().rev().map(|(_, seen, _)| seen).collect();
+    Some(Previous {
+        head: seen[0].head.clone(),
+        findings,
+        seen,
+    })
 }
 
 /// 리뷰할 파일과 이어받을 지적. `owners`는 (과제의 파일, 그 과제의 앞선 리뷰)다.
-/// 파일은 그 파일을 고친 모든 과제에서 앞서 읽었고 글이 그때와 같을 때만 뺀다. 이어받은 지적의 파일은 늘 본다.
+/// 파일은 그 파일을 고친 모든 과제에서 앞서 읽었고 글이 그때와 같을 때만 뺀다. 그 파일을 대상으로 삼은 가장 늦은 리뷰로 판정한다:
+/// 바로 앞 리뷰의 목록에 없는 파일은 그 앞에서 읽어 뺀 것이다. 이어받은 지적의 파일은 늘 본다.
 pub(super) fn narrow(
     git: &GitCli,
     head: &Sha,
@@ -275,7 +295,13 @@ pub(super) fn narrow(
             .filter(|(files, _)| files.contains(path))
             .all(|(_, previous)| {
                 any = true;
-                previous.is_some_and(|p| p.read.contains(path) && same(path, &p.head))
+                let seen = previous.iter().flat_map(|p| &p.seen);
+                let mut last = seen.filter_map(|s| {
+                    let file = s.files.iter().find(|(f, _)| f == path)?;
+                    Some((file.1, &s.head))
+                });
+                last.next()
+                    .is_some_and(|(done, old)| done && same(path, old))
             });
         any && all && !carried.iter().any(|f| &f.path == path)
     };
