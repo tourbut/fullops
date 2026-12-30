@@ -640,8 +640,8 @@ pub(super) fn stamp(at: i64) -> String {
 
 /// 병합 기록이 `PLANS.md`에 적는 글의 재료. 묶음에 한 번 읽는다.
 struct PlanNotes {
-    /// 이미 통합된 과제.
-    landed: std::collections::BTreeSet<TaskKey>,
+    /// 이미 통합된 과제와 그 시각.
+    landed: BTreeMap<TaskKey, i64>,
     issues: Vec<memo::Issue>,
     /// 지역 시간대 오프셋(초).
     offset: i64,
@@ -649,7 +649,7 @@ struct PlanNotes {
 
 impl PlanNotes {
     fn read(ctx: &Ctx, root: &Path, offset: i64) -> Result<Self, CliError> {
-        let archived = fullops_store::archive_keys(ctx.repo()?).yes();
+        let archived = fullops_store::archive_landed(ctx.repo()?).yes();
         let issues = ctx.config().map(|c| super::doctor::memo_issues(root, c));
         Ok(Self {
             landed: archived.unwrap_or_default(),
@@ -722,10 +722,12 @@ impl PlanNotes {
             .map(|f| format!("- [ ] {}: {} ({key})", f.role, f.text))
             .collect();
         append_section(&mut text, "## 완료 보고 후속 요청", &followups);
-        // 원 과제가 통합된 열린 후속 요청은 닫는다(#162 제안 3). 지금 병합하는 과제의 것은 이번 보고에서 막 왔으니 남긴다
-        if let Some(closed) =
-            fullops_core::plan::close_followups(&text, &|k| k != key && self.landed.contains(k))
-        {
+        // 후속을 맡은 과제가 지금 통합되거나 그 뒤에 통합됐으면 닫는다(#162 제안 3)
+        let landed = |k: &TaskKey| match k == key {
+            true => Some(i64::MAX),
+            false => self.landed.get(k).copied(),
+        };
+        if let Some(closed) = fullops_core::plan::close_followups(&text, &landed) {
             text = closed;
         }
         // 메모 위생 경고가 있으면 정리 과제 행을 하나 더한다. 열린 정리 행이 있으면 다시 넣지 않는다(설계 6.1.6절)
