@@ -988,6 +988,87 @@ fn x06_waits_for_an_open_review_or_decision_on_the_task() {
     );
 }
 
+/// X-06: Orca가 "worker가 승인 창에서 멈췄다"고 알리면 배정이 `escalated`로 적히지만 리뷰는 이어진다. 그 커밋의 리뷰가 살아 있으면 막지 않는다.
+#[test]
+fn x06_waits_for_a_review_that_was_escalated_but_still_runs() {
+    let h = Hooks::new(&Setup::default());
+    let (dev, copy) = (h.sb.path("dev"), h.sb.root.join("사본"));
+    let sha = h.commit("dev", "src/a.py", "print(1)\n");
+    let done = json!({"how": "done", "outcome": "succeeded", "message": "msg_1", "at": 20});
+    let stuck = json!({"how": "escalated", "outcome": null, "message": null, "at": 40});
+    // 앞서 멈춘 리뷰(ctx_0)를 다시 맡긴 것이 ctx_2다
+    let set = |head: &str, second: Value| {
+        let old = json!({"purpose": "review", "settled": stuck, "started_at": 25});
+        let mut new = json!({"purpose": "review", "started_at": 30});
+        new["settled"] = second;
+        h.set_state(json!({"v": 1,
+            "runs": [run_of("run_1", "lead", None)],
+            "dispatches": [
+                dispatch("ctx_1", "run_1", "term_1", &dev, json!({"settled": done})),
+                dispatch("ctx_0", "run_1", "term_0", &copy, old),
+                dispatch("ctx_2", "run_1", "term_2", &copy, new),
+            ],
+            "snapshots": [{"review": "A-1@x", "path": path_text(&copy), "head": head, "base": head, "state": "active",
+                "implementer_session": null, "reviewer_dispatch": null, "owner": "lead", "created_at": 1, "hold": null}],
+            "completions": [{"id": "msg_1", "dispatch": "ctx_1", "key": "A-1", "role": "dev", "branch": "fullops/dev",
+                "sha": sha, "sha_source": "done", "outcome": "succeeded", "received_at": 20}]}));
+    };
+    let blocked = |sid: &str, settled: bool, liveness: &str| {
+        h.sb.orca_rule(json!({"when": ["worker-show", "ctx_2"], "times": 1,
+            "stdout": {"ok": true, "result": orca_shapes::worker("run_1", "ctx_2", "task", "term_2", settled, liveness)}}));
+        reason(&h.stop("lead", sid, &[])).contains("X-06")
+    };
+    set(&sha, stuck.clone());
+    assert!(!blocked("live", false, "live"), "리뷰가 이어진다");
+    set(&sha, Value::Null);
+    assert!(!blocked("open", false, "live"), "다시 맡긴 리뷰가 돈다");
+    set(&sha, stuck.clone());
+    assert!(blocked("dead", false, "exited"), "리뷰어가 죽었다");
+    assert!(
+        blocked("over", true, "live"),
+        "끝났는데 결과를 처리하지 않았다"
+    );
+    assert!(
+        blocked("unsure", false, "unverifiable (host)"),
+        "Orca가 살아 있다고 확인하지 못했다"
+    );
+    set(&"b".repeat(40), stuck.clone());
+    assert!(blocked("other", false, "live"), "다른 커밋의 리뷰다");
+    // 다시 맡긴 리뷰가 끝났다. 앞서 멈춘 리뷰어(ctx_0)가 아직 살아 있어도 결과를 처리할 차례다
+    h.sb.orca_rule(json!({"when": ["worker-show", "ctx_0"],
+        "stdout": {"ok": true, "result": orca_shapes::worker("run_1", "ctx_0", "task", "term_0", false, "live")}}));
+    set(&sha, done.clone());
+    assert!(blocked("done", false, "live"), "보고까지 받은 리뷰다");
+}
+
+/// X-06은 Orca가 `live`라고 확인한 리뷰만 기다린다. X-05는 확인하지 못한 리뷰도 전처럼 기다린다.
+#[test]
+fn x06_waits_only_for_a_review_orca_confirms() {
+    let h = Hooks::new(&Setup::default());
+    let dev = h.sb.path("dev");
+    let sha = h.commit("dev", "src/a.py", "print(1)\n");
+    let done = json!({"how": "done", "outcome": "succeeded", "message": "msg_1", "at": 20});
+    h.set_state(json!({"v": 1,
+        "runs": [run_of("run_1", "lead", None)],
+        "dispatches": [
+            dispatch("ctx_1", "run_1", "term_1", &dev, json!({"settled": done})),
+            dispatch("ctx_2", "run_2", "term_2", &dev, json!({"purpose": "review"})),
+        ],
+        "completions": [{"id": "msg_1", "dispatch": "ctx_1", "key": "A-1", "role": "dev", "branch": "fullops/dev",
+            "sha": sha, "sha_source": "done", "outcome": "succeeded", "received_at": 20}],
+        "messages": [{"id": "msg_1", "delivery": null, "run": "run_1", "type": "worker_done",
+            "dispatch": "ctx_1", "received_at": 20, "acked_at": null}]}));
+    let stop = |sid: &str, liveness: &str| {
+        h.sb.orca_rule(json!({"when": ["worker-show", "ctx_2"], "times": 1,
+            "stdout": {"ok": true, "result": orca_shapes::worker("run_2", "ctx_2", "task", "term_2", false, liveness)}}));
+        reason(&h.stop("lead", sid, &[])).to_string()
+    };
+    assert_eq!(stop("live", "live"), "");
+    let unsure = stop("unsure", "unverifiable (host)");
+    assert!(unsure.starts_with("FullOps[X-06]: "), "{unsure}");
+    assert!(!unsure.contains("X-05"), "{unsure}");
+}
+
 /// X-06: 보고 뒤에 같은 역할로 보낸 재작업이 살아 있거나, 백그라운드 `fullops merge`가 push 전 lint를 도는 중이면 막지 않는다.
 #[test]
 fn x06_waits_for_rework_and_for_its_own_merge() {

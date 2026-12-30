@@ -5,9 +5,9 @@ use crate::derive::ready;
 use crate::facts::Facts;
 use crate::layout;
 use crate::model::{
-    AckBy, Actor, Completion, DispatchId, HookInput, Known, Landing, MessageId, Plan, RoleId,
-    RunId, RunOwner, Seat, Settled, SettledHow, Sha, State, TaskKey, WorkOutcome, ack_by,
-    orca_wakes,
+    AckBy, Actor, Completion, Dispatch, DispatchId, HookInput, Known, Landing, MessageId, Plan,
+    RoleId, RunId, RunOwner, Seat, Settled, SettledHow, Sha, Snapshot, State, TaskKey, WorkOutcome,
+    ack_by, orca_wakes, same_path,
 };
 use crate::model::{DecisionStatus, Purpose};
 use crate::running::WAIT_LIMIT;
@@ -166,15 +166,32 @@ fn asked(facts: &mut dyn Facts, key: &TaskKey) -> bool {
 }
 
 /// 그 완료 보고의 뒤를 맡은 배정이 돌고 있는가: 과제의 독립 리뷰, 또는 보고 뒤에 같은 역할로 보낸 재작업.
-/// Orca가 살아 있다고 볼 때만이다: 죽은 배정은 병합 남음으로 알린다.
-fn followed(facts: &mut dyn Facts, done: &Completion) -> bool {
+/// Orca가 살아 있다고 볼 때만이다: 죽은 배정은 병합 남음으로 알린다. `sure`면 살아 있다고 확인한 것만 센다(X-06).
+///
+/// 리뷰어가 승인 창에서 멈췄다는 알림(escalation)은 배정을 `escalated`로 적지만 리뷰는 이어질 수 있다. 그 커밋의 리뷰면 함께 본다.
+fn followed(facts: &mut dyn Facts, done: &Completion, sure: bool) -> bool {
     let Some(state) = facts.state().yes() else {
         return false;
     };
-    let sent: Vec<DispatchId> = state
+    let same_commit = |d: &Dispatch| {
+        let copy = |s: &&Snapshot| same_path(&s.path, &d.worktree);
+        crate::batch::is_batch(&d.key)
+            || state.snapshots.iter().rev().find(copy).map(|s| &s.head) == done.sha.as_ref()
+    };
+    // 다시 맡긴 리뷰가 있으면 앞서 멈춘 것은 기다리지 않는다
+    let mut reviews = state.dispatches.iter().rev().filter(|d| {
+        done.key.as_ref() == Some(&d.key) && d.purpose == Purpose::Review && !d.is_reservation()
+    });
+    let last = reviews.next().map(|d| &d.id);
+    let stuck = |d: &Dispatch| {
+        let how = d.settled.as_ref().map(|s| s.how);
+        how == Some(SettledHow::Escalated) && last == Some(&d.id) && same_commit(d)
+    };
+    let mut sent: Vec<&Dispatch> = state
         .dispatches
         .iter()
-        .filter(|d| done.key.as_ref() == Some(&d.key) && d.settled.is_none() && !d.is_reservation())
+        .filter(|d| done.key.as_ref() == Some(&d.key) && !d.is_reservation())
+        .filter(|d| d.settled.is_none() || stuck(d))
         .filter(|d| {
             d.purpose == Purpose::Review
                 || (d.is_work()
@@ -182,10 +199,15 @@ fn followed(facts: &mut dyn Facts, done: &Completion) -> bool {
                     && done.role.as_ref() == Some(&d.role)
                     && d.started_at > done.received_at)
         })
-        .map(|d| d.id.clone())
         .collect();
+    // Orca에는 한 번만 묻는다: 열린 배정을 먼저 본다
+    sent.sort_by_key(|d| d.settled.is_some());
+    let sent = sent
+        .into_iter()
+        .map(|d| (d.id.clone(), d.settled.is_some()));
+    let sent: Vec<(DispatchId, bool)> = sent.collect();
     sent.iter()
-        .any(|id| facts.orca_live(id) == Known::Yes(true))
+        .any(|(id, stuck)| facts.orca_live(id, sure || *stuck) == Known::Yes(true))
 }
 
 /// X-03. 하위 작업 남음이면 Orca 조회 없이 걸리지 않는다: 탈출구인 `fullops done`을 R-11이 거절한다.
@@ -397,7 +419,7 @@ pub(super) fn x05(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
                     .is_some_and(|sha| facts.landing(sha) == Known::Yes(Landing::Landed));
                 let waits = !landed
                     && done.outcome == WorkOutcome::Succeeded
-                    && in_progress(facts, &decided, done);
+                    && in_progress(facts, &decided, done, false);
                 run.waiting |= waits;
                 !(landed || waits)
             });
@@ -512,10 +534,15 @@ fn decided(state: &State) -> BTreeSet<TaskKey> {
 }
 
 /// 그 완료 보고가 병합 전에 무엇을 기다리는 중인가: 열린 결정, 또는 살아 있는 리뷰·재작업(X-05와 X-06이 함께 쓴다).
-fn in_progress(facts: &mut dyn Facts, decided: &BTreeSet<TaskKey>, done: &Completion) -> bool {
+fn in_progress(
+    facts: &mut dyn Facts,
+    decided: &BTreeSet<TaskKey>,
+    done: &Completion,
+    sure: bool,
+) -> bool {
     done.key.as_ref().is_some_and(|key| decided.contains(key))
         || done.merging(facts.now())
-        || followed(facts, done)
+        || followed(facts, done, sure)
 }
 
 /// 묶음 리뷰를 기다리는 보고에 lead가 할 일이 남았는가: 모은 것을 리뷰할 때가 됐거나, 연 묶음의 리뷰가 돌지도 묻지도 않는다.
@@ -536,7 +563,7 @@ fn stalled(facts: &mut dyn Facts, decided: &BTreeSet<TaskKey>, done: &Completion
         key: Some(key),
         ..done.clone()
     };
-    !in_progress(facts, decided, &review)
+    !in_progress(facts, decided, &review, true)
 }
 
 /// X-06
@@ -558,7 +585,7 @@ pub(super) fn x06(input: &HookInput, facts: &mut dyn Facts) -> Finding {
             if stalled(facts, &decided, &c) {
                 batch.extend(c.key.as_ref().map(|k| k.to_string()));
             }
-            let held = !c.is_pending() || in_progress(facts, &decided, &c);
+            let held = !c.is_pending() || in_progress(facts, &decided, &c, true);
             (c.id, c.key, c.sha, held)
         })
         .collect();
@@ -622,7 +649,9 @@ pub(super) fn x07(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
             || unlanded
                 .iter()
                 .filter(|c| c.key.as_ref().is_some_and(|k| before.contains(k)))
-                .any(|c| c.key.as_ref().is_some_and(|k| asked(facts, k)) || followed(facts, c))
+                .any(|c| {
+                    c.key.as_ref().is_some_and(|k| asked(facts, k)) || followed(facts, c, false)
+                })
     };
     let mut keys: Vec<String> = keys
         .iter()

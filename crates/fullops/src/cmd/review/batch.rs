@@ -104,9 +104,8 @@ pub(super) fn load(dir: PathBuf) -> Option<Loaded> {
     })
 }
 
-/// 이 체크아웃에 있는 묶음 전부(버린 것은 뺀다). 연 순서다.
-/// 병합 기록에 담겨 이 체크아웃에서 치운 것은 기본 브랜치 워크트리에서 읽는다(동기화 전).
-pub(in crate::cmd) fn all(repo: &Repo) -> Vec<Loaded> {
+/// 리뷰 기록이 있는 체크아웃: 여기와, 병합 기록에 담겨 여기서 치운 것이 있는 기본 브랜치 워크트리(동기화 전).
+fn roots(repo: &Repo) -> Vec<PathBuf> {
     let mut roots = vec![repo.root.clone()];
     let base = fullops_store::load_config(repo).ok().map(|c| c.base);
     let on_base =
@@ -116,8 +115,13 @@ pub(in crate::cmd) fn all(repo: &Repo) -> Vec<Loaded> {
         let of_base = worktrees.into_iter().flatten().filter(|w| w.branch == base);
         roots.extend(of_base.map(|w| w.path));
     }
-    let mut out: Vec<Loaded> = roots
-        .iter()
+    roots
+}
+
+/// 묶음 리뷰의 폴더 전부.
+fn folders(repo: &Repo) -> impl Iterator<Item = PathBuf> {
+    roots(repo)
+        .into_iter()
         .filter_map(|root| std::fs::read_dir(root.join(layout::tasks_dir())).ok())
         .flatten()
         .flatten()
@@ -129,8 +133,12 @@ pub(in crate::cmd) fn all(repo: &Repo) -> Vec<Loaded> {
         .filter_map(|e| std::fs::read_dir(e.path().join("reviews")).ok())
         .flatten()
         .flatten()
-        .filter_map(|e| load(e.path()))
-        .collect();
+        .map(|e| e.path())
+}
+
+/// 묶음 전부(버린 것은 뺀다). 연 순서다.
+pub(in crate::cmd) fn all(repo: &Repo) -> Vec<Loaded> {
+    let mut out: Vec<Loaded> = folders(repo).filter_map(load).collect();
     // 같은 묶음이 두 곳에 있으면 앞의 것(이 체크아웃)을 쓴다
     out.sort_by_key(|l| (l.batch.at, l.batch.key.to_string()));
     out.dedup_by(|b, a| a.batch.key == b.batch.key && a.batch.head == b.batch.head);
@@ -185,35 +193,103 @@ pub(super) fn passed_heads(repo: &Repo, key: &TaskKey) -> Vec<(Sha, i64)> {
     all.iter().filter_map(of).collect()
 }
 
-/// 앞서 끝난 리뷰: 그때의 커밋, 읽은 파일, 이 과제에 남은 미해결 critical·high.
-pub(super) struct Previous {
-    pub head: Sha,
-    read: Vec<String>,
-    findings: Vec<ReviewFinding>,
+/// 그 과제의 가장 늦은 리뷰: 리뷰한 커밋과 통과했는가. 리뷰를 맡긴 적이 없으면 `None`이다.
+/// `review check`로 확인하지 않은 것, 끝나지 않은 것, 지금 커밋에 담기지 않은 것도 센다. 결론 없이 버린 것만 뺀다.
+pub(super) fn latest(repo: &Repo, key: &TaskKey) -> Option<(Option<Sha>, bool)> {
+    // 체크아웃은 파일 시각을, 다시 한 `review check`는 기록의 시각을 뒤로 옮긴다. 둘 가운데 앞의 것이 결과를 쓴 때에 가깝다
+    let at = |dir: &Path, recorded: Option<i64>| {
+        let wrote = std::fs::metadata(dir.join("result.json")).and_then(|m| m.modified());
+        let wrote = wrote.ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+        let wrote = i64::try_from(wrote.as_millis()).ok()?;
+        Some(recorded.map_or(wrote, |at| wrote.min(at * 1000 + 999)))
+    };
+    let dropped = |dir: &Path| {
+        let result = read::<ReviewResult>(&dir.join("result.json"));
+        dir.join("abandoned.json").exists() && result.is_some_and(|r| r.conclusion.is_none())
+    };
+    let mut found = Vec::new();
+    for root in roots(repo) {
+        let dirs = std::fs::read_dir(root.join(layout::reviews_dir(key)));
+        for dir in dirs.into_iter().flatten().flatten().map(|e| e.path()) {
+            let has = |name: &str| dir.join(name).exists();
+            if !(has("targets.json") || has("result.json")) || dropped(&dir) {
+                continue;
+            }
+            let passed = accepted(&dir).map(|a| a.at);
+            let head = read::<Targets>(&dir.join("targets.json")).map(|t| t.head);
+            let when = at(&dir, passed.or_else(|| rejected_at(&dir)));
+            found.push((when, passed.is_none(), head));
+        }
+    }
+    for dir in folders(repo).filter(|dir| !dropped(dir)) {
+        let batch: Option<Batch> = read(&dir.join("batch.json"));
+        let members = batch.into_iter().flat_map(|b| b.members);
+        let Some(member) = members.into_iter().find(|m| &m.key == key) else {
+            continue;
+        };
+        let loaded = load(dir.clone());
+        let passed = loaded
+            .as_ref()
+            .is_some_and(|l| l.of(key) == Standing::Passed);
+        let when = at(&dir, loaded.and_then(|l| Some(l.verdict?.at)));
+        found.push((when, !passed, Some(member.sha)));
+    }
+    // 시각을 모르는 기록은 가장 늦은 것으로 본다
+    let last = found
+        .into_iter()
+        .max_by_key(|(at, open, _)| (at.unwrap_or(i64::MAX), *open));
+    last.map(|(_, open, head)| (head, !open))
 }
 
-/// 그 과제의 앞선 리뷰 가운데 `sha`가 담고 있는 가장 늦은 것. 재리뷰는 그 뒤 달라진 파일만 본다.
+/// `review check`가 확인한 거절의 시각. 그 뒤 결과가 바뀌었으면 `None`이다.
+fn rejected_at(dir: &Path) -> Option<i64> {
+    let record: serde_json::Value = read(&dir.join("rejected.json"))?;
+    let hash = file_sha256(&dir.join("result.json"))?;
+    (record["result_sha256"] == json!(hash)).then(|| record["at"].as_i64())?
+}
+
+/// 앞서 끝난 리뷰들: 가장 늦은 것의 커밋과 이 과제에 남은 미해결 critical·high, 그리고 리뷰마다 본 파일(늦은 것부터).
+pub(super) struct Previous {
+    pub head: Sha,
+    findings: Vec<ReviewFinding>,
+    seen: Vec<Seen>,
+}
+
+/// 리뷰 하나의 커밋과 대상 파일. 둘째 값은 다시 볼 것이 없는가다: 읽었고 거절의 까닭이 아니다.
+struct Seen {
+    head: Sha,
+    files: Vec<(String, bool)>,
+}
+
+impl Seen {
+    fn of(head: Sha, result: &ReviewResult) -> Self {
+        let rejects = result.conclusion.as_deref() == Some("reject");
+        let blamed = |path: &str| {
+            let mut findings = result.findings.iter();
+            rejects && findings.any(|f| !f.resolved && f.path == path)
+        };
+        let done = |f: &fullops_core::review::ResultFile| {
+            f.review_status.as_deref() == Some("reviewed") && !blamed(&f.path)
+        };
+        let files = result.files.iter();
+        Seen {
+            head,
+            files: files.map(|f| (f.path.clone(), done(f))).collect(),
+        }
+    }
+}
+
+/// 그 과제의 앞선 리뷰 가운데 `sha`가 담고 있는 것들. 재리뷰는 그 뒤 달라진 파일만 본다.
 pub(super) fn previous(repo: &Repo, git: &GitCli, key: &TaskKey, sha: &Sha) -> Option<Previous> {
     let before = |old: &Sha| git.is_ancestor(old.as_str(), sha.as_str()).yes() == Some(true);
     // `review check`를 통과한 기록만 기준이 된다
     let finished = |dir: &Path| {
-        let rejected = || {
-            let record: serde_json::Value = read(&dir.join("rejected.json"))?;
-            let hash = file_sha256(&dir.join("result.json"))?;
-            (record["result_sha256"] == json!(hash)).then(|| record["at"].as_i64())?
-        };
-        let at = accepted(dir).map(|a| a.at).or_else(rejected)?;
+        let at = accepted(dir).map(|a| a.at).or_else(|| rejected_at(dir))?;
         let targets: Targets = read(&dir.join("targets.json"))?;
         let result: ReviewResult = read(&dir.join("result.json"))?;
         Some((at, targets, result))
     };
-    let read_files = |r: &ReviewResult| {
-        let seen =
-            |f: &&fullops_core::review::ResultFile| f.review_status.as_deref() == Some("reviewed");
-        let seen = r.files.iter().filter(seen);
-        seen.map(|f| f.path.clone()).collect::<Vec<_>>()
-    };
-    let mut found: Vec<(i64, Previous)> = Vec::new();
+    let mut found: Vec<(i64, Seen, Vec<ReviewFinding>)> = Vec::new();
     for loaded in all(repo) {
         let mine = |m: &&Member| &m.key == key && before(&m.sha);
         if loaded.verdict.is_none() || !loaded.batch.members.iter().any(|m| mine(&m)) {
@@ -225,11 +301,8 @@ pub(super) fn previous(repo: &Repo, git: &GitCli, key: &TaskKey, sha: &Sha) -> O
         let ours = |f: &&ReviewFinding| f.blocking() && f.task == key.as_str();
         found.push((
             loaded.batch.at,
-            Previous {
-                head: loaded.batch.head.clone(),
-                findings: result.findings.iter().filter(ours).cloned().collect(),
-                read: read_files(&result),
-            },
+            Seen::of(loaded.batch.head.clone(), &result),
+            result.findings.iter().filter(ours).cloned().collect(),
         ));
     }
     let dirs = std::fs::read_dir(repo.root.join(layout::reviews_dir(key)));
@@ -240,18 +313,23 @@ pub(super) fn previous(repo: &Repo, git: &GitCli, key: &TaskKey, sha: &Sha) -> O
         let open = |f: &&ReviewFinding| f.blocking();
         found.push((
             at,
-            Previous {
-                head: targets.head,
-                findings: result.findings.iter().filter(open).cloned().collect(),
-                read: read_files(&result),
-            },
+            Seen::of(targets.head, &result),
+            result.findings.iter().filter(open).cloned().collect(),
         ));
     }
-    found.into_iter().max_by_key(|(at, _)| *at).map(|(_, p)| p)
+    found.sort_by_key(|(at, ..)| *at);
+    let findings = found.last()?.2.clone();
+    let seen: Vec<Seen> = found.into_iter().rev().map(|(_, seen, _)| seen).collect();
+    Some(Previous {
+        head: seen[0].head.clone(),
+        findings,
+        seen,
+    })
 }
 
 /// 리뷰할 파일과 이어받을 지적. `owners`는 (과제의 파일, 그 과제의 앞선 리뷰)다.
-/// 파일은 그 파일을 고친 모든 과제에서 앞서 읽었고 글이 그때와 같을 때만 뺀다. 이어받은 지적의 파일은 늘 본다.
+/// 파일은 그 파일을 고친 모든 과제에서 앞서 읽었고 글이 그때와 같을 때만 뺀다. 그 파일을 대상으로 삼은 가장 늦은 리뷰로 판정한다:
+/// 바로 앞 리뷰의 목록에 없는 파일은 그 앞에서 읽어 뺀 것이다. 이어받은 지적의 파일은 늘 본다.
 pub(super) fn narrow(
     git: &GitCli,
     head: &Sha,
@@ -275,7 +353,13 @@ pub(super) fn narrow(
             .filter(|(files, _)| files.contains(path))
             .all(|(_, previous)| {
                 any = true;
-                previous.is_some_and(|p| p.read.contains(path) && same(path, &p.head))
+                let seen = previous.iter().flat_map(|p| &p.seen);
+                let mut last = seen.filter_map(|s| {
+                    let file = s.files.iter().find(|(f, _)| f == path)?;
+                    Some((file.1, &s.head))
+                });
+                last.next()
+                    .is_some_and(|(done, old)| done && same(path, old))
             });
         any && all && !carried.iter().any(|f| &f.path == path)
     };

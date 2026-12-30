@@ -105,7 +105,7 @@ pub struct RealFacts {
     /// 이 이벤트에서 이미 물은 답. 두 규칙이 같은 배정을 물어도 Orca를 다시 부르지 않는다.
     settled: BTreeMap<String, Known<bool>>,
     asked: BTreeMap<String, Known<bool>>,
-    live: BTreeMap<String, Known<bool>>,
+    live: BTreeMap<String, Known<String>>,
     gate: GitGate,
     orca_used: u32,
     config: Option<Result<Config, PolicyError>>,
@@ -615,13 +615,14 @@ impl Facts for RealFacts {
         self.asked.insert(id.to_string(), answer.clone());
         answer
     }
-    fn orca_live(&mut self, id: &DispatchId) -> Known<bool> {
-        if let Some(known) = self.live.get(id.as_str()) {
-            return known.clone();
-        }
-        let answer = self.ask_live(id);
+    fn orca_live(&mut self, id: &DispatchId, sure: bool) -> Known<bool> {
+        let known = self.live.get(id.as_str()).cloned();
+        let answer = known.unwrap_or_else(|| self.ask_live(id));
         self.live.insert(id.to_string(), answer.clone());
-        answer
+        answer.map(|liveness| match sure {
+            true => liveness == "live",
+            false => liveness != "exited",
+        })
     }
     fn orca_running(&mut self, id: &DispatchId) -> Known<bool> {
         // 이벤트당 한 번의 상한 밖이다: X-01이 막기 직전에 한 번만 묻는다. X-06의 조회를 쓰지 않는다
@@ -692,12 +693,14 @@ impl RealFacts {
             Err(_) => Known::Unknown("orca"),
         }
     }
-    fn ask_live(&mut self, id: &DispatchId) -> Known<bool> {
+    /// Orca가 본 생존. 정산된 worker는 끝난 것(`exited`)으로 본다.
+    fn ask_live(&mut self, id: &DispatchId) -> Known<String> {
         let Some(orca) = self.orca(Duration::from_secs(3)) else {
             return Known::Unknown("orca_cap");
         };
         match orca.worker_show(id) {
-            Ok(view) => Known::Yes(!view.settled() && view.liveness != "exited"),
+            Ok(view) if view.settled() => Known::Yes("exited".into()),
+            Ok(view) => Known::Yes(view.liveness),
             Err(_) => Known::Unknown("orca"),
         }
     }

@@ -3,7 +3,7 @@
 
 use super::super::merge_jobs::{Job, Options, launch};
 use super::*;
-use fullops_core::model::{Dialect, RunId};
+use fullops_core::model::{Dialect, RunId, WorkOutcome};
 use fullops_core::rules::approval::{place, reach};
 
 /// 데이터를 바꾸거나 지울 수 있는 파일의 자리.
@@ -188,6 +188,19 @@ fn judge(
     if fullops_core::derive::last_failed(key, state).is_some() {
         return why("가장 늦은 보고가 실패다");
     }
+    let open = |o: &&Completion| {
+        o.key == c.key && o.outcome == WorkOutcome::Succeeded && o.landed_at.is_none() && !o.direct
+    };
+    let newest = state.completions.iter().filter(open);
+    if let Some(new) = newest
+        .max_by_key(|o| o.received_at)
+        .filter(|o| o.id != c.id)
+    {
+        return why(&format!(
+            "더 새 보고가 따로 있다({}). 보류했으면 `fullops resume {key}`로 푼다",
+            new.id
+        ));
+    }
     if asked(state, key, sha).next().is_some() {
         return why("답을 기다리는 결정이 있다");
     }
@@ -205,6 +218,10 @@ fn judge(
         )
     {
         return why("리뷰가 수락되지 않았다");
+    }
+    // 크기가 작아 리뷰를 요구하지 않는 보고도, 리뷰를 맡긴 적이 있으면 그 결과를 따른다
+    if let Some(text) = review::unvouched(repo, git, key, &mb, sha)? {
+        return why(&text);
     }
     let worktrees = known(git.worktrees(), "워크트리 목록")?;
     if !lint_ok(git, state, &worktrees, c, &mb, sha) {

@@ -4029,3 +4029,443 @@ fn unchecked_commits_are_never_pushed_by_another_task() {
     assert_eq!(count(&log), from + 1);
     assert!(docs.iter().all(|sha| w.online(sha)));
 }
+
+// 리뷰 뒤에 고친 코드, 재리뷰 목록, 이미 병합된 커밋의 리뷰, 보류한 과제의 리뷰
+
+impl World {
+    /// 그 커밋의 리뷰를 끝낸다: `skip`은 읽지 않은 파일, `open`은 거절의 까닭인 (파일, 심각도)다. 없으면 통과다.
+    fn judged(&self, key: &str, sha: &Sha, skip: &[&str], open: &[(&str, &str)]) {
+        // 다른 과제가 worker 워크트리의 lint 결과를 덮었을 수 있다
+        self.lint_result(sha);
+        self.review(key, sha, "sid-reviewer", None);
+        let path = self.review_dir(key, sha).join("result.json");
+        let mut result: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        for file in result["files"].as_array_mut().unwrap() {
+            if skip.contains(&file["path"].as_str().unwrap()) {
+                file["review_status"] = json!("skipped");
+                file["reason"] = json!("시간이 없었다");
+            }
+        }
+        if !open.is_empty() {
+            result["conclusion"] = json!("reject");
+        }
+        let finding = |(file, severity): &(&str, &str)| json!({ "path": file, "content": "지적", "severity": severity, "resolved": false, "start_line": 1, "end_line": 1 });
+        result["findings"] = open.iter().map(finding).collect();
+        fullops_store::write_json(&path, &result).unwrap();
+        // 뒤의 리뷰와 끝난 시각이 갈리게 한다(초 단위)
+        after(fullops_store::now());
+        let run = self.cli(&["review", "check", key, "--sha", sha.as_str()]);
+        match open.is_empty() {
+            true => expect(&run, 0, &["결론 accept"]),
+            false => expect(&run, 2, &["FullOps[RV-07]"]),
+        }
+    }
+
+    /// 그 커밋의 리뷰 목록에 든 `src/` 파일.
+    fn listed(&self, key: &str, sha: &Sha) -> Vec<String> {
+        let text = std::fs::read_to_string(self.review_dir(key, sha).join("targets.json"));
+        let targets: Value = serde_json::from_str(&text.unwrap()).unwrap();
+        let files = targets["files"].as_array().unwrap().iter();
+        let paths = files.map(|f| f["path"].as_str().unwrap().to_string());
+        paths.filter(|p| p.starts_with("src/")).collect()
+    }
+
+    fn hold(&self, id: &str) {
+        let args = ["hold", "--completion", id, "--reason", "리뷰 중"];
+        let more = ["--owner", "lead", "--resume", "리뷰 뒤"];
+        expect(&self.cli(&[&args[..], &more].concat()), 0, &[]);
+    }
+
+    fn last(&self) -> String {
+        self.state().completions.last().unwrap().id.to_string()
+    }
+}
+
+/// 리뷰 뒤에 고친 코드를 본 리뷰가 없으면 스스로 병합하지 않는다. 문서만 고쳤거나 다시 리뷰했으면 병합하고, lead는 그대로 병합할 수 있다.
+#[test]
+fn code_changed_after_a_review_never_lands_by_itself() {
+    let mut w = World::new();
+    w.no_terminals();
+    w.auto_review();
+    w.auto_merge();
+    let big = |key: &str| format!("src/{}.py", key.to_lowercase());
+    // 통과한 리뷰(A, C, D)와 거절한 리뷰(B). B는 리뷰가 필요 없는 크기인데 lead가 맡겼다
+    let mut first = Vec::new();
+    for (key, lines) in [("A-1", 400), ("B-1", 5), ("C-1", 400), ("D-1", 400)] {
+        let sha = w.briefed(key, BRIEF, &[(&big(key), lines)]);
+        w.hold(&w.last());
+        let snapshot = ["review", "snapshot", key, "--sha", sha.as_str()];
+        expect(&w.cli(&snapshot), 0, &[]);
+        let open: &[(&str, &str)] = match key {
+            "B-1" => &[("src/b-1.py", "high")],
+            _ => &[],
+        };
+        w.judged(key, &sha, &[], open);
+        first.push(sha);
+    }
+    let fix = |w: &mut World, at: usize, key: &str, files: &[(&str, usize)]| {
+        w.git("dev", &["checkout", "-q", "--detach", first[at].as_str()]);
+        w.on(key, files)
+    };
+    let a = fix(&mut w, 0, "A-1", &[("src/a-1.py", 403)]);
+    let b = fix(&mut w, 1, "B-1", &[("src/b-1.py", 8)]);
+    let c = fix(&mut w, 2, "C-1", &[("NOTES.md", 3)]);
+    // 기본 브랜치에서 온 남의 코드는 이 과제가 고친 것이 아니다
+    w.commit("lead", "src/other.py", "print(0)\n");
+    w.git("lead", &["push", "-q", "origin", "main"]);
+    w.git("dev", &["checkout", "-q", "--detach", first[3].as_str()]);
+    w.git("dev", &["merge", "-q", "--no-edit", "main"]);
+    let d = w.on("D-1", &[("NOTES-D.md", 3)]);
+    let run = w.wait();
+    let old = |at: usize| first[at].short(7);
+    let fixed = format!(
+        "A-1: 자동 병합하지 않습니다(리뷰 {} 뒤에 고친 것을 본 리뷰가 없다: src/a-1.py",
+        old(0)
+    );
+    let rejected = format!(
+        "B-1: 자동 병합하지 않습니다(가장 늦은 리뷰 {}가 통과하지 않았다",
+        old(1)
+    );
+    let next = "`fullops review snapshot A-1`";
+    expect(&run, 0, &[&fixed, &rejected, next, "`fullops merge A-1`"]);
+    w.until("자동 병합", |s| {
+        s.pending().count() == 2 && s.pending().all(|c| !c.merging(fullops_store::now()))
+    });
+    assert!(w.contains(c.as_str(), "origin/main") && w.contains(d.as_str(), "origin/main"));
+    assert!(!w.contains(a.as_str(), "origin/main") && !w.contains(b.as_str(), "origin/main"));
+    // 리뷰를 저절로 맡기지 않는다
+    assert_eq!(w.state().snapshots.len(), 4);
+
+    // lead가 직접 하는 병합은 전과 같다
+    let id = |w: &World, sha: &Sha| {
+        let state = w.state();
+        let mut found = state.completions.iter();
+        let found = found.find(|c| c.sha.as_ref() == Some(sha)).unwrap();
+        found.id.to_string()
+    };
+    let by_hand = ["merge", "A-1", "--completion", &id(&w, &a), "--foreground"];
+    expect(&w.cli(&by_hand), 0, &[]);
+    assert!(w.contains(a.as_str(), "origin/main"));
+    // 고친 것을 다시 리뷰해 통과하면 스스로 병합한다
+    let again = ["review", "snapshot", "B-1", "--sha", b.as_str()];
+    expect(&w.cli(&again), 0, &[]);
+    w.judged("B-1", &b, &[], &[]);
+    w.until("다시 리뷰한 과제의 병합", |s| {
+        s.pending().count() == 0
+    });
+    assert!(w.contains(b.as_str(), "origin/main"));
+}
+
+/// 재리뷰 목록은 앞선 리뷰 모두를 본다: 읽었고 그대로인 파일은 몇 회차 앞이든 뺀다.
+/// 읽지 않은 파일, 거절의 까닭인 파일, 그 뒤 달라진 파일은 남긴다.
+#[test]
+fn a_re_review_leaves_out_what_any_earlier_review_read() {
+    let mut w = World::new();
+    let all = ["src/a.py", "src/b.py", "src/c.py", "src/d.py"];
+    let first = w.task("A-1", &all.map(|p| (p, 5)));
+    let open = |w: &World, sha: &Sha| {
+        let run = w.cli(&["review", "snapshot", "A-1", "--sha", sha.as_str()]);
+        expect(&run, 0, &[]);
+        w.listed("A-1", sha)
+    };
+    assert_eq!(open(&w, &first), all);
+    // b는 읽지 않았고, a의 high와 d의 medium 때문에 거절했다
+    let rejects = [("src/a.py", "high"), ("src/d.py", "medium")];
+    w.judged("A-1", &first, &["src/b.py"], &rejects);
+    let second = w.on("A-1", &[("src/a.py", 6)]);
+    assert_eq!(open(&w, &second), ["src/a.py", "src/b.py", "src/d.py"]);
+    w.judged("A-1", &second, &[], &[("src/a.py", "high")]);
+    // c는 첫 리뷰에서만 읽었다. b와 d는 둘째 리뷰에서 읽었다
+    let third = w.on("A-1", &[("src/a.py", 7)]);
+    assert_eq!(open(&w, &third), ["src/a.py"]);
+    w.judged("A-1", &third, &[], &[]);
+    // 첫 리뷰에서 읽은 뒤 달라진 파일은 다시 본다
+    let fourth = w.on("A-1", &[("src/c.py", 9)]);
+    assert_eq!(open(&w, &fourth), ["src/c.py"]);
+}
+
+/// 이미 병합된 커밋은 병합 직전의 기준과 견준다. 부르는 세션이 언제 시작했는지와 상관없다.
+#[test]
+fn a_merged_commit_is_reviewed_against_the_base_before_its_merge() {
+    let mut w = World::new();
+    w.no_terminals();
+    // 오래전에 시작한 lead 세션
+    w.hook("lead", "SessionStart", json!({ "source": "startup" }));
+    for n in 1..4 {
+        let sha = w.task(&format!("O-{n}"), &[(&format!("src/o{n}.py"), 3)]);
+        assert!(!sha.as_str().is_empty());
+        expect(&w.cli(&["merge", &format!("O-{n}")]), 0, &[]);
+    }
+    let sha = w.task("A-1", &[("src/a.py", 3), ("src/a2.py", 3)]);
+    w.commit("lead", "src/other.py", "print(0)\n");
+    w.git("lead", &["push", "-q", "origin", "main"]);
+    let base = w.git("lead", &["merge-base", "main", sha.as_str()]);
+    expect(&w.cli(&["merge", "A-1"]), 0, &[]);
+    assert_eq!(
+        w.git("lead", &["merge-base", "main", sha.as_str()]),
+        sha.as_str()
+    );
+    let snapshot = |w: &World, key: &str, sha: &Sha, more: &[&str]| {
+        let args = ["review", "snapshot", key, "--sha", sha.as_str()];
+        let who = ["--implementer-session", "sid-dev"];
+        w.cli(&[&args[..], &who, more].concat())
+    };
+    // 기준을 아는 커밋에는 다른 기준을 받지 않는다: 리뷰할 것이 빠진다
+    let part = w.git("lead", &["rev-parse", &format!("{sha}^")]);
+    let narrowed = snapshot(&w, "A-1", &sha, &["--from", &part]);
+    expect(&narrowed, 1, &["--from", &base[..12]]);
+    assert!(!w.review_dir("A-1", &sha).join("targets.json").exists());
+    expect(&snapshot(&w, "A-1", &sha, &[]), 0, &[]);
+    assert_eq!(w.listed("A-1", &sha), ["src/a.py", "src/a2.py"]);
+    let dir = w.review_dir("A-1", &sha);
+    let read = |name: &str| -> Value {
+        serde_json::from_str(&std::fs::read_to_string(dir.join(name)).unwrap()).unwrap()
+    };
+    assert_eq!(read("targets.json")["base"], json!(base));
+    // 검사는 다른 세션에서 부른다
+    w.hook("lead", "SessionStart", json!({ "source": "clear" }));
+    w.review("A-1", &sha, "sid-reviewer", None);
+    let check = ["review", "check", "A-1", "--sha", sha.as_str()];
+    expect(&w.cli(&check), 0, &["결론 accept"]);
+
+    // 병합 커밋 없이 들어간 커밋은 기준을 추측하지 않고, 넣을 값을 알린다
+    let flat = w.task("B-1", &[("src/b.py", 3), ("src/b2.py", 3)]);
+    let before = w.git("lead", &["rev-parse", "main"]);
+    expect(&w.cli(&["merge", "B-1"]), 0, &[]);
+    expect(
+        &snapshot(&w, "B-1", &flat, &[]),
+        2,
+        &[
+            "FullOps[RV-00]",
+            "병합 직전의 기준 커밋을 알 수 없습니다",
+            "--from",
+        ],
+    );
+    assert!(!w.review_dir("B-1", &flat).join("targets.json").exists());
+    expect(
+        &snapshot(&w, "B-1", &flat, &["--from", flat.as_str()]),
+        1,
+        &["--from"],
+    );
+    expect(&snapshot(&w, "B-1", &flat, &["--from", &before]), 0, &[]);
+    assert_eq!(w.listed("B-1", &flat), ["src/b.py", "src/b2.py"]);
+    w.review("B-1", &flat, "sid-reviewer", None);
+    let check = ["review", "check", "B-1", "--sha", flat.as_str()];
+    expect(&w.cli(&check), 0, &["결론 accept"]);
+}
+
+/// 보류한 과제도 `review check <KEY>`가 완료 보고의 커밋을 찾는다. 통과해도 보류는 풀리지 않고 병합하지 않는다.
+#[test]
+fn a_held_task_is_checked_by_its_key_and_stays_held() {
+    let mut w = World::new();
+    w.auto_merge();
+    let first = w.briefed("A-1", BRIEF, &[("src/a.py", 400)]);
+    let old = w.last();
+    let second = w.on("A-1", &[("src/a.py", 410)]);
+    let new = w.last();
+    for hold_old in [false, true] {
+        // 앞 회차의 보고는 보류하지 않았을 수도 있다
+        if hold_old {
+            w.hold(&old);
+        } else {
+            w.hold(&new);
+            expect(&w.cli(&["review", "snapshot", "A-1"]), 0, &[]);
+            assert_eq!(w.listed("A-1", &second), ["src/a.py"]);
+            w.review("A-1", &second, "sid-reviewer", None);
+        }
+        expect(&w.cli(&["review", "check", "A-1"]), 0, &["결론 accept"]);
+    }
+    assert!(!w.review_dir("A-1", &first).join("targets.json").exists());
+    assert!(w.state().completions.iter().all(|c| c.hold.is_some()));
+    assert!(!w.contains(second.as_str(), "main"));
+}
+
+/// 후속 요청은 그 일을 맡은 과제가 병합될 때만 닫힌다. 후속을 남긴 과제가 병합된 것으로는 닫히지 않는다.
+#[test]
+fn a_followup_closes_only_when_the_task_that_took_it_lands() {
+    let mut w = World::new();
+    let line = |w: &World, text: &str| {
+        let plans = std::fs::read_to_string(w.repo().plan_path()).unwrap();
+        let found = plans.lines().find(|l| l.contains(text)).unwrap();
+        found[..5].to_string()
+    };
+    let land = |w: &mut World, key: &str, asks: &[&str]| {
+        let sha = w.task(key, &[(&format!("src/{}.py", key.to_lowercase()), 3)]);
+        w.edit(|s| {
+            let last = s.dispatches.last_mut().unwrap();
+            let ask = |text: &&str| Followup {
+                role: RoleId::new("dev").unwrap(),
+                text: text.to_string(),
+                extra: Default::default(),
+            };
+            last.reported.as_mut().unwrap().followups = asks.iter().map(ask).collect();
+        });
+        assert!(!sha.as_str().is_empty());
+        expect(&w.cli(&["merge", key]), 0, &[]);
+        // 통합 시각이 초 단위라 앞뒤를 가른다
+        after(fullops_store::now());
+    };
+    land(&mut w, "Z-1", &[]);
+    let asks = ["맡긴 일", "끝난 과제의 일", "느린 곳을 고친다"];
+    land(&mut w, "A-1", &asks);
+    // lead가 맡길 과제의 키를 역할 자리에 적는다
+    let plans = std::fs::read_to_string(w.repo().plan_path()).unwrap();
+    let plans = plans.replace("dev: 맡긴 일", "B-2: 맡긴 일");
+    let plans = plans.replace("dev: 끝난 과제의 일", "Z-1: 끝난 과제의 일");
+    w.commit("lead", ".fullops/PLANS.md", &plans);
+    w.git("lead", &["push", "-q", "origin", "main"]);
+    // 상관없는 과제가 병합됐다
+    land(&mut w, "C-3", &[]);
+    for text in asks {
+        assert_eq!(line(&w, text), "- [ ]", "{text}");
+    }
+    land(&mut w, "B-2", &[]);
+    land(&mut w, "D-4", &[]);
+    assert_eq!(line(&w, "B-2: 맡긴 일"), "- [x]");
+    assert_eq!(line(&w, "Z-1: 끝난 과제의 일"), "- [ ]");
+    assert_eq!(line(&w, "느린 곳을 고친다"), "- [ ]");
+}
+
+/// 리뷰를 맡긴 적이 있는 과제는 가장 늦은 리뷰가 통과했고, 그 커밋이 그대로 담겨 있고, 그 뒤가 문서와 기록뿐일 때만 스스로 병합한다.
+#[test]
+fn a_reviewed_task_lands_by_itself_only_on_top_of_a_passed_review() {
+    let mut w = World::new();
+    w.no_terminals();
+    w.auto_review();
+    w.auto_merge();
+    // 모두 리뷰가 필요 없는 크기인데 lead가 맡겼다. 참이면 통과, 거짓이면 거절이다
+    let cases = [
+        ("R-1", false), // 거절된 코드에 문서만 얹는다
+        ("R-2", false), // rebase만 한다
+        ("R-3", false), // 거절을 `review check`로 확인하지 않고 고친다
+        ("P-1", true),  // 통과한 커밋을 amend로 고친다
+        ("P-2", true),  // 통과한 뒤 코드 확장자가 아닌 파일을 고친다
+        ("P-3", true),  // 통과한 뒤 문서와 기록만 고친다
+        ("O-1", true),  // 리뷰가 아직 끝나지 않았다
+    ];
+    let mut first = std::collections::BTreeMap::new();
+    for (key, passes) in cases {
+        let path = format!("src/{}.py", key.to_lowercase());
+        let sha = w.briefed(key, BRIEF, &[(&path, 5)]);
+        w.hold(&w.last());
+        let snapshot = ["review", "snapshot", key, "--sha", sha.as_str()];
+        expect(&w.cli(&snapshot), 0, &[]);
+        let open = [(path.as_str(), "high")];
+        match key {
+            "O-1" => {}
+            "R-3" => {
+                w.review(key, &sha, "sid-reviewer", Some(false));
+                let file = w.review_dir(key, &sha).join("result.json");
+                let text = std::fs::read_to_string(&file).unwrap();
+                let text = text.replace("\"accept\"", "\"reject\"");
+                std::fs::write(&file, text).unwrap();
+            }
+            _ => w.judged(key, &sha, &[], if passes { &[] } else { &open }),
+        }
+        first.insert(key, sha);
+    }
+    w.commit("lead", "src/other.py", "print(0)\n");
+    w.git("lead", &["push", "-q", "origin", "main"]);
+    let at = |w: &World, key: &str| {
+        w.git("dev", &["checkout", "-q", "--detach", first[key].as_str()]);
+    };
+    let head = |w: &mut World, key: &str| {
+        let sha = Sha::new(w.git("dev", &["rev-parse", "HEAD"])).unwrap();
+        w.lint_result(&sha);
+        w.report(key, &sha);
+        sha
+    };
+    let mut stays = Vec::new();
+    at(&w, "R-1");
+    w.commit("dev", ".fullops/tasks/R-1/dev.md", "# 메모\n");
+    stays.push(w.on("R-1", &[("NOTES.md", 3)]));
+    at(&w, "R-2");
+    w.git("dev", &["rebase", "-q", "main"]);
+    stays.push(head(&mut w, "R-2"));
+    at(&w, "R-3");
+    stays.push(w.on("R-3", &[("src/r-3.py", 6)]));
+    at(&w, "P-1");
+    std::fs::write(w.dev().join("src/p-1.py"), "print(2)\n").unwrap();
+    w.git("dev", &["commit", "-qa", "--amend", "--no-edit"]);
+    stays.push(head(&mut w, "P-1"));
+    at(&w, "P-2");
+    let data = ["sql", "yaml", "toml", "json", "ps1"].map(|e| format!("src/data.{e}"));
+    for path in &data {
+        w.commit("dev", path, "1\n");
+    }
+    stays.push(head(&mut w, "P-2"));
+    at(&w, "O-1");
+    stays.push(w.on("O-1", &[("src/o-1.py", 6)]));
+    at(&w, "P-3");
+    w.commit("dev", ".fullops/tasks/P-3/dev.md", "# 메모\n");
+    let docs = w.on("P-3", &[("NOTES-P.md", 3)]);
+    let never = w.briefed("N-1", BRIEF, &[("src/n-1.py", 5)]);
+
+    let run = w.wait();
+    let old = |key: &str| first[key].short(7).to_string();
+    let failed = |key: &str| {
+        format!(
+            "{key}: 자동 병합하지 않습니다(가장 늦은 리뷰 {}가 통과하지 않았다",
+            old(key)
+        )
+    };
+    expect(
+        &run,
+        0,
+        &[
+            "뒤에서 병합한다: P-3, N-1",
+            &failed("R-1"),
+            &failed("R-2"),
+            &failed("R-3"),
+            &failed("O-1"),
+            &format!(
+                "P-1: 자동 병합하지 않습니다(리뷰한 커밋 {}이 이 커밋에 없다",
+                old("P-1")
+            ),
+            &format!(
+                "P-2: 자동 병합하지 않습니다(리뷰 {} 뒤에 고친 것을 본 리뷰가 없다: src/data.json",
+                old("P-2")
+            ),
+            "`fullops review snapshot R-1`",
+            "`fullops merge R-1`",
+        ],
+    );
+    w.until("자동 병합", |s| {
+        s.pending().count() == 6 && s.pending().all(|c| !c.merging(fullops_store::now()))
+    });
+    assert!(w.contains(docs.as_str(), "origin/main") && w.contains(never.as_str(), "origin/main"));
+    for sha in &stays {
+        assert!(!w.contains(sha.as_str(), "origin/main"), "{sha}");
+    }
+}
+
+/// 보류한 새 보고의 리뷰가 통과해도 같은 과제의 옛 보고를 대신 병합하지 않는다.
+#[test]
+fn a_passed_review_never_lands_another_report_of_the_task() {
+    let mut w = World::new();
+    w.no_terminals();
+    w.auto_merge();
+    // 앞 보고는 리뷰가 필요 없는 크기다
+    let old = w.briefed("A-1", BRIEF, &[("src/a.py", 5)]);
+    let new = w.on("A-1", &[("src/a.py", 400)]);
+    w.hold(&w.last());
+    expect(&w.cli(&["review", "snapshot", "A-1"]), 0, &[]);
+    w.review("A-1", &new, "sid-reviewer", None);
+    let run = w.cli(&["review", "check", "A-1"]);
+    expect(
+        &run,
+        0,
+        &["결론 accept", "통과한 커밋", "`fullops resume A-1`"],
+    );
+    assert!(!run.stdout.contains("시작했습니다"), "{}", run.stdout);
+    // 뒤의 `wait`도 옛 보고를 고르지 않는다
+    expect(&w.wait(), 0, &["A-1: 자동 병합하지 않습니다(더 새 보고가"]);
+    let left = w.state();
+    assert!(
+        left.completions
+            .iter()
+            .all(|c| c.landed_at.is_none() && !c.extra.contains_key("auto_merge"))
+    );
+    assert!(!w.contains(old.as_str(), "main"));
+}
