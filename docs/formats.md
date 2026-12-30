@@ -246,7 +246,7 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 | `lint.json` | 같은 base·head의 `lint/result.json` 사본(5.6절) |
 | `accepted.json` | `v`(1), `key`, `base`, `head`, `result_sha256`, `lint_sha256`, `reviewer_session`, `implementer_session`(글 \| null), `at`. 두 해시가 현재 파일과 같을 때만 유효하다 |
 | `waiver.json` | `v`(1), `key`, `base`, `head`, `reason`, `decision`(`DecisionId`), `decided_by`(결정의 `--by`, 없으면 `via` 이름), `via`(`user` \| `bot` \| null. 없으면 null), `human_turn`(불. 결정을 연 뒤의 사람 턴을 확인하고 받은 답인가. 없으면 거짓), `need`(`Need` 객체), `at`. 덮어쓰지 않는다 |
-| `rejected.json` | `v`(1), `key`, `head`, `result_sha256`, `at`. 결론이 `reject`인 기록이 검사를 통과했다는 표시다. 재리뷰가 이 기록 뒤 달라진 파일만 보는 데와, 그 뒤 고친 코드의 자동 병합을 막는 데 쓴다. 병합의 근거가 되지 않는다 |
+| `rejected.json` | `v`(1), `key`, `head`, `result_sha256`, `at`. 결론이 `reject`인 기록이 검사를 통과했다는 표시다. 재리뷰가 이 기록 뒤 달라진 파일만 보는 데 쓴다. 자동 병합은 이 표시가 없어도 거절로 본다. 병합의 근거가 되지 않는다 |
 | `batch.json` | 묶음 리뷰(`tasks/REVIEW-BATCH-<n>/reviews/<head 12자>/`)에만 있다. `v`(1), `key`, `base`, `head`(통합 후보 커밋), `members`(`{key, sha, files, lines, implementer, since}` 목록. `since`는 앞선 리뷰의 커밋), `left_out`(`[key, 까닭]` 목록), `at` |
 | `verdict.json` | 묶음 리뷰의 과제별 결과. `v`(1), `result_sha256`, `lint_sha256`, `reviewer_session`, `passed`·`blocked`·`recheck`(과제 키 목록), `at`. 두 해시가 현재 파일과 같을 때만 유효하다. 이때 `lint.json`은 `{v, members: {<KEY>: <그 과제의 lint.json 해시>}}`다 |
 | `superseded.json` | `by`, `old_result_sha256`, `new_result_sha256`, `at` |

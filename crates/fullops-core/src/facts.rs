@@ -61,8 +61,9 @@ pub trait Facts {
     /// T-09: `scope`가 담는 `tasks/` 아래 항목의 레포 상대 경로.
     fn qa_commit_candidates(&mut self, scope: &CommitScope) -> Known<Vec<String>>;
     fn orca_settled(&mut self, id: &DispatchId) -> Known<bool>;
-    /// X-06: Orca가 그 worker를 정산하지 않았고 죽었다(`exited`)고 보지도 않는다. 물어볼 수 없으면 `Unknown`.
-    fn orca_live(&mut self, _id: &DispatchId) -> Known<bool> {
+    /// X-05, X-06, X-07: Orca가 그 worker를 정산하지 않았고 죽었다(`exited`)고 보지도 않는다. `sure`면 살아 있다(`live`)고 확인한 것만이다.
+    /// 물어볼 수 없으면 `Unknown`.
+    fn orca_live(&mut self, _id: &DispatchId, _sure: bool) -> Known<bool> {
         Known::Unknown("orca_cap")
     }
     /// X-01: Orca가 그 worker를 살아 있다(`live`)고 확인했다. 생존을 확인하지 못한 worker는 아니다.
