@@ -234,9 +234,8 @@ fn section(lines: &[&str], heading: &str) -> std::ops::Range<usize> {
     start + 1..end
 }
 
-/// 후속 요청 줄 `- [ ] 역할: 글 (KEY)`의 (닫힘, 맡은 과제, 원 과제). 꼴이 다르면 `None`이다.
-/// 맡은 과제는 lead가 역할 자리에 과제 키를 적은 줄에만 있다.
-fn followup(line: &str) -> Option<(bool, Option<TaskKey>, Option<TaskKey>)> {
+/// 후속 요청 줄 `- [ ] 역할: 글 (KEY)`의 (닫힘, 원 과제). 꼴이 다르면 `None`이다.
+fn followup(line: &str) -> Option<(bool, Option<TaskKey>)> {
     let line = line.trim();
     let done = if line.starts_with("- [ ]") {
         false
@@ -245,19 +244,15 @@ fn followup(line: &str) -> Option<(bool, Option<TaskKey>, Option<TaskKey>)> {
     } else {
         return None;
     };
-    let from = line
+    let key = line
         .strip_suffix(')')
         .and_then(|l| l.rsplit_once('('))
         .and_then(|(_, k)| TaskKey::new(k.trim()).ok());
-    let taker = line[5..].split_once(':');
-    let taker = taker.and_then(|(k, _)| TaskKey::new(k.trim()).ok());
-    Some((done, taker, from))
+    Some((done, key))
 }
 
-/// 맡은 과제가 원 과제보다 뒤에 통합된 열린 후속 요청을 `- [x]`로 닫은 글(#162 제안 3). 바뀐 것이 없으면 `None`이다.
-/// 원 과제가 통합됐다는 것은 그 일을 했다는 뜻이 아니다. 맡은 과제를 모르거나 그 과제가 먼저 끝났으면 열어 둔다.
-/// `landed`는 통합된 시각이다.
-pub fn close_followups(text: &str, landed: &dyn Fn(&TaskKey) -> Option<i64>) -> Option<String> {
+/// 원 과제가 통합된 열린 후속 요청을 `- [x]`로 닫은 글(#162 제안 3). 바뀐 것이 없으면 `None`이다.
+pub fn close_followups(text: &str, landed: &dyn Fn(&TaskKey) -> bool) -> Option<String> {
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
     let range = section(&lines, FOLLOWUPS);
     let mut changed = false;
@@ -265,10 +260,7 @@ pub fn close_followups(text: &str, landed: &dyn Fn(&TaskKey) -> Option<i64>) -> 
         .iter()
         .enumerate()
         .map(|(i, line)| match followup(line) {
-            Some((false, Some(taker), Some(from)))
-                if range.contains(&i)
-                    && landed(&from).is_some_and(|at| landed(&taker) > Some(at)) =>
-            {
+            Some((false, Some(key))) if range.contains(&i) && landed(&key) => {
                 changed = true;
                 line.replacen("- [ ]", "- [x]", 1)
             }
@@ -293,8 +285,14 @@ pub fn closed(status: &PlanStatus) -> bool {
 }
 
 /// 끝난 과제 행(완료·병합·취소·버림, 대기·보류가 섞이면 남긴다)·`cutoff`(YYYY-MM-DD)보다 이른 배정 기록·
-/// 닫힌 후속 요청을 고른다. `keep`의 키 행과 꼴이 애매한 줄은 남긴다.
-pub fn compact(text: &str, plan: &Plan, keep: &dyn Fn(&TaskKey) -> bool, cutoff: &str) -> Compact {
+/// 닫혔거나 원 과제가 통합된 후속 요청을 고른다. `keep`의 키 행과 꼴이 애매한 줄은 남긴다.
+pub fn compact(
+    text: &str,
+    plan: &Plan,
+    keep: &dyn Fn(&TaskKey) -> bool,
+    landed: &dyn Fn(&TaskKey) -> bool,
+    cutoff: &str,
+) -> Compact {
     let lines: Vec<&str> = text.lines().collect();
     let rows = plan
         .rows
@@ -323,7 +321,11 @@ pub fn compact(text: &str, plan: &Plan, keep: &dyn Fn(&TaskKey) -> bool, cutoff:
         })
         .collect();
     let followups = section(&lines, FOLLOWUPS)
-        .filter(|&i| followup(lines[i]).is_some_and(|(done, ..)| done))
+        .filter(|&i| match followup(lines[i]) {
+            Some((true, _)) => true,
+            Some((false, Some(key))) => landed(&key),
+            _ => false,
+        })
         .collect();
     Compact {
         rows,
@@ -356,34 +358,22 @@ mod tests {
 - [ ] dev: 키 없음\n";
         let plan = parse_plan(text, "");
         let a = |k: &str| TaskKey::new(k).unwrap();
-        let got = compact(text, &plan, &|k| *k == a("A-5"), "2026-12-01");
+        let got = compact(
+            text,
+            &plan,
+            &|k| *k == a("A-5"),
+            &|k| *k == a("A-1"),
+            "2026-12-01",
+        );
         let at = |s: &str| text.lines().position(|l| l.contains(s)).unwrap();
         assert_eq!(got.rows, [at("| A-1"), at("| A-4")]);
         assert_eq!(got.assigned, [at("09:00 A-1")]);
-        assert_eq!(got.followups, [at("닫힘")]);
-        // 원 과제가 통합된 것만으로는 닫지 않는다
-        assert!(close_followups(text, &|k| (*k == a("A-1")).then_some(1)).is_none());
-    }
+        assert_eq!(got.followups, [at("닫힘"), at("원 과제 통합")]);
 
-    #[test]
-    fn a_followup_closes_when_its_taker_landed_after_it_was_written() {
-        let text = "## 완료 보고 후속 요청\n\n\
-- [ ] B-1: 뒤에 끝난 과제가 맡음 (A-1)\n\
-- [ ] B-2: 먼저 끝난 과제가 맡음 (A-1)\n\
-- [ ] B-3: 아직 안 끝남 (A-1)\n\
-- [ ] B-1: 원 과제를 모름\n\
-- [ ] dev: 맡은 과제를 모름 (A-1)\n\n\
-## 다른 절\n\n- [ ] B-1: 다른 절 (A-1)\n";
-        let landed = |k: &TaskKey| match k.as_str() {
-            "A-1" => Some(20),
-            "B-1" => Some(30),
-            "B-2" => Some(10),
-            _ => None,
-        };
-        let done = "- [ ] B-1: 뒤에 끝난";
-        let want = text.replacen(done, &done.replace("[ ]", "[x]"), 1);
-        assert_eq!(close_followups(text, &landed), Some(want));
-        assert!(close_followups(text, &|_| None).is_none());
+        let closed = close_followups(text, &|k| *k == a("A-1")).unwrap();
+        assert!(closed.contains("- [x] dev: 원 과제 통합 (A-1)\n"));
+        assert!(closed.contains("- [ ] dev: 원 과제 미통합 (A-2)\n"));
+        assert!(close_followups(text, &|_| false).is_none());
     }
 
     const TEMPLATE: &str = "# 현재 작업\n\n| 과제 키 | 목표 | 담당 | 상태 | 지시서·원천 링크 |\n|---|---|---|---|---|\n\n\

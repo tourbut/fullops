@@ -4281,52 +4281,6 @@ fn a_held_task_is_checked_by_its_key_and_stays_held() {
     assert!(!w.contains(second.as_str(), "main"));
 }
 
-/// 후속 요청은 그 일을 맡은 과제가 병합될 때만 닫힌다. 후속을 남긴 과제가 병합된 것으로는 닫히지 않는다.
-#[test]
-fn a_followup_closes_only_when_the_task_that_took_it_lands() {
-    let mut w = World::new();
-    let line = |w: &World, text: &str| {
-        let plans = std::fs::read_to_string(w.repo().plan_path()).unwrap();
-        let found = plans.lines().find(|l| l.contains(text)).unwrap();
-        found[..5].to_string()
-    };
-    let land = |w: &mut World, key: &str, asks: &[&str]| {
-        let sha = w.task(key, &[(&format!("src/{}.py", key.to_lowercase()), 3)]);
-        w.edit(|s| {
-            let last = s.dispatches.last_mut().unwrap();
-            let ask = |text: &&str| Followup {
-                role: RoleId::new("dev").unwrap(),
-                text: text.to_string(),
-                extra: Default::default(),
-            };
-            last.reported.as_mut().unwrap().followups = asks.iter().map(ask).collect();
-        });
-        assert!(!sha.as_str().is_empty());
-        expect(&w.cli(&["merge", key]), 0, &[]);
-        // 통합 시각이 초 단위라 앞뒤를 가른다
-        after(fullops_store::now());
-    };
-    land(&mut w, "Z-1", &[]);
-    let asks = ["맡긴 일", "끝난 과제의 일", "느린 곳을 고친다"];
-    land(&mut w, "A-1", &asks);
-    // lead가 맡길 과제의 키를 역할 자리에 적는다
-    let plans = std::fs::read_to_string(w.repo().plan_path()).unwrap();
-    let plans = plans.replace("dev: 맡긴 일", "B-2: 맡긴 일");
-    let plans = plans.replace("dev: 끝난 과제의 일", "Z-1: 끝난 과제의 일");
-    w.commit("lead", ".fullops/PLANS.md", &plans);
-    w.git("lead", &["push", "-q", "origin", "main"]);
-    // 상관없는 과제가 병합됐다
-    land(&mut w, "C-3", &[]);
-    for text in asks {
-        assert_eq!(line(&w, text), "- [ ]", "{text}");
-    }
-    land(&mut w, "B-2", &[]);
-    land(&mut w, "D-4", &[]);
-    assert_eq!(line(&w, "B-2: 맡긴 일"), "- [x]");
-    assert_eq!(line(&w, "Z-1: 끝난 과제의 일"), "- [ ]");
-    assert_eq!(line(&w, "느린 곳을 고친다"), "- [ ]");
-}
-
 /// 리뷰를 맡긴 적이 있는 과제는 가장 늦은 리뷰가 통과했고, 그 커밋이 그대로 담겨 있고, 그 뒤가 문서와 기록뿐일 때만 스스로 병합한다.
 #[test]
 fn a_reviewed_task_lands_by_itself_only_on_top_of_a_passed_review() {
