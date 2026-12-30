@@ -3,7 +3,7 @@
 
 use super::dispatch::usage;
 use super::dispatch::{CliFacts, step_refusal};
-use super::{brief, done};
+use super::{brief, done, hold};
 use crate::cli::{CliError, Ctx, EXIT_OK};
 use fullops_core::flow;
 use fullops_core::layout;
@@ -133,20 +133,16 @@ fn release(ctx: &Ctx, key: &TaskKey) -> Result<(), CliError> {
     })
 }
 
-/// 준비한 지시서를 인박스로 옮겨 커밋한다. 기준 커밋은 지금의 기본 브랜치 끝으로 바꾼다. 커밋하지 못하면 되돌린다.
-fn promote(ctx: &Ctx, key: &TaskKey, role: &RoleId) -> Result<(), CliError> {
-    let (repo, config) = (ctx.repo()?, ctx.config()?);
+/// 준비한 지시서를 인박스로 옮겨 커밋한다. 기준 커밋은 `base`의 지금 끝으로 바꾼다. 커밋하지 못하면 되돌린다.
+pub(super) fn promote(ctx: &Ctx, key: &TaskKey, role: &RoleId, base: &str) -> Result<(), CliError> {
+    let repo = ctx.repo()?;
     let _base = super::merge::base_lock(ctx)?;
     let git = GitCli::cli(repo.root.clone());
     let (from, to) = (layout::next_brief(key, role), layout::inbox(role));
     let (old, new) = (repo.root.join(&from), repo.root.join(&to));
     let text = std::fs::read_to_string(&old)?;
-    let tip = git.rev_parse(&format!("refs/heads/{}^{{commit}}", config.base));
-    let Known::Yes(tip) = tip else {
-        return Err(CliError::External(format!(
-            "기본 브랜치 `{}`를 읽지 못했다.",
-            config.base
-        )));
+    let Known::Yes(tip) = git.rev_parse(&format!("{base}^{{commit}}")) else {
+        return Err(CliError::External(format!("기준 `{base}`를 읽지 못했다.")));
     };
     // 첫 `base:` 줄은 front matter의 것이다
     let mut changed = false;
@@ -179,11 +175,16 @@ fn promote(ctx: &Ctx, key: &TaskKey, role: &RoleId) -> Result<(), CliError> {
 
 /// `fullops dispatch --next`.
 pub(super) fn run(ctx: &Ctx, only: Option<&RoleId>) -> Result<u8, CliError> {
-    Ok(take(ctx, only)?.unwrap_or(EXIT_OK))
+    let git = GitCli::cli(ctx.repo()?.root.clone());
+    hold::settle_merged(ctx, &git, &[], hold::SETTLE_ASIDE)?;
+    Ok(take(ctx, only)?.0.unwrap_or(EXIT_OK))
 }
 
-/// 받을 수 있는 첫 과제를 배정한다. `only`가 있으면 그 역할의 것만 본다. 받을 것이 없으면 `None`이다.
-pub(super) fn take(ctx: &Ctx, only: Option<&RoleId>) -> Result<Option<u8>, CliError> {
+/// 받을 수 있는 첫 과제를 배정한다. `only`가 있으면 그 역할의 것만 본다. 받을 것이 없으면 `None`이다. 그 앞에서 건너뛴 과제와 까닭을 함께 돌려준다.
+pub(super) fn take(
+    ctx: &Ctx,
+    only: Option<&RoleId>,
+) -> Result<(Option<u8>, Vec<String>), CliError> {
     let (repo, config) = (ctx.repo()?, ctx.config()?);
     if !config.take_next {
         return Err(usage(
@@ -199,7 +200,8 @@ pub(super) fn take(ctx: &Ctx, only: Option<&RoleId>) -> Result<Option<u8>, CliEr
             2,
         )]));
     }
-    let state = super::hold::load_state(ctx)?;
+    let git = GitCli::cli(repo.root.clone());
+    let state = hold::load_state(ctx)?;
     // 읽지 못한 기록을 '없음'으로 보면 받으면 안 되는 과제를 받을 수 있다
     let (Known::Yes(plan), Known::Yes(archive)) = (
         fullops_store::read_plan(repo, crate::assets::PLANS_MD),
@@ -209,7 +211,6 @@ pub(super) fn take(ctx: &Ctx, only: Option<&RoleId>) -> Result<Option<u8>, CliEr
             "`PLANS.md`나 과제 기록을 읽지 못해 다음 일을 고르지 않았다.".into(),
         ));
     };
-    let git = GitCli::cli(repo.root.clone());
     let own = |role: &RoleId| {
         config.mode == fullops_core::model::Mode::Dev && config.primary_role.as_ref() == Some(role)
     };
@@ -272,10 +273,11 @@ pub(super) fn take(ctx: &Ctx, only: Option<&RoleId>) -> Result<Option<u8>, CliEr
                 continue;
             }
             let args = [key.as_str(), "--role", role.as_str()];
-            let out = promote(ctx, &key, role)
+            let base = format!("refs/heads/{}", config.base);
+            let out = promote(ctx, &key, role, &base)
                 .and_then(|()| super::dispatch::run(ctx, lexopt::Parser::from_args(args)));
             release(ctx, &key)?;
-            return out.map(Some);
+            return out.map(|exit| (Some(exit), skipped));
         }
     }
     let why = match skipped.is_empty() {
@@ -286,7 +288,7 @@ pub(super) fn take(ctx: &Ctx, only: Option<&RoleId>) -> Result<Option<u8>, CliEr
         &format!("받을 다음 일이 없다.{why}"),
         json!({ "key": null, "skipped": skipped }),
     );
-    Ok(None)
+    Ok((None, skipped))
 }
 
 /// `task new`가 바쁜 역할의 새 과제를 준비해 둘 자리. 꺼져 있거나 같은 과제의 인박스면 `None`이다.
@@ -305,6 +307,37 @@ pub(super) fn prepare(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `배포용 이미지`처럼 이름에 붙은 말도 건너뛴다. 이름인지 배포하라는 뜻인지는 낱말로 가리지 못한다.
+    #[test]
+    fn any_word_of_deploying_leaves_the_task_to_the_lead() {
+        let stops = |line: &str| {
+            let brief = crate::assets::HANDOVER_TEMPLATE.replace("구체적 작업", line);
+            outward(&Policy::default(), &brief).is_some()
+        };
+        assert!(!stops("`Dockerfile`을 고친다"));
+        assert!(stops("배포용 이미지 이름을 바꾼다") && stops("배포는 하지 않는다"));
+        for order in [
+            "배포용 이미지를 올립니다",
+            "배포용 이미지를 올림",
+            "배포용 이미지를 올렸는지 보고한다",
+            "배포용 컨테이너를 띄웁니다",
+            "배포용 스크립트를 돌립니다",
+            "배포용 이미지를 ECR로 푸쉬한다",
+            "배포용 이미지를 프로덕션에 넣는다",
+            "배포용 설정을 실환경에 적용",
+            "배포용 앱을 앱스토어에 제출한다",
+            "배포용 브랜치 `release`에 `main`을 병합한다",
+            "배포용 커밋에 태그를 단다",
+            "배포용 이미지를 `docker compose -f prod.yml up -d`로 켠다",
+            "배포용 이미지로 `helm upgrade`를 한다",
+            "배포용 파일을 `aws s3 sync`로 옮긴다",
+            "Ship the 배포용 image to prod",
+            "| 배포용 이미지 | 프로덕션 | 켜기 |",
+        ] {
+            assert!(stops(order), "{order}");
+        }
+    }
 
     #[test]
     fn one_task_and_one_role_are_claimed_once() {

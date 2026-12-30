@@ -936,6 +936,13 @@ fn close(
     if closing.is_empty() && done.synced.is_none() {
         return Ok(places);
     }
+    let ids: Vec<_> = closing.iter().map(|(_, c, _)| &c.id).collect();
+    if let Err(e) = super::hold::settle_merged(ctx, git, &ids, super::hold::SETTLE_ASIDE) {
+        ctx.note(&format!(
+            "병합한 과제의 옛 배정을 정산하지 못했습니다. `fullops settle`로 다시 합니다: {}",
+            e.message()
+        ));
+    }
     // 같은 과제의 앞선 보고(병합 전 수정 배정 앞의 SHA)도 병합한 SHA에 담겼으면 함께 닫는다. 남기면 D-03이 다음 배정을 막는다
     let mut others = load_state(ctx)?;
     others.completions.retain(|c| {
@@ -1015,16 +1022,23 @@ fn after(
     review::batch::tidy(ctx, git)?;
 
     // 미리 써 둔 다음 일을 이어 배정한다. 병합은 이미 끝났으므로 실패는 알리기만 한다
+    let mut untaken = Vec::new();
     if config.take_next {
         let landed = merged
             .iter()
             .filter(|(.., place)| *place == Landing::Landed);
         for _ in landed {
             match ctx.aside(|ctx| super::next::take(ctx, None)) {
-                Ok(Some(_)) => {}
-                Ok(None) => break,
+                Ok((started, skipped)) => {
+                    untaken = skipped;
+                    if started.is_none() {
+                        break;
+                    }
+                }
                 Err(e) => {
-                    ctx.note(&format!("다음 일을 배정하지 못했습니다: {}", e.message()));
+                    let why = format!("다음 일을 배정하지 못했습니다: {}", e.message());
+                    ctx.note(&why);
+                    untaken = vec![why.replace('\n', " ")];
                     break;
                 }
             }
@@ -1100,6 +1114,12 @@ fn after(
         next.push(format!(
             "그 밖의 메시지는 처리한 뒤 `fullops wait --run {run_text} {} --no-wait`",
             acks.join(" ")
+        ));
+    }
+    if !untaken.is_empty() {
+        next.push(format!(
+            "이어 배정하지 않은 다음 일: {}",
+            untaken.join("; ")
         ));
     }
     if !ready.is_empty() {

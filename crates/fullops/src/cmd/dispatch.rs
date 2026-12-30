@@ -348,9 +348,9 @@ fn repeat_note(
 }
 
 pub fn run(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
-    super::merge_jobs::sweep(ctx);
     let mut words = args.clone();
     if words.next()? == Some(Long("next")) {
+        super::merge_jobs::sweep(ctx);
         let mut only = None;
         while let Some(arg) = words.next()? {
             match arg {
@@ -368,6 +368,10 @@ pub fn run(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
         dry_run,
         wait_until,
     } = parse(args)?;
+    // `--dry-run`은 기록을 바꾸지 않는다
+    if !dry_run {
+        super::merge_jobs::sweep(ctx);
+    }
     if let Some(until) = &wait_until {
         return wait_reset(ctx, &req, until);
     }
@@ -380,12 +384,15 @@ pub fn run(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
             "`--brief`는 dispatch를 받은 세션의 하위 배정에만 쓴다. lead의 지시는 인박스에 적는다.",
         ));
     }
+    let git = GitCli::cli(repo.root.clone());
+    if !req.sub && !dry_run {
+        super::hold::settle_merged(ctx, &git, &[], super::hold::SETTLE_ASIDE)?;
+    }
     let mut facts = CliFacts::new(ctx, &caller)?;
     let mut refused = flow::check_dispatch(&req, &mut facts);
     let found = flow::dispatch_defaults(&req, &mut facts);
     let state = fullops_store::read_state(repo).yes().unwrap_or_default();
     let route = fullops_store::read_route(repo, &req.key).yes().flatten();
-    let git = GitCli::cli(repo.root.clone());
     let key = req.key.clone();
     let review = req.purpose == Purpose::Review;
 
@@ -467,7 +474,7 @@ pub fn run(ctx: &Ctx, args: lexopt::Parser) -> Result<u8, CliError> {
     }
     if !refused.is_empty() {
         // D-07의 횟수 초과는 결정을 열고 사람에게 올린다
-        if refused.iter().any(|r| r.rule == "D-07" && r.exit == 3) {
+        if !dry_run && refused.iter().any(|r| r.rule == "D-07" && r.exit == 3) {
             let origin = route.as_ref().map_or(Origin::User, |r| r.origin);
             let decision = open_limit_decision(ctx, &key, origin)?;
             if let [only] = refused.as_slice() {

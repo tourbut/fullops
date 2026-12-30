@@ -373,6 +373,30 @@ fn write_inbox(ctx: &Ctx, options: Options, reopen: bool) -> Result<u8, CliError
     if !refused.is_empty() && prepared.is_none() {
         return Err(CliError::Refused(refused));
     }
+    // 미리 써 둔 지시서가 있으면 그것을 쓴다. 남겨 두면 같은 과제가 또 배정될 수 있다.
+    // 옵션이 요구하는 절이 거기 없으면 배포나 화면 과제가 보통 과제가 되므로, 무엇이든 바꾸기 전에 거절한다
+    let written = layout::next_brief(&key, &role);
+    let written =
+        (!reopen && prepared.is_none() && repo.root.join(&written).exists()).then_some(written);
+    if let Some(file) = &written {
+        let text = std::fs::read_to_string(repo.root.join(file))?;
+        for (on, option, section) in [
+            (ui, "--ui", HANDOVER_UI),
+            (deploy, "--deploy", HANDOVER_DEPLOY),
+        ] {
+            let heading = section.lines().next().unwrap_or_default();
+            if on && !text.lines().any(|line| line.trim_end() == heading) {
+                ctx.note(&format!("더할 절:\n\n{section}"));
+                return Err(super::dispatch::step_refusal(
+                    "task-new",
+                    format!(
+                        "`{option}`가 요구하는 `{heading}` 절이 미리 써 둔 `{file}`에 없다. 아무것도 바꾸지 않았다."
+                    ),
+                    &format!("위의 절을 `{file}`에 더해 채운 뒤 다시 실행한다"),
+                ));
+            }
+        }
+    }
     if let Some((old, branch, log)) = &gathered {
         let message = format!("fullops: 배정 준비 {key} ({role}): 모아 둔 {old}의 지시서를 옮긴다");
         adopt_record(ctx, &git, &role, branch, log, &message)?;
@@ -388,6 +412,24 @@ fn write_inbox(ctx: &Ctx, options: Options, reopen: bool) -> Result<u8, CliError
         ));
     }
     let base_rev = base.unwrap_or_else(|| format!("refs/heads/{}", config.base));
+    if let Some(written) = written {
+        super::next::promote(ctx, &key, &role, &base_rev)?;
+        let path = path_text(&repo.inbox_path(&role));
+        let kept = fullops_store::read_inbox(repo, &role).yes().flatten();
+        let kept = kept.map(|inbox| inbox.goal);
+        let ignored = (kept.as_ref() != Some(&goal)).then_some(&goal);
+        let told = match ignored {
+            Some(_) => "이번에 준 `--goal`은 넣지 않고 써 둔 목표를 그대로 두었다. ",
+            None => "",
+        };
+        ctx.print(
+            &format!(
+                "미리 써 둔 지시서(`{written}`)를 인박스로 옮겨 커밋했다: {path}\n{told}고칠 것이 있으면 인박스를 고친 뒤 `fullops dispatch {key} --role {role}`"
+            ),
+            json!({"path": path, "key": key, "role": role, "from": written, "goal": kept, "ignored_goal": ignored}),
+        );
+        return Ok(EXIT_OK);
+    }
     let Known::Yes(base) = git.rev_parse(&format!("{base_rev}^{{commit}}")) else {
         return Err(usage(format!("기준 `{base_rev}`를 커밋으로 풀지 못했다.")));
     };
@@ -571,7 +613,7 @@ fn recover(ctx: &Ctx, options: Options) -> Result<u8, CliError> {
             .map(|d| (d.id.clone(), d.run.clone()))
             .collect()
     };
-    let (closed, kept) = super::wait::settle_subs(ctx, &git, &left)?;
+    let (closed, kept) = super::wait::settle_ended(ctx, &git, Duration::MAX, &left)?;
     for id in closed {
         ctx.note(&format!(
             "하위 배정 `{id}`은 보고 없이 끝나 닫았다. 맡긴 일이 끝났는지 확인한다."

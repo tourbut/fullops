@@ -6650,3 +6650,258 @@ fn next_briefs_start_once_per_landed_task_and_never_fail_the_merge() {
     let next: Vec<_> = next.filter(|d| d["id"] == "ctx_next").collect();
     assert_eq!(next.len(), 1);
 }
+
+const REPORTS: &str = "[[step]]\nact = \"worker_reports\"\nkey = \"A-1\"\nrole = \"dev\"\nexpect = { verdict = \"pass\" }\n";
+
+fn save_state(sb: &Sandbox, st: &Value) {
+    let path = sb.path("lead").join(".git/fullops/state.json");
+    std::fs::write(path, st.to_string()).unwrap();
+}
+
+/// 이슈 #216의 상태: A-1의 첫 배정(ctx_1)이 보고 없이 끝나 다시 배정했고, 다시 낸 배정이 보고까지 했다.
+fn redispatched_after_a_failure() -> Driver {
+    let mut d = Driver::new(&roles(&[("dev", "worker"), ("app", "worker")]));
+    let again = DISPATCH.replace("role = \"dev\"", "role = \"dev\"\nreason = \"lost\"");
+    steps(&mut d, &format!("{DISPATCH}{again}{REPORTS}"));
+    let mut st = state(&d.sb);
+    let first = &mut st["dispatches"][0];
+    first["started_at"] = json!(first["started_at"].as_i64().unwrap() - 100);
+    save_state(&d.sb, &st);
+    assert_eq!(unsettled(&d.sb), ["ctx_1"]);
+    d
+}
+
+/// Orca가 그 배정을 `state`와 `liveness`로 답하게 한다.
+fn orca_says(sb: &Sandbox, id: &str, state: &str, liveness: &str) {
+    let mut view = orca_shapes::worker("run_1", id, "t", "term_x", false, liveness);
+    view["state"] = json!(state);
+    sb.orca_rule(json!({"when": ["worker-show", id], "stdout": {"ok": true, "result": view}}));
+}
+
+fn orca_mailbox(sb: &Sandbox, messages: Value) {
+    let all = json!({"ok": true, "result": {"messages": messages}});
+    sb.orca_rule(json!({"when": ["inbox", "run_1"], "stdout": all}));
+}
+
+fn unsettled(sb: &Sandbox) -> Vec<String> {
+    let st = state(sb);
+    let all = st["dispatches"].as_array().unwrap().iter();
+    let open = all.filter(|d| d["settled"].is_null());
+    open.map(|d| d["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// 이슈 #216: 과제를 병합하면 실패로 끝난 그 과제의 옛 배정도 정산돼 같은 역할이 다음 과제를 받는다.
+#[test]
+fn merging_a_task_settles_its_failed_dispatches() {
+    let mut d = redispatched_after_a_failure();
+    let lead = d.sb.path("lead");
+    orca_says(&d.sb, "ctx_1", "failed", "exited");
+    // lead가 읽지 못한 실패 보고가 우편함에 남아 있었다
+    let failed = Some("failed");
+    let mail = orca_shapes::message("msg_f", "worker_done", "ctx_1", "t", "끝", "실패", failed);
+    orca_mailbox(&d.sb, json!([mail]));
+    let run = d.sb.cli(&lead, &["merge", "A-1", "--foreground"]);
+    assert_eq!(run.code, Some(0), "{}", said(&run));
+    // 남은 배정이 없으니 과제도 보관된다
+    let st = state(&d.sb);
+    assert_eq!(
+        (&st["dispatches"], &st["completions"]),
+        (&json!([]), &json!([]))
+    );
+    // 그 실패 보고도 과제의 기록에 남고, 읽지 않은 메시지로 남지 않는다
+    let mut mail = st["messages"].as_array().unwrap().iter();
+    assert!(mail.all(|m| !m["acked_at"].is_null()), "{st}");
+    let archive = read(&lead.join(".git/fullops/archive.jsonl"));
+    let task: Value = serde_json::from_str(archive.lines().last().unwrap()).unwrap();
+    assert_eq!(task["failed"].as_array().map(Vec::len), Some(1), "{task}");
+    steps(&mut d, &DISPATCH.replace("A-1", "B-1"));
+}
+
+/// 이미 걸린 레포를 `settle`이나 다음 배정이 푼다. 도는 배정, 확인하지 못한 배정, 병합 뒤에 낸 배정, 다른 과제의 배정은 남긴다.
+fn frees_a_stuck_repo(by_settle: bool) {
+    let mut d = redispatched_after_a_failure();
+    let lead = d.sb.path("lead");
+    // Orca가 답하지 않는 동안 병합했다: 옛 배정은 남는다
+    d.sb.orca_rule(json!({"when": ["worker-show"], "times": 1, "exit": 1, "stderr": "끊김"}));
+    let run = d.sb.cli(&lead, &["merge", "A-1", "--foreground"]);
+    assert_eq!(run.code, Some(0), "{}", said(&run));
+    assert_eq!(unsettled(&d.sb), ["ctx_1"]);
+
+    // 정산하면 안 되는 배정을 더한다. 역할이 `app`이라 `dev`의 배정을 막지 않는다
+    let mut st = state(&d.sb);
+    let old = st["dispatches"][0].clone();
+    let mut landed = st["completions"][0].clone();
+    (landed["id"], landed["role"]) = (json!("msg_app"), json!("app"));
+    st["completions"].as_array_mut().unwrap().push(landed);
+    let kept = ["ctx_live", "ctx_dark", "ctx_later", "ctx_other"];
+    for id in kept {
+        let mut one = old.clone();
+        (one["id"], one["role"]) = (json!(id), json!("app"));
+        one["task_id"] = json!(format!("task_{id}"));
+        match id {
+            "ctx_later" => one["started_at"] = json!(old["started_at"].as_i64().unwrap() + 9_999),
+            "ctx_other" => one["key"] = json!("Z-1"),
+            _ => {}
+        }
+        st["dispatches"].as_array_mut().unwrap().push(one);
+    }
+    save_state(&d.sb, &st);
+    orca_mailbox(&d.sb, json!([]));
+    orca_says(&d.sb, "ctx_1", "failed", "exited");
+    orca_says(&d.sb, "ctx_live", "ready", "live");
+    d.sb.orca_rule(json!({"when": ["worker-show", "ctx_dark"], "exit": 1, "stderr": "끊김"}));
+    orca_says(&d.sb, "ctx_later", "failed", "exited");
+    orca_says(&d.sb, "ctx_other", "failed", "exited");
+
+    if by_settle {
+        let run = d.sb.cli(&lead, &["settle"]);
+        assert_eq!(run.code, Some(0), "{}", said(&run));
+        let told = |id: &str| run.stderr.contains(&format!("`{id}`"));
+        assert!(told("ctx_live") && told("ctx_dark"), "{}", said(&run));
+        assert_eq!(unsettled(&d.sb), kept);
+    }
+    // 미리 보기는 아무것도 적지 않는다
+    let before = state(&d.sb);
+    d.sb.cli(&lead, &["dispatch", "A-1", "--role", "dev", "--dry-run"]);
+    assert_eq!(state(&d.sb), before);
+
+    steps(&mut d, &DISPATCH.replace("A-1", "B-1"));
+    let mut open = unsettled(&d.sb);
+    open.pop();
+    assert_eq!(open, kept);
+}
+
+/// 병합에 딸린 정산은 배정마다가 아니라 통틀어 잠깐만 Orca를 기다리고, 넘으면 남겨 둔다.
+#[test]
+fn a_slow_orca_does_not_hold_the_merge() {
+    let d = redispatched_after_a_failure();
+    let mut st = state(&d.sb);
+    for id in ["ctx_a", "ctx_b"] {
+        let mut one = st["dispatches"][0].clone();
+        one["id"] = json!(id);
+        st["dispatches"].as_array_mut().unwrap().push(one);
+    }
+    save_state(&d.sb, &st);
+    d.sb.orca_rule(json!({"when": ["worker-show"], "sleep_ms": 60_000, "stdout": {}}));
+    let from = Instant::now();
+    let run =
+        d.sb.cli(&d.sb.path("lead"), &["merge", "A-1", "--foreground"]);
+    assert_eq!(run.code, Some(0), "{}", said(&run));
+    assert!(from.elapsed().as_secs() < 30, "{:?}", from.elapsed());
+    assert_eq!(unsettled(&d.sb), ["ctx_1", "ctx_a", "ctx_b"]);
+}
+
+#[test]
+fn settle_frees_a_stuck_repo() {
+    frees_a_stuck_repo(true);
+}
+
+#[test]
+fn the_next_dispatch_frees_a_stuck_repo() {
+    frees_a_stuck_repo(false);
+}
+
+/// `take_next`가 건너뛴 까닭은 병합이 끝났다는 메시지에도 있고, 안내대로 `task new`를 하면 미리 쓴 지시서가 인박스가 된다.
+#[test]
+fn a_skipped_brief_is_told_and_then_used_by_task_new() {
+    let mut d = Driver::new(&Setup::default());
+    let lead = d.sb.path("lead");
+    let config = lead.join(".fullops/fullops.toml");
+    let text = format!("{}\n[integration]\ntake_next = true\n", read(&config));
+    d.sb.write(&config, &text);
+    let save = |sb: &Sandbox| {
+        sb.git_ok(&lead, &["add", "-A"]);
+        sb.git_ok(&lead, &["commit", "-qm", "지시서"]);
+        sb.git_ok(&lead, &["push", "-q", "origin", "main"]);
+    };
+    save(&d.sb);
+    let route = "[[step]]\nact = \"lead_routes\"\nkey = \"C-1\"\nrole = \"dev\"\n";
+    steps(&mut d, &format!("{DISPATCH}{route}"));
+    let new = |sb: &Sandbox, goal: &str| {
+        let args = ["task", "new", "--role", "dev", "--key", "C-1", "--goal"];
+        sb.cli(&lead, &[&args[..], &[goal]].concat())
+    };
+    assert_eq!(new(&d.sb, "다음 일").code, Some(0));
+    let add = "plan add C-1 --goal 다음 --source 시험 --role dev";
+    let add: Vec<&str> = add.split(' ').collect();
+    assert_eq!(d.sb.cli(&lead, &add).code, Some(0));
+    let file = lead.join(".fullops/tasks/C-1/dev.next.md");
+    let brief = read(&file).replace("구체적 작업과 수정할 파일", "새 판을 운영에 배포한다");
+    d.sb.write(&file, &brief);
+    save(&d.sb);
+    // 역할이 바쁜 동안 다시 만들어도 쓴 글을 덮지 않는다
+    assert_eq!(new(&d.sb, "딴 목표").code, Some(2));
+    assert_eq!(read(&file), brief);
+
+    steps(&mut d, REPORTS);
+    d.sb.orca_rule(
+        json!({"when": ["orchestration", "send"], "stdout": {"ok": true, "result": {}}}),
+    );
+    let env = [("ORCA_TERMINAL_HANDLE", "term_lead")];
+    let run =
+        d.sb.fullops(&lead, &["merge", "A-1", "--background"], &env, b"");
+    assert_eq!(run.code, Some(0), "{}", said(&run));
+    let from = Instant::now();
+    let told = loop {
+        if let Some(call) = calls(&d.sb, "merge_ready").last() {
+            break call.to_string();
+        }
+        assert!(from.elapsed().as_secs() < 60, "알림이 오지 않는다");
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    let why = "이어 배정하지 않은 다음 일: C-1: `배포`가 들어 있어";
+    assert!(told.contains(why), "{told}");
+
+    // 옵션이 요구하는 절이 미리 쓴 글에 없으면 아무것도 바꾸지 않고 거절한다
+    let at = |sb: &Sandbox| (head(sb, "lead"), state(sb), read(&file));
+    let before = at(&d.sb);
+    for (option, heading) in [
+        ("--deploy", "### 운영 배포 작업"),
+        ("--ui", "### UI 작업의 디자인 기준과 검증"),
+    ] {
+        let args = "task new --role dev --key C-1 --goal 딴".split(' ');
+        let args: Vec<&str> = args.chain([option]).collect();
+        let run = d.sb.cli(&lead, &args);
+        assert_eq!(run.code, Some(2), "{}", said(&run));
+        assert!(run.stderr.contains(heading), "{}", said(&run));
+        assert!(run.stderr.contains("dev.next.md`에 더해"), "{}", said(&run));
+        assert_eq!(at(&d.sb), before);
+        assert_eq!(d.sb.git_ok(&lead, &["status", "--porcelain"]), "");
+    }
+    // 절이 있으면 그대로 옮긴다
+    let brief = brief.replace("## 갱신할 산출물", "### 운영 배포 작업\n\n## 갱신할 산출물");
+    d.sb.write(&file, &brief);
+    let args = "task new --role dev --key C-1 --goal 딴 --deploy --json";
+    let args: Vec<&str> = args.split(' ').collect();
+    let run = d.sb.cli(&lead, &args);
+    let made = out(&run);
+    assert_eq!(
+        (&made["goal"], &made["ignored_goal"]),
+        (&json!("다음 일"), &json!("딴"))
+    );
+    // 기준 커밋 줄만 새로 바뀐다
+    let body = |text: &str| -> Vec<String> {
+        let lines = text.lines().filter(|l| !l.starts_with("base:"));
+        lines.map(str::to_string).collect()
+    };
+    let inbox = read(&lead.join(".fullops/inbox/to_dev.md"));
+    assert_eq!(body(&inbox), body(&brief));
+    assert!(!file.exists());
+    let left = ["status", "--porcelain", "--", ".fullops"];
+    assert_eq!(d.sb.git_ok(&lead, &left), "");
+
+    // 배정은 한 번뿐이다
+    let before = calls(&d.sb, "worker-start").len();
+    let started = orca_shapes::worker_started("run_1", "ctx_c", "task_c", Some("term_c"));
+    d.sb.orca_rule(json!({"when": ["orchestration", "worker-start"], "stdout": started}));
+    let run = d.sb.cli(&lead, &["dispatch", "C-1", "--role", "dev"]);
+    assert_eq!(run.code, Some(0), "{}", said(&run));
+    let next = d.sb.cli(&lead, &["dispatch", "--next"]);
+    assert!(
+        next.stdout.contains("받을 다음 일이 없다"),
+        "{}",
+        said(&next)
+    );
+    assert_eq!(calls(&d.sb, "worker-start").len(), before + 1);
+}

@@ -100,6 +100,10 @@ pub struct GitCli {
     pub timeout: Duration,
 }
 
+/// `fetch`를 시작하고 이만큼 지나서 끝난 실패는 다시 하지 않는다.
+const FETCH_QUICK: Duration = Duration::from_secs(10);
+/// `fetch`가 실패로 끝났을 때 다시 하기 전에 쉬는 시간. 이 횟수만 다시 한다.
+const FETCH_AGAIN: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(2)];
 /// `fetch`·`push`·`merge`의 제한 시간.
 const SLOW: Duration = Duration::from_secs(120);
 /// 빈 트리를 속성의 출처로 준다: 브랜치가 커밋한 `.gitattributes`(`-diff` 등)가 diff를 가리지 못한다.
@@ -166,6 +170,23 @@ impl GitCli {
         stdin: Option<&[u8]>,
         offline_guard: bool,
     ) -> ProcResult {
+        // 오프라인에서는 blob 앞부분을 읽는 git이 Git 프로토콜로 나가지 않게 한다(설계 9.3절)
+        let offline = offline_guard && std::env::var("FULLOPS_OFFLINE").is_ok_and(|v| v == "1");
+        let more: &[(&str, &str)] = match offline {
+            true => &[("GIT_ALLOW_PROTOCOL", "")],
+            false => &[],
+        };
+        self.call_with(cwd, args, timeout, stdin, more)
+    }
+
+    fn call_with(
+        &self,
+        cwd: &Path,
+        args: &[&str],
+        timeout: Duration,
+        stdin: Option<&[u8]>,
+        more: &[(&str, &str)],
+    ) -> ProcResult {
         let argv: Vec<String> = ["git", "-c", "core.quotepath=false"]
             .iter()
             .chain(args)
@@ -176,10 +197,7 @@ impl GitCli {
             ("GIT_NO_LAZY_FETCH", "1"),
             ("LC_ALL", "C"),
         ];
-        // 오프라인에서는 blob 앞부분을 읽는 git이 Git 프로토콜로 나가지 않게 한다(설계 9.3절)
-        if offline_guard && std::env::var("FULLOPS_OFFLINE").is_ok_and(|v| v == "1") {
-            env.push(("GIT_ALLOW_PROTOCOL", ""));
-        }
+        env.extend(more);
         run(&argv, cwd, timeout, &env, stdin)
     }
 
@@ -732,13 +750,26 @@ impl Git for GitCli {
                 .collect();
             self.write(&self.repo_root, &args, self.timeout)
         };
-        if !unstaged.is_empty() {
-            run(&["add", "-A", "--"], &unstaged)?;
+        let staged = run(&["ls-files", "--stage", "-z", "--"], &changed)?.stdout;
+        let committed = match unstaged.is_empty() {
+            true => Ok(()),
+            false => run(&["add", "-A", "--"], &unstaged).map(drop),
         }
-        run(
-            &["commit", "--quiet", "--only", "-m", message, "--"],
-            &changed,
-        )?;
+        .and_then(|()| {
+            let head = ["commit", "--quiet", "--only", "-m", message, "--"];
+            run(&head, &changed).map(drop)
+        });
+        if let Err(e) = committed {
+            // 이 경로들의 인덱스를 부르기 전으로 돌린다: 비운 뒤 그때의 항목을 다시 넣는다
+            let mut before = Vec::new();
+            for path in &changed {
+                before.extend(format!("0 {}\t{path}\0", "0".repeat(40)).into_bytes());
+            }
+            before.extend(staged);
+            let args = ["update-index", "-z", "--index-info"];
+            self.call(&self.repo_root, &args, self.timeout, Some(&before), false);
+            return Err(e);
+        }
         match self.rev_parse("HEAD") {
             Known::Yes(sha) => Ok(Some(sha)),
             Known::Unknown(why) => Err(ExtError::Parse(why.to_string())),
@@ -799,12 +830,34 @@ impl Git for GitCli {
             return Err(refused(branch));
         }
         let name = format!("refs/heads/{branch}");
-        self.write(
-            &self.repo_root,
-            &["fetch", "--quiet", "--", remote, &name],
-            self.slow(),
-        )
-        .map(drop)
+        let args = ["fetch", "--quiet", "--", remote, &name];
+        // 자격 증명 창이나 ssh의 암호·호스트 확인 질문을 기다리며 서지 않는다.
+        // 사람이 정해 둔 ssh 명령과, 토큰을 넘기는 데도 쓰는 `GIT_ASKPASS`는 바꾸지 않는다
+        let mut env = vec![("GCM_INTERACTIVE", "never"), ("SSH_ASKPASS", "")];
+        let set = |name: &str| std::env::var_os(name).is_some();
+        if !set("GIT_SSH_COMMAND")
+            && !set("GIT_SSH")
+            && matches!(
+                self.read(&["config", "--get", "core.sshCommand"]),
+                Known::Unknown(_)
+            )
+        {
+            env.push(("GIT_SSH_COMMAND", "ssh -oBatchMode=yes"));
+        }
+        let mut waits = FETCH_AGAIN.iter();
+        // 제한 시간은 되풀이 전체의 것이다
+        let started = std::time::Instant::now();
+        loop {
+            let left = self.slow().saturating_sub(started.elapsed());
+            let out = self.call_with(&self.repo_root, &args, left, None, &env);
+            let quick = started.elapsed() < FETCH_QUICK;
+            // 인증 서버의 잠깐 오류와 진짜 거절은 종료 코드가 같다(128)
+            match (out.status, waits.next()) {
+                (ProcStatus::Exited(0), _) => return Ok(()),
+                (ProcStatus::Exited(_), Some(wait)) if quick => std::thread::sleep(*wait),
+                _ => return Err(fail(out)),
+            }
+        }
     }
 
     fn name_status(&self, from: &str, to: &str) -> Known<Vec<NameStatus>> {

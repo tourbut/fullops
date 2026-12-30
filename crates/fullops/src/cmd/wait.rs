@@ -488,21 +488,27 @@ fn sent_by_its_worker(ctx: &Ctx, orca: &OrcaCli, dispatch: &DispatchId, msg: &Or
     ok
 }
 
-/// 끊긴 부모가 남긴 하위 배정(`left`)을 정산하고 `(보고 없이 닫은 것, 남긴 것)`을 돌려준다.
+/// 남은 배정(`left`: 끊긴 부모의 하위 배정, 병합된 과제의 옛 배정)을 정산하고 `(보고 없이 닫은 것, 남긴 것)`을 돌려준다.
 /// Orca가 끝났다고 하고 그 Run의 메일을 모두 기록한 뒤에만 닫는다: 이어받은 배정이 그 메시지를 읽어야 `fullops done`이 통과한다(R-11).
-/// 도는 것과 Orca에 확인하지 못한 것은 남긴다.
-pub(super) fn settle_subs(
+/// 도는 것과 Orca에 확인하지 못한 것은 남긴다. `limit`은 Orca를 기다리는 시간의 합이다.
+pub(super) fn settle_ended(
     ctx: &Ctx,
     git: &GitCli,
+    limit: Duration,
     left: &dyn Fn(&State) -> Vec<(DispatchId, RunId)>,
 ) -> Result<(Vec<DispatchId>, Vec<DispatchId>), CliError> {
     let repo = ctx.repo()?;
     let now_left = || left(&fullops_store::read_state(repo).yes().unwrap_or_default());
-    let orca = OrcaCli::new(repo.root.clone(), Duration::from_secs(15));
+    let started = Instant::now();
+    let orca = || {
+        let left = limit.saturating_sub(started.elapsed());
+        let once = left.min(Duration::from_secs(15));
+        (!left.is_zero()).then(|| OrcaCli::new(repo.root.clone(), once))
+    };
     // 상태를 먼저 묻는다: 메일을 먼저 보면 그 사이에 보고하고 끝난 것을 놓친다
     let mut reported = Vec::new();
     let (ended, mut kept): (Vec<_>, Vec<_>) = now_left().into_iter().partition(|(id, _)| {
-        let Ok(view) = orca.worker_show(id) else {
+        let Some(Ok(view)) = orca().map(|orca| orca.worker_show(id)) else {
             return false;
         };
         if view.state == "succeeded" {
@@ -513,7 +519,7 @@ pub(super) fn settle_subs(
     let mut read = Vec::new();
     for run in ended.iter().map(|(_, run)| run).collect::<BTreeSet<_>>() {
         // `check`는 그 Run의 조율자(끊긴 worker)만 부를 수 있다. `inbox`는 누구나 읽고 안 읽은 것도 준다
-        let Ok(mut messages) = orca.inbox(run) else {
+        let Some(Ok(mut messages)) = orca().map(|orca| orca.inbox(run)) else {
             continue;
         };
         let known = fullops_store::read_state(repo).yes().unwrap_or_default();
