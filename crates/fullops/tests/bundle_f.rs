@@ -2309,6 +2309,43 @@ fn doctor_shows_the_browser_for_looking_at_pages() {
             assert!(text.contains(&lost(name)), "{text}");
         }
     }
+    // Orca 실행 파일이 없으면 다른 이름을 찾지 않고 chrome이다. Chrome도 없으면 "바꾸지 않았다"고 하지 않는다
+    sb.write(&config, &plain);
+    let env = [
+        ("PATH", "../bin"),
+        ("ORCA_TERMINAL_HANDLE", "term_1"),
+        ("ORCA_CLI_COMMAND", "../bin/no-orca"),
+        ("ProgramFiles", ""),
+        // Windows가 시작할 때 이 값으로 ProgramFiles를 되돌린다
+        ("ProgramW6432", ""),
+        ("ProgramFiles(x86)", ""),
+        ("LOCALAPPDATA", ""),
+    ];
+    let bare = sb.fullops(&repo, &["doctor"], &env, b"").stdout;
+    assert!(
+        bare.contains("(`../bin/no-orca`)이 없어 chrome으로 넘어갔다"),
+        "{bare}"
+    );
+    assert!(!bare.contains("바꾸지 않았다"), "{bare}");
+    // macOS는 `/Applications`의 Chrome을 가릴 수 없다
+    assert!(
+        cfg!(target_os = "macos") || bare.contains(&lost("chrome")),
+        "{bare}"
+    );
+    assert!(doctor(Some("ego"), true).contains("적은 값이라 다른 브라우저로 바꾸지 않았다"));
+    // 에이전트가 읽는 안내도 doctor와 같은 이름을 본다
+    let guide = repo_root().join("plugin/skills/fullops-test/browser.md");
+    let guide = std::fs::read_to_string(guide).unwrap();
+    for name in [
+        "ORCA_AGENT_SESSION_ID",
+        "ORCA_TERMINAL_HANDLE",
+        "ORCA_CLI_COMMAND",
+        "ORCA_DEV_REPO_ROOT",
+        "orca-dev",
+        "orca-ide",
+    ] {
+        assert!(guide.contains(&format!("`{name}`")), "{name}");
+    }
     let unknown = doctor(Some("safari"), true);
     assert!(
         unknown.contains("fullops.toml: ") && unknown.contains("safari"),

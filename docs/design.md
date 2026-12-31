@@ -2872,7 +2872,7 @@ Claude Code 등록을 exec form으로 고른 이유는 셋이다. (1) Git Bash�
   | grok hook 등록 | grok이 PATH에 있을 때 `<GROK_HOME 또는 ~/.grok>/hooks/fullops.json`의 유무와 그 `command`가 가리키는 실행본의 유무 | 파일이 없으면 "`fullops install --hosts grok`", 실행본이 없으면 "grok에서 hook이 돌지 않는다" |
   | agy 패키지 | `deps-state.json`의 `hosts.agy.self_version` | 지금 버전보다 낮으면 "agy의 fullops 플러그인과 그 hook 실행본이 낡았다. `fullops install --hosts agy`". agy를 쓰는 레포에는 "agy의 hook은 CLI에서만 돈다"를 한 줄 낸다 |
   | 병렬 방침 | 활성 레포에서 `fullops.toml`의 `parallel` | `ultra`면 "Claude Code worker를 울트라코드로 띄운다. 사용량이 빨리 준다"를 안내한다(알림일 뿐이다) |
-  | 화면 확인 브라우저 | 활성 레포에서 `[test] browser`(없으면 고른 기본값)와 쓸 수 있는지: orca는 Orca 세션과 `orca` 명령, ego는 `ego-browser` 명령, chrome은 설치된 Chrome. 띄우지 않는다 | 쓸 수 없으면 알린다. 다른 것으로 바꾸거나 설치하지 않는다 |
+  | 화면 확인 브라우저 | 활성 레포에서 `[test] browser`(없으면 고른 기본값)와 쓸 수 있는지: orca는 Orca 세션과 Orca 실행 파일(9.2절의 순서), ego는 `ego-browser` 명령, chrome은 설치된 Chrome(Linux는 Chromium도). 띄우지 않는다 | 쓸 수 없으면 알린다. 다른 것으로 바꾸거나 설치하지 않는다 |
   | Git Bash | Windows에서 Claude Code 등록이 shell form일 때만(10.4절의 대안) Git Bash의 유무 | 없으면 "hook이 돌지 않는다" |
   | 레포 | `fullops.toml` 검증, `state.json` 읽기, Git 공용 디렉터리가 네트워크·동기화 폴더에 있는지, `.fullops/` 아래에 무시 목록에 있으면서 추적되는 파일이 있는지(`git ls-files -ci --exclude-standard -- .fullops`. 수와 앞의 다섯 개를 내고 `git rm --cached`를 안내한다), `AGENTS.md`·`CLAUDE.md`·`GEMINI.md`에 관리 블록이 한 쌍의 표식으로 있는지(없으면 `init`을, 깨졌으면 표식을 고친 뒤 `init`을 안내한다. 블록의 글이 지금 판과 같은지는 보지 않는다), 옛 자리 레포인지(13.6절. 비활성 레포의 행에 안내를 낸다) | 오류와 알림 |
   | 메모 | 활성 레포에서 메모 위생 세 가지(6.1.6절) | 경고가 있다. 처음 10건과 나머지 건수, `merge`가 정리 과제 행을 더한다는 안내 |

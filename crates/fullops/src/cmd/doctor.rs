@@ -466,41 +466,61 @@ fn agy_row(report: &mut Report, active: bool) {
     report.item("agy 패키지", detail, notes);
 }
 
+/// 설치된 Chrome. Linux의 Chromium도 같은 옵션으로 돌아 함께 본다.
 fn chrome_installed() -> bool {
     let windows = ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]
         .into_iter()
         .filter_map(std::env::var_os)
         .map(|dir| PathBuf::from(dir).join("Google/Chrome/Application/chrome.exe"));
-    let mac = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-    windows.chain([mac.into()]).any(|p| p.is_file())
-        || ["google-chrome", "google-chrome-stable", "chrome"]
-            .into_iter()
-            .any(|name| hosts::find_program(name).is_some())
+    let mac = [Some(PathBuf::from("/")), fullops_store::home()]
+        .into_iter()
+        .flatten()
+        .map(|dir| dir.join("Applications/Google Chrome.app/Contents/MacOS/Google Chrome"));
+    windows.chain(mac).any(|p| p.is_file())
+        || [
+            "google-chrome",
+            "google-chrome-stable",
+            "chrome",
+            "chromium",
+            "chromium-browser",
+        ]
+        .into_iter()
+        .any(|name| hosts::find_program(name).is_some())
 }
 
 /// 화면을 직접 열어 볼 브라우저(`[test] browser`)와 지금 쓸 수 있는지. 실행 파일과 세션만 보고 띄우지 않는다.
+/// 고르는 조건은 `fullops-test` 스킬의 `browser.md`와 같아야 한다.
 fn browser_row(report: &mut Report, config: &Config) {
-    let orca = cli::session_handle().is_some()
-        && hosts::find_program(&fullops_ext::orca_program()).is_some();
+    let program = fullops_ext::orca_program();
+    let orca = cli::session_handle().is_some() && hosts::find_program(&program).is_some();
     let browser = config.browser(orca);
     let (usable, need) = match browser {
-        Browser::Orca => (orca, "Orca 안의 세션과 `orca` 명령이 있어야 한다"),
+        Browser::Orca => (
+            orca,
+            format!("Orca 안의 세션과 Orca 실행 파일(`{program}`)이 있어야 한다"),
+        ),
         Browser::Ego => (
             hosts::find_program("ego-browser").is_some(),
-            "`ego-browser` 명령이 있어야 한다",
+            "`ego-browser` 명령이 있어야 한다".into(),
         ),
-        Browser::Chrome => (chrome_installed(), "Chrome이 설치돼 있어야 한다"),
+        Browser::Chrome => (chrome_installed(), "Chrome이 설치돼 있어야 한다".into()),
     };
     let from = match config.test_browser {
-        Some(_) => "`[test] browser`에 적은 값",
-        None if orca => "기본값",
-        None => "기본값은 orca인데 Orca 밖이거나 `orca` 명령이 없어 chrome으로 넘어갔다",
+        Some(_) => "`[test] browser`에 적은 값".to_string(),
+        None if orca => "기본값".to_string(),
+        None => format!(
+            "기본값은 orca인데 Orca 밖이거나 Orca 실행 파일(`{program}`)이 없어 chrome으로 넘어갔다"
+        ),
+    };
+    let kept = match config.test_browser {
+        Some(_) => " 적은 값이라 다른 브라우저로 바꾸지 않았다.",
+        None => "",
     };
     let notes = if usable {
         Vec::new()
     } else {
         vec![format!(
-            "지금 {browser} 브라우저를 쓸 수 없다. {need}. 다른 브라우저로 바꾸지 않았다. 준비하거나 `.fullops/fullops.toml`의 `[test] browser`를 `orca`·`ego`·`chrome` 가운데 쓸 수 있는 것으로 고친다."
+            "지금 {browser} 브라우저를 쓸 수 없다. {need}.{kept} 준비하거나 `.fullops/fullops.toml`의 `[test] browser`를 `orca`·`ego`·`chrome` 가운데 쓸 수 있는 것으로 고친다."
         )]
     };
     report.item("화면 확인 브라우저", format!("{browser}({from})"), notes);
