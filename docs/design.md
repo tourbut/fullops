@@ -486,7 +486,7 @@ parallel: on
 - `dispatches[].request`: `fullops dispatch`가 만든 요청 ID(`req_` + 16진수 16자). Orca `worker-start`의 `--retry-request` 값으로 쓴다(8.5절 8단계).
 - `dispatches[].terminal`: worker 터미널의 핸들 또는 `null`. 채팅 방식으로 뜬 worker는 터미널이 없다.
 - `dispatches[].purpose`: `build`·`fix`·`review`·`research`. `session_mode`: `fresh`·`retain`. `reason`: `null`·`"limit"`.
-- `dispatches[].settled.how`: `done`(worker_done 수신 또는 Orca 조회로 확인), `escalated`(escalation 수신), `lost`(worker 사망 감지).
+- `dispatches[].settled.how`: `done`(worker_done 수신 또는 Orca 조회로 확인), `escalated`(escalation 수신. 배정이 아직 열려 있다는 알림은 뺀다. 8.6절), `lost`(worker 사망 감지).
 - `dispatches[].sub_of`: 하위 배정이면 부모 dispatch의 ID, 아니면 `null`이다. `sub_of`가 있는 dispatch는 completion을 만들지 않고(8.6절), `stage_of`·D-03·D-10·6.7절의 "이어진 배정 수"·`status.json`의 `tasks`에서 건너뛴다. `dispatches[].brief`: 하위 배정에 준 `--brief` 글의 sha256 앞 16자다(아니면 `null`). 글은 저장하지 않는다. 같은 부모가 같은 글로 다시 실행한 요청을 같은 예약 기록으로 알아보는 데만 쓴다(8.15절).
 - `dispatches[].round`(검증 뒤 수정에서 더했다): 작업 배정(Build·Fix)이 보낸 인박스의 차수. 인박스 없이 받는 배정과 이 필드가 생기기 전의 기록에는 없다(값이 없으면 쓰지 않으므로 위 예시가 그대로 읽힌다). core는 git을 부르지 않으므로, 실패 과제 판정(`last_failed`. 6.6절)이 '같은 차수의 다른 dispatch가 낸 성공 보고'를 끝난 차수로 칠 때 이 값을 쓴다.
 - `seq`: `update_state`가 쓸 때마다 1 올린다.
@@ -1594,8 +1594,9 @@ Orca의 사실 넷이 이 명령의 모양을 정한다(`docs/contracts/orca.md`
 6. **종류별 처리.**
    - `heartbeat`·`status`: 센다(`absorbed`). `state.json`의 `messages`에 넣지 않는다. 모델을 깨우지 않는다.
    - `worker_done`: 아래 completion 규칙으로 기록하고 `messages`에 넣는다.
-   - `escalation`: dispatch의 `settled = { how: "escalated" }`를 쓰고, `subject`가 `[fullops:limit]`으로 시작하면 `limit_escalated = true`를 쓴다. `messages`에 넣는다.
-   - 그 밖의 모든 종류(`question`, `dispatch`, `merge_ready`, `handoff`, `decision_gate`, 모르는 종류): `messages`에 넣는다.
+   - `escalation`: dispatch의 `settled = { how: "escalated" }`를 쓰고, `subject`가 `[fullops:limit]`으로 시작하면 `limit_escalated = true`를 쓴다. `messages`에 넣는다. 배정이 아직 열려 있다는 Orca의 알림이면 `settled`를 쓰지 않는다: `payload.stopReason`이 `needs-input`(사람의 답을 기다린다)·`start-blocked`(시작 화면에서 멈췄다)·`start-unconfirmed`(지시가 제출되지 않았을 수 있다)이거나 `payload.kind`가 `held`(메일이 아직 전달되지 않았다)다. 그 밖의 값과 모르는 값은 정산한다. 하위 배정도 정산한다: 열어 두면 부모가 그 worker를 멈춘 뒤에도 `done`이 R-11에 걸린다.
+   - `question`: `messages`에 넣는다. `escalated`로 정산된 배정(하위 배정 제외)의 worker가 물은 것이고 같은 키·역할에 그 뒤의 배정이 없으면 `settled`를 지운다: worker가 살아 있으므로 D-10이 겹친 배정을 막아야 한다.
+   - 그 밖의 모든 종류(`dispatch`, `merge_ready`, `handoff`, `decision_gate`, 모르는 종류): `messages`에 넣는다.
 7. **반환 판단.** 그 Run의 `acked_at`이 없는 메시지가 하나라도 있으면 즉시 반환한다. `--no-wait`이거나 깨움 판정이 참이면 없어도 반환한다.
 8. **기다리기.** `orchestration check --run <R> --peek --wait --types "worker_done,question,escalation,dispatch,merge_ready,handoff,decision_gate" --timeout-ms <min(남은 시간, 600000)> --json`을 부른다. `heartbeat`·`status`는 깨우는 조건에 없다. Orca가 15초마다 stderr에 내는 keepalive 줄은 읽고 버린다. 메시지가 오거나 시간이 넘으면(`timedOut`) 5단계로 돌아간다. 한 번에 600,000ms로 끊는 이유: `--timeout-ms`의 상한을 확인하지 못했다(미정-M3). `heartbeat`·`status`는 이 주기마다 5단계 (b)에서 읽음이 된다.
 9. **생존 확인.** `--max-minutes`(기본 `wait.check_minutes`)가 지나면 Orca `worker-list --run <R>`로 생존을 확인한다. `settled`가 없는데 `liveness`의 앞 단어가 `exited`인 dispatch는 `settled = { how: "lost" }`로 쓰고 `lost`에 담는다. `unverifiable`이나 응답 없음만으로는 `lost`로 쓰지 않는다. `idle_timeout: true`로 반환한다.
@@ -2612,7 +2613,8 @@ pub enum CheckMode { Peek, Consume, PeekWait { types: &'static [&'static str], t
 pub struct CheckResult { pub messages: Vec<OrcaMessage>, pub delivery_id: Option<String>, pub timed_out: bool }
 pub struct OrcaMessage { pub id: MessageId, pub kind: String /* type. 없으면 "status" */, pub from: Option<String>,
                          pub subject: Option<String>, pub body: Option<String>,
-                         pub task_id: Option<String>, pub dispatch_id: Option<DispatchId>, pub outcome: Option<String> }
+                         pub task_id: Option<String>, pub dispatch_id: Option<DispatchId>, pub outcome: Option<String>,
+                         pub notice: Option<String> /* payload.stopReason, 없으면 payload.kind */ }
 pub struct WorkerView { pub dispatch: DispatchId, pub run: Option<RunId>, pub state: String, pub stage: Option<String>, pub outcome: Option<String>,
                         pub liveness: String /* 첫 낱말만 */, pub terminal: Option<String> }
         // WorkerView::settled() = state가 succeeded·failed이거나 stage가 settled·released

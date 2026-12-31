@@ -6905,3 +6905,113 @@ fn a_skipped_brief_is_told_and_then_used_by_task_new() {
     );
     assert_eq!(calls(&d.sb, "worker-start").len(), before + 1);
 }
+
+/// Orca가 보낸 알림(escalation). `why`는 payload의 `(칸, 값)`이다.
+fn notice(sb: &Sandbox, id: &str, why: (&str, &str)) {
+    let mut message = orca_shapes::message(
+        id,
+        "escalation",
+        "ctx_1",
+        "task_1",
+        "알림",
+        "알림 본문",
+        None,
+    );
+    message["payload"][why.0] = json!(why.1);
+    sb.orca_mail("run_1", message);
+}
+
+/// 배정이 아직 열려 있다는 Orca의 알림은 배정을 끝내지 않고 lead에게 보인다. 같은 과제를 겹쳐 배정하면 D-10이다.
+#[test]
+fn a_notice_that_the_dispatch_is_still_open_does_not_settle_it() {
+    let mut d = Driver::new(&Setup::default());
+    steps(&mut d, DISPATCH);
+    let lead = d.sb.path("lead");
+    for (id, why) in [
+        ("msg_1", ("stopReason", "needs-input")),
+        ("msg_2", ("stopReason", "start-unconfirmed")),
+        ("msg_3", ("kind", "held")),
+    ] {
+        notice(&d.sb, id, why);
+        let waited = d.sb.cli(&lead, &["wait", "--run", "run_1", "--no-wait"]);
+        assert!(
+            waited.stdout.contains(id) && waited.stdout.contains("알림 본문"),
+            "{why:?}: {}{}",
+            waited.stdout,
+            waited.stderr
+        );
+        let st = state(&d.sb);
+        assert!(st["dispatches"][0]["settled"].is_null(), "{why:?}: {st}");
+    }
+    let again = d.sb.cli(&lead, &["dispatch", "A-1", "--role", "dev"]);
+    assert!(
+        again.code == Some(2) && again.stderr.contains("FullOps[D-10]"),
+        "{}{}",
+        again.stdout,
+        again.stderr
+    );
+    // worker가 죽었다는 알림은 전처럼 끝냄으로 적는다
+    notice(&d.sb, "msg_4", ("stopReason", "exited"));
+    d.sb.cli(&lead, &["wait", "--run", "run_1", "--no-wait"]);
+    let st = state(&d.sb);
+    assert_eq!(st["dispatches"][0]["settled"]["how"], "escalated", "{st}");
+}
+
+/// 끝난 것으로 적힌 배정의 worker가 질문하면 살아 있는 것이다: 배정을 다시 열어 D-10이 듣고, 뒤의 보고는 전처럼 받는다.
+/// 그 사이 다시 배정했으면 앞 배정은 열지 않는다.
+#[test]
+fn a_question_reopens_a_dispatch_settled_by_an_escalation() {
+    let settle_then_ask = |redispatch: bool| {
+        let mut d = Driver::new(&Setup::default());
+        steps(&mut d, DISPATCH);
+        let lead = d.sb.path("lead");
+        notice(&d.sb, "msg_1", ("stopReason", "finished"));
+        d.sb.cli(&lead, &["wait", "--run", "run_1", "--no-wait"]);
+        assert_eq!(state(&d.sb)["dispatches"][0]["settled"]["how"], "escalated");
+        if redispatch {
+            steps(&mut d, &DISPATCH.replace("expect", "bare = true\nexpect"));
+        }
+        let ask = orca_shapes::message(
+            "msg_2",
+            "question",
+            "ctx_1",
+            "task_1",
+            "질문",
+            "어느 쪽?",
+            None,
+        );
+        d.sb.orca_mail("run_1", ask);
+        d.sb.cli(&lead, &["wait", "--run", "run_1", "--no-wait"]);
+        d
+    };
+    let d = settle_then_ask(false);
+    let lead = d.sb.path("lead");
+    let st = state(&d.sb);
+    assert!(st["dispatches"][0]["settled"].is_null(), "{st}");
+    let again = d.sb.cli(&lead, &["dispatch", "A-1", "--role", "dev"]);
+    assert!(
+        again.code == Some(2) && again.stderr.contains("FullOps[D-10]"),
+        "{}{}",
+        again.stdout,
+        again.stderr
+    );
+    let done = orca_shapes::message(
+        "msg_3",
+        "worker_done",
+        "ctx_1",
+        "task_1",
+        "끝",
+        "[완료] A-1",
+        Some("succeeded"),
+    );
+    d.sb.orca_mail("run_1", done);
+    d.sb.cli(&lead, &["wait", "--run", "run_1", "--no-wait"]);
+    let st = state(&d.sb);
+    assert_eq!(st["dispatches"][0]["settled"]["how"], "done", "{st}");
+    assert_eq!(st["completions"][0]["key"], "A-1", "{st}");
+
+    let d = settle_then_ask(true);
+    let st = state(&d.sb);
+    assert_eq!(st["dispatches"][0]["settled"]["how"], "escalated", "{st}");
+    assert!(st["dispatches"][1]["settled"].is_null(), "{st}");
+}

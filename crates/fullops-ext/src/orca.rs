@@ -234,6 +234,7 @@ fn message(value: &Value) -> Result<OrcaMessage, ExtError> {
         task_id: from_payload("taskId"),
         dispatch_id: from_payload("dispatchId").and_then(|d| d.parse().ok()),
         outcome: from_payload("outcome"),
+        notice: from_payload("stopReason").or_else(|| from_payload("kind")),
     })
 }
 

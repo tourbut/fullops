@@ -250,6 +250,8 @@ pub struct OrcaMessage {
     pub dispatch_id: Option<DispatchId>,
     /// `payload.outcome`.
     pub outcome: Option<String>,
+    /// Orca가 스스로 보낸 알림의 종류: `payload.stopReason`, 없으면 `payload.kind`(전달되지 않은 메일).
+    pub notice: Option<String>,
 }
 
 /// `record_message`가 completion을 만들었을 때의 기록(설계 8.6절).

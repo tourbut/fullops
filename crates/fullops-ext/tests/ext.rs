@@ -812,6 +812,21 @@ fn orca_cli_reads_the_fixture_shapes() {
             .is_empty()
     );
     assert!(has(&last_argv(&sb), &["--ack", "delivery_1"]));
+    // Orca가 스스로 보낸 알림의 종류. `inbox --full`의 payload는 글이다
+    let notices = json!([
+        {"id": "msg_1", "payload": {"dispatchId": "ctx_1", "stopReason": "needs-input"}},
+        {"id": "msg_2", "payload": "{\"dispatchId\":\"ctx_1\",\"kind\":\"held\"}"},
+        {"id": "msg_3", "payload": {"dispatchId": "ctx_1"}},
+    ]);
+    reply(
+        &sb,
+        &["orchestration", "check"],
+        json!({"ok": true, "result": {"messages": notices}}),
+        0,
+    );
+    let got = cli.check(Some(&run), CheckMode::Peek).unwrap().messages;
+    let got: Vec<Option<&str>> = got.iter().map(|m| m.notice.as_deref()).collect();
+    assert_eq!(got, [Some("needs-input"), Some("held"), None]);
     // payload가 문자열이면 세 값은 없는 것으로 본다. 취소와 연결 끊김, 오류는 실패다
     reply(
         &sb,
