@@ -92,8 +92,8 @@ impl Narrowed {
         })
     }
 
-    /// 그때의 명령과, 그 가운데 건너뛴 것의 이름, 견주지 않은 것까지 모두 바뀐 파일.
-    fn read(&self, git: &GitCli) -> Option<(Vec<LintCommand>, Vec<String>, Vec<String>)> {
+    /// 그때의 명령과, 그 가운데 건너뛴 것.
+    fn read(&self, git: &GitCli) -> Option<(Vec<LintCommand>, Vec<LintCommand>)> {
         let at = |path: &str| (self.base.to_string(), path.to_string());
         let blobs = git.show_blobs(&[at(layout::lint_json()), at(layout::config_toml())]);
         let mut texts = blobs.yes()?.into_iter();
@@ -112,32 +112,27 @@ impl Narrowed {
         let own = changed(git, &self.main, &self.head)?;
         let runs = |c: &LintCommand, names| rules::skip_reason(c, level, names, true).is_none();
         let missed = commands.iter().filter(|c| runs(c, &wide) && !runs(c, &own));
-        let missed = missed.map(|c| c.name.clone()).collect();
-        Some((commands, missed, wide))
+        let missed = missed.cloned().collect();
+        Some((commands, missed))
     }
 }
 
 /// 지금 기준의 명령 `now`마다, worker가 건너뛴 것이라 바뀐 파일과 상관없이 돌려야 하는가.
-/// 옛 커밋은 여기서 이름을 고를 때만 쓴다. 명령, 규칙, 시간 제한은 모두 지금 기준의 것이다.
-/// 이름이 사라졌으면 그 뒤에 생긴 명령이 대신한다고 본다: 같은 파일을 보는 것, 없으면 새로 생긴 것 모두.
-/// 옛 커밋을 읽지 못하면 모두 돌린다.
+/// 옛 커밋은 여기서 고를 때만 쓴다. 도는 명령, 규칙, 시간 제한은 모두 지금 기준의 것이다.
+/// 건너뛴 명령이 글자 그대로 있으면 그것만 돌린다. 하나라도 사라졌거나 달라졌으면 그 검사가 어느 명령으로 옮겨 갔는지 이름으로는 모른다:
+/// 그 이름의 지금 명령에 더해, 옛 설정에 똑같은 것이 없는 명령을 모두 돌린다. 그런 것이 하나도 없으면 있던 명령이 이어받았을 수 있어 모두 돌린다.
+/// 옛 커밋을 읽지 못해도 모두 돌린다.
 pub fn recheck(git: &GitCli, passes: &[Narrowed], now: &[LintCommand]) -> Vec<bool> {
     let mut on = vec![false; now.len()];
     for pass in passes {
-        let Some((old, missed, files)) = pass.read(git) else {
+        let Some((old, missed)) = pass.read(git) else {
             return vec![true; now.len()];
         };
-        let fresh = |c: &LintCommand| old.iter().all(|o| o.name != c.name);
-        let sees = |c: &LintCommand| {
-            let set = c.paths.as_ref().map(|paths| rules::globs(paths));
-            set.is_some_and(|set| files.iter().any(|f| set.is_match(f)))
-        };
-        let heir = now.iter().any(|c| fresh(c) && sees(c));
-        let gone = missed
-            .iter()
-            .any(|name| now.iter().all(|c| &c.name != name));
+        let moved = missed.iter().any(|m| !now.contains(m));
+        let nothing_new = now.iter().all(|c| old.contains(c));
         for (on, c) in on.iter_mut().zip(now) {
-            *on |= missed.contains(&c.name) || (gone && fresh(c) && (sees(c) || !heir));
+            *on |= missed.iter().any(|m| m.name == c.name)
+                || (moved && (nothing_new || !old.contains(c)));
         }
     }
     on

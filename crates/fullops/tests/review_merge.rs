@@ -4948,6 +4948,40 @@ fn a_skipped_check_renamed_on_the_base_branch_runs_under_its_new_name() {
     }
 }
 
+/// 진짜 검사가 다른 명령으로 옮겨 가도 돈다: 옛 이름을 가벼운 검사가 쓰거나, 있던 명령에 합쳐졌다(이쪽은 코드 파일이 0인 과제다).
+#[test]
+fn a_skipped_check_moved_into_another_command_still_runs() {
+    let one = |name: &str, run: &[&str], paths: &[&str]| json!({ "name": name, "run": run, "paths": paths });
+    let (real, light) = ([PYTHON, "tools/check.py"], [PYTHON, "--version"]);
+    let lint = |commands: Value| {
+        json!({ "schema_version": 1, "commands": commands, "exclude": [], "rules": [] }).to_string()
+    };
+    let old = lint(json!([
+        one("web", &real, &["web/**"]),
+        one("src", &light, &["src/**"])
+    ]));
+    let reused = lint(json!([
+        one("web", &light, &["web/**"]),
+        one("web-e2e", &real, &["web/**"]),
+        one("src", &light, &["src/**"])
+    ]));
+    let joined = lint(json!([one("src", &real, &["src/**", "web/**"])]));
+    for (new, file) in [(&reused, "api/new.py"), (&joined, "api/new.json")] {
+        for clash in [true, false] {
+            let mut w = World::new();
+            let log = w.web_check(clash);
+            base_lint(&w, &old);
+            let sha = w.split_with(Row::Same, file);
+            w.commit("lead", ".fullops/config/lint.json", new);
+            w.push_main();
+            let ran = count(&log);
+            expect(&w.cli(&["merge", "A-1"]), if clash { 2 } else { 0 }, &[]);
+            assert_eq!(count(&log), ran + 1, "{file} {clash}");
+            assert_eq!(w.online(&sha), !clash, "{file} {clash}");
+        }
+    }
+}
+
 /// 기본 브랜치에 받아들인 규칙 위반이 있어도, 그 뒤의 과제가 그것 때문에 막히지 않는다.
 #[test]
 fn an_error_accepted_on_the_base_branch_never_blocks_a_skipped_check() {

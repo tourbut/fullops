@@ -125,7 +125,7 @@ fn lint_kind() -> String {
     "lint".into()
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct LintCommand {
     pub name: String,
     /// 셸을 거치지 않는 인자 배열.

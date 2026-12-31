@@ -94,24 +94,48 @@ fn an_unclear_history_keeps_the_wide_scope() {
     assert_eq!(t.lint("dev", &[]), ("passed".into(), None));
 }
 
-/// `lint --recheck`: worker가 건너뛴 명령을 지금 기준(`--from`)의 설정으로 돌린다. 옛 커밋은 이름을 고를 때만 쓴다.
+/// `lint --recheck`: worker가 건너뛴 명령을 지금 기준(`--from`)의 설정으로 돌린다. 옛 커밋은 고를 때만 쓴다.
+/// 옛 설정에서 worker는 `api`와 `lib`을 돌리고 `web`과 `e2e`를 건너뛰었다.
 #[test]
 fn a_skipped_command_is_picked_by_the_old_commit_and_run_by_the_new_settings() {
     let one = |name: &str, paths: &str| json!({ "name": name, "run": ["git", "--version"], "paths": [paths] });
-    let lint = |commands: Value| json!({ "schema_version": 1, "commands": commands, "exclude": [], "rules": [] });
+    let with = |mut command: Value, more: Value| {
+        let more = more.as_object().unwrap().clone();
+        command.as_object_mut().unwrap().extend(more);
+        command
+    };
+    let (web, api) = (one("web", "web/**"), one("api", "api/**"));
+    let test = json!({ "kind": "test", "level": "standard" });
+    let e2e = with(one("e2e", "web/**"), test);
+    // 이름이 겹쳐도 읽는다: 이 `lib`은 worker가 돌렸고, 건너뛴 `lib`은 따로 있다
+    let (lib, lib2) = (
+        one("lib", "api/**"),
+        with(one("lib", "web/**"), json!({ "cwd": "web" })),
+    );
+    let lint = |commands: &[&Value]| json!({ "schema_version": 1, "commands": commands, "exclude": [], "rules": [] });
+
     let t = Task::new();
-    // 옛 설정: 규칙 위반을 막고 제한 시간이 짧다. worker는 `api`를 돌리고 `web`을 건너뛰었다
-    let mut old = lint(json!([one("web", "web/**"), one("api", "api/**")]));
-    old["timeout_seconds"] = json!(1);
-    old["rules"] = json!([{ "code": "X-001", "description": "금지", "pattern": "FORBIDDEN",
-        "file_extensions": [".py"], "severity": "ERROR", "suggestion": "지운다", "enabled": true }]);
     let path = ".fullops/config/lint.json";
+    // 레벨도 그때의 것이다: `e2e`는 옛 커밋의 `standard`에서만 돈다
+    let toml = ".fullops/fullops.toml";
+    let lite = std::fs::read_to_string(t.sb.path("lead").join(toml)).unwrap();
+    let standard = lite.replace("test_level = \"lite\"", "test_level = \"standard\"");
+    assert_ne!(lite, standard);
+    t.commit("lead", toml, &standard);
+    // 옛 설정은 규칙 위반을 막고 제한 시간이 짧다
+    let old = with(
+        lint(&[&web, &e2e, &api, &lib, &lib2]),
+        json!({ "timeout_seconds": 1, "rules": [{ "code": "X-001", "description": "금지",
+            "pattern": "FORBIDDEN", "file_extensions": [".py"], "severity": "ERROR",
+            "suggestion": "지운다", "enabled": true }] }),
+    );
     let base = t.commit("lead", path, &old.to_string());
     t.git("dev", &["merge", "-q", "main"]);
     t.commit("dev", "api/a.py", "print(1)\n");
     let main = t.commit("lead", "web/a.py", "x = 'FORBIDDEN'\n");
     t.git("dev", &["merge", "-q", "--no-edit", "main"]);
     let head = t.git("dev", &["rev-parse", "HEAD"]);
+    t.commit("lead", toml, &lite);
     let pass = format!("{base}..{main}..{head}");
     let run = |pass: &str| {
         let args = ["lint", "--from", "HEAD", "--recheck", pass, "--json"];
@@ -127,56 +151,168 @@ fn a_skipped_command_is_picked_by_the_old_commit_and_run_by_the_new_settings() {
         (ran.join(" "), out)
     };
 
-    let mut slow = one("web", "web/**");
-    slow["run"] = json!([
-        if cfg!(windows) { "python" } else { "python3" },
-        "-c",
-        "import time;time.sleep(0.9)"
-    ]);
-    let mut deep = one("web", "web/**");
-    deep["kind"] = json!("test");
-    deep["level"] = json!("exhaustive");
+    // 옛 제한 시간(1초)이면 LINT-003이 켜질 만큼 걸린다
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    let slow = json!({ "run": [python, "-c", "import time;time.sleep(0.9)"] });
+    let same = [&web, &e2e, &lib2];
+    let keep = |more: &[&Value]| lint(&[&same[..], more].concat());
+    let spelled = json!({ "cwd": ".", "kind": "lint", "required": false, "level": null });
+    let docs = one("docs", "docs/**");
     let rows = [
-        ("그대로다", json!([slow, one("api", "api/**")]), "web"),
+        // 건너뛴 명령이 글자 그대로 있으면 그것만
+        ("그대로다", keep(&[&api, &lib]), "web e2e lib lib"),
+        (
+            "새 명령이 생겼다",
+            keep(&[&api, &one("new", "web/**")]),
+            "web e2e lib",
+        ),
+        (
+            "worker가 돌린 명령이 달라졌다",
+            keep(&[&one("api", "web/**")]),
+            "web e2e lib",
+        ),
+        (
+            "명령 밖의 설정이 바뀌었다",
+            with(
+                keep(&[&api]),
+                json!({ "timeout_seconds": 60, "parallel_tests": false, "exclude": ["web/**"] }),
+            ),
+            "web e2e lib",
+        ),
+        (
+            "차례가 바뀌고 기본값을 적었다",
+            lint(&[&docs, &e2e, &lib2, &with(web.clone(), spelled)]),
+            "e2e lib web",
+        ),
+        // 하나라도 사라졌거나 달라졌으면 그 이름의 것과 새로 생기거나 달라진 것 모두
+        (
+            "run이 바뀌었다",
+            lint(&[&with(web.clone(), slow), &e2e, &lib2, &api]),
+            "web e2e lib",
+        ),
         (
             "paths가 바뀌었다",
-            json!([one("web", "site/**"), one("api", "api/**")]),
-            "web",
+            lint(&[&one("web", "site/**"), &e2e, &lib2, &api]),
+            "web e2e lib",
         ),
         (
             "최소 레벨이 올랐다",
-            json!([deep, one("api", "api/**")]),
-            "web",
+            lint(&[
+                &web,
+                &with(e2e.clone(), json!({ "level": "exhaustive" })),
+                &lib2,
+                &api,
+            ]),
+            "web e2e lib",
         ),
-        ("사라졌다", json!([one("api", "api/**")]), ""),
         (
-            "worker가 돌린 명령의 paths가 바뀌었다",
-            json!([one("web", "web/**"), one("api", "web/**")]),
-            "web",
-        ),
-        (
-            "새로 생겼다",
-            json!([one("web", "web/**"), one("new", "web/**")]),
-            "web",
+            "제한 시간과 묶음이 바뀌었다",
+            lint(&[
+                &with(web.clone(), json!({ "timeout_seconds": 60 })),
+                &with(e2e.clone(), json!({ "shards": 1 })),
+                &lib2,
+                &api,
+            ]),
+            "web e2e lib",
         ),
         (
             "이름이 바뀌었다",
-            json!([one("site", "web/**"), one("docs", "docs/**")]),
-            "site",
+            lint(&[&one("site", "web/**"), &e2e, &lib2, &api, &docs]),
+            "site e2e lib docs",
         ),
         (
             "이름과 paths가 함께 바뀌었다",
-            json!([
-                one("site", "site/**"),
-                one("api", "api/**"),
-                one("docs", "docs/**")
-            ]),
-            "site docs",
+            lint(&[&one("site", "site/**"), &e2e, &lib2, &api, &docs]),
+            "site e2e lib docs",
         ),
+        (
+            "이름이 바뀌고 옛 이름을 다른 명령이 쓴다",
+            lint(&[
+                &one("web", "docs/**"),
+                &one("web-e2e", "web/**"),
+                &e2e,
+                &lib2,
+                &api,
+            ]),
+            "web web-e2e e2e lib",
+        ),
+        (
+            "둘로 나뉘고 옛 이름이 남았다",
+            lint(&[
+                &one("web", "web/unit/**"),
+                &one("web2", "web/**"),
+                &e2e,
+                &lib2,
+                &api,
+            ]),
+            "web web2 e2e lib",
+        ),
+        (
+            "둘 다 새 이름으로 나뉘었다",
+            lint(&[&one("w1", "web/**"), &one("w2", "x/**"), &e2e, &lib2]),
+            "w1 w2 e2e lib",
+        ),
+        (
+            "건너뛴 것이 하나로 합쳐졌다",
+            lint(&[&one("all", "x/**"), &api]),
+            "all",
+        ),
+        (
+            "있던 명령에 합쳐졌다",
+            lint(&[
+                &with(api.clone(), json!({ "paths": ["api/**", "web/**"] })),
+                &e2e,
+                &lib2,
+                &docs,
+            ]),
+            "api e2e lib docs",
+        ),
+        (
+            "두 명령의 이름이 서로 바뀌었다",
+            lint(&[&one("api", "web/**"), &one("web", "api/**"), &e2e, &lib2]),
+            "api web e2e lib",
+        ),
+        (
+            "후임의 paths가 바뀌고 다른 새 명령이 같은 파일을 본다",
+            lint(&[
+                &one("style", "web/**"),
+                &one("real", "site/**"),
+                &e2e,
+                &lib2,
+                &api,
+            ]),
+            "style real e2e lib",
+        ),
+        (
+            "둘이 사라지고 후임 하나만 같은 파일을 본다",
+            lint(&[&one("site", "web/**"), &one("deep", "x/**"), &lib2, &api]),
+            "site deep lib",
+        ),
+        (
+            // 코드 파일이 0인 과제에서는 `--recheck`만이 돌린다
+            "후임이 paths 없는 시험 명령이다",
+            lint(&[
+                &one("style", "web/**"),
+                &json!({ "name": "real", "kind": "test", "run": ["git", "--version"] }),
+                &e2e,
+                &lib2,
+            ]),
+            "style real e2e lib",
+        ),
+        (
+            "이름이 겹치는 명령 가운데 건너뛴 것이 옮겨 갔다",
+            lint(&[&web, &e2e, &lib, &one("lib-web", "web/**")]),
+            "web e2e lib lib-web",
+        ),
+        (
+            "사라졌고 새것이 없다",
+            lint(&[&web, &api, &lib]),
+            "web api lib",
+        ),
+        ("모두 사라졌고 새것이 없다", lint(&[&api]), "api"),
     ];
-    for (what, commands, want) in rows {
-        // 같은 글이면 커밋할 것이 없다
-        t.commit("lead", path, &lint(commands).to_string());
+    for (what, json, want) in rows {
+        t.commit("lead", path, &json.to_string());
         let (ran, out) = run(&pass);
         assert_eq!(ran, want, "{what}");
         let text = out["findings"].to_string();
@@ -186,6 +322,7 @@ fn a_skipped_command_is_picked_by_the_old_commit_and_run_by_the_new_settings() {
         );
     }
     // 옛 커밋을 읽지 못하면 모두 돌린다
+    t.commit("lead", path, &lint(&[&web, &docs]).to_string());
     let gone = format!("{}..{main}..{head}", "1".repeat(40));
-    assert_eq!(run(&gone).0, "site api docs");
+    assert_eq!(run(&gone).0, "web docs");
 }
