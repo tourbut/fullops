@@ -213,3 +213,81 @@ fn a_killed_check_frees_its_seat() {
     let next = sb.cli(&sb.path("lead"), &["lint", "--from", "HEAD~1"]);
     assert_eq!(next.code, Some(0), "{}{}", next.stdout, next.stderr);
 }
+
+/// `{shard}`가 `bad`면 `how`로 끝나고 나머지는 시험 3개를 통과한 것처럼 적는 명령.
+fn sharded(bad: &str, how: &str) -> Value {
+    let code = format!(
+        "import sys,time\nif sys.argv[1] == '{bad}': {how}\nprint(sys.argv[1], 'of', sys.argv[2])\nprint('3 passed in 0.01s')"
+    );
+    json!({ "schema_version": 1, "timeout_seconds": 5, "commands": [
+        { "name": "unit", "kind": "test", "shards": 3, "run": [PYTHON, "-c", code, "{shard}", "{shards}"] }] })
+}
+
+/// 묶음을 모두 돌려 한 명령의 결과로 합치고, 묶음마다의 시험 수를 남긴다. 읽지 못한 수는 지어내지 않는다.
+#[test]
+fn shards_are_joined_into_one_result() {
+    let sb = repo(sharded("2", "sys.exit(print('끝'))"));
+    let out = lint(&sb);
+    let unit = &out["commands"][0];
+    assert_eq!(
+        (&out["passed"], &unit["status"]),
+        (&json!(true), &json!("passed")),
+        "{out}"
+    );
+    let shards = unit["shards"].as_array().unwrap();
+    let tests: Vec<_> = shards
+        .iter()
+        .map(|s| (s["shard"].clone(), s["tests"].clone()))
+        .collect();
+    assert_eq!(
+        tests,
+        [
+            (json!(1), json!(3)),
+            (json!(2), Value::Null),
+            (json!(3), json!(3))
+        ]
+    );
+    let log = std::fs::read_to_string(unit["log"].as_str().unwrap()).unwrap();
+    assert!(log.contains("묶음 2/3: passed, 시험 모름"), "{log}");
+    assert!(log.contains("1 of 3") && log.contains("3 of 3"), "{log}");
+}
+
+/// 묶음 하나라도 실패하거나 시간을 넘기거나 시작하지 못하면 명령 전체가 통과가 아니다.
+#[test]
+fn one_bad_shard_fails_the_command() {
+    let cases = [
+        ("sys.exit(1)", "failed", json!(1), "묶음 2/3 실패"),
+        ("time.sleep(30)", "timeout", Value::Null, "제한 시간 5초"),
+        // 셸이 명령을 찾지 못한 종료다. 일부만이면 돌지 않은 시험이 있는 실패다
+        ("sys.exit(127)", "failed", json!(127), "명령을 찾지 못함"),
+    ];
+    for (how, status, exit, why) in cases {
+        let sb = repo(sharded("2", how));
+        let out = lint(&sb);
+        let unit = &out["commands"][0];
+        assert_eq!(out["passed"], json!(false), "{how}: {out}");
+        assert_eq!(
+            (&unit["status"], &unit["exit_code"]),
+            (&json!(status), &exit),
+            "{how}"
+        );
+        assert!(unit["reason"].as_str().unwrap().contains(why), "{unit}");
+        assert_eq!(out["errors"], json!(1), "{how}");
+        let ok = unit["shards"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| s["status"] == "passed");
+        assert_eq!(ok.count(), 2, "{how}");
+    }
+    // 하나도 시작하지 못했으면 전처럼 실행 환경 탓이다
+    let mut none = sharded("2", "pass");
+    none["commands"][0]["run"] = json!(["no-such-program-here", "{shard}"]);
+    let out = lint(&repo(none));
+    assert_eq!(out["commands"][0]["status"], json!("unrunnable"));
+    assert_eq!(
+        (&out["passed"], &out["errors"]),
+        (&json!(false), &json!(0)),
+        "{out}"
+    );
+}

@@ -281,6 +281,7 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 | `commands[].required` | 불, 기본 `false` | |
 | `commands[].paths` | glob 배열 | 있으면 비어 있지 않아야 한다 |
 | `commands[].timeout_seconds` | 정수 | 없으면 최상위 값 |
+| `commands[].shards` | 정수 1~64 | 시험을 나눠 동시에 돌릴 묶음의 수(2.19.0). test 명령만. 1보다 크면 `run`에 `{shard}`가 있어야 한다. 적지 않으면 나누지 않고 `{shard}`도 채우지 않는다 |
 | `rules[].code`, `description`, `pattern`, `suggestion` | 글 | 레포 정규식 규칙(fancy-regex) |
 | `rules[].file_extensions`, `exclude_patterns`, `exclude_paths` | 글 배열 | `exclude_paths`는 glob |
 | `rules[].severity` | 기본 `WARNING` | |
@@ -598,7 +599,7 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 | `test_level` | `TestLevel` | 적용 레벨 |
 | `started_at` | 시각 | |
 | `seconds` | 수 | |
-| `commands[]` | | `name`, `kind`, `run[]`, `cwd`, `status`(`passed` \| `failed` \| `timeout` \| `unrunnable` \| `skipped`), `exit_code`(정수 \| null), `seconds`, `reason`, `output_tail`(끝 40줄), `log`(로그 경로. 출력이 없으면 빈 글). skipped 항목은 `exit_code: null`, `seconds: 0`이다. 컴파일하지 못한 정규식 규칙은 `{name: <규칙 코드>, kind: "rule", status: "unrunnable", reason}` 항목으로 들어간다 |
+| `commands[]` | | `name`, `kind`, `run[]`, `cwd`, `status`(`passed` \| `failed` \| `timeout` \| `unrunnable` \| `skipped`), `exit_code`(정수 \| null), `seconds`, `reason`, `output_tail`(끝 40줄), `log`(로그 경로. 출력이 없으면 빈 글), `shards[]`(나눠 돌린 시험만. `shard`(1부터), `status`, `exit_code`, `seconds`, `tests`(돌린 시험의 수. 모르면 null)). skipped 항목은 `exit_code: null`, `seconds: 0`이다. 컴파일하지 못한 정규식 규칙은 `{name: <규칙 코드>, kind: "rule", status: "unrunnable", reason}` 항목으로 들어간다 |
 | `findings[]` | | `code`, `severity`(`ERROR` \| `WARNING`), `path`, `line`(정수 \| null), `message`, `suggestion`. SIZE-002의 `path`는 빈 글이다 |
 | `errors`, `warnings`, `unrunnable` | 정수 | `failed`·`timeout`은 ERROR로 센다 |
 | `passed` | 불 | `errors == 0 && unrunnable == 0` |

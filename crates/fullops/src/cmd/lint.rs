@@ -2,21 +2,23 @@
 
 pub(super) mod line;
 mod scope;
+mod stages;
 
 use crate::assets;
 use crate::cli::{CliError, Ctx, EXIT_OK, EXIT_REFUSED};
 use crate::hook::changes::own_role;
 use fullops_core::config::is_code;
 use fullops_core::layout;
-use fullops_core::lint_rules::{self as rules, FileChange, LintCommand, LintConfig};
+use fullops_core::lint_rules::{self as rules, FileChange};
 use fullops_core::messages::lint as msg;
 use fullops_core::model::{
-    DirectPass, HeadRef, Known, LintCommandResult, LintPass, LintProof, LintResult, LintStatus,
-    Refusal, RoleKind, Seat, Severity, Sha, TestLevel, path_text,
+    DirectPass, HeadRef, Known, LintCommandResult, LintPass, LintProof, LintResult, LintShard,
+    LintStatus, Refusal, RoleKind, Seat, Severity, Sha, TestLevel, path_text,
 };
-use fullops_ext::{Git, GitCli, ProcStatus};
+use fullops_ext::{Git, GitCli};
 use fullops_store::StoreError;
 use lexopt::prelude::*;
+use stages::{entry, run_stages};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -56,166 +58,6 @@ pub(super) fn default_start(ctx: &Ctx, head: &Sha) -> Result<Sha, CliError> {
         })
 }
 
-fn entry(command: &LintCommand, status: LintStatus, reason: String) -> LintCommandResult {
-    LintCommandResult {
-        name: command.name.clone(),
-        kind: command.kind.clone(),
-        run: command.run.clone(),
-        cwd: command.cwd.clone(),
-        status,
-        exit_code: None,
-        seconds: 0.0,
-        reason,
-        output_tail: String::new(),
-        log: String::new(),
-    }
-}
-
-/// stdout 뒤에 stderr를 붙인다. 둘 다 있으면 경계 줄을 둔다: stderr는 시간 순서와 상관없이 끝에 모이므로,
-/// 경계가 없으면 끝줄의 stderr를 마지막 단계의 출력으로 잘못 읽는다.
-fn joined(mut stdout: String, stderr: &str) -> String {
-    if !stdout.is_empty() && !stderr.is_empty() {
-        if !stdout.ends_with('\n') {
-            stdout.push('\n');
-        }
-        stdout.push_str("--- stderr ---\n");
-    }
-    stdout + stderr
-}
-
-/// 명령 하나를 셸 없이 실행한다. 출력 전체는 `logs/<name>.log`에, 끝 40줄은 결과에 둔다(설계 8.11절 8번).
-fn execute(
-    repo: &fullops_store::Repo,
-    logs: &Path,
-    command: &LintCommand,
-    timeout: u64,
-) -> LintCommandResult {
-    let seconds = command.timeout_seconds.unwrap_or(timeout);
-    // 실행 파일 찾기는 `fullops_ext::run`이 맡는다: PATHEXT를 붙이고 PATH의 상대 항목은 보지 않는다(R2-7)
-    let argv = command.run.clone();
-    let clock = Instant::now();
-    // 이 명령이 다시 부르는 `fullops lint`가 부른 쪽의 자리를 기다리지 않게 한다
-    let (seat, queue) = line::seated_env(repo);
-    let done = fullops_ext::run_until(
-        &argv,
-        &repo.root.join(&command.cwd),
-        Duration::from_secs(seconds),
-        &[(seat, &queue)],
-        None,
-        &super::merge::ahead::stopped,
-    );
-    let (status, exit_code, reason) = match done.status {
-        ProcStatus::Exited(0) => (LintStatus::Passed, Some(0), String::new()),
-        // 셸이 명령을 찾지 못한 종료(POSIX 127, Windows cmd 9009)는 코드 실패가 아니라 실행 환경 오류다(LINT-ENV)
-        ProcStatus::Exited(code @ (127 | 9009)) => (
-            LintStatus::Unrunnable,
-            Some(code),
-            format!("종료 {code}: 명령을 찾지 못함(실행 환경)"),
-        ),
-        ProcStatus::Exited(code) => (LintStatus::Failed, Some(code), String::new()),
-        ProcStatus::TimedOut => (
-            LintStatus::Timeout,
-            None,
-            format!("제한 시간 {seconds}초를 넘겨 프로세스 트리를 끝냄"),
-        ),
-        ProcStatus::NotFound => (
-            LintStatus::Unrunnable,
-            None,
-            "실행 파일이나 cwd를 찾지 못함".into(),
-        ),
-    };
-    let mut entry = entry(command, status, reason);
-    entry.exit_code = exit_code;
-    entry.seconds = tenths(clock.elapsed());
-    let output = joined(done.stdout_text(), &done.stderr_text());
-    let lines: Vec<&str> = output.lines().collect();
-    entry.output_tail = lines
-        .get(lines.len().saturating_sub(40)..)
-        .unwrap_or_default()
-        .join("\n");
-    if !output.is_empty() {
-        let name: String = command
-            .name
-            .chars()
-            .map(|c| match c {
-                c if c.is_alphanumeric() || "_.-".contains(c) => c,
-                _ => '_',
-            })
-            .collect();
-        let log = logs.join(format!("{name}.log"));
-        if std::fs::create_dir_all(logs)
-            .and_then(|()| std::fs::write(&log, &output))
-            .is_ok()
-        {
-            entry.log = path_text(&log);
-        }
-    }
-    entry
-}
-
-/// 건너뛰지 않은 명령을 실행해 빈자리를 채운다(설계 8.11절 7번).
-/// 시험이 아닌 명령을 차례로 모두 돌리고, 하나라도 실패하면 시험 명령은 건너뛴다. 통과하면 시험 명령을 동시에 돌린다.
-fn run_stages(
-    repo: &fullops_store::Repo,
-    logs: &Path,
-    config: &LintConfig,
-    results: &mut [Option<LintCommandResult>],
-) {
-    let pending = |results: &[Option<LintCommandResult>], test: bool| -> Vec<usize> {
-        (0..results.len().min(config.commands.len()))
-            .filter(|&i| results[i].is_none() && config.commands[i].is_test() == test)
-            .collect()
-    };
-    let exec = |i: usize| execute(repo, logs, &config.commands[i], config.timeout_seconds);
-    let failed =
-        |r: &LintCommandResult| matches!(r.status, LintStatus::Failed | LintStatus::Timeout);
-    let mut broke = false;
-    for i in pending(results, false) {
-        let done = exec(i);
-        broke |= failed(&done);
-        results[i] = Some(done);
-    }
-    let tests = pending(results, true);
-    if broke || tests.len() < 2 || !config.parallel_tests {
-        // 차례로 돌 때는 시험 하나가 실패하면 남은 시험을 건너뛴다
-        for i in tests {
-            let done = if broke {
-                entry(
-                    &config.commands[i],
-                    LintStatus::Skipped,
-                    msg::SKIP_EARLIER.into(),
-                )
-            } else {
-                exec(i)
-            };
-            broke |= failed(&done);
-            results[i] = Some(done);
-        }
-        return;
-    }
-    let done: Vec<LintCommandResult> = std::thread::scope(|scope| {
-        let handles: Vec<_> = tests
-            .iter()
-            .map(|&i| (i, scope.spawn(move || exec(i))))
-            .collect();
-        handles
-            .into_iter()
-            .map(|(i, handle)| {
-                handle.join().unwrap_or_else(|_| {
-                    entry(
-                        &config.commands[i],
-                        LintStatus::Unrunnable,
-                        "실행 중 내부 오류".into(),
-                    )
-                })
-            })
-            .collect()
-    });
-    for (i, done) in tests.into_iter().zip(done) {
-        results[i] = Some(done);
-    }
-}
-
 fn human(result: &LintResult) -> String {
     let mut lines = Vec::new();
     for c in &result.commands {
@@ -230,6 +72,14 @@ fn human(result: &LintResult) -> String {
             c.name,
             c.run.join(" ")
         ));
+        if !c.shards.is_empty() {
+            let one = |s: &LintShard| {
+                let tests = stages::tests_text(s.tests);
+                format!("{} {} 시험 {tests} {}초", s.shard, s.status, s.seconds)
+            };
+            let all: Vec<String> = c.shards.iter().map(one).collect();
+            lines.push(format!("  묶음 {}개: {}", c.shards.len(), all.join(" / ")));
+        }
         if matches!(
             c.status,
             LintStatus::Failed | LintStatus::Timeout | LintStatus::Unrunnable
@@ -602,6 +452,7 @@ fn check(
         seconds: 0.0,
         output_tail: String::new(),
         log: String::new(),
+        shards: Vec::new(),
     }));
 
     // 10~12. 결과와 통과 기록
@@ -747,17 +598,4 @@ fn keep_failure(dir: &Path, logs: &Path, result: &Path) -> std::path::PathBuf {
         let _ = std::fs::copy(entry.path(), kept.join(entry.file_name()));
     }
     kept
-}
-
-#[cfg(test)]
-mod tests {
-    use super::joined;
-
-    #[test]
-    fn stderr_follows_stdout_after_a_marker_line() {
-        assert_eq!(joined("out".into(), "err\n"), "out\n--- stderr ---\nerr\n");
-        assert_eq!(joined("out\n".into(), "err"), "out\n--- stderr ---\nerr");
-        assert_eq!(joined("out\n".into(), ""), "out\n");
-        assert_eq!(joined(String::new(), "err\n"), "err\n");
-    }
 }

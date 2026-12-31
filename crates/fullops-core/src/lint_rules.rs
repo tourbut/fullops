@@ -2,11 +2,13 @@
 //! `header_summary`·`lint_excludes`·`parse_deliverable_index`는 다른 묶음이 부르는 공개 함수다(설계 10.2절 끝의 표).
 
 mod docs;
+mod tally;
 
 pub use docs::{
     DOC_STATUSES, doc_findings, doc_problems, document_status, identities, ordered, owns,
     parse_deliverable_index,
 };
+pub use tally::tests_run;
 
 use crate::config::{CODE_EXTENSIONS, is_code};
 use crate::frontmatter::{FmValue, FrontMatter, parse_front_matter};
@@ -141,9 +143,27 @@ pub struct LintCommand {
     pub paths: Option<Vec<String>>,
     #[serde(default)]
     pub timeout_seconds: Option<u64>,
+    /// 시험을 나눠 동시에 돌릴 묶음의 수. 적지 않으면 나누지 않는다.
+    #[serde(default)]
+    pub shards: Option<u32>,
 }
 
+/// `shards`의 상한. 잘못 적은 값이 PC를 멈추게 하지 않는다.
+const SHARDS_MAX: u32 = 64;
+
 impl LintCommand {
+    /// `shard`번째(1부터) 묶음의 인자. `shards`를 적은 명령만 `{shard}`와 `{shards}`를 채운다.
+    pub fn shard_args(&self, shard: u32) -> Vec<String> {
+        let Some(shards) = self.shards else {
+            return self.run.clone();
+        };
+        let fill = |arg: &String| {
+            arg.replace("{shard}", &shard.to_string())
+                .replace("{shards}", &shards.to_string())
+        };
+        self.run.iter().map(fill).collect()
+    }
+
     pub fn is_test(&self) -> bool {
         self.kind == "test"
     }
@@ -244,6 +264,20 @@ pub fn parse_lint_config(lint_json: Option<&str>, template: &str) -> Result<Lint
         }
         if !inside_repo(&command.cwd) {
             return Err(format!("cwd가 레포 밖입니다: {name}"));
+        }
+        if let Some(shards) = command.shards {
+            if !command.is_test() {
+                return Err(format!("shards는 kind가 test인 명령만 씁니다: {name}"));
+            }
+            if !(1..=SHARDS_MAX).contains(&shards) {
+                return Err(format!("shards는 1부터 {SHARDS_MAX}까지입니다: {name}"));
+            }
+            // 묶음마다 같은 시험을 되풀이하고 나눈 것으로 알지 않게 한다
+            if shards > 1 && !command.run.iter().any(|arg| arg.contains("{shard}")) {
+                return Err(format!(
+                    "shards를 쓰는 명령의 run에는 묶음 번호가 들어갈 {{shard}}가 있어야 합니다: {name}"
+                ));
+            }
         }
     }
     Ok(config)
@@ -1256,5 +1290,32 @@ mod tests {
             ("LINT-003", Severity::Warning)
         );
         assert!(found.message.contains("100초"), "{}", found.message);
+    }
+
+    /// 적지 않은 레포는 `run`의 글자를 그대로 쓴다. 나누면 1부터 세는 번호를 채운다. 잘못 적은 설정은 시작 전에 막는다.
+    #[test]
+    fn shards_fill_the_command_and_reject_bad_settings() {
+        let base = r#"{"schema_version":1,"size":{"severity":"WARNING","max_code_lines":0,"max_doc_lines":0,"max_diff_added":0}}"#;
+        let parse = |more: &str| {
+            let text = format!(
+                r#"{{"commands":[{{"name":"t","kind":"test","run":["x","{{shard}}/{{shards}}"]{more}}}]}}"#
+            );
+            parse_lint_config(Some(&text), base)
+        };
+        let args =
+            |more: &str, shard| parse(more).unwrap().commands[0].shard_args(shard)[1].clone();
+        assert_eq!(args("", 1), "{shard}/{shards}");
+        assert_eq!(args(r#","shards":4"#, 1), "1/4");
+        assert_eq!(args(r#","shards":4"#, 4), "4/4");
+        assert_eq!(args(r#","shards":1"#, 1), "1/1");
+        for bad in [r#","shards":0"#, r#","shards":65"#] {
+            assert!(parse(bad).is_err_and(|e| e.contains("shards")), "{bad}");
+        }
+        for (kind, run) in [("lint", "{shard}"), ("test", "all")] {
+            let text = format!(
+                r#"{{"commands":[{{"name":"t","kind":"{kind}","shards":2,"run":["x","{run}"]}}]}}"#
+            );
+            assert!(parse_lint_config(Some(&text), base).is_err_and(|e| e.contains("shards")));
+        }
     }
 }

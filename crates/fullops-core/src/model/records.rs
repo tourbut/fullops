@@ -146,6 +146,20 @@ pub struct LintCommandResult {
     pub output_tail: String,
     #[serde(default)]
     pub log: String,
+    /// 나눠 돌린 시험의 묶음마다의 결과. 나누지 않았으면 비어 있다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shards: Vec<LintShard>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LintShard {
+    /// 1부터다.
+    pub shard: u32,
+    pub status: LintStatus,
+    pub exit_code: Option<i32>,
+    pub seconds: f64,
+    /// 돌린 시험의 수. 도구의 요약 줄에서 읽지 못했으면 `None`(모름)이다.
+    pub tests: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
