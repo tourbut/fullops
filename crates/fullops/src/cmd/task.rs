@@ -384,6 +384,7 @@ fn write_inbox(ctx: &Ctx, options: Options, reopen: bool) -> Result<u8, CliError
         let about = |d: &Decision| {
             d.asked_at >= since
                 && (d.key.as_ref() == Some(&key) || d.blocks.iter().any(|b| b == key.as_str()))
+                && !super::decision::by_fullops(d)
         };
         // 닫힌 지 오래된 결정은 archive.jsonl에 있다
         let archived = || {
@@ -626,25 +627,29 @@ fn recover(ctx: &Ctx, options: Options) -> Result<u8, CliError> {
             });
         }
     })?;
-    // 그 worker가 띄운 하위 배정도 정산한다. 남으면 이 워크트리의 동기화가 계속 미뤄진다
+    // 그 worker가 띄운 하위 배정도 정산한다. 남으면 이 워크트리의 동기화가 계속 미뤄진다.
+    // 그 과제의 리뷰·조사 배정도 본다: 다른 사본에서 돌아도 이 역할의 다음 배정이 D-10에 걸린다
     let left = |s: &State| {
         let gone = |parent| s.dispatch(parent).is_none_or(|p| p.settled.is_some());
         s.dispatches
             .iter()
             .filter(|d| d.settled.is_none() && !d.is_reservation() && d.key == key)
-            .filter(|d| d.sub_of.as_ref().is_some_and(gone) && same_path(&d.worktree, &here))
+            .filter(|d| match &d.sub_of {
+                Some(parent) => gone(parent) && same_path(&d.worktree, &here),
+                None => !d.is_work() && d.role == role,
+            })
             .map(|d| (d.id.clone(), d.run.clone()))
             .collect()
     };
     let (closed, kept) = super::wait::settle_ended(ctx, &git, Duration::MAX, &left)?;
     for id in closed {
         ctx.note(&format!(
-            "하위 배정 `{id}`은 보고 없이 끝나 닫았다. 맡긴 일이 끝났는지 확인한다."
+            "배정 `{id}`은 보고 없이 끝나 닫았다. 맡긴 일이 끝났는지 확인한다."
         ));
     }
     for id in kept {
         ctx.note(&format!(
-            "하위 배정 `{id}`은 남겼다. 아직 돌고 있거나 Orca에 확인하지 못했다. 끝난 뒤 이 명령을 다시 실행한다."
+            "배정 `{id}`은 남겼다. 아직 돌고 있거나 Orca에 확인하지 못했다. 끝난 뒤 이 명령을 다시 실행한다."
         ));
     }
     let head = git.rev_parse("HEAD").yes();

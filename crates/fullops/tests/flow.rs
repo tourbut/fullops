@@ -7126,3 +7126,180 @@ fn a_decision_reopens_the_task_for_good() {
     let run = reopen(&d);
     assert_eq!(run.code, Some(0), "{}{}", run.stdout, run.stderr);
 }
+
+/// A-1을 구현해 보고했고 그 리뷰(`ctx_3`)를 `dev`에 배정한 상태. Orca가 그 리뷰를 `says`(state, liveness)로 답한다.
+fn review_after_the_report(says: (&str, &str)) -> Driver {
+    let mut d = Driver::new(&Setup::default());
+    steps(&mut d, &format!("{DISPATCH}{REPORTS}"));
+    let (sha, lead) = (head(&d.sb, "dev"), d.sb.path("lead"));
+    let copy = path_slashes(&d.sb.root.join("review-1"));
+    d.sb.git_ok(&lead, &["worktree", "add", "-q", "--detach", &copy, &sha]);
+    let base = head(&d.sb, "lead");
+    edit_state(&d.sb, |st| {
+        st["snapshots"] = json!([{"review": format!("A-1@{}", &sha[..12]), "path": copy, "head": sha, "base": base,
+            "state": "active", "implementer_session": "sid-dev", "reviewer_dispatch": null, "owner": "lead", "created_at": 1, "hold": null}]);
+    });
+    steps(
+        &mut d,
+        &format!(
+            "[[step]]\nact = \"lead_dispatches\"\nkey = \"A-1\"\nrole = \"dev\"\npurpose = \"review\"\nsha = \"{sha}\"\nagent = \"codex\"\nmodel = \"rm\"\neffort = \"high\"\nbare = true\nexpect = {{ verdict = \"pass\" }}\n"
+        ),
+    );
+    orca_says(&d.sb, "ctx_3", says.0, says.1);
+    orca_mailbox(&d.sb, json!([]));
+    d
+}
+
+/// `ctx_3`에 대한 메일 하나를 `wait`로 받는다.
+fn hears(sb: &Sandbox, id: &str, kind: &str, why: Option<(&str, &str)>) {
+    let mut mail = orca_shapes::message(id, kind, "ctx_3", "task_3", "알림", "본문", None);
+    if let Some((name, value)) = why {
+        mail["payload"][name] = json!(value);
+    }
+    sb.orca_mail("run_1", mail);
+    let lead = sb.path("lead");
+    sb.cli(&lead, &["wait", "--run", "run_1", "--no-wait"]);
+}
+
+/// 앞서 `orca_says`로 적은 답을 바꾼다.
+fn orca_now_says(sb: &Sandbox, state: &str, liveness: &str) {
+    let path = sb.orca_dir.join("script.json");
+    let mut script: Value = serde_json::from_str(&read(&path)).unwrap();
+    let rules = script["rules"].as_array_mut().unwrap().iter_mut();
+    for rule in rules.filter(|r| r["when"][0] == "worker-show") {
+        let view = &mut rule["stdout"]["result"];
+        (view["state"], view["liveness"]) = (json!(state), json!(liveness));
+    }
+    std::fs::write(path, script.to_string()).unwrap();
+}
+
+fn merged(d: &Driver) {
+    let lead = d.sb.path("lead");
+    let run = d.sb.cli(&lead, &["merge", "A-1", "--foreground"]);
+    assert_eq!(run.code, Some(0), "{}", said(&run));
+}
+
+/// 승인 창에서 멈춘 리뷰를 `worker-stop`으로 멈추면, 그 과제를 병합할 때 배정이 닫혀 같은 역할이 다음 과제를 받는다.
+#[test]
+fn a_stopped_review_does_not_lock_the_role() {
+    let needs_input = Some(("stopReason", "needs-input"));
+    let mut d = review_after_the_report(("stopped", "exited"));
+    hears(&d.sb, "msg_r1", "escalation", needs_input);
+    assert_eq!(unsettled(&d.sb), ["ctx_3"]);
+    merged(&d);
+    assert!(unsettled(&d.sb).is_empty());
+    steps(&mut d, &DISPATCH.replace("A-1", "B-1"));
+
+    // 질문으로 다시 열린 리뷰도 같다
+    let mut d = review_after_the_report(("stopped", "exited"));
+    hears(
+        &d.sb,
+        "msg_r1",
+        "escalation",
+        Some(("stopReason", "finished")),
+    );
+    assert!(unsettled(&d.sb).is_empty());
+    hears(&d.sb, "msg_r2", "question", None);
+    assert_eq!(unsettled(&d.sb), ["ctx_3"]);
+    merged(&d);
+    steps(&mut d, &DISPATCH.replace("A-1", "B-1"));
+}
+
+/// 살아 있거나 멈췄는지 확인되지 않은 리뷰는 닫지 않고, D-10이 칠 명령을 알린다. 멈춘 것이 확인되면 다음 배정이 푼다.
+#[test]
+fn a_review_that_may_be_alive_keeps_the_role() {
+    let mut d = review_after_the_report(("ready", "live"));
+    let (lead, dev) = (d.sb.path("lead"), d.sb.path("dev"));
+    hears(
+        &d.sb,
+        "msg_r1",
+        "escalation",
+        Some(("stopReason", "needs-input")),
+    );
+    merged(&d);
+    let refused = |d: &mut Driver| {
+        steps(
+            d,
+            &DISPATCH.replace("A-1", "B-1").replace(
+                "\"pass\"",
+                "\"deny\", rule = \"D-10\", escape = \"fullops task recover --role dev --key A-1\"",
+            ),
+        );
+        let run =
+            d.sb.cli(&dev, &["task", "recover", "--role", "dev", "--key", "A-1"]);
+        assert_eq!(run.code, Some(0), "{}", said(&run));
+        assert!(run.stderr.contains("`ctx_3`은 남겼다"), "{}", said(&run));
+        assert_eq!(unsettled(&d.sb), ["ctx_3"]);
+    };
+    refused(&mut d);
+    // `worker-stop`이 멈췄는지 확인하지 못했다
+    orca_now_says(&d.sb, "stop_unknown", "unverifiable (stop)");
+    hears(&d.sb, "msg_r2", "escalation", Some(("kind", "held")));
+    refused(&mut d);
+    orca_now_says(&d.sb, "stopped", "exited");
+    let run = d.sb.cli(&lead, &["settle"]);
+    assert_eq!(run.code, Some(0), "{}", said(&run));
+    steps(&mut d, &DISPATCH.replace("A-1", "B-1"));
+}
+
+/// 조사 배정은 병합이 없다. 멈춘 조사 배정은 D-10이 알리는 `task recover`가 닫는다.
+#[test]
+fn recover_closes_a_stopped_research_dispatch() {
+    let mut d = Driver::new(&Setup::default());
+    let research = DISPATCH.replace("A-1", "R-1");
+    let research = research.replace("expect", "purpose = \"research\"\nexpect");
+    steps(&mut d, &research);
+    notice(&d.sb, "msg_1", ("stopReason", "needs-input"));
+    let (lead, dev) = (d.sb.path("lead"), d.sb.path("dev"));
+    d.sb.cli(&lead, &["wait", "--run", "run_1", "--no-wait"]);
+    orca_says(&d.sb, "ctx_1", "stopped", "exited");
+    orca_mailbox(&d.sb, json!([]));
+    let next = DISPATCH.replace("A-1", "B-1");
+    let refused =
+        "\"deny\", rule = \"D-10\", escape = \"fullops task recover --role dev --key R-1\"";
+    steps(&mut d, &next.replace("\"pass\"", refused));
+    let args = ["task", "recover", "--role", "dev", "--key", "R-1"];
+    let run = d.sb.cli(&dev, &args);
+    assert_eq!(run.code, Some(0), "{}", said(&run));
+    assert!(unsettled(&d.sb).is_empty(), "{}", said(&run));
+    steps(&mut d, &next);
+}
+
+/// 묶음 리뷰의 배정은 역할의 워크트리가 없어 `recover`를 쓸 수 없다. 멈춘 것이 확인되면 정산이 닫는다.
+#[test]
+fn a_stopped_batch_review_is_settled() {
+    let d = review_after_the_report(("stopped", "exited"));
+    edit_state(&d.sb, |st| {
+        let review = &mut st["dispatches"][1];
+        (review["key"], review["role"]) = (json!("REVIEW-BATCH-1"), json!("reviewer"));
+    });
+    let run = d.sb.cli(&d.sb.path("lead"), &["settle"]);
+    assert_eq!(run.code, Some(0), "{}", said(&run));
+    assert!(unsettled(&d.sb).is_empty(), "{}", said(&run));
+}
+
+/// fullops가 스스로 연 결정(리뷰를 받을지, 한도 재배정)은 길어진 재작업을 물은 것이 아니다.
+#[test]
+fn a_decision_fullops_opened_itself_does_not_reopen_the_task() {
+    let mut d = Driver::new(&Setup::default());
+    let reopen = reworked(&mut d, 2);
+    ask(&d.sb, "A-1");
+    let own = |st: &mut Value, question: &str, options: Value, sha: Value| {
+        let one = &mut st["decisions"][0];
+        (one["question"], one["options"], one["sha"]) = (json!(question), options, sha);
+    };
+    let sha = json!(head(&d.sb, "lead"));
+    let review = "A-1 1234567: 독립 리뷰를 진행할까요? 판정 사유: 큰 변경";
+    let answers = json!(["진행", "생략"]);
+    edit_state(&d.sb, |st| own(st, review, answers.clone(), sha.clone()));
+    assert_eq!(reopen(&d).code, Some(2));
+    edit_state(&d.sb, |st| {
+        own(st, "A-1 한도 재배정 2회 초과", json!([]), Value::Null)
+    });
+    assert_eq!(reopen(&d).code, Some(2));
+    // lead가 연 것은 취소했어도 센다
+    ask(&d.sb, "A-1");
+    edit_state(&d.sb, |st| st["decisions"][1]["status"] = json!("dropped"));
+    let run = reopen(&d);
+    assert_eq!(run.code, Some(0), "{}", said(&run));
+}

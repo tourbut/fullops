@@ -428,10 +428,18 @@ pub fn check_dispatch(req: &DispatchRequest, facts: &mut dyn Facts) -> Vec<Refus
             .iter()
             .find(|d| &d.role == role && d.counts() && d.settled.is_none() && d.key != req.key)
     {
+        let mut escape = "그 과제가 끝난 뒤 배정하거나 `fullops plan add`로 대기".to_string();
+        // 묶음 리뷰의 `reviewer`는 워크트리가 없어 `recover`를 돌릴 수 없다. 배정하기 전의 정산이 닫는다
+        if config.roles.contains_key(role) {
+            escape += &format!(
+                ". 그 worker가 이미 멈췄으면 `{role}`의 워크트리에서 `fullops task recover --role {role} --key {}` 뒤 다시 배정",
+                busy.key
+            );
+        }
         out.push(refusal(
             "D-10",
             &[role.as_str(), busy.key.as_str()],
-            "그 과제가 끝난 뒤 배정하거나 `fullops plan add`로 대기",
+            &escape,
             2,
         ));
     }
