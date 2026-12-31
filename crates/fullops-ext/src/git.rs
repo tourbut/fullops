@@ -566,7 +566,14 @@ impl Git for GitCli {
     }
 
     fn status(&self, pathspec: Option<&str>) -> Known<Vec<StatusEntry>> {
-        let mut args = vec!["status", "--porcelain", "-z", "--untracked-files=all"];
+        // 읽기만 한다: 색인을 고쳐 쓰느라 같은 체크아웃의 커밋과 잠금을 다투지 않는다
+        let mut args = vec![
+            "--no-optional-locks",
+            "status",
+            "--porcelain",
+            "-z",
+            "--untracked-files=all",
+        ];
         if let Some(pathspec) = pathspec {
             args.extend(["--", pathspec]);
         }
