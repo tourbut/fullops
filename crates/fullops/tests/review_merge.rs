@@ -4646,11 +4646,11 @@ enum Row {
 }
 
 impl World {
-    /// `web/**`를 보는 검사. `api/new.py`가 `web/new.py`를 깨면(`clash`) 실패한다. 돈 횟수를 적는 파일을 돌려준다.
+    /// `web/**`를 보는 검사. `api/new.*`가 `web/new.py`를 깨면(`clash`) 실패한다. 돈 횟수를 적는 파일을 돌려준다.
     fn web_check(&self, clash: bool) -> PathBuf {
         let log = self.sb.path("lint-runs.txt");
         let script = format!(
-            "import os,sys\nopen(r'{}','a').write('x')\nboth=os.path.exists('api/new.py') and os.path.exists('web/new.py')\nsys.exit(both and {})\n",
+            "import os,sys\nopen(r'{}','a').write('x')\nboth=any(map(os.path.exists,('api/new.py','api/new.json'))) and os.path.exists('web/new.py')\nsys.exit(both and {})\n",
             log.display(),
             if clash { "True" } else { "False" }
         );
@@ -4688,8 +4688,13 @@ impl World {
 
     /// 기본 브랜치에 `web/new.py`가 먼저 들어가고, `api/new.py`를 더한 과제 A-1이 그것을 합친 뒤 검사하고 보고한다.
     fn split(&mut self, row: Row) -> Sha {
+        self.split_with(row, "api/new.py")
+    }
+
+    /// `split`과 같고 과제가 더한 파일이 `file`이다. `api/new.json`이면 코드 파일이 0이라 M-05가 증거를 묻지 않는다.
+    fn split_with(&mut self, row: Row, file: &str) -> Sha {
         let from = self.git("dev", &["rev-parse", "HEAD"]);
-        self.work("api/new.py", 3);
+        self.work(file, 3);
         self.task("W-1", &[("web/new.py", 3)]);
         let push = ["merge", "W-1", "--no-push"];
         let push = &push[..if row == Row::Unpushed { 3 } else { 2 }];
@@ -4713,26 +4718,29 @@ impl World {
 }
 
 /// 기본 브랜치에서 온 파일이라 건너뛴 검사가 합친 결과에서 깨지면 들어가지 않는다. 미리 하는 검사, 하나씩, 묶음이 모두 같다.
+/// 코드 파일을 바꾸지 않은 과제도 같다.
 #[test]
 fn a_check_skipped_for_the_base_branch_still_blocks_the_merge() {
-    for row in [Row::Same, Row::Moved, Row::Unpushed] {
+    let all = [Row::Same, Row::Moved, Row::Unpushed];
+    let files = ["api/new.py", "api/new.json"];
+    for (row, file) in all.into_iter().flat_map(|r| files.map(|f| (r, f))) {
         let mut w = World::new();
         let log = w.web_check(true);
-        let sha = w.split(row);
+        let sha = w.split_with(row, file);
         let (ran, tip) = (count(&log), w.tip());
         expect(&w.cli(&["merge", "--ahead"]), 0, &[]);
-        assert_eq!(count(&log), ran + 1, "{row:?}");
+        assert_eq!(count(&log), ran + 1, "{row:?} {file}");
         let passed = w.ahead().map(|a| a["passed"].clone());
-        assert_ne!(passed, Some(json!(true)), "{row:?}");
+        assert_ne!(passed, Some(json!(true)), "{row:?} {file}");
         expect(&w.cli(&["merge", "A-1"]), 2, &["FullOps[M-07]"]);
-        assert_eq!(w.tip(), tip, "{row:?}");
+        assert_eq!(w.tip(), tip, "{row:?} {file}");
         // 막힌 과제만 빠지고 함께 부른 과제는 들어간다
         let docs = w.task("D-1", &[("docs/a.md", 3)]);
         let run = w.cli(&["merge", "A-1", "D-1"]);
         expect(&run, 2, &["A-1: 검사 실패(뺌) M-07"]);
         assert!(
             w.online(&docs) && !w.contains(sha.as_str(), "main"),
-            "{row:?}"
+            "{row:?} {file}"
         );
     }
 }
@@ -4740,7 +4748,11 @@ fn a_check_skipped_for_the_base_branch_still_blocks_the_merge() {
 /// 건너뛴 검사를 마치기 전에 끊겨 과제의 커밋이 기본 브랜치에 남아도, 다시 부른 병합은 그 검사부터 한다. 원격을 쓰지 않아도 같다.
 #[test]
 fn a_merge_cut_off_before_the_skipped_check_checks_again() {
-    for remote in [true, false] {
+    let files = ["api/new.py", "api/new.json"];
+    for (remote, file) in [true, false]
+        .into_iter()
+        .flat_map(|r| files.map(|f| (r, f)))
+    {
         let mut w = World::new();
         if !remote {
             let path = w.lead().join(".fullops/fullops.toml");
@@ -4749,7 +4761,7 @@ fn a_merge_cut_off_before_the_skipped_check_checks_again() {
             w.commit("lead", ".fullops/fullops.toml", &toml);
         }
         w.web_check(true);
-        let sha = w.split(Row::Same);
+        let sha = w.split_with(Row::Same, file);
         w.git("lead", &["merge", "-q", "--ff-only", sha.as_str()]);
         expect(&w.cli(&["merge", "A-1"]), 2, &["FullOps[M-07]"]);
         assert_eq!(w.records("A-1"), 0);
@@ -4775,6 +4787,60 @@ fn a_skipped_check_runs_once_on_the_joined_result() {
         let log = w.git("lead", &["log", "--format=%b"]);
         assert!(log.contains("worker의 검사가 건너뛴 명령까지"), "{log}");
     }
+}
+
+/// 아직 병합하지 않은 앞 과제를 담은 과제를 먼저 병합하면, 앞 과제의 검사가 건너뛴 명령도 함께 본다.
+/// 뒤 과제의 통과가 넓은 것이거나 코드 파일이 없어 아예 없어도 같다.
+#[test]
+fn a_task_on_top_of_another_carries_its_skipped_checks() {
+    for passed in [true, false] {
+        let mut w = World::new();
+        w.web_check(true);
+        w.split_with(
+            Row::Same,
+            if passed { "api/new.py" } else { "api/new.json" },
+        );
+        let top = w.commit("dev", "docs/top.md", "글\n");
+        w.report("B-1", &top);
+        if !passed {
+            w.edit(|s| {
+                let reported = s.dispatches.last_mut().unwrap().reported.as_mut();
+                reported.unwrap().lint_head = None;
+            });
+            let dev = fullops_store::discover(&w.dev()).unwrap().unwrap();
+            std::fs::remove_file(dev.lint_dir().join("pass.json")).unwrap();
+        }
+        let tip = w.tip();
+        expect(&w.cli(&["merge", "B-1"]), 2, &["FullOps[M-07]"]);
+        assert_eq!(w.tip(), tip, "{passed}");
+    }
+}
+
+/// 좁힌 통과의 기록이 없으면 코드 파일을 바꾸지 않은 과제는 전처럼 증거 없이 들어간다. 있는데 읽지 못하면 막는다.
+#[test]
+fn a_task_without_code_is_asked_only_about_a_recorded_narrowing() {
+    let mut w = World::new();
+    let log = w.web_check(true);
+    let sha = w.split_with(Row::Same, "api/new.json");
+    let dev = fullops_store::discover(&w.dev()).unwrap().unwrap();
+    std::fs::remove_file(dev.lint_dir().join("pass.json")).unwrap();
+    let extra = |w: &World, scope: &[(&str, Value)]| {
+        w.edit(|s| {
+            let reported = s.dispatches.last_mut().unwrap().reported.as_mut().unwrap();
+            reported.lint_head = None;
+            reported.extra = scope
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.clone()))
+                .collect();
+        });
+    };
+    extra(&w, &[("paths_from", Value::Null)]);
+    expect(&w.cli(&["merge", "A-1"]), 2, &["FullOps[M-05]"]);
+    extra(&w, &[]);
+    let ran = count(&log);
+    expect(&w.cli(&["merge", "A-1"]), 0, &["lint reused"]);
+    assert_eq!(count(&log), ran);
+    assert!(w.online(&sha));
 }
 
 /// 좁혔어도 건너뛴 명령이 없으면 worker의 결과를 그대로 쓴다. 다시 볼 곳이 적히지 않은 보고는 받지 않는다.
@@ -4873,6 +4939,46 @@ fn a_lint_in_the_base_worktree_never_fails_a_merge() {
         assert_eq!(w.records("A-1"), 1);
         until("완료 기록", || w.state().pending().count() == 0);
     }
+}
+
+/// 자리를 얻지 않는 병합(문서만)도 기본 워크트리의 다른 lint를 기다린다. 그것을 한 번 알리고, 기다림을 오류 종료로 남기지 않는다.
+/// 사람이 부른 두 번째 lint의 거절은 전처럼 남는다.
+#[test]
+fn a_waiting_merge_says_so_once_and_records_no_failure() {
+    let mut w = World::new();
+    w.needs_deps();
+    let sha = w.task("D-1", &[("docs/a.md", 3)]);
+    w.commit("lead", "docs/lead.md", "글\n");
+    w.git("lead", &["push", "-q", "origin", "main"]);
+    let refused = || {
+        let days = std::fs::read_dir(w.lead().join(".git/fullops/usage")).unwrap();
+        let text: String = days
+            .map(|day| std::fs::read_to_string(day.unwrap().path()).unwrap())
+            .collect();
+        let rows = text
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap());
+        rows.filter(|r| r["cli"] == "lint" && r["exit"] == 1)
+            .count()
+    };
+    let lock = w.repo().lint_dir().join("lock");
+    let held = fullops_store::lock::acquire(&lock, CLI_WAIT).unwrap();
+    expect(&w.cli(&["lint"]), 1, &["lint가 실행 중"]);
+    assert_eq!(refused(), 1);
+    let run = std::thread::scope(|s| {
+        let merge = s.spawn(|| w.cli(&["merge", "D-1"]));
+        std::thread::sleep(std::time::Duration::from_secs(6));
+        assert!(!merge.is_finished() && !w.online(&sha));
+        drop(held);
+        merge.join().unwrap()
+    });
+    expect(&run, 0, &["병합의 검사가 기다립니다"]);
+    let said = format!("{run:?}")
+        .matches("병합의 검사가 기다립니다")
+        .count();
+    assert_eq!(said, 1, "{run:?}");
+    assert_eq!(refused(), 1);
+    assert!(w.online(&sha));
 }
 
 /// 차례를 기다리는 lint는 앞의 통과를 지우지 않는다. 그동안 같은 체크아웃의 두 번째 lint는 바로 거절한다.

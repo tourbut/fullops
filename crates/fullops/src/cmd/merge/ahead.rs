@@ -19,7 +19,7 @@ pub(super) struct Member {
     pub need: Need,
     /// worker의 검사가 건너뛴 명령을 다시 보려고 이 검사가 함께 시작한 곳.
     #[serde(default)]
-    pub again: Option<Sha>,
+    pub again: Vec<Sha>,
 }
 
 /// `<공용 폴더>/ahead.json`: 미리 검사한 통합 후보.
@@ -45,7 +45,7 @@ pub(super) struct Ahead {
 impl Ahead {
     /// 같은 기본 브랜치에 같은 과제를 합친 것인가.
     fn same(&self, other: &Self) -> bool {
-        let of = |a: &Self| -> Vec<(TaskKey, Sha, Option<Sha>)> {
+        let of = |a: &Self| -> Vec<(TaskKey, Sha, Vec<Sha>)> {
             let members = a.members.iter();
             let one = |m: &Member| (m.key.clone(), m.sha.clone(), m.again.clone());
             members.map(one).collect()
@@ -58,7 +58,8 @@ impl Ahead {
     /// worker의 검사가 건너뛴 명령이 있으면 그것까지 다시 본 검사인가.
     pub fn rechecked(&self, item: &group::Item) -> bool {
         let of = |m: &&Member| m.key == item.key;
-        item.again.is_none() || self.members.iter().find(of).map(|m| &m.again) == Some(&item.again)
+        let seen = self.members.iter().find(of).map_or(&[][..], |m| &m.again);
+        item.again.iter().all(|from| seen.contains(from))
     }
 
     /// 바로 이 과제들의 이 커밋인가. 부른 차례는 달라도 된다.
@@ -217,13 +218,12 @@ fn plan(ctx: &Ctx, git: &GitCli) -> Result<Option<Ahead>, CliError> {
             continue;
         }
         let settled = review::incremental(repo, git, key, need.clone())?;
-        let mut again = None;
-        if need.code_files > 0 {
-            match lint_ok(git, &state, &worktrees, c, &mb, sha) {
-                Some(from) => again = from,
-                None => continue,
-            }
+        if need.code_files > 0 && !lint_ok(git, &state, &worktrees, c, &mb, sha) {
+            continue;
         }
+        let Some(again) = skipped(git, &state, &worktrees, c, &mb, sha) else {
+            continue;
+        };
         let member = Member {
             key: key.clone(),
             sha: sha.clone(),
@@ -264,7 +264,7 @@ fn plan(ctx: &Ctx, git: &GitCli) -> Result<Option<Ahead>, CliError> {
         }
     }
     // worker의 lint 결과를 그대로 쓰는 병합은 검사가 없다
-    let reused = matches!(joined.as_slice(), [m] if m.again.is_none() && group::records_only(git, &m.sha, &tip));
+    let reused = matches!(joined.as_slice(), [m] if m.again.is_empty() && group::records_only(git, &m.sha, &tip));
     if joined.is_empty() || reused {
         return Ok(None);
     }

@@ -7407,4 +7407,10 @@ fn done_reports_where_the_paths_scope_began() {
     assert!(reported["lint_head"].is_string(), "{reported}");
     assert_eq!(reported["paths_from"], pass["paths_from"], "{reported}");
     assert_eq!(reported["recheck_from"], pass["base"], "{reported}");
+    // 통과 기록이 사라진 뒤 다시 보고해도 앞서 적은 것이 남는다
+    std::fs::remove_file(&path).unwrap();
+    let run = d.sb.cli(&d.sb.path("dev"), &["done"]);
+    let reported = &state(&d.sb)["dispatches"][0]["reported"];
+    assert_eq!(reported["paths_from"], pass["paths_from"], "{}", said(&run));
+    assert_eq!(reported["recheck_from"], pass["base"], "{}", said(&run));
 }

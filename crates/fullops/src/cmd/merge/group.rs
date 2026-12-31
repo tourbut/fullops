@@ -42,7 +42,7 @@ pub(super) struct Item {
     pub completion: Completion,
     pub body: Vec<String>,
     /// worker의 검사가 건너뛴 명령을 다시 볼 시작점. 있으면 그 lint 결과를 그대로 쓰지 않는다.
-    pub again: Option<Sha>,
+    pub again: Vec<Sha>,
 }
 
 /// 묶음 병합의 결과와 다음 할 일.
@@ -344,7 +344,7 @@ fn quick(
 fn linted(items: &[&Item], from: &Sha, when: &str) -> String {
     let keys: Vec<&str> = items.iter().map(|i| i.key.as_str()).collect();
     match keys.as_slice() {
-        [_] if items[0].again.is_some() => {
+        [_] if !items[0].again.is_empty() => {
             format!("lint: worker의 검사가 건너뛴 명령까지 병합 전에 {when}다시 실행했다")
         }
         [_] => format!("lint: 병합 결과의 트리가 달라 병합 전에 {when}한 번 실행했다"),
@@ -495,7 +495,7 @@ fn full(ctx: &Ctx, keys: &[TaskKey], opts: &Options, seen: &Seen) -> Result<Outc
                 results.push(JobResult::conflict(&items[i].key));
             }
             group.failed.clear();
-            let single = matches!(good.as_slice(), [i] if items[*i].again.is_none());
+            let single = matches!(good.as_slice(), [i] if items[*i].again.is_empty());
             let single = single && from.is_none();
             if good.is_empty() || (single && records_only(&git, &items[good[0]].sha, &tip)) {
                 landed = good;
@@ -647,7 +647,7 @@ impl Group<'_> {
         tip: Sha,
     ) -> Result<(Sha, Vec<usize>), CliError> {
         let who = which.iter().map(|&i| items[i].key.to_string()).collect();
-        let again = which.iter().filter_map(|&i| items[i].again.as_ref());
+        let again = which.iter().flat_map(|&i| &items[i].again);
         let range = starts(self.git, Some(from.unwrap_or(start)), again, &tip);
         let tail = match self.lint(&range, &tip, who)? {
             Lint::Passed => return Ok((tip, which)),
@@ -730,7 +730,7 @@ impl Group<'_> {
                 out.stderr_text().trim()
             )));
         }
-        let ran = run_lint(root, from, &[], seat.as_ref());
+        let ran = run_lint(self.ctx, root, from, &[], seat.as_ref());
         drop(seat);
         let env = ran.is_err() && env_only(root);
         if !come_back(repo)? {
@@ -885,7 +885,7 @@ pub(super) fn check(
         return None;
     }
     let who = next.members.iter().map(|m| m.key.to_string()).collect();
-    let again = next.members.iter().filter_map(|m| m.again.as_ref());
+    let again = next.members.iter().flat_map(|m| &m.again);
     let from = &starts(git, Some(from), again, tip)[..];
     let seat = lint_line::for_merge(ctx, git, (from, tip), who, &|| stop.exists()).ok()?;
     let (name, stop) = ahead::stop_env(stop);
@@ -906,7 +906,7 @@ impl Bench {
         seat: Option<&fullops_store::queue::Place>,
     ) -> Tried {
         let path = PathBuf::from(&self.path);
-        let ran = run_lint(&path, from, env, seat);
+        let ran = run_lint(ctx, &path, from, env, seat);
         let result = lint_result(&path);
         let told = result.is_some();
         let commands = result.map_or_else(Vec::new, |r| r.commands);

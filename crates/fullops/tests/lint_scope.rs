@@ -56,6 +56,10 @@ fn changes_that_came_from_main_do_not_run_a_paths_command() {
     assert_eq!(t.lint("dev", &[]), ("skipped".into(), Some(main)));
     assert_eq!(t.lint("dev", &["--level", "full"]), ("passed".into(), None));
     assert_eq!(t.lint("lead", &[]), ("passed".into(), None));
+    // 역할이 없는 브랜치의 통과는 PR로 올라간다: 건너뛴 명령을 다시 돌릴 병합이 없어 좁히지 않는다
+    t.git("dev", &["checkout", "-q", "-b", "topic"]);
+    assert_eq!(t.lint("dev", &[]), ("passed".into(), None));
+    t.git("dev", &["checkout", "-q", "fullops/dev"]);
     // 병합 뒤 과제가 코드를 고치면 돈다
     t.commit("dev", "src/b.py", "print(2)\n");
     assert_eq!(t.lint("dev", &[]).0, "passed");

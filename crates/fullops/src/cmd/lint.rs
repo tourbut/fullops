@@ -28,6 +28,19 @@ const LINT_JSON: &str = layout::lint_json();
 /// 같은 체크아웃에서 다른 lint가 돌아 시작하지 못했다. 병합은 이 글로 검사의 실패와 가린다.
 pub(super) const BUSY: &str = "이 체크아웃의 lint가 실행 중입니다. 끝난 뒤 다시 실행합니다.";
 
+/// 병합이 지금 `repo`에서 lint를 띄우면 다른 lint에 막히는가. 자리를 쥐고 부르면 `lock`은 막지 않는다.
+pub(super) fn busy(repo: &fullops_store::Repo, seat: bool) -> bool {
+    let held = |name: &str| {
+        let path = repo.lint_dir().join(name);
+        path.exists()
+            && matches!(
+                fullops_store::lock::acquire(&path, Duration::ZERO),
+                Err(StoreError::LockBusy)
+            )
+    };
+    held("run.lock") || (!seat && !line::seated(repo) && held("lock"))
+}
+
 fn known<T>(value: Known<T>) -> Result<T, CliError> {
     match value {
         Known::Yes(value) => Ok(value),
@@ -387,8 +400,12 @@ fn check(
     let bad_docs = findings
         .iter()
         .any(|f| f.severity == Severity::Error && matches!(f.code.as_str(), "DOC-002" | "DOC-003"));
-    // 기본 브랜치를 합친 과제는 `paths`를 과제의 변경에만 견준다. `--level`은 전체를 다시 볼 때라 좁히지 않는다
-    let narrow = raise.is_none() && config.commands.iter().any(|c| c.paths.is_some());
+    let role = ctx.config().ok().zip(ctx.caller().ok());
+    let role = role.and_then(|(config, caller)| own_role(config, &caller.actor));
+    // 기본 브랜치를 합친 과제는 `paths`를 과제의 변경에만 견준다. `--level`은 전체를 다시 볼 때라 좁히지 않는다.
+    // 역할이 없는 체크아웃도 좁히지 않는다: 그 통과는 PR로 올라가 건너뛴 명령을 다시 돌릴 `fullops merge`를 거치지 않는다
+    let narrow =
+        raise.is_none() && role.is_some() && config.commands.iter().any(|c| c.paths.is_some());
     let own = narrow
         .then(|| scope::merged_from(repo, &git, ctx.config().ok()?, &mb, &head))
         .flatten()
@@ -422,8 +439,6 @@ fn check(
         .collect();
     let mut waited = Duration::ZERO;
     if seat.is_none() && results.iter().any(Option::is_none) {
-        let role = ctx.config().ok().zip(ctx.caller().ok());
-        let role = role.and_then(|(config, caller)| own_role(config, &caller.actor));
         let who = vec![line::name(ctx, role.as_ref())];
         let queued = Instant::now();
         *seat = line::take(ctx, who, false, &super::merge::ahead::stopped)?;
