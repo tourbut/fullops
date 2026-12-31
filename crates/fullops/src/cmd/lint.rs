@@ -1,5 +1,7 @@
 //! `fullops lint`: lint 실행과 통과 기록(설계 8.11절).
 
+mod scope;
+
 use crate::assets;
 use crate::cli::{CliError, Ctx, EXIT_OK, EXIT_REFUSED};
 use crate::hook::changes::own_role;
@@ -482,11 +484,29 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let bad_docs = findings
         .iter()
         .any(|f| f.severity == Severity::Error && matches!(f.code.as_str(), "DOC-002" | "DOC-003"));
+    // 기본 브랜치를 합친 과제는 `paths`를 과제의 변경에만 견준다. `--level`은 전체를 다시 볼 때라 좁히지 않는다
+    let narrow = raise.is_none() && config.commands.iter().any(|c| c.paths.is_some());
+    let own = narrow
+        .then(|| scope::merged_from(repo, &git, ctx.config().ok()?, &mb, &head))
+        .flatten()
+        .and_then(|from| {
+            let items = git.name_status(from.as_str(), head.as_str()).yes()?;
+            let both = |i: fullops_ext::NameStatus| i.old_path.into_iter().chain([i.path]);
+            Some((from, items.into_iter().flat_map(both).collect::<Vec<_>>()))
+        });
+    let paths_from = own.as_ref().map(|(from, _)| from.clone());
+    let changed = own.map_or(changed, |(_, names)| names);
     let mut results: Vec<Option<LintCommandResult>> = config
         .commands
         .iter()
         .map(|command| {
             rules::skip_reason(command, level, &changed, code_changed)
+                .map(|reason| match &paths_from {
+                    Some(from) if reason == msg::SKIP_PATHS => {
+                        format!("{reason}(합친 기본 브랜치 {} 뒤의 변경)", from.short(12))
+                    }
+                    _ => reason,
+                })
                 .or_else(|| bad_docs.then(|| msg::SKIP_DOCS.into()))
                 .map(|reason| entry(command, LintStatus::Skipped, reason))
         })
@@ -600,7 +620,11 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             test_level: level,
             at: fullops_store::now(),
         };
-        let proof = LintProof { pass, clean };
+        let proof = LintProof {
+            pass,
+            clean,
+            paths_from: paths_from.clone(),
+        };
         fullops_store::write_json(&dir.join("pass.json"), &proof)?;
         // 기록을 못 적어도 검사 결과는 그대로다
         if note_direct(ctx, &proof.pass).is_err() {
@@ -611,6 +635,9 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         .map_err(|e| CliError::Internal(format!("결과를 JSON으로 쓰지 못했습니다: {e}")))?;
     fields["ok"] = result.passed.into();
     fields["result"] = path_text(&result_path).into();
+    if let Some(from) = &paths_from {
+        fields["paths_from"] = from.as_str().into();
+    }
     let mut text = human(&result);
     if let Some(kept) = &last_fail {
         fields["last_fail"] = path_text(kept).into();

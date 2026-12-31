@@ -4527,3 +4527,36 @@ fn a_check_that_edits_files_leaves_an_unclean_pass() {
     w.edit(|s| s.dispatches[0].reported.as_mut().unwrap().lint_head = Some(old));
     expect(&w.cli(&["merge", "A-1"]), 2, &["FullOps[M-05]"]);
 }
+
+/// M-05: 되돌린 병합의 커밋을 합친 과제는 그 변경을 '기본 브랜치에서 온 것'으로 보고 건너뛰었다. 지금 기본 브랜치에 없으면 막는다.
+#[test]
+fn a_pass_that_skipped_a_withdrawn_base_commit_is_refused() {
+    let mut w = World::new();
+    base_lint(&w, &python_check(Some("src/**")).replace("tools/check.py", "-V"));
+    let from = w.git("dev", &["rev-parse", "HEAD"]);
+    w.work("docs/a.md", 1);
+    let gone = w.commit("lead", "src/x.py", "print(1)\n");
+    w.git("dev", &["merge", "-q", "--no-edit", "main"]);
+    let sha = Sha::new(w.git("dev", &["rev-parse", "HEAD"])).unwrap();
+    w.git("lead", &["reset", "-q", "--hard", &from]);
+    // 되돌리기 전에 돌린 lint가 남긴 모양
+    expect(&w.sb.cli(&w.dev(), &["lint", "--from", &from]), 0, &[]);
+    let dev = fullops_store::discover(&w.dev()).unwrap().unwrap();
+    let path = dev.lint_dir().join("pass.json");
+    let mut pass: Value = fullops_store::read_json(&path).yes().flatten().unwrap();
+    assert!(pass.get("paths_from").is_none());
+    pass["paths_from"] = json!(gone);
+    fullops_store::write_json(&path, &pass).unwrap();
+    w.report("A-1", &sha);
+    w.edit(|s| {
+        let reported = s.dispatches[0].reported.as_mut().unwrap();
+        reported.extra.insert("paths_from".into(), json!(gone));
+    });
+    expect(&w.cli(&["merge", "A-1"]), 2, &["FullOps[M-05]"]);
+    // 보고에 lint가 없어 `pass.json`만 볼 때도 같다
+    w.edit(|s| s.dispatches[0].reported.as_mut().unwrap().lint_head = None);
+    expect(&w.cli(&["merge", "A-1"]), 2, &["FullOps[M-05]"]);
+    // 좁히지 않고 다시 검사하면 들어간다
+    expect(&w.sb.cli(&w.dev(), &["lint"]), 0, &[]);
+    expect(&w.cli(&["merge", "A-1"]), 0, &[]);
+}

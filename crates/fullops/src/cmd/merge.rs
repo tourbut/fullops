@@ -453,6 +453,7 @@ fn record_path(path: &str) -> bool {
 /// M-05: `reported.lint_head`가 SHA를 덮는가. 아니면 worker 워크트리의 `lint/pass.json`이 덮는가.
 /// `mb`는 병합할 변경의 시작(merge-base)이다. `done`이 범위를 확인하지 않은 `pass.json`은 `mb`부터 검사한 것만 받는다.
 /// 보고가 다른 커밋의 통과를 가리키면 그 `pass.json`이 [`exact_pass`]이기도 해야 한다.
+/// 어느 쪽이든 `paths`를 견준 시작점(`paths_from`)이 지금 기본 브랜치에 있어야 한다. 되돌린 병합을 합친 과제는 그 변경이 검사에서 빠졌다.
 fn lint_ok(
     git: &GitCli,
     state: &State,
@@ -465,12 +466,14 @@ fn lint_ok(
         .dispatch
         .as_ref()
         .and_then(|id| state.dispatch(id));
-    let reported = dispatch
-        .and_then(|d| d.reported.as_ref())
-        .and_then(|r| r.lint_head.clone());
+    let report = dispatch.and_then(|d| d.reported.as_ref());
+    let reported = report.and_then(|r| r.lint_head.clone());
+    let in_base = |from: &str| git.is_ancestor(from, mb.as_str()).yes() == Some(true);
+    let scoped = report.and_then(|r| r.extra.get("paths_from"));
     if reported
         .as_ref()
         .is_some_and(|h| review::covers(git, h, sha))
+        && scoped.is_none_or(|from| from.as_str().is_some_and(in_base))
     {
         return true;
     }
@@ -482,20 +485,21 @@ fn lint_ok(
     repo.is_some_and(|repo| {
         let mut gate = GitGate::cli(git.repo_root.clone());
         let pass = changes::pass_covers(&mut gate, &repo, sha, Some(mb));
-        pass.yes()
-            .flatten()
-            .is_some_and(|pass| reported.is_none() || exact_pass(git, &repo, &pass, mb, sha))
+        let proof = fullops_store::read_lint_proof(&repo).yes().flatten();
+        let (Some(pass), Some(proof)) = (pass.yes().flatten(), proof) else {
+            return false;
+        };
+        proof.pass == pass
+            && proof
+                .paths_from
+                .as_ref()
+                .is_none_or(|m| in_base(m.as_str()))
+            && (reported.is_none() || exact_pass(git, &proof, mb, sha))
     })
 }
 
 /// 보고 뒤에 남은 통과가 병합할 바로 그 변경의 것인가: head·base·설정 지문·시험 레벨이 모두 같고 검사한 폴더가 깨끗했다.
-fn exact_pass(
-    git: &GitCli,
-    repo: &fullops_store::Repo,
-    pass: &fullops_core::model::LintPass,
-    mb: &Sha,
-    sha: &Sha,
-) -> bool {
+fn exact_pass(git: &GitCli, proof: &fullops_core::model::LintProof, mb: &Sha, sha: &Sha) -> bool {
     let at = |path: &str| (mb.to_string(), path.to_string());
     let items = [at(layout::lint_json()), at(layout::config_toml())];
     let Some(blobs) = git.show_blobs(&items).yes() else {
@@ -503,8 +507,8 @@ fn exact_pass(
     };
     let blob = |i: usize| blobs.get(i).and_then(|b| b.as_deref());
     let toml = blob(1).map(|b| String::from_utf8_lossy(b).into_owned());
-    let proof = fullops_store::read_lint_proof(repo).yes().flatten();
-    proof.is_some_and(|proof| proof.clean && proof.pass == *pass)
+    let pass = &proof.pass;
+    proof.clean
         && pass.head == *sha
         && pass.base == *mb
         && pass.config_sha256 == fullops_core::lint_rules::config_sha256(blob(0), assets::LINT_JSON)

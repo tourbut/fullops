@@ -7380,3 +7380,29 @@ fn a_decision_fullops_opened_itself_does_not_reopen_the_task() {
     let run = reopen(&d);
     assert_eq!(run.code, Some(0), "{}", said(&run));
 }
+
+/// `done`은 그 통과가 `paths`를 어디부터 견줬는지(`paths_from`)를 보고에 남긴다. 병합의 M-05가 본다.
+#[test]
+fn done_reports_where_the_paths_scope_began() {
+    let mut d = Driver::new(&Setup::default());
+    steps(
+        &mut d,
+        &format!(
+            "{DISPATCH}[[step]]\nact = \"worker_works\"\nrole = \"dev\"\nkey = \"A-1\"\n{}\
+             [[step]]\nact = \"worker_lints\"\nrole = \"dev\"\nexpect = {{ verdict = \"pass\" }}\n",
+            report("dev"),
+        ),
+    );
+    let dev = fullops_store::discover(&d.sb.path("dev")).unwrap().unwrap();
+    let path = dev.lint_dir().join("pass.json");
+    let mut pass: Value = serde_json::from_str(&read(&path)).unwrap();
+    pass["paths_from"] = json!(head(&d.sb, "lead"));
+    fullops_store::write_json(&path, &pass).unwrap();
+    steps(
+        &mut d,
+        "[[step]]\nact = \"worker_finishes\"\nrole = \"dev\"\nexpect = { verdict = \"pass\" }\n",
+    );
+    let reported = &state(&d.sb)["dispatches"][0]["reported"];
+    assert!(reported["lint_head"].is_string(), "{reported}");
+    assert_eq!(reported["paths_from"], pass["paths_from"], "{reported}");
+}

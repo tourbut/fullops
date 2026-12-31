@@ -107,6 +107,9 @@ pub struct LintProof {
     /// 검사 명령이 모두 끝난 뒤에도 작업 폴더가 커밋 그대로였다. 명령이 파일을 고쳤으면 검사한 글과 커밋이 다르다.
     #[serde(default)]
     pub clean: bool,
+    /// 과제가 합친 기본 브랜치의 커밋. 있으면 명령의 `paths`를 이 커밋 뒤의 변경에만 견줬다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paths_from: Option<Sha>,
 }
 
 /// `lint/result.json`(설계 8.11절 10번).

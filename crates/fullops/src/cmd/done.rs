@@ -656,13 +656,22 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         }
     }
     // R-08
+    let mut extra = Extra::new();
+    // M-05가 볼 것: 이 통과가 `paths`를 어디부터 견줬는가
+    let proof = fullops_store::read_lint_proof(repo).yes().flatten();
+    if let Some(from) = proof
+        .filter(|proof| evidence.as_ref() == Some(&proof.pass))
+        .and_then(|proof| proof.paths_from)
+    {
+        extra.insert("paths_from".into(), from.as_str().into());
+    }
     let reported = Reported {
         branch: branch.clone(),
         sha: sha.clone(),
         lint_head: evidence.as_ref().map(|pass| pass.head.clone()),
         followups: followups.clone(),
         at: fullops_store::now(),
-        extra: Extra::new(),
+        extra,
     };
     let mut moved = None;
     let wrote = ctx.update_state(None, |s| {
