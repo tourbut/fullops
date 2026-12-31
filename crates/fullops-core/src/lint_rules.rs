@@ -14,7 +14,9 @@ use crate::config::{CODE_EXTENSIONS, is_code};
 use crate::frontmatter::{FmValue, FrontMatter, parse_front_matter};
 use crate::layout;
 use crate::messages::lint as msg;
-use crate::model::{CodeDef, DeliverableRow, LintFinding, Severity, TestLevel};
+use crate::model::{
+    CodeDef, DeliverableRow, LintFinding, LintShard, LintStatus, Severity, TestLevel,
+};
 use fancy_regex::Regex;
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use serde::Deserialize;
@@ -341,6 +343,28 @@ pub fn limit_finding(
                 format!("{seconds:.0}"),
                 limit.to_string(),
             ],
+        )
+    })
+}
+
+/// LINT-004: 통과한 묶음(`shards`)이 시험을 하나도 돌리지 않았다. 나누기 옵션이 틀려도 도구는 통과로 끝날 수 있다.
+pub fn empty_shard_finding(
+    command: &LintCommand,
+    shards: &[LintShard],
+    config_path: &str,
+) -> Option<LintFinding> {
+    let empty: Vec<String> = shards
+        .iter()
+        .filter(|s| s.status == LintStatus::Passed && s.tests == Some(0))
+        .map(|s| s.shard.to_string())
+        .collect();
+    (!empty.is_empty()).then(|| {
+        finding(
+            "LINT-004",
+            Severity::Warning,
+            config_path,
+            None,
+            &[command.name.clone(), empty.join(", ")],
         )
     })
 }

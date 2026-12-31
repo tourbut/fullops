@@ -49,6 +49,8 @@ pub fn reason(id: &str, args: &[String]) -> Option<String> {
             arg(1),
             arg(2)
         ),
+        // args: 명령 이름, 묶음 번호들
+        "LINT-004" => format!("명령 {}의 묶음 {}이 시험을 하나도 돌리지 않았다.", arg(0), arg(1)),
         // `fullops lint`의 거절(규칙 ID는 둘 다 `LINT`). 리뷰 사본에서 불렀다
         "LINT-SNAPSHOT" => {
             "읽기 전용 리뷰 사본에서는 lint를 돌리지 않습니다(설치된 의존성이 없고 실행 산출물이 사본을 더럽힙니다).".into()
@@ -91,6 +93,7 @@ pub fn suggestion(id: &str, args: &[String]) -> String {
         "LINT-001" => "병합 뒤 적용되니 변경 이유를 검토한다".into(),
         "LINT-002" => "개발 중 필요 없으면 `level`이나 `paths`로 범위를 좁힌다(예: `\"paths\": [\"backend/**\"]`. 그 경로가 바뀔 때만 돈다)".into(),
         "LINT-003" => "느려진 까닭을 보고, 맞는 시간이면 이 명령의 `timeout_seconds`를 올린다".into(),
+        "LINT-004" => "`run`의 `{shard}`가 시험 도구의 나누기 옵션에 맞게 들어갔는지 보고, 묶음의 시험 수를 더해 나누기 전과 견준다. 시험보다 묶음이 많으면 `shards`를 줄인다".into(),
         "LINT-ENV" => "실행 파일을 설치하거나 `run`을 이 PC에서 도는 명령으로 고친다. `fullops doctor`가 등록 명령의 실행 파일을 확인한다".into(),
         _ => String::new(),
     }

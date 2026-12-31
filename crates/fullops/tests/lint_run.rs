@@ -252,6 +252,22 @@ fn shards_are_joined_into_one_result() {
     assert!(log.contains("1 of 3") && log.contains("3 of 3"), "{log}");
 }
 
+/// 시험을 하나도 돌리지 않은 묶음은 알리기만 한다. 수를 읽지 못한 묶음은 0으로 치지 않는다.
+#[test]
+fn a_shard_without_tests_is_warned_but_passes() {
+    let warned = |how: &str| {
+        let out = lint(&repo(sharded("2", how)));
+        assert_eq!(out["passed"], json!(true), "{out}");
+        let found = out["findings"].as_array().unwrap();
+        let mut found = found.iter().filter(|f| f["code"] == "LINT-004");
+        found.next().cloned()
+    };
+    let found = warned("sys.exit(print('no tests ran in 0.01s'))").unwrap();
+    assert_eq!(found["severity"], json!("WARNING"));
+    assert!(found["message"].as_str().unwrap().contains("묶음 2"));
+    assert_eq!(warned("sys.exit(print('끝'))"), None);
+}
+
 /// 묶음 하나라도 실패하거나 시간을 넘기거나 시작하지 못하면 명령 전체가 통과가 아니다.
 #[test]
 fn one_bad_shard_fails_the_command() {

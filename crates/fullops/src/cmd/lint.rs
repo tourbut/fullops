@@ -443,6 +443,7 @@ fn check(
             let near = rules::limit_finding(command, done.seconds, limit, LINT_JSON);
             findings.extend(near);
         }
+        findings.extend(rules::empty_shard_finding(command, &done.shards, LINT_JSON));
     }
     if config.commands.is_empty() {
         findings.push(rules::config_finding("LINT-000", LINT_JSON));
