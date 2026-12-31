@@ -42,6 +42,13 @@ pub fn reason(id: &str, args: &[String]) -> Option<String> {
             arg(0),
             arg(1)
         ),
+        // args: 명령 이름, 걸린 초, 제한 시간(초)
+        "LINT-003" => format!(
+            "명령 {}이 {}초 걸려 제한 시간 {}초의 80%를 넘었다.",
+            arg(0),
+            arg(1),
+            arg(2)
+        ),
         // `fullops lint`의 거절(규칙 ID는 둘 다 `LINT`). 리뷰 사본에서 불렀다
         "LINT-SNAPSHOT" => {
             "읽기 전용 리뷰 사본에서는 lint를 돌리지 않습니다(설치된 의존성이 없고 실행 산출물이 사본을 더럽힙니다).".into()
@@ -83,6 +90,7 @@ pub fn suggestion(id: &str, args: &[String]) -> String {
         "LINT-000" => "`.fullops/config/lint.json`의 `commands`에 기존 도구를 연결한다".into(),
         "LINT-001" => "병합 뒤 적용되니 변경 이유를 검토한다".into(),
         "LINT-002" => "개발 중 필요 없으면 `level`이나 `paths`로 범위를 좁힌다(예: `\"paths\": [\"backend/**\"]`. 그 경로가 바뀔 때만 돈다)".into(),
+        "LINT-003" => "느려진 까닭을 보고, 맞는 시간이면 이 명령의 `timeout_seconds`를 올린다".into(),
         "LINT-ENV" => "실행 파일을 설치하거나 `run`을 이 PC에서 도는 명령으로 고친다. `fullops doctor`가 등록 명령의 실행 파일을 확인한다".into(),
         _ => String::new(),
     }

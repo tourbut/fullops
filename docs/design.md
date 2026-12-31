@@ -1952,6 +1952,7 @@ fullops lint [--from <ref>] [--level <레벨>] [--out <경로>]
    | LINT-000 | WARNING | `commands`가 비었다 |
    | LINT-001 | WARNING | 브랜치가 `lint.json`을 바꿨다 |
    | LINT-002 | WARNING | 범위 없는 명령이 120초를 넘었다 |
+   | LINT-003 | WARNING | 끝난 명령이 자기 제한 시간(`commands[].timeout_seconds`, 없으면 레포 값)의 80%를 넘게 썼다(2.19.0. 대기열에서 기다린 시간은 넣지 않는다) |
    | LINT-ENV | WARNING | 등록 명령이 시작하지 못했다(실행 파일 없음, 종료 127·9009. 2.4.0). 상태는 `unrunnable`이다. `merge`의 M-07은 병합 뒤 lint의 오류가 없고 실행 불가만 있으면 병합을 되돌리지 않고 거절(`M-07` `env`)하며 환경 정비 뒤 다시 실행이나 `hold`를 권한다. `doctor`가 등록 명령의 실행 파일을 본다 |
    | `rules[].code` | 규칙별 | 레포 정규식 규칙. `file_extensions`, `exclude_paths`(glob), `exclude_patterns`, `multiline`, `enabled`를 지킨다. 추가된 줄(여러 줄 규칙은 일치 구간에 추가 줄이 있을 때)에만 적용한다 |
 

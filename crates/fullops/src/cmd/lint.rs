@@ -517,6 +517,11 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         if done.status != LintStatus::Skipped {
             findings.extend(rules::slow_finding(command, done.seconds, LINT_JSON));
         }
+        if matches!(done.status, LintStatus::Passed | LintStatus::Failed) {
+            let limit = command.timeout_seconds.unwrap_or(config.timeout_seconds);
+            let near = rules::limit_finding(command, done.seconds, limit, LINT_JSON);
+            findings.extend(near);
+        }
     }
     if config.commands.is_empty() {
         findings.push(rules::config_finding("LINT-000", LINT_JSON));

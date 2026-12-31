@@ -35,6 +35,7 @@
 | LINT-000 | WARNING | 프로젝트 lint 명령이 등록되지 않음 |
 | LINT-001 | WARNING | 검사 대상 브랜치가 `lint.json`을 바꿈. 변경은 병합 후 적용된다 |
 | LINT-002 | WARNING | 매번 도는 명령이 120초를 넘게 걸림. `required: true` 시험 명령과 `paths`·`level`이 없는 명령이 대상이다. 개발 중 매번 돌 필요가 없으면 `level`이나 `paths`로 범위를 좁힌다(예: `"paths": ["backend/**"]`) |
+| LINT-003 | WARNING | 명령이 제한 시간의 80%를 넘게 씀. 통과는 그대로다. 시간 초과로 실패하기 전에 그 명령의 `timeout_seconds`를 올리거나 나눈다 |
 | LINT-ENV | WARNING | 등록 명령이 시작하지 못함(실행 파일 없음, 셸의 종료 127·9009). 코드 실패가 아니다. 결과는 실행 불가로 남고, `fullops merge`는 병합 뒤 lint가 이것뿐이면 병합을 되돌리지 않고 보류를 권한다. `fullops doctor`가 등록 명령의 실행 파일을 확인한다 |
 | CUSTOM-NNN | 규칙별 | `rules`에 등록한 레포별 정규식 규칙 |
 
@@ -49,6 +50,7 @@
 - 결과의 명령별 `seconds`는 실행 시간이다. 모든 명령의 출력은 stdout 뒤에 `--- stderr ---` 줄을 두고 stderr를 이어 붙인 뒤(둘 다 있을 때. 시간 순서가 아니다) 마지막 40줄만 결과(`output_tail`)에 남기고 전체 출력은 `<git dir>/fullops/lint/logs/<명령>.log`(`log` 필드)에 둔다.
 - `fullops lint --level full`은 기준 `test_level`보다 높은 레벨로 한 번 돌릴 때 쓴다(안정된 통합 후보의 전체 회귀). `--from`에는 직전 통합 후보 SHA를 준다. 기준 이후 코드 확장자(`fullops.toml`의 `[code]`)에 해당하는 변경이 없으면(문서·설정·SQL처럼 그 밖의 파일만 바뀌면) `required`가 아닌 시험은 skipped되고 종료코드 0으로 끝나므로, 결과의 skipped를 PASS로 적지 않는다. 기준 이후 바꾼 `lint.json`은 적용되지 않으므로 새로 등록한 시험은 직접 실행하고 보고서에 적는다. 개발 과제 지시서의 lint 줄에는 넣지 않는다. 넣으면 `fullops dispatch`가 배정할 때 알린다. 기준보다 낮은 값은 무시한다. 결과의 `test_level`에 그 레벨이 남고 리뷰 check도 그 레벨로 확인한다.
 - 기존 린터가 있으면 미사용 규칙(ruff F401/F841, eslint no-unused-vars, oxlint)을 기존 설정에서 활성화해 연결한다. 기본 SLOP 규칙은 미사용 코드 분석을 대신하지 않는다.
+- `timeout_seconds`(기본 600초)는 명령마다 따로 줄 수 있다(예: `{"name":"unit", …, "timeout_seconds": 1500}`). 명령에 적은 값이 레포 전체 값을 이긴다.
 - `size`, `exclude`(glob), `timeout_seconds`는 프로젝트 기준에 맞게 조정한다. 기준을 낮추는 변경은 이유를 지시서에 남긴다.
 - `rules`는 반복되는 실수를 규칙으로 쌓는 곳이다. `project.md`의 `자주 틀리는 것` 중 정규식으로 잡을 수 있는 항목을 옮긴다. 형식은 `{"code": "CUSTOM-001", "description": "…", "pattern": "<정규식>", "file_extensions": [".py"], "severity": "ERROR|WARNING", "suggestion": "…", "exclude_patterns": [], "exclude_paths": [], "enabled": true}`다. `exclude_patterns`는 줄 내용(여러 줄 규칙은 일치 구간)의 정규식이고, `exclude_paths`는 레포 상대경로 glob이다. 규칙별 경로 예외는 다른 보안·테스트 검사를 끄지 않는다. 규칙을 끌 때는 삭제하지 않고 `enabled: false`로 둔다. 추가·변경한 이유는 이 문서 아래에 한 줄씩 남긴다.
 - `size.max_diff_added: 0`은 추가 줄 예산 검사를 끈다. 여러 줄을 검사하는 정규식은 `multiline: true`로 등록한다. 일치한 구간에 추가 줄이 있을 때만 경고한다. 기존 레포의 사용자 rules는 자동 교체하지 않는다.

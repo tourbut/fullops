@@ -289,6 +289,28 @@ pub fn slow_finding(command: &LintCommand, seconds: f64, config_path: &str) -> O
     })
 }
 
+/// LINT-003: 끝난 명령이 제한 시간(`limit`초)의 80%를 넘게 썼다. 조금만 느려져도 시간 초과로 실패한다.
+pub fn limit_finding(
+    command: &LintCommand,
+    seconds: f64,
+    limit: u64,
+    config_path: &str,
+) -> Option<LintFinding> {
+    (seconds > limit as f64 * 0.8).then(|| {
+        finding(
+            "LINT-003",
+            Severity::Warning,
+            config_path,
+            None,
+            &[
+                command.name.clone(),
+                format!("{seconds:.0}"),
+                limit.to_string(),
+            ],
+        )
+    })
+}
+
 // ---- 파일 종류 ----
 
 /// 점을 포함한 소문자 확장자. 없으면 빈 글이다.
@@ -1220,5 +1242,19 @@ mod tests {
             skip_reason(&plain, TestLevel::Standard, &changed("Makefile"), false).as_deref(),
             Some(msg::SKIP_NO_CODE)
         );
+    }
+
+    /// 제한 시간의 80%를 넘으면 알린다. 80%까지는 조용하다.
+    #[test]
+    fn a_command_close_to_its_limit_is_warned() {
+        let command: LintCommand =
+            serde_json::from_str(r#"{"name":"test","kind":"test","run":["make"]}"#).unwrap();
+        assert_eq!(limit_finding(&command, 80.0, 100, "lint.json"), None);
+        let found = limit_finding(&command, 80.1, 100, "lint.json").unwrap();
+        assert_eq!(
+            (found.code.as_str(), found.severity),
+            ("LINT-003", Severity::Warning)
+        );
+        assert!(found.message.contains("100초"), "{}", found.message);
     }
 }

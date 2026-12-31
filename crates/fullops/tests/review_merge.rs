@@ -4532,7 +4532,10 @@ fn a_check_that_edits_files_leaves_an_unclean_pass() {
 #[test]
 fn a_pass_that_skipped_a_withdrawn_base_commit_is_refused() {
     let mut w = World::new();
-    base_lint(&w, &python_check(Some("src/**")).replace("tools/check.py", "-V"));
+    base_lint(
+        &w,
+        &python_check(Some("src/**")).replace("tools/check.py", "-V"),
+    );
     let from = w.git("dev", &["rev-parse", "HEAD"]);
     w.work("docs/a.md", 1);
     let gone = w.commit("lead", "src/x.py", "print(1)\n");
