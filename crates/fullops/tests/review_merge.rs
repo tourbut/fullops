@@ -4469,3 +4469,61 @@ fn a_passed_review_never_lands_another_report_of_the_task() {
     );
     assert!(!w.contains(old.as_str(), "main"));
 }
+
+/// M-05: 보고가 옛 통과를 가리켜도 병합할 그 변경을 검사한 `pass.json`이 있으면 다시 보고하지 않는다. 하나라도 다르면 막는다.
+#[test]
+fn an_exact_pass_stands_in_for_an_older_reported_lint() {
+    let mut w = World::new();
+    base_lint(&w, &python_check(None).replace("tools/check.py", "-V"));
+    let old = Sha::new(w.git("dev", &["rev-parse", "HEAD"])).unwrap();
+    let sha = w.work("src/a.py", 3);
+    let dev = fullops_store::discover(&w.dev()).unwrap().unwrap();
+    let path = dev.lint_dir().join("pass.json");
+    w.report("A-1", &sha);
+    w.edit(|s| s.dispatches[0].reported.as_mut().unwrap().lint_head = Some(old.clone()));
+    // 통과 기록이 없으면 지금처럼 막는다
+    expect(&w.cli(&["merge", "A-1"]), 2, &["FullOps[M-05]"]);
+    expect(&w.sb.cli(&w.dev(), &["lint"]), 0, &[]);
+    let good: Value = fullops_store::read_json(&path).yes().flatten().unwrap();
+    assert_eq!(good["clean"], json!(true));
+    let wrong = [
+        ("head", json!(old)),
+        ("base", json!(sha)),
+        ("config_sha256", json!("0".repeat(64))),
+        ("test_level", json!("exhaustive")),
+        ("clean", json!(false)),
+        // 2.19.0 전의 기록에는 `clean`이 없다
+        ("clean", Value::Null),
+    ];
+    for (field, value) in wrong {
+        let mut bad = good.clone();
+        assert_ne!(bad[field], value, "{field}");
+        match value {
+            Value::Null => drop(bad.as_object_mut().unwrap().remove(field)),
+            value => bad[field] = value,
+        }
+        fullops_store::write_json(&path, &bad).unwrap();
+        let run = w.cli(&["merge", "A-1"]);
+        assert_eq!(run.code, Some(2), "{field}: {}{}", run.stdout, run.stderr);
+        expect(&run, 2, &["FullOps[M-05]"]);
+    }
+    fullops_store::write_json(&path, &good).unwrap();
+    expect(&w.cli(&["merge", "A-1"]), 0, &[]);
+    assert!(w.contains(sha.as_str(), "origin/main"));
+}
+
+/// 검사 명령이 파일을 고치면 통과해도 `clean`이 아니다: 검사한 글이 커밋의 글과 다르다.
+#[test]
+fn a_check_that_edits_files_leaves_an_unclean_pass() {
+    let mut w = World::new();
+    let check = json!({ "schema_version": 1, "exclude": [], "rules": [], "commands": [
+        { "name": "edit", "run": [PYTHON, "-c", "open('src/a.py', 'a').write('#')"] }] });
+    base_lint(&w, &check.to_string());
+    let old = Sha::new(w.git("dev", &["rev-parse", "HEAD"])).unwrap();
+    let sha = w.work("src/a.py", 3);
+    expect(&w.sb.cli(&w.dev(), &["lint"]), 0, &[]);
+    w.git("dev", &["checkout", "-q", "--", "src/a.py"]);
+    w.report("A-1", &sha);
+    w.edit(|s| s.dispatches[0].reported.as_mut().unwrap().lint_head = Some(old));
+    expect(&w.cli(&["merge", "A-1"]), 2, &["FullOps[M-05]"]);
+}

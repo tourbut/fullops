@@ -450,8 +450,9 @@ fn record_path(path: &str) -> bool {
             .is_some_and(|(_, file)| !file.contains('/'))
 }
 
-/// M-05: `reported.lint_head`, 없으면 worker 워크트리의 `lint/pass.json`이 SHA를 덮는가.
+/// M-05: `reported.lint_head`가 SHA를 덮는가. 아니면 worker 워크트리의 `lint/pass.json`이 덮는가.
 /// `mb`는 병합할 변경의 시작(merge-base)이다. `done`이 범위를 확인하지 않은 `pass.json`은 `mb`부터 검사한 것만 받는다.
+/// 보고가 다른 커밋의 통과를 가리키면 그 `pass.json`이 [`exact_pass`]이기도 해야 한다.
 fn lint_ok(
     git: &GitCli,
     state: &State,
@@ -467,8 +468,11 @@ fn lint_ok(
     let reported = dispatch
         .and_then(|d| d.reported.as_ref())
         .and_then(|r| r.lint_head.clone());
-    if let Some(head) = reported {
-        return review::covers(git, &head, sha);
+    if reported
+        .as_ref()
+        .is_some_and(|h| review::covers(git, h, sha))
+    {
+        return true;
     }
     let of_branch = |w: &&Worktree| w.branch.is_some() && w.branch == completion.branch;
     let path = dispatch
@@ -478,8 +482,33 @@ fn lint_ok(
     repo.is_some_and(|repo| {
         let mut gate = GitGate::cli(git.repo_root.clone());
         let pass = changes::pass_covers(&mut gate, &repo, sha, Some(mb));
-        pass.yes().flatten().is_some()
+        pass.yes()
+            .flatten()
+            .is_some_and(|pass| reported.is_none() || exact_pass(git, &repo, &pass, mb, sha))
     })
+}
+
+/// 보고 뒤에 남은 통과가 병합할 바로 그 변경의 것인가: head·base·설정 지문·시험 레벨이 모두 같고 검사한 폴더가 깨끗했다.
+fn exact_pass(
+    git: &GitCli,
+    repo: &fullops_store::Repo,
+    pass: &fullops_core::model::LintPass,
+    mb: &Sha,
+    sha: &Sha,
+) -> bool {
+    let at = |path: &str| (mb.to_string(), path.to_string());
+    let items = [at(layout::lint_json()), at(layout::config_toml())];
+    let Some(blobs) = git.show_blobs(&items).yes() else {
+        return false;
+    };
+    let blob = |i: usize| blobs.get(i).and_then(|b| b.as_deref());
+    let toml = blob(1).map(|b| String::from_utf8_lossy(b).into_owned());
+    let proof = fullops_store::read_lint_proof(repo).yes().flatten();
+    proof.is_some_and(|proof| proof.clean && proof.pass == *pass)
+        && pass.head == *sha
+        && pass.base == *mb
+        && pass.config_sha256 == fullops_core::lint_rules::config_sha256(blob(0), assets::LINT_JSON)
+        && pass.test_level == fullops_store::baseline(toml.as_deref()).test_level
 }
 
 /// 통합 기준 ref 위에 검사한 기록이 없는 변경이 쌓여 있으면 그 ref의 커밋. 다음 병합과 함께 push되므로 거기부터 검사한다.

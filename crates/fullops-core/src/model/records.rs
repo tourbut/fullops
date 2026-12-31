@@ -99,6 +99,16 @@ pub struct LintPass {
     pub at: i64,
 }
 
+/// `lint/pass.json`의 전체 글: 통과 기록과, 그 통과를 어디까지 믿을지 가리는 값. 2.19.0 전의 기록에는 뒤의 값이 없다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LintProof {
+    #[serde(flatten)]
+    pub pass: LintPass,
+    /// 검사 명령이 모두 끝난 뒤에도 작업 폴더가 커밋 그대로였다. 명령이 파일을 고쳤으면 검사한 글과 커밋이 다르다.
+    #[serde(default)]
+    pub clean: bool,
+}
+
 /// `lint/result.json`(설계 8.11절 10번).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LintResult {

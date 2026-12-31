@@ -8,8 +8,8 @@ use fullops_core::layout;
 use fullops_core::lint_rules::{self as rules, FileChange, LintCommand, LintConfig};
 use fullops_core::messages::lint as msg;
 use fullops_core::model::{
-    DirectPass, HeadRef, Known, LintCommandResult, LintPass, LintResult, LintStatus, Refusal,
-    RoleKind, Seat, Severity, Sha, TestLevel, path_text,
+    DirectPass, HeadRef, Known, LintCommandResult, LintPass, LintProof, LintResult, LintStatus,
+    Refusal, RoleKind, Seat, Severity, Sha, TestLevel, path_text,
 };
 use fullops_ext::{Git, GitCli, ProcStatus};
 use fullops_store::StoreError;
@@ -587,6 +587,10 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     }
     if result.passed {
         let tree = known(git.rev_parse(&format!("{}^{{tree}}", result.head)))?;
+        // 검사하는 동안 커밋이 바뀌었거나 명령이 파일을 고쳤으면 검사한 글이 이 커밋의 글이라고 할 수 없다
+        let still = git.rev_parse("HEAD^{commit}").yes().as_ref() == Some(&result.head);
+        let status = git.status(None).yes();
+        let clean = still && status.is_some_and(|s| s.iter().all(|e| layout::is_record(&e.path)));
         let pass = LintPass {
             v: 1,
             base: result.merge_base.clone(),
@@ -596,9 +600,10 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             test_level: level,
             at: fullops_store::now(),
         };
-        fullops_store::write_json(&dir.join("pass.json"), &pass)?;
+        let proof = LintProof { pass, clean };
+        fullops_store::write_json(&dir.join("pass.json"), &proof)?;
         // 기록을 못 적어도 검사 결과는 그대로다
-        if note_direct(ctx, &pass).is_err() {
+        if note_direct(ctx, &proof.pass).is_err() {
             ctx.note("이 통과를 공용 기록(`state.json`)에 적지 못했습니다. 검사 결과에는 영향이 없습니다.");
         }
     }
