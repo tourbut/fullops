@@ -603,10 +603,11 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 | `findings[]` | | `code`, `severity`(`ERROR` \| `WARNING`), `path`, `line`(정수 \| null), `message`, `suggestion`. SIZE-002의 `path`는 빈 글이다 |
 | `errors`, `warnings`, `unrunnable` | 정수 | `failed`·`timeout`은 ERROR로 센다 |
 | `passed` | 불 | `errors == 0 && unrunnable == 0` |
+| `rechecked[]` | 글 배열, 선택 | 바뀐 파일로는 돌지 않을 것인데 `--recheck` 때문에 돌린 명령의 이름(2.19.0). 없으면 적지 않는다 |
 
 ### 5.7 `lint/pass.json`
 
-타입은 `LintPass`다. 통과했을 때만 있다(`fullops_store::read_lint_pass`). 필드는 `v`(1), `base`(`Sha`, merge-base), `head`(`Sha`), `tree`(`Sha`), `config_sha256`(글), `test_level`(`TestLevel`), `at`(시각)이다. 2.19.0부터 `clean`(불. 검사 명령이 끝난 뒤에도 커밋과 작업 폴더가 그대로였다. 없으면 거짓)과 `paths_from`(`Sha`, 선택. 명령의 `paths`를 견준 시작점인 기본 브랜치 커밋. `done`이 `reported.paths_from`으로 옮겨 적는다)과 `whole`(불. 좁히지 않았어도 같은 명령이 돌았다. 없으면 거짓)이 있고, 전체 글은 `LintProof`(`read_lint_proof`)로 읽는다. `paths_from`이 있으면 `done`은 `reported.recheck_from`도 적는다: `whole`이면 `null`, 아니면 `base`이고, 병합은 거기부터 다시 검사한다. 두 칸은 completion에도 같은 이름으로 적는다(배정 없이 한 보고는 여기에만 있다). 인정한 통과의 기록을 읽지 못했으면 `paths_from`만 `null`로 적고, 병합은 다시 검사한 통과가 있을 때까지 막는다. 다시 보고할 때 인정한 통과가 없으면 앞서 적은 값이 남는다.
+타입은 `LintPass`다. 통과했을 때만 있다(`fullops_store::read_lint_pass`). 필드는 `v`(1), `base`(`Sha`, merge-base), `head`(`Sha`), `tree`(`Sha`), `config_sha256`(글), `test_level`(`TestLevel`), `at`(시각)이다. 2.19.0부터 `clean`(불. 검사 명령이 끝난 뒤에도 커밋과 작업 폴더가 그대로였다. 없으면 거짓)과 `paths_from`(`Sha`, 선택. 명령의 `paths`를 견준 시작점인 기본 브랜치 커밋. `done`이 `reported.paths_from`으로 옮겨 적는다)과 `whole`(불. 좁히지 않았어도 같은 명령이 돌았다. 없으면 거짓)이 있고, 전체 글은 `LintProof`(`read_lint_proof`)로 읽는다. `paths_from`이 있으면 `done`은 `reported.recheck_from`도 적는다: `whole`이면 `null`, 아니면 `base`이고, 병합은 그 통과가 건너뛴 명령을 셈할 때 쓴다. 두 칸은 completion에도 같은 이름으로 적는다(배정 없이 한 보고는 여기에만 있다). 인정한 통과의 기록을 읽지 못했으면 `paths_from`만 `null`로 적고, 병합은 다시 검사한 통과가 있을 때까지 막는다. 다시 보고할 때 인정한 통과가 없으면 앞서 적은 값이 남는다.
 
 ## 6. 사용자 홈 `~/.fullops/`
 
