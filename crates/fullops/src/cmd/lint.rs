@@ -226,6 +226,15 @@ fn check(
         held => Some(held?),
     };
     let logs = dir.join("logs");
+    // 결과 파일을 잠그고 이전 것을 지운다
+    let clear = || {
+        let running = hold("run.lock")?;
+        for stale in ["result.json", "pass.json"] {
+            let _ = std::fs::remove_file(dir.join(stale));
+        }
+        let _ = std::fs::remove_dir_all(&logs);
+        Ok::<_, CliError>(running)
+    };
     let (started_at, clock) = (fullops_store::now(), Instant::now());
 
     // 3. 기준 시점의 설정. 브랜치가 스스로 규칙을 느슨하게 하지 못한다
@@ -242,6 +251,7 @@ fn check(
     let lint_json = text(0);
     let config =
         rules::parse_lint_config(lint_json.as_deref(), assets::LINT_JSON).map_err(|e| {
+            let _ = clear();
             CliError::Internal(format!(
                 "기준 시점({})의 lint.json을 쓸 수 없습니다: {e}",
                 mb.short(12)
@@ -419,8 +429,8 @@ fn check(
         *seat = line::take(ctx, who, false, &super::merge::ahead::stopped)?;
         waited = queued.elapsed();
     }
-    // 결과 파일은 자리를 얻은 뒤에 잠그고 지운다: 기다리다 끊겨도 앞의 통과가 남고, 자리를 쥔 병합의 lint를 막지 않는다
-    let _running = hold("run.lock")?;
+    // 자리를 얻은 뒤에 잠그고 지운다: 기다리다 끊겨도 앞의 통과가 남고, 자리를 쥔 병합의 lint를 막지 않는다
+    let _running = clear()?;
     if seat.is_some() {
         let same = known(git.rev_parse("HEAD^{commit}"))? == head;
         let left = known(git.status(None))?;
@@ -428,10 +438,6 @@ fn check(
             return Ok(None);
         }
     }
-    for stale in ["result.json", "pass.json"] {
-        let _ = std::fs::remove_file(dir.join(stale));
-    }
-    let _ = std::fs::remove_dir_all(&logs);
     run_stages(repo, &logs, &config, &mut results);
     let mut commands: Vec<LintCommandResult> = results.into_iter().flatten().collect();
     for (command, done) in config.commands.iter().zip(&commands) {

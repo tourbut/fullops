@@ -1470,7 +1470,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             "리뷰 판정: 병합 기록 커밋 없이 통합된 SHA라 리뷰·lint를 판정하지 못했다".to_string(),
         );
         // 원격이 없으면 건너뛴 검사를 마치기 전에 끊긴 병합도 이렇게 보인다: 그 검사는 마저 한다
-        if config.remote.is_none() {
+        if config.remote.is_none() && accept_lint.is_none() {
             again = lint_ok(&git, &state, &worktrees, &completion, &sha, &sha).flatten();
         }
     } else if !recorded {
