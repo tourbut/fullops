@@ -234,7 +234,7 @@ pub const TEMPLATE_SHA256: &[(&str, &str, &str)] = &[
     ("guide/lint.md", "d565de8e983bb636b18d9d8f112a884e58442be5b172dc17ab28fbecf8e90be2", "2.15.0"),
     ("guide/lint.md", "be6e9313796c3ff39c71a847e01c6a40fb52ccc66b30269bfe52fad0c5d5b07e", "2.16.0"),
     ("guide/lint.md", "1f7fcf80e46899e8cac4833b6086231170f424db1adfb60f89c5ac6650b2da20", "2.18.0"),
-    ("guide/lint.md", "fe8ef6a10469dadb5847a650773216b4fe164c0b87821ba9e818693e8e44310d", ""),
+    ("guide/lint.md", "0284f697582875534f9fadd326135497ec5ff5102d509b944fe3a19462610cb8", ""),
     ("guide/rules/delegation.md", "72ec4e3b43d12641d847546645b317687539eb245f279169ccbfc633af125ba0", "2.2.4"),
     ("guide/rules/delegation.md", "ed492bde324786adfc6a5cf6ce758939e9ef10a706563896e482ce346c529674", "2.3.0"),
     ("guide/rules/delegation.md", "dd17471ca797547ec5c3c631b1e747837c5aa7c2c42570e7bdbcb25c9758515c", "2.14.1"),
