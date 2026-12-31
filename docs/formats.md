@@ -75,7 +75,7 @@
 | | `sessions/<sid>.seen/<이벤트>` | `seen_path(sid, event)` |
 | | `current.json` | `current_path()` |
 | | `trace/<sid>.jsonl` | `trace_path(sid)` |
-| | `lint/result.json`, `lint/pass.json`, `lint/logs/<명령>.log`, `lint/lock` | `lint_dir()` |
+| | `lint/result.json`, `lint/pass.json`, `lint/logs/<명령>.log`, `lint/lock`, `lint/run.lock` | `lint_dir()` |
 | 사용자 홈 | `~/.fullops/` (Windows는 `USERPROFILE`, 그 밖은 `HOME`) | `fullops_store::home()`, `fullops_home()` |
 | | `bin/fullops`(Windows는 `bin/fullops.exe`). 고정 위치 실행본(설계 10.3절) | `fullops_store::fixed_bin()` |
 
@@ -606,7 +606,7 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 
 ### 5.7 `lint/pass.json`
 
-타입은 `LintPass`다. 통과했을 때만 있다(`fullops_store::read_lint_pass`). 필드는 `v`(1), `base`(`Sha`, merge-base), `head`(`Sha`), `tree`(`Sha`), `config_sha256`(글), `test_level`(`TestLevel`), `at`(시각)이다. 2.19.0부터 `clean`(불. 검사 명령이 끝난 뒤에도 커밋과 작업 폴더가 그대로였다. 없으면 거짓)과 `paths_from`(`Sha`, 선택. 명령의 `paths`를 견준 시작점인 기본 브랜치 커밋. `done`이 `reported.paths_from`으로 옮겨 적는다)이 있고, 전체 글은 `LintProof`(`read_lint_proof`)로 읽는다.
+타입은 `LintPass`다. 통과했을 때만 있다(`fullops_store::read_lint_pass`). 필드는 `v`(1), `base`(`Sha`, merge-base), `head`(`Sha`), `tree`(`Sha`), `config_sha256`(글), `test_level`(`TestLevel`), `at`(시각)이다. 2.19.0부터 `clean`(불. 검사 명령이 끝난 뒤에도 커밋과 작업 폴더가 그대로였다. 없으면 거짓)과 `paths_from`(`Sha`, 선택. 명령의 `paths`를 견준 시작점인 기본 브랜치 커밋. `done`이 `reported.paths_from`으로 옮겨 적는다)과 `whole`(불. 좁히지 않았어도 같은 명령이 돌았다. 없으면 거짓)이 있고, 전체 글은 `LintProof`(`read_lint_proof`)로 읽는다. `paths_from`이 있으면 `done`은 `reported.recheck_from`도 적는다: `whole`이면 `null`, 아니면 `base`이고, 병합은 거기부터 다시 검사한다.
 
 ## 6. 사용자 홈 `~/.fullops/`
 
