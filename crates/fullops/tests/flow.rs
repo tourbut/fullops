@@ -7397,6 +7397,7 @@ fn done_reports_where_the_paths_scope_began() {
     let path = dev.lint_dir().join("pass.json");
     let mut pass: Value = serde_json::from_str(&read(&path)).unwrap();
     pass["paths_from"] = json!(head(&d.sb, "lead"));
+    pass["whole"] = json!(false);
     fullops_store::write_json(&path, &pass).unwrap();
     steps(
         &mut d,
@@ -7405,4 +7406,5 @@ fn done_reports_where_the_paths_scope_began() {
     let reported = &state(&d.sb)["dispatches"][0]["reported"];
     assert!(reported["lint_head"].is_string(), "{reported}");
     assert_eq!(reported["paths_from"], pass["paths_from"], "{reported}");
+    assert_eq!(reported["recheck_from"], pass["base"], "{reported}");
 }

@@ -224,7 +224,7 @@ fn judge(
         return why(&text);
     }
     let worktrees = known(git.worktrees(), "워크트리 목록")?;
-    if !lint_ok(git, state, &worktrees, c, &mb, sha) {
+    if lint_ok(git, state, &worktrees, c, &mb, sha).is_none() {
         return why("그 SHA를 덮는 lint 통과 기록이 없다");
     }
     super::super::rsi::merge_gate(ctx, state, key.as_str(), mb.as_str(), sha.as_str())?;

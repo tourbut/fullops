@@ -26,7 +26,7 @@ pub fn seated_env(repo: &Repo) -> (&'static str, String) {
     (SEAT, dir(repo).to_string_lossy().into_owned())
 }
 
-fn seated(repo: &Repo) -> bool {
+pub(super) fn seated(repo: &Repo) -> bool {
     // 같은 폴더를 워크트리마다 다르게 적을 수 있다. 잘못 읽으면 부른 쪽을 끝없이 기다린다
     let real = |path: PathBuf| path_text(&std::fs::canonicalize(&path).unwrap_or(path));
     std::env::var_os(SEAT).is_some_and(|at| same_path(&real(at.into()), &real(dir(repo))))
@@ -113,16 +113,16 @@ fn will_run(git: &GitCli, from: &Sha, tip: &Sha) -> bool {
     ask().unwrap_or(true)
 }
 
-/// 병합의 검사 자리. 도는 명령이 없으면 기다리지 않고 `None`이다.
+/// 병합의 검사 자리. `from`의 시작점마다 `tip`까지 검사한다. 도는 명령이 없으면 기다리지 않고 `None`이다.
 /// 잠금의 차례는 `landing.lock` 다음이 자리다. 자리를 쥐고 `landing.lock`을 기다리는 쪽은 곧 포기해야 한다.
 pub fn for_merge(
     ctx: &Ctx,
     git: &GitCli,
-    (from, tip): (&Sha, &Sha),
+    (from, tip): (&[Sha], &Sha),
     who: Vec<String>,
     stop: &dyn Fn() -> bool,
 ) -> Result<Option<Place>, CliError> {
-    match will_run(git, from, tip) {
+    match from.iter().any(|from| will_run(git, from, tip)) {
         true => take(ctx, who, true, stop),
         false => Ok(None),
     }

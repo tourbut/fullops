@@ -25,6 +25,8 @@ use std::time::{Duration, Instant};
 
 /// git을 읽지 못하면 실행 실패(종료 코드 1)다.
 const LINT_JSON: &str = layout::lint_json();
+/// 같은 체크아웃에서 다른 lint가 돌아 시작하지 못했다. 병합은 이 글로 검사의 실패와 가린다.
+pub(super) const BUSY: &str = "이 체크아웃의 lint가 실행 중입니다. 끝난 뒤 다시 실행합니다.";
 
 fn known<T>(value: Known<T>) -> Result<T, CliError> {
     match value {
@@ -210,20 +212,20 @@ fn check(
         None => default_start(ctx, &head)?,
     };
 
-    // 2. 잠금과 이전 결과 지우기
+    // 2. 잠금. `lock`은 차례를 기다리는 동안에도 잡아 같은 체크아웃의 두 번째 lint를 바로 돌려보낸다.
+    // 자리를 쥔 병합이 부른 lint는 이것을 못 얻어도 돈다: 이것을 쥔 쪽이 바로 그 자리를 기다리는 중일 수 있다
     let dir = repo.lint_dir();
-    let _lock =
-        fullops_store::lock::acquire(&dir.join("lock"), Duration::ZERO).map_err(|e| match e {
-            StoreError::LockBusy => CliError::Internal(
-                "이 체크아웃의 lint가 실행 중입니다. 끝난 뒤 다시 실행합니다.".into(),
-            ),
+    let hold = |name: &str| {
+        fullops_store::lock::acquire(&dir.join(name), Duration::ZERO).map_err(|e| match e {
+            StoreError::LockBusy => CliError::Internal(BUSY.into()),
             other => other.into(),
-        })?;
+        })
+    };
+    let _waiting = match hold("lock") {
+        Err(_) if line::seated(repo) => None,
+        held => Some(held?),
+    };
     let logs = dir.join("logs");
-    for stale in ["result.json", "pass.json"] {
-        let _ = std::fs::remove_file(dir.join(stale));
-    }
-    let _ = std::fs::remove_dir_all(&logs);
     let (started_at, clock) = (fullops_store::now(), Instant::now());
 
     // 3. 기준 시점의 설정. 브랜치가 스스로 규칙을 느슨하게 하지 못한다
@@ -386,7 +388,13 @@ fn check(
             Some((from, items.into_iter().flat_map(both).collect::<Vec<_>>()))
         });
     let paths_from = own.as_ref().map(|(from, _)| from.clone());
+    let wide = changed.clone();
     let changed = own.map_or(changed, |(_, names)| names);
+    // 좁히지 않았어도 같은 명령이 도는가
+    let whole = config.commands.iter().all(|command| {
+        let runs = |names| rules::skip_reason(command, level, names, code_changed).is_none();
+        runs(&changed) == runs(&wide)
+    });
     let mut results: Vec<Option<LintCommandResult>> = config
         .commands
         .iter()
@@ -410,12 +418,20 @@ fn check(
         let queued = Instant::now();
         *seat = line::take(ctx, who, false, &super::merge::ahead::stopped)?;
         waited = queued.elapsed();
+    }
+    // 결과 파일은 자리를 얻은 뒤에 잠그고 지운다: 기다리다 끊겨도 앞의 통과가 남고, 자리를 쥔 병합의 lint를 막지 않는다
+    let _running = hold("run.lock")?;
+    if seat.is_some() {
         let same = known(git.rev_parse("HEAD^{commit}"))? == head;
         let left = known(git.status(None))?;
         if !same || left.iter().any(|e| !layout::is_record(&e.path)) {
             return Ok(None);
         }
     }
+    for stale in ["result.json", "pass.json"] {
+        let _ = std::fs::remove_file(dir.join(stale));
+    }
+    let _ = std::fs::remove_dir_all(&logs);
     run_stages(repo, &logs, &config, &mut results);
     let mut commands: Vec<LintCommandResult> = results.into_iter().flatten().collect();
     for (command, done) in config.commands.iter().zip(&commands) {
@@ -535,6 +551,7 @@ fn check(
             pass,
             clean,
             paths_from: paths_from.clone(),
+            whole,
         };
         fullops_store::write_json(&dir.join("pass.json"), &proof)?;
         // 기록을 못 적어도 검사 결과는 그대로다

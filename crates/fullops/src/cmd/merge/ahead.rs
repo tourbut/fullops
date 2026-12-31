@@ -9,7 +9,7 @@ use fullops_store::{LockGuard, Repo};
 use serde::{Deserialize, Serialize};
 
 /// 검사하는 `fullops lint`에 넘기는 파일. 이 파일이 생기면 돌던 명령을 끝낸다.
-const STOP: &str = "FULLOPS_LINT_STOP";
+pub(super) const STOP: &str = "FULLOPS_LINT_STOP";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct Member {
@@ -17,6 +17,9 @@ pub(super) struct Member {
     pub sha: Sha,
     /// 두 커밋만으로 정해지는 판정이라 병합할 때 다시 셈하지 않는다.
     pub need: Need,
+    /// worker의 검사가 건너뛴 명령을 다시 보려고 이 검사가 함께 시작한 곳.
+    #[serde(default)]
+    pub again: Option<Sha>,
 }
 
 /// `<공용 폴더>/ahead.json`: 미리 검사한 통합 후보.
@@ -42,13 +45,20 @@ pub(super) struct Ahead {
 impl Ahead {
     /// 같은 기본 브랜치에 같은 과제를 합친 것인가.
     fn same(&self, other: &Self) -> bool {
-        let of = |a: &Self| -> Vec<(TaskKey, Sha)> {
+        let of = |a: &Self| -> Vec<(TaskKey, Sha, Option<Sha>)> {
             let members = a.members.iter();
-            members.map(|m| (m.key.clone(), m.sha.clone())).collect()
+            let one = |m: &Member| (m.key.clone(), m.sha.clone(), m.again.clone());
+            members.map(one).collect()
         };
         (&self.local, &self.upstream) == (&other.local, &other.upstream)
             && of(self) == of(other)
             && self.tools == other.tools
+    }
+
+    /// worker의 검사가 건너뛴 명령이 있으면 그것까지 다시 본 검사인가.
+    pub fn rechecked(&self, item: &group::Item) -> bool {
+        let of = |m: &&Member| m.key == item.key;
+        item.again.is_none() || self.members.iter().find(of).map(|m| &m.again) == Some(&item.again)
     }
 
     /// 바로 이 과제들의 이 커밋인가. 부른 차례는 달라도 된다.
@@ -207,13 +217,18 @@ fn plan(ctx: &Ctx, git: &GitCli) -> Result<Option<Ahead>, CliError> {
             continue;
         }
         let settled = review::incremental(repo, git, key, need.clone())?;
-        if need.code_files > 0 && !lint_ok(git, &state, &worktrees, c, &mb, sha) {
-            continue;
+        let mut again = None;
+        if need.code_files > 0 {
+            match lint_ok(git, &state, &worktrees, c, &mb, sha) {
+                Some(from) => again = from,
+                None => continue,
+            }
         }
         let member = Member {
             key: key.clone(),
             sha: sha.clone(),
             need,
+            again,
         };
         let evidence = review::evidence(repo, key, &settled.base, sha);
         match evidence {
@@ -249,7 +264,7 @@ fn plan(ctx: &Ctx, git: &GitCli) -> Result<Option<Ahead>, CliError> {
         }
     }
     // worker의 lint 결과를 그대로 쓰는 병합은 검사가 없다
-    let reused = matches!(joined.as_slice(), [m] if group::records_only(git, &m.sha, &tip));
+    let reused = matches!(joined.as_slice(), [m] if m.again.is_none() && group::records_only(git, &m.sha, &tip));
     if joined.is_empty() || reused {
         return Ok(None);
     }

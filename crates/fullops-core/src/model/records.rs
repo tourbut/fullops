@@ -110,6 +110,16 @@ pub struct LintProof {
     /// 과제가 합친 기본 브랜치의 커밋. 있으면 명령의 `paths`를 이 커밋 뒤의 변경에만 견줬다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paths_from: Option<Sha>,
+    /// 좁히지 않았어도 같은 명령이 돌았다. 아니거나 모르면 이 통과가 건너뛴 명령이 있다.
+    #[serde(default)]
+    pub whole: bool,
+}
+
+impl LintProof {
+    /// 좁혀서 건너뛴 명령이 있으면 이 통과의 시작점. 병합은 합친 결과를 여기부터 다시 검사한다.
+    pub fn recheck_from(&self) -> Option<&Sha> {
+        (self.paths_from.is_some() && !self.whole).then_some(&self.pass.base)
+    }
 }
 
 /// `lint/result.json`(설계 8.11절 10번).

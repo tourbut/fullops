@@ -657,13 +657,14 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     }
     // R-08
     let mut extra = Extra::new();
-    // M-05가 볼 것: 이 통과가 `paths`를 어디부터 견줬는가
+    // M-05가 볼 것: 이 통과가 `paths`를 어디부터 견줬는가, 그래서 건너뛴 명령이 있어 병합이 어디부터 다시 볼 것인가
     let proof = fullops_store::read_lint_proof(repo).yes().flatten();
-    if let Some(from) = proof
-        .filter(|proof| evidence.as_ref() == Some(&proof.pass))
-        .and_then(|proof| proof.paths_from)
+    if let Some(proof) = proof.filter(|proof| evidence.as_ref() == Some(&proof.pass))
+        && let Some(from) = &proof.paths_from
     {
         extra.insert("paths_from".into(), from.as_str().into());
+        let recheck = proof.recheck_from().map(Sha::as_str);
+        extra.insert("recheck_from".into(), recheck.into());
     }
     let reported = Reported {
         branch: branch.clone(),
