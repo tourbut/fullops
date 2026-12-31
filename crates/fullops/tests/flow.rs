@@ -7268,14 +7268,91 @@ fn recover_closes_a_stopped_research_dispatch() {
 /// 묶음 리뷰의 배정은 역할의 워크트리가 없어 `recover`를 쓸 수 없다. 멈춘 것이 확인되면 정산이 닫는다.
 #[test]
 fn a_stopped_batch_review_is_settled() {
-    let d = review_after_the_report(("stopped", "exited"));
-    edit_state(&d.sb, |st| {
-        let review = &mut st["dispatches"][1];
-        (review["key"], review["role"]) = (json!("REVIEW-BATCH-1"), json!("reviewer"));
-    });
-    let run = d.sb.cli(&d.sb.path("lead"), &["settle"]);
+    let d = review_after_the_report(("stop_unknown", "unverifiable (stop)"));
+    edit_state(&d.sb, as_batch);
+    let lead = d.sb.path("lead");
+    let next = "dispatch REVIEW-BATCH-2 --role reviewer --purpose review";
+    let run = d.sb.cli(&lead, &next.split(' ').collect::<Vec<_>>());
+    let again = "`orca orchestration worker-stop --dispatch ctx_3`를 다시";
+    assert!(
+        run.stderr.contains("FullOps[D-10]") && run.stderr.contains(again),
+        "{}",
+        said(&run)
+    );
+    assert_eq!(unsettled(&d.sb), ["ctx_3"]);
+    orca_now_says(&d.sb, "stopped", "exited");
+    let run = d.sb.cli(&lead, &["settle"]);
     assert_eq!(run.code, Some(0), "{}", said(&run));
     assert!(unsettled(&d.sb).is_empty(), "{}", said(&run));
+}
+
+/// 리뷰어가 보고하고 끝났는데 lead가 아직 `wait`로 받지 않았다. 그 사이의 정산은 배정을 닫지도, 보고를 처리한 것으로 적지도 않는다.
+fn an_unread_review_report_survives(edit: impl Fn(&mut Value), outcome: &str, args: &[&str]) {
+    let d = review_after_the_report((outcome, "exited"));
+    edit_state(&d.sb, edit);
+    let done = ["worker_done", "ctx_3", "task_3", "리뷰 끝", "리뷰 본문"];
+    let [kind, id, task, subject, body] = done;
+    let mail = orca_shapes::message("msg_r", kind, id, task, subject, body, Some(outcome));
+    orca_now_mails(&d.sb, json!([mail]));
+    d.sb.orca_mail("run_1", mail);
+    let lead = d.sb.path("lead");
+    let ran = d.sb.cli(&lead, args);
+    let (after, open) = (state(&d.sb), unsettled(&d.sb));
+    let run = d.sb.cli(&lead, &["wait", "--run", "run_1", "--no-wait"]);
+    assert!(
+        run.stdout.contains("msg_r") && run.stdout.contains("리뷰 본문"),
+        "{args:?}: {}{}",
+        said(&ran),
+        said(&run)
+    );
+    // 정산은 그 보고를 적지도 않았다: 받는 것은 `wait`가 한다
+    assert_eq!(open, ["ctx_3"], "{args:?}: {}", said(&ran));
+    let mut mail = after["messages"].as_array().unwrap().iter();
+    assert!(mail.all(|m| m["id"] != "msg_r"), "{args:?}: {after}");
+    let st = state(&d.sb);
+    let mut all = st["dispatches"].as_array().unwrap().iter();
+    let review = all.find(|d| d["id"] == "ctx_3").unwrap();
+    assert_eq!(review["settled"]["how"], "done", "{args:?}: {st}");
+}
+
+/// 앞서 `orca_mailbox`로 적은 답을 바꾼다.
+fn orca_now_mails(sb: &Sandbox, messages: Value) {
+    let path = sb.orca_dir.join("script.json");
+    let mut script: Value = serde_json::from_str(&read(&path)).unwrap();
+    let mut rules = script["rules"].as_array_mut().unwrap().iter_mut();
+    let inbox = rules.find(|r| r["when"][0] == "inbox").unwrap();
+    inbox["stdout"]["result"]["messages"] = messages;
+    std::fs::write(path, script.to_string()).unwrap();
+}
+
+fn as_batch(st: &mut Value) {
+    let review = &mut st["dispatches"][1];
+    (review["key"], review["role"]) = (json!("REVIEW-BATCH-1"), json!("reviewer"));
+}
+
+/// 묶음 리뷰의 보고를 받기 전에 다른 배정(거절되는 것)이나 병합이 돌았다.
+#[test]
+fn an_unread_batch_review_report_survives_a_dispatch_or_a_merge() {
+    let refused = ["dispatch", "Z-9", "--role", "dev"];
+    an_unread_review_report_survives(as_batch, "succeeded", &refused);
+    an_unread_review_report_survives(as_batch, "failed", &refused);
+    let merge = ["merge", "A-1", "--foreground"];
+    an_unread_review_report_survives(as_batch, "succeeded", &merge);
+}
+
+/// 같은 과제의 한 역할만 병합된 뒤에도, 병합하는 중에도 그 과제의 다른 리뷰 보고는 남는다.
+#[test]
+fn an_unread_review_report_survives_when_the_task_is_partly_merged() {
+    let landed = |st: &mut Value| {
+        let mut other = st["completions"][0].clone();
+        (other["id"], other["role"]) = (json!("msg_app"), json!("app"));
+        other["landed_at"] = json!(1);
+        st["completions"].as_array_mut().unwrap().push(other);
+    };
+    let refused = ["dispatch", "Z-9", "--role", "dev"];
+    an_unread_review_report_survives(landed, "succeeded", &refused);
+    let merge = ["merge", "A-1", "--foreground"];
+    an_unread_review_report_survives(|_| {}, "succeeded", &merge);
 }
 
 /// fullops가 스스로 연 결정(리뷰를 받을지, 한도 재배정)은 길어진 재작업을 물은 것이 아니다.

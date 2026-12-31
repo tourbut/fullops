@@ -206,12 +206,17 @@ pub(super) fn settle_merged(
         let old = state.dispatches.iter().filter(old);
         old.map(|d| (d.id.clone(), d.run.clone())).collect()
     };
-    let old = left(&load_state(ctx)?);
+    let state = load_state(ctx)?;
+    let mut old = left(&state);
     if old.is_empty() {
         return Ok(Vec::new());
     }
     let (_, kept) = super::wait::settle_ended(ctx, git, limit, &left)?;
-    // 이때 되찾은 실패 보고는 병합으로 이미 처리된 것이다
+    // 이때 되찾은 작업 배정의 실패 보고는 병합으로 이미 처리된 것이다. 리뷰와 조사의 메시지는 건드리지 않는다
+    old.retain(|(id, _)| state.dispatch(id).is_some_and(Dispatch::is_work));
+    if old.is_empty() {
+        return Ok(kept);
+    }
     ctx.update_state(None, |state| {
         let waits: Vec<MessageId> = state.pending().map(|c| c.id.clone()).collect();
         ack(state, fullops_store::now(), |m| {
@@ -744,7 +749,7 @@ fn settle(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let ids: Vec<&MessageId> = landed.iter().map(|(id, _)| id).collect();
     for id in settle_merged(ctx, &git, &ids, Duration::from_secs(60))? {
         ctx.note(&format!(
-            "옛 배정 `{id}`은 남겼습니다. 아직 돌고 있거나 Orca에 확인하지 못했습니다. 끝난 뒤 이 명령을 다시 실행합니다."
+            "옛 배정 `{id}`은 남겼습니다. 아직 돌고 있거나, 보고를 받지 않았거나(`fullops wait`로 받습니다), Orca에 확인하지 못했습니다. 끝난 뒤 이 명령을 다시 실행합니다."
         ));
     }
     let now = fullops_store::now();
