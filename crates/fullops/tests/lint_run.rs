@@ -226,7 +226,7 @@ fn sharded(bad: &str, how: &str) -> Value {
 /// 묶음을 모두 돌려 한 명령의 결과로 합치고, 묶음마다의 시험 수를 남긴다. 읽지 못한 수는 지어내지 않는다.
 #[test]
 fn shards_are_joined_into_one_result() {
-    let sb = repo(sharded("2", "sys.exit(print('끝'))"));
+    let sb = repo(sharded("2", "sys.exit(print('end'))"));
     let out = lint(&sb);
     let unit = &out["commands"][0];
     assert_eq!(
@@ -265,7 +265,7 @@ fn a_shard_without_tests_is_warned_but_passes() {
     let found = warned("sys.exit(print('no tests ran in 0.01s'))").unwrap();
     assert_eq!(found["severity"], json!("WARNING"));
     assert!(found["message"].as_str().unwrap().contains("묶음 2"));
-    assert_eq!(warned("sys.exit(print('끝'))"), None);
+    assert_eq!(warned("sys.exit(print('end'))"), None);
 }
 
 /// 묶음 하나라도 실패하거나 시간을 넘기거나 시작하지 못하면 명령 전체가 통과가 아니다.
