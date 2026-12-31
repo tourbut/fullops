@@ -251,7 +251,7 @@ fn parse(mut args: lexopt::Parser) -> Result<Options, CliError> {
 
 /// D-07의 횟수 초과: 결정을 한 번만 연다.
 fn open_limit_decision(ctx: &Ctx, key: &TaskKey, origin: Origin) -> Result<DecisionId, CliError> {
-    let question = format!("{key} 한도 재배정 2회 초과");
+    let question = format!("{key} {}", super::decision::ASKS_LIMIT);
     let floor = super::decision::floor(ctx.repo()?);
     ctx.update_state(None, |s| {
         let open = |d: &&Decision| d.status == DecisionStatus::Open && d.question == question;

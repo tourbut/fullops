@@ -490,6 +490,7 @@ fn sent_by_its_worker(ctx: &Ctx, orca: &OrcaCli, dispatch: &DispatchId, msg: &Or
 
 /// 남은 배정(`left`: 끊긴 부모의 하위 배정, 병합된 과제의 옛 배정)을 정산하고 `(보고 없이 닫은 것, 남긴 것)`을 돌려준다.
 /// Orca가 끝났다고 하고 그 Run의 메일을 모두 기록한 뒤에만 닫는다: 이어받은 배정이 그 메시지를 읽어야 `fullops done`이 통과한다(R-11).
+/// 리뷰·조사 배정의 메시지는 적지 않는다: lead가 `wait`로 받아야 할 일이 남는다. 받지 않은 보고가 있으면 닫지도 않는다.
 /// 도는 것과 Orca에 확인하지 못한 것은 남긴다. `limit`은 Orca를 기다리는 시간의 합이다.
 pub(super) fn settle_ended(
     ctx: &Ctx,
@@ -529,6 +530,16 @@ pub(super) fn settle_ended(
                 .any(|(id, _)| Some(id) == m.dispatch_id.as_ref())
         };
         messages.retain(|m| ours(m) && !known.messages.iter().any(|k| k.id == m.id));
+        messages.retain(|m| {
+            let from = m.dispatch_id.as_ref().and_then(|id| known.dispatch(id));
+            let Some(d) = from.filter(|d| d.counts() && !d.is_work()) else {
+                return true;
+            };
+            if m.kind == "worker_done" {
+                reported.push(d.id.clone());
+            }
+            false
+        });
         record(ctx, git, run, &messages, &mut Received::default())?;
         read.push(run);
     }

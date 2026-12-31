@@ -711,10 +711,11 @@ pub(in crate::cmd) fn start(ctx: &Ctx, git: &GitCli) -> Result<Shown, CliError> 
     if asks {
         let list: Vec<String> = members.iter().map(|m| m.key.to_string()).collect();
         let question = format!(
-            "{key} {}: 과제 {}개({})의 독립 리뷰를 한 번에 진행할까요? 합쳐서 {lines}줄, 예상 비용: 리뷰 worker 한 번.",
+            "{key} {}: 과제 {}개({})의 {} 한 번에 진행할까요? 합쳐서 {lines}줄, 예상 비용: 리뷰 worker 한 번.",
             head.short(7),
             list.len(),
-            list.join(", ")
+            list.join(", "),
+            super::super::decision::ASKS_REVIEW
         );
         let floor = super::super::decision::floor(repo);
         let now = fullops_store::now();

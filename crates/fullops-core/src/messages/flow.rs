@@ -209,9 +209,16 @@ pub fn failed_task(
     )
 }
 
-/// `task reopen`이 예산을 넘었을 때의 알림(거절이 아니다. 설계 8.4절).
-pub fn over_budget(budget: u32) -> String {
-    format!("같은 과제의 수정·재검증이 예산({budget})을 넘었다. 사용자에게 올려라")
+/// 예산을 넘은 `task reopen`의 거절과 탈출구(설계 8.4절).
+pub fn over_budget(key: &str, budget: u32) -> (String, String) {
+    (
+        format!(
+            "`{key}`의 재작업이 예산({budget}번)을 넘었는데 재작업을 시작한 뒤 사용자에게 물은 결정이 없다."
+        ),
+        format!(
+            "`fullops decision add --key {key} --question \"<되풀이된 거절의 까닭과 물을 것>\" --option \"<1안 (추천)>\" --option \"<2안>\"`로 묻고 다시 실행한다. 고를 길은 계속 고치기, 범위 줄이기, 남은 것을 한계로 적고 끝내기 같은 것이다. 답을 기다리지 않아도 열리고, 과제마다 한 번이면 된다"
+        ),
+    )
 }
 
 /// 지표 옆에 붙이는 한 줄(설계 6.7절).

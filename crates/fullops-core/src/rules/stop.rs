@@ -168,7 +168,7 @@ fn asked(facts: &mut dyn Facts, key: &TaskKey) -> bool {
 /// 그 완료 보고의 뒤를 맡은 배정이 돌고 있는가: 과제의 독립 리뷰, 또는 보고 뒤에 같은 역할로 보낸 재작업.
 /// Orca가 살아 있다고 볼 때만이다: 죽은 배정은 병합 남음으로 알린다. `sure`면 살아 있다고 확인한 것만 센다(X-06).
 ///
-/// 리뷰어가 승인 창에서 멈췄다는 알림(escalation)은 배정을 `escalated`로 적지만 리뷰는 이어질 수 있다. 그 커밋의 리뷰면 함께 본다.
+/// 리뷰어가 보고 없이 턴을 끝냈다는 알림(escalation)은 배정을 `escalated`로 적지만 리뷰는 이어질 수 있다. 그 커밋의 리뷰면 함께 본다.
 fn followed(facts: &mut dyn Facts, done: &Completion, sure: bool) -> bool {
     let Some(state) = facts.state().yes() else {
         return false;

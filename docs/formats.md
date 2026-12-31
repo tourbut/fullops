@@ -410,7 +410,7 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 
 처리 표시를 누가 하는지는 `ack_by(state, message_id) -> AckBy`가 `state.json`만 보고 정한다. `merge`: 종류가 `worker_done`이고 `completions[]`에 `id`가 그 메시지 ID인 통합 대기 기록이 있다. `ack`: 그 밖 전부. 깨움 판정은 `orca_wakes(session_handle, coordinator) -> bool`(둘 다 있고 같으면 참)이다.
 
-`TaskCounters` (`tasks[<KEY>]`): `rounds`(정수, `task reopen`마다 1 증가), `budget`(정수, 기본 2), `limit_redispatch`(정수, `dispatch --reason limit`마다 1 증가), `last_tuple`(`ModelTuple` \| null).
+`TaskCounters` (`tasks[<KEY>]`): `rounds`(정수, `task reopen`마다 1 증가), `budget`(정수, 기본 2), `limit_redispatch`(정수, `dispatch --reason limit`마다 1 증가), `last_tuple`(`ModelTuple` \| null), `reworked_at`(시각. 첫 `task reopen` 때 쓴다. 없을 수 있다).
 
 `Snapshot` (`snapshots[]`):
 
@@ -787,7 +787,7 @@ CLI의 거절 ID(`Refusal.rule`)는 hook 규칙 ID와 겹치지 않는다: `rout
 |---|---|---|
 | `DispatchRequest` | `key`, `role`, `purpose`, `run`, `terminal`, `tuple`, `sha`, `reason`, `brief`(`--brief`의 글), `sub`(하위 배정이다: 호출자가 dispatch가 묶인 세션이다. 부르는 쪽이 `Ctx::caller`의 결과로 채운다) | `check_dispatch`(C). `--task`는 없다 |
 | `TaskNewRequest` | `role`, `key`, `goal`, `reopen` | `check_task_new`(C) |
-| `OrcaMessage` | `id`, `kind`(Orca의 `type`. 없으면 `status`), `from`, `subject`, `body`, `task_id`, `dispatch_id`, `outcome`(넷은 `payload`가 객체일 때만) | `OrcaCli::check` → `record_message` |
+| `OrcaMessage` | `id`, `kind`(Orca의 `type`. 없으면 `status`), `from`, `subject`, `body`, `task_id`, `dispatch_id`, `outcome`, `notice`(`payload.stopReason`, 없으면 `payload.kind`. 넷은 `payload`가 객체일 때만) | `OrcaCli::check` → `record_message` |
 | `MessageNote` | `absorbed`(`heartbeat`·`status`라 세기만 했다), `completion: Option<CompletionNote>`, `notes` | `record_message(state, run, msg, at, resolve, branch_tip, is_ancestor)`(C)의 결과. `at`은 받은 시각, `is_ancestor(older, newer)`는 조상 판정이다. 부르는 쪽은 `wait`(C)와 T-11의 효과(B)다 |
 | `CompletionNote` | `key`, `role`, `sha`, `sha_source`, `outcome` | completion을 만들었을 때의 기록 |
 | `Baseline` | `review`, `code`, `test_level`, `fell_back` | 3.1절 |

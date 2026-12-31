@@ -112,6 +112,16 @@ pub(crate) fn note_relay(
     Ok(())
 }
 
+/// fullops가 스스로 여는 결정의 질문에 든 말. `by_fullops`가 이것으로 가린다.
+pub(super) const ASKS_REVIEW: &str = "독립 리뷰를";
+pub(super) const ASKS_LIMIT: &str = "한도 재배정 2회 초과";
+
+/// fullops가 스스로 연 결정(M-04와 묶음의 리뷰 질문, D-07의 한도 재배정)인가. 길어진 재작업을 물은 것으로 세지 않는다.
+pub(super) fn by_fullops(d: &Decision) -> bool {
+    let review = d.sha.is_some() && d.options == ["진행", "생략"];
+    (review && d.question.contains(ASKS_REVIEW)) || d.question.ends_with(ASKS_LIMIT)
+}
+
 pub(super) fn expired(decision: &Decision, now: i64) -> bool {
     decision.expires_at.is_some_and(|at| now > at)
 }

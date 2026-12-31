@@ -428,10 +428,22 @@ pub fn check_dispatch(req: &DispatchRequest, facts: &mut dyn Facts) -> Vec<Refus
             .iter()
             .find(|d| &d.role == role && d.counts() && d.settled.is_none() && d.key != req.key)
     {
+        let mut escape = "그 과제가 끝난 뒤 배정하거나 `fullops plan add`로 대기".to_string();
+        // 묶음 리뷰의 `reviewer`는 워크트리가 없어 `recover`를 돌릴 수 없다. 멈춤이 확인되면 배정하기 전의 정산이 닫는다
+        escape += &match config.roles.contains_key(role) {
+            true => format!(
+                ". 그 worker가 이미 멈췄으면 `{role}`의 워크트리에서 `fullops task recover --role {role} --key {}` 뒤 다시 배정",
+                busy.key
+            ),
+            false => format!(
+                ". 멈춘 worker인데 여기에 걸리면 `orca orchestration worker-stop --dispatch {}`를 다시 해 멈춤이 확인된 뒤 다시 배정",
+                busy.id
+            ),
+        };
         out.push(refusal(
             "D-10",
             &[role.as_str(), busy.key.as_str()],
-            "그 과제가 끝난 뒤 배정하거나 `fullops plan add`로 대기",
+            &escape,
             2,
         ));
     }
@@ -618,6 +630,10 @@ fn body_key(body: &str) -> Option<TaskKey> {
     })
 }
 
+/// Orca가 배정은 아직 열려 있다고 알리는 까닭(`OrcaMessage::notice`): 사람의 답을 기다린다, 시작 화면에서 멈췄다,
+/// 지시가 제출되지 않았을 수 있다, 메일이 아직 전달되지 않았다. 모르는 값은 넣지 않는다.
+const STILL_OPEN: [&str; 4] = ["needs-input", "start-blocked", "start-unconfirmed", "held"];
+
 /// 메시지 한 건의 종류별 처리와 completion 기록 규칙(설계 8.6절 6단계). 모든 종류의 메시지를 받는다.
 /// `run`은 호출할 때 준 `--run`이다(메시지에는 Run이 없다). `at`은 받은 시각이다(core는 시계를 읽지 않는다).
 /// `resolve`는 짧은 hex를 커밋으로 풀고 `branch_tip`은 역할 브랜치의 로컬 ref를 읽고
@@ -667,8 +683,14 @@ pub fn record_message(
     match msg.kind.as_str() {
         "escalation" => {
             if let Some(d) = found.and_then(|i| state.dispatches.get_mut(i)) {
+                // 하위 배정은 전처럼 정산한다: 열어 두면 부모가 그 worker를 멈춘 뒤에도 `done`이 R-11에 걸린다
+                let open = d.counts()
+                    && msg
+                        .notice
+                        .as_deref()
+                        .is_some_and(|n| STILL_OPEN.contains(&n));
                 // 보고로 끝난 배정을 뒤늦은 escalation이 되살리면 끝난 차수를 다시 배정하게 된다
-                if d.settled.as_ref().is_none_or(|s| s.how != SettledHow::Done) {
+                if !open && d.settled.as_ref().is_none_or(|s| s.how != SettledHow::Done) {
                     d.settled = Some(Settled {
                         how: SettledHow::Escalated,
                         outcome: None,
@@ -683,6 +705,23 @@ pub fn record_message(
             return note;
         }
         "worker_done" => {}
+        "question" => {
+            // 끝난 것으로 적힌 worker가 물었으면 살아 있다. 다시 열어야 D-10이 겹친 배정을 막는다. 그 사이 다시 배정했으면 두지 않는다
+            if let Some((d, later)) = found
+                .and_then(|i| state.dispatches.get_mut(i..))
+                .and_then(<[Dispatch]>::split_first_mut)
+                && d.counts()
+                && d.settled
+                    .as_ref()
+                    .is_some_and(|s| s.how == SettledHow::Escalated)
+                && !later.iter().any(|l| {
+                    !l.is_sub() && l.key == d.key && l.role == d.role && l.is_work() == d.is_work()
+                })
+            {
+                d.settled = None;
+            }
+            return note;
+        }
         _ => return note,
     }
 
@@ -915,6 +954,7 @@ mod tests {
                 task_id: None,
                 dispatch_id: DispatchId::new("ctx_1").ok(),
                 outcome: Some(outcome.into()),
+                notice: None,
             };
             let run = RunId::new("run_1").unwrap();
             let note = record_message(
@@ -933,6 +973,70 @@ mod tests {
             text.contains("코드 변경이 없거나 `--no-checks`") && !text.contains("lint 없이 끝낸")
         );
         assert_eq!(notes("failed"), "");
+    }
+
+    /// 배정이 아직 열려 있다는 알림만 정산하지 않는다. 끝났다는 알림, 모르는 알림, 종류가 없는 알림과 하위 배정은 정산한다.
+    #[test]
+    fn only_still_open_notices_leave_the_dispatch_unsettled() {
+        let settled = |notice: Option<&str>, sub_of: Option<&str>, before: Option<&str>| {
+            let mut state = State::default();
+            let dispatch = serde_json::json!({
+                "id": "ctx_1", "request": "req_0000000000000001", "task_id": "task_1", "run": "run_1",
+                "key": "A-1", "role": "dev", "purpose": "build", "sub_of": sub_of,
+                "tuple": {"agent": "claude", "model": "m", "effort": "medium"},
+                "terminal": "term_1", "worktree": "/w", "session_mode": "fresh", "started_at": 10,
+                "settled": before.map(|how| serde_json::json!({"how": how, "at": 11})),
+            });
+            state
+                .dispatches
+                .push(serde_json::from_value(dispatch).unwrap());
+            let msg = OrcaMessage {
+                id: crate::model::MessageId::new("msg_1").unwrap(),
+                kind: "escalation".into(),
+                from: None,
+                subject: None,
+                body: None,
+                task_id: None,
+                dispatch_id: DispatchId::new("ctx_1").ok(),
+                outcome: None,
+                notice: notice.map(str::to_string),
+            };
+            record_message(
+                &mut state,
+                &RunId::new("run_1").unwrap(),
+                &msg,
+                20,
+                &mut |_| None,
+                &mut |_| None,
+                &mut |_, _| false,
+            );
+            // lead에게 알리는 것은 종류와 상관없이 같다
+            assert_eq!(state.messages.len(), 1);
+            assert!(state.messages[0].acked_at.is_none());
+            state.dispatches[0].settled.as_ref().map(|s| s.how)
+        };
+        for open in STILL_OPEN {
+            assert_eq!(settled(Some(open), None, None), None, "{open}");
+            // 앞서 적은 정산은 그대로 둔다
+            let done = settled(Some(open), None, Some("done"));
+            assert_eq!(done, Some(SettledHow::Done), "{open}");
+            let sub = settled(Some(open), Some("ctx_0"), None);
+            assert_eq!(sub, Some(SettledHow::Escalated), "{open}");
+        }
+        for other in [
+            Some("exited"),
+            Some("lost"),
+            Some("never-ready"),
+            Some("start-failed"),
+            Some("finished"),
+            Some("errored"),
+            Some("stopped"),
+            Some("처음 보는 값"),
+            None,
+        ] {
+            let how = settled(other, None, None);
+            assert_eq!(how, Some(SettledHow::Escalated), "{other:?}");
+        }
     }
 
     /// RSI-43: 성공한 직접 작업 보고는 landed_at 없이도 첫 사람 턴 뒤면 완료 과제다. 실패한 보고와 첫 사람 턴 전 보고는 세지 않는다.

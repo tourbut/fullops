@@ -9,8 +9,9 @@ use fullops_core::layout;
 use fullops_core::memo;
 use fullops_core::messages;
 use fullops_core::model::{
-    Completion, Config, DEFAULT_BUDGET, Extra, HeadRef, Known, RoleId, RoleKind, RouteClass, Seat,
-    Settled, SettledHow, State, TaskKey, TaskNewRequest, WorkOutcome, path_text, same_path,
+    ArchiveLine, Completion, Config, DEFAULT_BUDGET, Decision, Extra, HeadRef, Known, RoleId,
+    RoleKind, RouteClass, Seat, Settled, SettledHow, State, TaskKey, TaskNewRequest, WorkOutcome,
+    path_text, same_path,
 };
 use fullops_ext::{Git, GitCli, MergeMode, MergeOutcome};
 use lexopt::prelude::*;
@@ -373,6 +374,29 @@ fn write_inbox(ctx: &Ctx, options: Options, reopen: bool) -> Result<u8, CliError
     if !refused.is_empty() && prepared.is_none() {
         return Err(CliError::Refused(refused));
     }
+    // 예산을 넘은 재작업은 사용자에게 물은 뒤에 연다. 답은 기다리지 않는다. 무엇이든 바꾸기 전에 거절한다
+    if reopen
+        && let Some(task) = state.tasks.get(&key)
+        && task.rounds >= task.budget
+    {
+        // 시작 시각이 없는 옛 기록은 그 과제의 결정이면 센다: 이미 물은 과제를 다시 막지 않는다
+        let since = task.reworked_at.unwrap_or(0);
+        let about = |d: &Decision| {
+            d.asked_at >= since
+                && (d.key.as_ref() == Some(&key) || d.blocks.iter().any(|b| b == key.as_str()))
+                && !super::decision::by_fullops(d)
+        };
+        // 닫힌 지 오래된 결정은 archive.jsonl에 있다
+        let archived = || {
+            let lines = fullops_store::read_archive(repo).yes();
+            let mut lines = lines.into_iter().flatten();
+            lines.any(|l| matches!(l, ArchiveLine::Decision { decision } if about(&decision)))
+        };
+        if !state.decisions.iter().any(about) && !archived() {
+            let (why, escape) = messages::flow::over_budget(key.as_str(), task.budget);
+            return Err(super::dispatch::step_refusal("reopen", why, &escape));
+        }
+    }
     // 미리 써 둔 지시서가 있으면 그것을 쓴다. 남겨 두면 같은 과제가 또 배정될 수 있다.
     // 옵션이 요구하는 절이 거기 없으면 배포나 화면 과제가 보통 과제가 되므로, 무엇이든 바꾸기 전에 거절한다
     let written = layout::next_brief(&key, &role);
@@ -438,14 +462,17 @@ fn write_inbox(ctx: &Ctx, options: Options, reopen: bool) -> Result<u8, CliError
     } else {
         0
     };
-    let (rounds, budget) = if reopen {
+    let budget = if reopen {
         ctx.update_state(None, |s| {
             let counters = s.tasks.entry(key.clone()).or_default();
+            if counters.rounds == 0 {
+                counters.reworked_at = Some(fullops_store::now());
+            }
             counters.rounds += 1;
-            (counters.rounds, counters.budget)
+            counters.budget
         })?
     } else {
-        (0, DEFAULT_BUDGET)
+        DEFAULT_BUDGET
     };
     let route = fullops_store::read_route(repo, &key).yes().flatten();
     // 화면설계서(D04)를 고치는 과제는 화면 과제다
@@ -527,9 +554,6 @@ fn write_inbox(ctx: &Ctx, options: Options, reopen: bool) -> Result<u8, CliError
         format!("{}# {title}\n{body}", front.render()).as_bytes(),
     )?;
     write_qa_report(repo, &key, &role, &goal)?;
-    if rounds > budget {
-        ctx.note(&messages::flow::over_budget(budget));
-    }
     if prepared.is_some() {
         ctx.print(
             &format!(
@@ -603,25 +627,29 @@ fn recover(ctx: &Ctx, options: Options) -> Result<u8, CliError> {
             });
         }
     })?;
-    // 그 worker가 띄운 하위 배정도 정산한다. 남으면 이 워크트리의 동기화가 계속 미뤄진다
+    // 그 worker가 띄운 하위 배정도 정산한다. 남으면 이 워크트리의 동기화가 계속 미뤄진다.
+    // 그 과제의 리뷰·조사 배정도 본다: 다른 사본에서 돌아도 이 역할의 다음 배정이 D-10에 걸린다
     let left = |s: &State| {
         let gone = |parent| s.dispatch(parent).is_none_or(|p| p.settled.is_some());
         s.dispatches
             .iter()
             .filter(|d| d.settled.is_none() && !d.is_reservation() && d.key == key)
-            .filter(|d| d.sub_of.as_ref().is_some_and(gone) && same_path(&d.worktree, &here))
+            .filter(|d| match &d.sub_of {
+                Some(parent) => gone(parent) && same_path(&d.worktree, &here),
+                None => !d.is_work() && d.role == role,
+            })
             .map(|d| (d.id.clone(), d.run.clone()))
             .collect()
     };
     let (closed, kept) = super::wait::settle_ended(ctx, &git, Duration::MAX, &left)?;
     for id in closed {
         ctx.note(&format!(
-            "하위 배정 `{id}`은 보고 없이 끝나 닫았다. 맡긴 일이 끝났는지 확인한다."
+            "배정 `{id}`은 보고 없이 끝나 닫았다. 맡긴 일이 끝났는지 확인한다."
         ));
     }
     for id in kept {
         ctx.note(&format!(
-            "하위 배정 `{id}`은 남겼다. 아직 돌고 있거나 Orca에 확인하지 못했다. 끝난 뒤 이 명령을 다시 실행한다."
+            "배정 `{id}`은 남겼다. 아직 돌고 있거나, 보고를 받지 않았거나(`fullops wait`로 받는다), Orca에 확인하지 못했다. 끝난 뒤 이 명령을 다시 실행한다."
         ));
     }
     let head = git.rev_parse("HEAD").yes();
