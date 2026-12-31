@@ -1,7 +1,7 @@
 //! `fullops.toml`의 형태와 검증(설계 6.1.1절). TOML 해석은 `fullops-store`가 한다.
 
 use crate::model::{
-    Baseline, CodeDef, Config, Mode, ModeTuple, ModelCandidate, Parallel, REVIEWER_SLOT,
+    Baseline, Browser, CodeDef, Config, Mode, ModeTuple, ModelCandidate, Parallel, REVIEWER_SLOT,
     ReviewPolicy, Role, RoleId, RoleKind, Routing, TestLevel, WaitConfig, host_of_agent,
 };
 use crate::rules::approval::Policy;
@@ -78,6 +78,8 @@ pub struct RawConfig {
     pub tech_plan_role: Option<RoleId>,
     pub test_level: TestLevel,
     pub parallel: Parallel,
+    #[serde(default, skip_serializing_if = "RawTest::is_default")]
+    pub test: RawTest,
     pub git: RawGit,
     #[serde(default)]
     pub roles: BTreeMap<RoleId, Role>,
@@ -101,6 +103,19 @@ pub struct RawConfig {
     pub approval: Option<Policy>,
     #[serde(default, skip_serializing_if = "RawDeliverables::is_default")]
     pub deliverables: RawDeliverables,
+}
+
+/// `[test]`. 생략할 수 있다.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RawTest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser: Option<Browser>,
+}
+
+impl RawTest {
+    fn is_default(&self) -> bool {
+        self.browser.is_none()
+    }
 }
 
 /// `[deliverables]`. 생략하면 `done`이 알리기만 한다.
@@ -460,6 +475,7 @@ pub fn validate(raw: RawConfig) -> Result<Config, PolicyError> {
         routing: raw.routing,
         tech_plan_role: raw.tech_plan_role,
         test_level: raw.test_level,
+        test_browser: raw.test.browser,
         parallel: raw.parallel,
         base: raw.git.base,
         remote: raw.git.remote,

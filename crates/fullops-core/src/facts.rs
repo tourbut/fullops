@@ -234,6 +234,7 @@ mod tests {
             routing: Routing::Legacy,
             tech_plan_role: None,
             test_level: TestLevel::Lite,
+            test_browser: None,
             parallel: Parallel::On,
             base: "main".into(),
             remote: None,

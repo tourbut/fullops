@@ -8,8 +8,8 @@ use fullops_core::deps::ALL_HOSTS;
 use fullops_core::layout;
 use fullops_core::memo::{self, Issue};
 use fullops_core::model::{
-    ArchiveLine, Config, HostId, Known, Parallel, PlanRow, PlanStatus, RoleId, TaskKey, TraceLine,
-    WorkOutcome, path_text, same_path,
+    ArchiveLine, Browser, Config, HostId, Known, Parallel, PlanRow, PlanStatus, RoleId, TaskKey,
+    TraceLine, WorkOutcome, path_text, same_path,
 };
 use fullops_ext::{Git, GitCli, hosts};
 use serde_json::{Value, json};
@@ -466,6 +466,46 @@ fn agy_row(report: &mut Report, active: bool) {
     report.item("agy 패키지", detail, notes);
 }
 
+fn chrome_installed() -> bool {
+    let windows = ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .map(|dir| PathBuf::from(dir).join("Google/Chrome/Application/chrome.exe"));
+    let mac = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+    windows.chain([mac.into()]).any(|p| p.is_file())
+        || ["google-chrome", "google-chrome-stable", "chrome"]
+            .into_iter()
+            .any(|name| hosts::find_program(name).is_some())
+}
+
+/// 화면을 직접 열어 볼 브라우저(`[test] browser`)와 지금 쓸 수 있는지. 실행 파일과 세션만 보고 띄우지 않는다.
+fn browser_row(report: &mut Report, config: &Config) {
+    let orca = cli::session_handle().is_some()
+        && hosts::find_program(&fullops_ext::orca_program()).is_some();
+    let browser = config.browser(orca);
+    let (usable, need) = match browser {
+        Browser::Orca => (orca, "Orca 안의 세션과 `orca` 명령이 있어야 한다"),
+        Browser::Ego => (
+            hosts::find_program("ego-browser").is_some(),
+            "`ego-browser` 명령이 있어야 한다",
+        ),
+        Browser::Chrome => (chrome_installed(), "Chrome이 설치돼 있어야 한다"),
+    };
+    let from = match config.test_browser {
+        Some(_) => "`[test] browser`에 적은 값",
+        None if orca => "기본값",
+        None => "기본값은 orca인데 Orca 밖이거나 `orca` 명령이 없어 chrome으로 넘어갔다",
+    };
+    let notes = if usable {
+        Vec::new()
+    } else {
+        vec![format!(
+            "지금 {browser} 브라우저를 쓸 수 없다. {need}. 다른 브라우저로 바꾸지 않았다. 준비하거나 `.fullops/fullops.toml`의 `[test] browser`를 `orca`·`ego`·`chrome` 가운데 쓸 수 있는 것으로 고친다."
+        )]
+    };
+    report.item("화면 확인 브라우저", format!("{browser}({from})"), notes);
+}
+
 fn repo_rows(report: &mut Report, ctx: &Ctx) {
     let Ok(repo) = ctx.repo() else {
         // 옛 자리 레포는 비활성이다. 옮기라고 알린다(설계 13.6절)
@@ -541,6 +581,7 @@ fn repo_rows(report: &mut Report, ctx: &Ctx) {
                 Vec::new()
             };
             report.item("병렬 방침", format!("parallel = \"{parallel}\""), hint);
+            browser_row(report, config);
             let policy = crate::approval::current(&repo, &config);
             let detail = policy.as_ref().map(|p| {
                 format!(

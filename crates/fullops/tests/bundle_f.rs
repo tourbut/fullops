@@ -958,6 +958,11 @@ const FOREIGN_OPTIONS: &[&str] = &[
     "trust",
     "yes",
     "approve",
+    // fullops-test의 browser.md(Chrome의 옵션)
+    "headless",
+    "user-data-dir",
+    "screenshot",
+    "dump-dom",
     // fullops-rsi의 rsi 워크트리·Orca 자동화 예시(`orca worktree create`, `orca automations create`, `git checkout`)
     "name",
     "base-branch",
@@ -2244,6 +2249,72 @@ fn unread_plugin_lists_are_told_apart_from_missing_plugins() {
             assert_eq!(text.contains(lost), !unread, "{text}");
         }
     }
+}
+
+/// doctor의 `화면 확인 브라우저` 행: 적지 않았으면 Orca 안에서 orca, 밖에서 chrome이다. 적은 값은 쓸 수 없어도 바꾸지 않고 알린다.
+#[test]
+fn doctor_shows_the_browser_for_looking_at_pages() {
+    let sb = fullops_testkit::Sandbox::empty();
+    let repo = sb.path("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    sb.git_ok(&repo, &["init", "-q"]);
+    sb.git_ok(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
+    let init = sb.cli(&repo, &["init", "--roles", "dev", "--local-only"]);
+    assert_eq!(init.code, Some(0), "{}", init.stderr);
+    let config = repo.join(".fullops/fullops.toml");
+    let plain = std::fs::read_to_string(&config).unwrap();
+    let doctor = |browser: Option<&str>, in_orca: bool| {
+        let table = browser.map(|b| format!("\n[test]\nbrowser = \"{b}\"\n"));
+        sb.write(&config, &format!("{plain}{}", table.unwrap_or_default()));
+        let mut env = vec![("PATH", "../bin")];
+        if in_orca {
+            env.push(("ORCA_TERMINAL_HANDLE", "term_1"));
+        }
+        let run = sb.fullops(&repo, &["doctor"], &env, b"");
+        assert_eq!(run.code, Some(0), "{}", run.stderr);
+        run.stdout
+    };
+    let lost = |browser: &str| format!("지금 {browser} 브라우저를 쓸 수 없다");
+    for (browser, in_orca, shown, missing) in [
+        (None, true, "[정상] 화면 확인 브라우저: orca(기본값)", None),
+        (
+            None,
+            false,
+            "화면 확인 브라우저: chrome(기본값은 orca인데",
+            None,
+        ),
+        (Some("orca"), true, "[정상] 화면 확인 브라우저: orca(", None),
+        (
+            Some("orca"),
+            false,
+            "[알림] 화면 확인 브라우저: orca(",
+            Some("orca"),
+        ),
+        (
+            Some("ego"),
+            true,
+            "[알림] 화면 확인 브라우저: ego(",
+            Some("ego"),
+        ),
+        (
+            Some("chrome"),
+            true,
+            "화면 확인 브라우저: chrome(`[test] browser`",
+            None,
+        ),
+    ] {
+        let text = doctor(browser, in_orca);
+        assert!(text.contains(shown), "{browser:?} {in_orca}: {text}");
+        if let Some(name) = missing {
+            assert!(text.contains(&lost(name)), "{text}");
+        }
+    }
+    let unknown = doctor(Some("safari"), true);
+    assert!(
+        unknown.contains("fullops.toml: ") && unknown.contains("safari"),
+        "{unknown}"
+    );
+    assert!(!unknown.contains("화면 확인 브라우저"), "{unknown}");
 }
 
 /// grok의 `trusted_folders.toml`이 TOML로 읽히지 않으면(옛 판이 같은 폴더를 두 번 적은 경우) doctor가 "신뢰 없음"이 아니라 그 원인을 알린다.

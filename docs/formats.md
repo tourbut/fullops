@@ -98,6 +98,7 @@
 | `tech_plan_role` | `RoleId` | split에서 필수 | 등록 역할이고 design 역할과 달라야 한다 |
 | `test_level` | `"minimal"` \| `"lite"` \| `"standard"` \| `"full"` \| `"exhaustive"` | 필수 | 뒤로 갈수록 높다. 새 레포의 기본값은 `lite` |
 | `parallel` | `"off"` \| `"read"` \| `"on"` \| `"ultra"` | 필수 | 병렬 방침. 새 레포의 기본값은 `read`(`on`은 사람이 고른다). 1.24.0의 `subagent_level`은 받지 않는다(`migrate`가 옮긴다) |
+| `[test] browser` | `"orca"` \| `"ego"` \| `"chrome"` | 선택, 기본 `orca` | 에이전트가 화면을 직접 열어 볼 때 쓰는 브라우저(2.18.0). 적지 않았고 Orca를 쓸 수 없는 세션이면 `chrome`이다. 적은 값은 바꾸지 않는다. 레포의 E2E 시험, `measure.mjs`, `render.mjs`는 이 값을 보지 않는다 |
 | `[git] base` | 글 | 필수 | 기본 브랜치 |
 | `[git] remote` | 글 | 선택 | 없으면 로컬 전용이다. 원격 이름의 꼴만 받는다(영문·숫자로 시작, 영문·숫자·`._-/`, `..`·`//`·끝 `/` 금지. URL·경로·빈 문자열은 오류). 쓸 때는 이 레포에 등록된 원격이어야 한다(설계 9.1절) |
 | `[git] push_role_branch` | bool | 선택 | 기본 `false`. 참이면 `done`이 역할 브랜치를 원격에 올린다(R-07. 2.4.0) |
