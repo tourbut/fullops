@@ -93,7 +93,7 @@ fullops decision list [--open]\n(notify <ID>는 `[decision] notify`를 켠 레�
     (
         "lint",
         "fullops lint [--from <ref>] [--level <레벨>] [--out <경로>]   # 다른 워크트리의 검사가 돌면 차례를 기다린다
-fullops lint --first <KEY>   # 기다리는 그 과제의 검사를 앞에 세운다",
+fullops lint --first <KEY>   # 기다리는 그 과제의 검사를 앞에 세운다\n(--recheck는 병합이 부르는 하위 프로세스만 쓴다)",
     ),
     (
         "doc",

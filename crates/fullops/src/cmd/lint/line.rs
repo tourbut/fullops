@@ -3,6 +3,7 @@
 
 use crate::assets;
 use crate::cli::{CliError, Ctx};
+use crate::cmd::merge::Check;
 use fullops_core::config::is_code;
 use fullops_core::layout;
 use fullops_core::lint_rules as rules;
@@ -101,11 +102,7 @@ fn will_run(git: &GitCli, from: &Sha, tip: &Sha) -> bool {
         let config = rules::parse_lint_config(lint.as_deref(), assets::LINT_JSON).ok()?;
         let baseline = fullops_store::baseline(toml.as_deref());
         let exclude = rules::lint_excludes(lint.as_deref(), assets::LINT_JSON);
-        let items = git.name_status(mb.as_str(), tip.as_str()).yes()?;
-        let changed: Vec<String> = items
-            .into_iter()
-            .flat_map(|i| i.old_path.into_iter().chain([i.path]))
-            .collect();
+        let changed = super::scope::changed(git, &mb, tip)?;
         let code = changed.iter().any(|p| is_code(p, &baseline.code, &exclude));
         let skipped = |c| rules::skip_reason(c, baseline.test_level, &changed, code).is_some();
         Some(!config.commands.iter().all(skipped))
@@ -113,16 +110,16 @@ fn will_run(git: &GitCli, from: &Sha, tip: &Sha) -> bool {
     ask().unwrap_or(true)
 }
 
-/// 병합의 검사 자리. `from`의 시작점마다 `tip`까지 검사한다. 도는 명령이 없으면 기다리지 않고 `None`이다.
+/// 병합의 검사 자리. 도는 명령이 없으면 기다리지 않고 `None`이다. worker가 건너뛴 명령을 다시 보는 검사는 돈다고 본다.
 /// 잠금의 차례는 `landing.lock` 다음이 자리다. 자리를 쥐고 `landing.lock`을 기다리는 쪽은 곧 포기해야 한다.
 pub fn for_merge(
     ctx: &Ctx,
     git: &GitCli,
-    (from, tip): (&[Sha], &Sha),
+    (check, tip): (&Check, &Sha),
     who: Vec<String>,
     stop: &dyn Fn() -> bool,
 ) -> Result<Option<Place>, CliError> {
-    match from.iter().any(|from| will_run(git, from, tip)) {
+    match !check.again.is_empty() || will_run(git, &check.from, tip) {
         true => take(ctx, who, true, stop),
         false => Ok(None),
     }

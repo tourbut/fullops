@@ -14,6 +14,7 @@ use super::hold::{
     sweep_old, task_key, value,
 };
 use super::lint::line as lint_line;
+use super::lint::scope::Narrowed;
 use super::merge_jobs;
 use super::review::{self, Evidence};
 use super::sync::{self, SyncReport};
@@ -130,14 +131,21 @@ fn review_gate(
 
 /// 병합 전 판정(M-04, M-05)의 결과.
 pub(super) enum Gated {
-    /// 병합 기록에 적을 줄과 지도 줄. `again`은 worker의 검사가 건너뛴 명령을 합친 결과에서 다시 볼 시작점이다.
+    /// 병합 기록에 적을 줄과 지도 줄. `again`은 worker가 좁혀서 건너뛴 명령이 있는 통과다.
     Pass {
         body: Vec<String>,
         map: Vec<String>,
-        again: Vec<Sha>,
+        again: Vec<Narrowed>,
     },
     /// 묶음 리뷰를 기다린다. 거절이 아니다.
     Wait,
+}
+
+/// 합친 결과를 어떻게 검사하는가(M-07). 기준과 설정은 언제나 `from`의 것이다.
+pub(super) struct Check {
+    pub from: Sha,
+    /// worker가 좁혀서 건너뛴 명령이 있는 통과들. 그 명령을 함께 돌린다.
+    pub again: Vec<Narrowed>,
 }
 
 /// 판정할 과제 하나.
@@ -218,15 +226,14 @@ pub(super) fn gate(
         body.push(format!("lint 증거 없이 병합: {reason}"));
         Vec::new()
     } else {
-        let from = skipped(git, state, worktrees, c.completion, c.mb, c.sha);
-        match from {
-            Some(from)
+        match skipped(git, state, worktrees, c.completion, c.mb, c.sha) {
+            Some(passes)
                 if need.code_files == 0
                     || lint_ok(git, state, worktrees, c.completion, c.mb, c.sha) =>
             {
-                from
+                passes
             }
-            _ => return Err(refused("M-05", "", &[k, c.sha.short(7)])),
+            _ => return Err(refused("M-05", "", &[k, c.sha.short(7), &config.base])),
         }
     };
     Ok(Gated::Pass { body, map, again })
@@ -522,10 +529,10 @@ fn worker_repo(
     path.and_then(|path| fullops_store::discover(&path).ok().flatten())
 }
 
-/// 좁힌 `paths` 탓에 `sha`까지의 검사가 건너뛴 명령을 합친 결과에서 다시 볼 시작점들.
+/// `sha`까지의 검사 가운데 좁힌 `paths` 탓에 건너뛴 명령이 있는 통과들. 그 명령은 병합이 합친 결과에서 돌린다.
 /// 증거를 묻지 않는 과제(코드 파일이 0)에도 본다: `done`의 검사가 통과했다고 보고 넘어온 것이다.
 /// 이 과제의 통과만 보지 않는다. 아직 기본 브랜치에 없는 앞 회차나 앞 과제의 커밋이 담겨 있으면 그 보고의 것도 함께 들어간다.
-/// 좁혔다고 적혀 있는데 시작점을 읽지 못하면 `None`이다. 다만 그 뒤에 바로 이 변경을 검사한 통과([`exact_pass`])가 있으면 그것을 따른다.
+/// 좁혔다고 적혀 있는데 그 기록을 읽지 못하면 `None`이다. 다만 그 뒤에 바로 이 변경을 검사한 통과([`exact_pass`])가 있으면 그것을 따른다.
 fn skipped(
     git: &GitCli,
     state: &State,
@@ -533,7 +540,7 @@ fn skipped(
     completion: &Completion,
     mb: &Sha,
     sha: &Sha,
-) -> Option<Vec<Sha>> {
+) -> Option<Vec<Narrowed>> {
     let within =
         |old: &Sha, new: &Sha| git.is_ancestor(old.as_str(), new.as_str()).yes() == Some(true);
     let open = |key: Option<&TaskKey>| {
@@ -548,14 +555,18 @@ fn skipped(
     let direct = direct.filter_map(|c| Some((c.key.as_ref(), c.sha.as_ref()?, &c.extra)));
     let proof = worker_repo(state, worktrees, completion)
         .and_then(|repo| fullops_store::read_lint_proof(&repo).yes().flatten());
-    let start = |extra: &fullops_core::model::Extra| {
-        let start = extra.get("recheck_from")?;
-        match start.is_null() {
+    let pass = |at: &Sha, extra: &fullops_core::model::Extra| {
+        let sha = |name: &str| Sha::new(extra.get(name)?.as_str()?).ok();
+        match extra.get("recheck_from")?.is_null() {
             true => Some(None),
-            false => Some(Some(Sha::new(start.as_str()?).ok()?)),
+            false => Some(Some(Narrowed {
+                base: sha("recheck_from")?,
+                main: sha("paths_from")?,
+                head: at.clone(),
+            })),
         }
     };
-    let mut from = Vec::new();
+    let mut again = Vec::new();
     for (key, at, extra) in reports.chain(direct) {
         // `mb`가 `sha`면 이미 들어와 있어 커밋으로는 무엇이 새 것인지 모른다: 아직 닫지 않은 과제의 것을 본다
         let new = || match mb == sha {
@@ -563,50 +574,44 @@ fn skipped(
             false => !within(at, mb),
         };
         if extra.contains_key("paths_from") && within(at, sha) && new() {
-            match start(extra) {
-                Some(start) => from.extend(start),
+            match pass(at, extra) {
+                Some(pass) => again.extend(pass),
                 None if proof.as_ref().is_some_and(|p| exact_pass(git, p, mb, sha)) => {}
                 None => return None,
             }
         }
     }
     if let Some(proof) = &proof
-        && let Some(start) = proof.recheck_from()
+        && let (Some(base), Some(main)) = (proof.recheck_from(), &proof.paths_from)
         && review::covers(git, &proof.pass.head, sha)
     {
-        from.push(start.clone());
+        again.push(Narrowed {
+            base: base.clone(),
+            main: main.clone(),
+            head: proof.pass.head.clone(),
+        });
     }
-    Some(from)
+    Some(again)
 }
 
-/// 합친 결과 `tip`을 검사할 시작점들: 병합 전 tip(`pre`)과, worker의 검사가 건너뛴 명령을 다시 볼 곳(`again`).
-/// 앞선 시작점의 검사가 뒤의 것을 모두 담으면 앞선 것 하나만 남긴다.
-fn starts<'a>(
-    git: &GitCli,
-    pre: Option<&'a Sha>,
-    again: impl Iterator<Item = &'a Sha>,
-    tip: &Sha,
-) -> Vec<Sha> {
-    let names = |from: &Sha, to: &Sha| git.diff_names(from.as_str(), to.as_str()).yes();
-    // `later` 뒤에 바뀐 파일이 두 시작점에서 같고 검사 설정도 같으면, 같은 파일을 같은 기준으로 본다
-    let holds = |early: &Sha, later: &Sha| {
-        let same = || {
-            let (between, after) = (names(early, later)?, names(later, tip)?);
-            let settings = [layout::lint_json(), layout::config_toml()];
-            let moved = |p: &String| settings.contains(&p.as_str()) || after.contains(p);
-            Some(!between.iter().any(moved))
-        };
-        early == later || same().unwrap_or(false)
+/// 이미 들어와 있는 `sha`가 들어오기 전의 기본 브랜치 tip. 병합 커밋 없이(ff) 들어왔으면 worker가 마지막으로 합친 기본 브랜치의 커밋으로 본다.
+fn entered(git: &GitCli, base: &Path, sha: &Sha, again: &[Narrowed]) -> Option<Sha> {
+    let range = format!("{sha}..HEAD");
+    let argv = ["rev-list", "--first-parent", "--parents", &range];
+    let log = git_in(base, &argv, Duration::from_secs(30)).stdout_text();
+    let joined = log.lines().find_map(|line| {
+        let mut commits = line.split(' ').skip(1);
+        let first = commits.next()?;
+        commits
+            .any(|c| c == sha.as_str())
+            .then(|| first.to_string())
+    });
+    let newer = |a: Sha, b: Sha| match git.is_ancestor(a.as_str(), b.as_str()).yes() {
+        Some(true) => b,
+        _ => a,
     };
-    let mut all: Vec<Sha> = pre.into_iter().chain(again).cloned().collect();
-    let mut i = 0;
-    while i < all.len() {
-        match (0..all.len()).any(|j| j != i && holds(&all[j], &all[i])) {
-            true => drop(all.remove(i)),
-            false => i += 1,
-        }
-    }
-    all
+    let main = again.iter().map(|pass| pass.main.clone()).reduce(newer);
+    joined.and_then(|first| Sha::new(first).ok()).or(main)
 }
 
 /// 보고 뒤에 남은 통과가 병합할 바로 그 변경의 것인가: head·base·설정 지문·시험 레벨이 모두 같고 검사한 폴더가 깨끗했다.
@@ -661,13 +666,13 @@ fn blame_earlier(from: &Sha, tail: &str) -> String {
     )
 }
 
-/// `base`에서 `from`의 시작점마다 `fullops lint --from <시작점>`을 돌린다(M-07). 하나라도 실패하면 거기서 멈추고 출력의 끝 몇 줄을 돌려준다.
+/// `base`에서 `fullops lint --from <시작점>`을 돌린다(M-07). 실패하면 출력의 끝 몇 줄을 돌려준다.
 /// 같은 체크아웃의 다른 lint 때문에 시작하지 못한 것은 검사의 실패가 아니다: 그것이 끝나기를 기다려 다시 돌린다.
 /// `seat`는 부르기 전에 얻은 대기열의 자리다. 있으면 그 lint는 줄을 서지 않는다: 부른 쪽을 기다리지 않고, 기다린 시간이 아래 제한에 들지 않는다.
 fn run_lint(
     ctx: &Ctx,
     base: &Path,
-    from: &[Sha],
+    check: &Check,
     env: &[(&str, &str)],
     seat: Option<&fullops_store::queue::Place>,
 ) -> Result<(), String> {
@@ -682,20 +687,18 @@ fn run_lint(
             .is_some_and(|r| super::lint::busy(r, seat.is_some()))
     };
     let mut told = false;
-    for from in from {
-        while busy() || !lint_once(base, from, env, seat)? {
-            if stopped() {
-                return Err(super::lint::BUSY.into());
-            }
-            if !told {
-                told = true;
-                ctx.note(&format!(
-                    "병합의 검사가 기다립니다: {}에서 다른 `fullops lint`가 돌거나 차례를 기다리는 중입니다. 그것이 끝나면 스스로 시작합니다.",
-                    path_text(base)
-                ));
-            }
-            std::thread::sleep(Duration::from_secs(1));
+    while busy() || !lint_once(base, check, env, seat)? {
+        if stopped() {
+            return Err(super::lint::BUSY.into());
         }
+        if !told {
+            told = true;
+            ctx.note(&format!(
+                "병합의 검사가 기다립니다: {}에서 다른 `fullops lint`가 돌거나 차례를 기다리는 중입니다. 그것이 끝나면 스스로 시작합니다.",
+                path_text(base)
+            ));
+        }
+        std::thread::sleep(Duration::from_secs(1));
     }
     Ok(())
 }
@@ -703,7 +706,7 @@ fn run_lint(
 /// 한 번 돌린다. 다른 lint 때문에 시작하지 못했으면 `false`다.
 fn lint_once(
     base: &Path,
-    from: &Sha,
+    check: &Check,
     env: &[(&str, &str)],
     seat: Option<&fullops_store::queue::Place>,
 ) -> Result<bool, String> {
@@ -716,12 +719,14 @@ fn lint_once(
         let _ = std::fs::remove_file(repo.lint_dir().join("result.json"));
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let argv = [
+    let mut argv = vec![
         exe.to_string_lossy().into_owned(),
         "lint".into(),
         "--from".into(),
-        from.to_string(),
+        check.from.to_string(),
     ];
+    let again = check.again.iter();
+    argv.extend(again.flat_map(|pass| ["--recheck".into(), pass.to_string()]));
     let out = fullops_ext::run(&argv, base, Duration::from_secs(3600), &env, None);
     if out.ok() {
         return Ok(true);
@@ -733,7 +738,28 @@ fn lint_once(
     }
     let mut tail: Vec<&str> = text.lines().rev().take(5).collect();
     tail.reverse();
-    Err(tail.join(" / "))
+    let tail = tail.join(" / ");
+    Err(match lint_result(base).and_then(|r| skipped_failure(&r)) {
+        Some(note) => format!("{note} {tail}"),
+        None => tail,
+    })
+}
+
+/// worker가 건너뛰어 병합이 돌린 명령이 실패했으면 붙일 글. 과제와 무관하게 기본 브랜치에서도 실패하는 것일 수 있다.
+fn skipped_failure(result: &fullops_core::model::LintResult) -> Option<String> {
+    use fullops_core::model::LintStatus::{Passed, Skipped};
+    let bad = result
+        .commands
+        .iter()
+        .filter(|c| result.rechecked.contains(&c.name) && !matches!(c.status, Passed | Skipped));
+    let bad: Vec<_> = bad.collect();
+    let names: Vec<&str> = bad.iter().map(|c| c.name.as_str()).collect();
+    let runs = bad.iter().map(|c| match c.cwd.as_str() {
+        "." | "" => format!("`{}`", c.run.join(" ")),
+        cwd => format!("`{}`({cwd}에서)", c.run.join(" ")),
+    });
+    let runs: Vec<String> = runs.collect();
+    (!bad.is_empty()).then(|| msg::skipped_failed(&names.join(", "), &runs.join(", ")))
 }
 
 /// 병합 뒤 lint의 실패가 실행 환경뿐인가(LINT-ENV): 오류는 없고 시작하지 못한 명령만 있다. 기본 워크트리의 `lint/result.json`을 읽는다.
@@ -1534,7 +1560,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let mut map = Vec::new();
     // 검사한 기록이 없는 앞선 커밋이 있으면 검사를 시작할 통합 기준 ref
     let mut behind = None;
-    // worker의 검사가 건너뛴 명령을 다시 볼 시작점
+    // worker가 좁혀서 건너뛴 명령이 있는 통과
     let mut again = Vec::new();
     // 검사 대기열의 자리
     let mut seat = None;
@@ -1545,7 +1571,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         // 원격이 없으면 건너뛴 검사를 마치기 전에 끊긴 병합도 이렇게 보인다: 그 검사는 마저 한다
         if config.remote.is_none() && accept_lint.is_none() {
             again = skipped(&git, &state, &worktrees, &completion, &sha, &sha)
-                .ok_or_else(|| refused("M-05", "", &[k, sha.short(7)]))?;
+                .ok_or_else(|| refused("M-05", "", &[k, sha.short(7), &config.base]))?;
         }
     } else if !recorded {
         // M-04. 날것 git merge로 먼저 들어온 SHA는 통합 기준 ref에서 갈라진 곳부터 본다
@@ -1577,8 +1603,8 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             Gated::Pass {
                 body: lines,
                 map: m,
-                again: from,
-            } => (body, map, again) = (lines, m, from),
+                again: passes,
+            } => (body, map, again) = (lines, m, passes),
             Gated::Wait => {
                 drop(landing_guard);
                 if let Some((text, json)) = gathered(ctx, &git)? {
@@ -1620,10 +1646,19 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                 Some(_) => git.rev_parse(&upstream).yes(),
                 None => behind.clone(),
             };
-            let reused = !ours && from.is_none() && group::records_only(&git, &sha, &joined);
-            let pre = (!reused).then(|| from.as_ref().unwrap_or(&before));
-            let range = (&starts(&git, pre, again.iter(), &joined)[..], &joined);
-            let seat = lint_line::for_merge(ctx, &git, range, vec![key.to_string()], &|| false)?;
+            let reused = !ours
+                && from.is_none()
+                && again.is_empty()
+                && group::records_only(&git, &sha, &joined);
+            if reused {
+                return Ok(None);
+            }
+            let check = Check {
+                from: from.unwrap_or_else(|| before.clone()),
+                again: again.clone(),
+            };
+            let who = vec![key.to_string()];
+            let seat = lint_line::for_merge(ctx, &git, (&check, &joined), who, &|| false)?;
             if known(base.rev_parse("HEAD"), "기본 브랜치 tip")? != before {
                 return Err(CliError::External(
                     "차례를 기다리는 동안 기본 브랜치가 움직였습니다. 다시 실행합니다.".into(),
@@ -1687,13 +1722,22 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             || behind.is_some()
             || (tree("HEAD") != tree(sha.as_str()) && !records_only())
     });
-    let from = starts(&git, pre.as_ref(), again.iter(), &head);
-    if !from.is_empty() {
+    // worker가 건너뛴 명령이 있으면 트리가 같아도 돌린다
+    let from = pre.or_else(|| match (again.is_empty(), merged) {
+        (true, _) => None,
+        (false, false) => Some(before.clone()),
+        (false, true) => entered(&git, &base_wt, &sha, &again),
+    });
+    if let Some(from) = from {
+        let check = Check {
+            from,
+            again: again.clone(),
+        };
         if seat.is_none() {
             let who = vec![key.to_string()];
-            seat = lint_line::for_merge(ctx, &git, (&from, &head), who, &|| false)?;
+            seat = lint_line::for_merge(ctx, &git, (&check, &head), who, &|| false)?;
         }
-        let ran = run_lint(ctx, &base_wt, &from, &[], seat.as_ref());
+        let ran = run_lint(ctx, &base_wt, &check, &[], seat.as_ref());
         drop(seat);
         if let Err(tail) = ran {
             let tail = match &behind {

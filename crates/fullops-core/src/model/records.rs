@@ -116,7 +116,7 @@ pub struct LintProof {
 }
 
 impl LintProof {
-    /// 좁혀서 건너뛴 명령이 있으면 이 통과의 시작점. 병합은 합친 결과를 여기부터 다시 검사한다.
+    /// 좁혀서 건너뛴 명령이 있으면 이 통과의 시작점. 병합은 그 명령을 합친 결과에서 돌린다.
     pub fn recheck_from(&self) -> Option<&Sha> {
         (self.paths_from.is_some() && !self.whole).then_some(&self.pass.base)
     }
@@ -139,6 +139,9 @@ pub struct LintResult {
     pub warnings: u32,
     pub unrunnable: u32,
     pub passed: bool,
+    /// 이 범위에서는 돌지 않을 것인데 worker가 건너뛰어 돌린 명령의 이름(`lint --recheck`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rechecked: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

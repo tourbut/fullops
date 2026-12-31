@@ -17,9 +17,9 @@ pub(super) struct Member {
     pub sha: Sha,
     /// 두 커밋만으로 정해지는 판정이라 병합할 때 다시 셈하지 않는다.
     pub need: Need,
-    /// worker의 검사가 건너뛴 명령을 다시 보려고 이 검사가 함께 시작한 곳.
+    /// worker가 좁혀서 건너뛴 명령이 있는 통과. 그 명령을 이 검사가 함께 돌린다.
     #[serde(default)]
-    pub again: Vec<Sha>,
+    pub again: Vec<Narrowed>,
 }
 
 /// `<공용 폴더>/ahead.json`: 미리 검사한 통합 후보.
@@ -45,7 +45,7 @@ pub(super) struct Ahead {
 impl Ahead {
     /// 같은 기본 브랜치에 같은 과제를 합친 것인가.
     fn same(&self, other: &Self) -> bool {
-        let of = |a: &Self| -> Vec<(TaskKey, Sha, Vec<Sha>)> {
+        let of = |a: &Self| -> Vec<(TaskKey, Sha, Vec<Narrowed>)> {
             let members = a.members.iter();
             let one = |m: &Member| (m.key.clone(), m.sha.clone(), m.again.clone());
             members.map(one).collect()
@@ -59,7 +59,7 @@ impl Ahead {
     pub fn rechecked(&self, item: &group::Item) -> bool {
         let of = |m: &&Member| m.key == item.key;
         let seen = self.members.iter().find(of).map_or(&[][..], |m| &m.again);
-        item.again.iter().all(|from| seen.contains(from))
+        item.again.iter().all(|pass| seen.contains(pass))
     }
 
     /// 바로 이 과제들의 이 커밋인가. 부른 차례는 달라도 된다.

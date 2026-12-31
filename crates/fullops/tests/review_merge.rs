@@ -262,6 +262,7 @@ impl World {
             warnings: 0,
             unrunnable: 0,
             passed: true,
+            rechecked: Vec::new(),
         };
         let dev = fullops_store::discover(&self.dev()).unwrap().unwrap();
         fullops_store::write_json(&dev.lint_dir().join("result.json"), &result).unwrap();
@@ -4890,6 +4891,185 @@ fn a_check_added_to_the_base_branch_later_still_runs() {
     expect(&w.cli(&["merge", "A-1"]), 2, &["FullOps[M-07]"]);
     assert_eq!(w.tip(), tip);
     assert!(!w.contains(sha.as_str(), "main"));
+}
+
+// 건너뛴 검사는 지금 기본 브랜치의 기준으로 돈다: 과제와 무관하게 들어온 것이 과제를 막지 않는다
+
+/// 병합을 부르는 모양: 하나씩, 묶음, 미리 검사한 뒤.
+const WAYS: [&str; 3] = ["one", "group", "ahead"];
+
+impl World {
+    /// 묶음이면 문서 과제 `docs`와 함께 병합한다.
+    fn merge_by(&mut self, way: &str, docs: &str) -> fullops_testkit::Run {
+        match way {
+            "group" => {
+                self.task(docs, &[(&format!("docs/{docs}.md"), 3)]);
+                self.cli(&["merge", "A-1", docs])
+            }
+            "ahead" => {
+                expect(&self.cli(&["merge", "--ahead"]), 0, &[]);
+                self.cli(&["merge", "A-1"])
+            }
+            _ => self.cli(&["merge", "A-1"]),
+        }
+    }
+
+    /// 기본 브랜치가 검사 명령의 이름과 파일을 함께 바꾼다.
+    fn rename_check(&self) {
+        self.git("lead", &["mv", "tools/check.py", "tools/check2.py"]);
+        let lint = python_check(Some("web/**")).replace("tools/check.py", "tools/check2.py");
+        let lint = lint.replace(r#""name":"check""#, r#""name":"web""#);
+        assert!(lint.contains(r#""web""#) && lint.contains("check2"));
+        self.commit("lead", ".fullops/config/lint.json", &lint);
+    }
+
+    fn push_main(&self) {
+        self.git("lead", &["push", "-q", "origin", "main"]);
+    }
+}
+
+/// worker가 검사한 뒤 기본 브랜치에서 검사 명령의 이름이 바뀌었다: 바뀐 명령으로 본다. 멀쩡하면 들어가고 깨졌으면 막힌다.
+#[test]
+fn a_skipped_check_renamed_on_the_base_branch_runs_under_its_new_name() {
+    for way in WAYS {
+        for clash in [false, true] {
+            let mut w = World::new();
+            let log = w.web_check(clash);
+            let sha = w.split(Row::Same);
+            w.rename_check();
+            w.push_main();
+            let ran = count(&log);
+            let code = if clash { 2 } else { 0 };
+            expect(&w.merge_by(way, "D-1"), code, &[]);
+            assert!(count(&log) > ran, "{way} {clash}");
+            assert_eq!(w.online(&sha), !clash, "{way} {clash}");
+            assert_eq!(w.contains(sha.as_str(), "main"), !clash, "{way} {clash}");
+        }
+    }
+}
+
+/// 기본 브랜치에 받아들인 규칙 위반이 있어도, 그 뒤의 과제가 그것 때문에 막히지 않는다.
+#[test]
+fn an_error_accepted_on_the_base_branch_never_blocks_a_skipped_check() {
+    for way in WAYS {
+        let mut w = World::new();
+        let log = w.web_check(false);
+        let mut lint: Value = serde_json::from_str(&python_check(Some("web/**"))).unwrap();
+        lint["rules"] = json!([{ "code": "X-001", "description": "금지", "pattern": "FORBIDDEN",
+            "file_extensions": [".py"], "severity": "ERROR", "suggestion": "지운다", "enabled": true }]);
+        base_lint(&w, &lint.to_string());
+        let sha = w.split(Row::Same);
+        w.commit("lead", "src/old.py", "x = 'FORBIDDEN'\n");
+        w.push_main();
+        let ran = count(&log);
+        expect(&w.merge_by(way, "D-1"), 0, &[]);
+        assert!(count(&log) > ran && w.online(&sha), "{way}");
+    }
+}
+
+/// 앞 회차가 건너뛴 검사는 뒤 회차가 넓게 통과한 뒤에도 본다. 그 때문에 옛 설정으로 막지는 않는다.
+#[test]
+fn an_earlier_round_is_rechecked_by_the_current_settings() {
+    for clash in [false, true] {
+        let mut w = World::new();
+        let log = w.web_check(clash);
+        w.split(Row::Same);
+        w.rename_check();
+        w.push_main();
+        w.git("dev", &["merge", "-q", "--no-edit", "main"]);
+        let pass = w.lint_dev(&[]);
+        assert!(pass.get("paths_from").is_none(), "{pass}");
+        let sha = Sha::new(pass["head"].as_str().unwrap()).unwrap();
+        w.report("A-1", &sha);
+        // 다시 연 과제의 앞 보고는 통합 대기에서 빠지고, 앞 배정의 기록은 남는다
+        w.edit(|s| {
+            let last = s.completions.pop().unwrap();
+            s.completions.retain(|c| c.key != last.key);
+            s.completions.push(last);
+        });
+        let ran = count(&log);
+        expect(&w.cli(&["merge", "A-1"]), if clash { 2 } else { 0 }, &[]);
+        assert_eq!(count(&log), ran + 1);
+        assert_eq!(w.online(&sha), !clash);
+    }
+}
+
+/// 건너뛴 검사가 기본 브랜치에서도 깨져 있는 동안은 막고, 어디를 볼지 알린다. 고치면 다시 배정하지 않아도 들어간다.
+/// `stale`은 미리 한 검사의 실패 기록이 남은 채 다시 병합하는 것이다.
+#[test]
+fn a_check_broken_on_the_base_branch_blocks_only_until_it_is_fixed() {
+    for way in ["one", "group", "ahead", "stale"] {
+        let mut w = World::new();
+        w.web_check(false);
+        let sha = w.split(Row::Same);
+        let good = w.git("lead", &["show", "HEAD:tools/check.py"]);
+        w.commit("lead", "tools/check.py", "raise SystemExit(1)\n");
+        w.push_main();
+        let tip = w.tip();
+        let first = if way == "stale" { "ahead" } else { way };
+        let run = w.merge_by(first, "D-1");
+        let command = format!("`{PYTHON} tools/check.py`");
+        let told = ["M-07", "돌린 검사 check가", &command, "다시 배정하지 않고"];
+        expect(&run, 2, &told);
+        assert!(
+            !w.contains(sha.as_str(), "main") && !w.online(&sha),
+            "{way}"
+        );
+        assert!(way == "group" || w.tip() == tip, "{way}");
+        w.commit("lead", "tools/check.py", &good);
+        w.push_main();
+        let again = if way == "stale" { "one" } else { way };
+        expect(&w.merge_by(again, "D-2"), 0, &[]);
+        assert!(w.online(&sha), "{way}");
+    }
+}
+
+/// 원격이 없는 레포에서 건너뛴 검사 전에 끊긴 병합도, 들어오기 전의 기본 브랜치를 기준으로 마저 검사한다.
+#[test]
+fn a_merge_cut_off_without_a_remote_uses_the_settings_before_it() {
+    for clash in [false, true] {
+        let mut w = World::new();
+        let path = w.lead().join(".fullops/fullops.toml");
+        let toml = std::fs::read_to_string(&path).unwrap();
+        let toml = toml.replace("remote = \"origin\"\n", "");
+        w.commit("lead", ".fullops/fullops.toml", &toml);
+        let log = w.web_check(clash);
+        let sha = w.split(Row::Same);
+        w.rename_check();
+        w.git("lead", &["merge", "-q", "--no-edit", sha.as_str()]);
+        let ran = count(&log);
+        expect(&w.cli(&["merge", "A-1"]), if clash { 2 } else { 0 }, &[]);
+        assert_eq!(count(&log), ran + 1);
+    }
+}
+
+/// M-05의 안내대로 하면 풀린다. 로컬 기본 브랜치를 push하지 않았으면 `--from`을 준 lint다.
+#[test]
+fn the_way_out_of_an_unreadable_record_works() {
+    for row in [Row::Same, Row::Unpushed] {
+        let mut w = World::new();
+        w.web_check(false);
+        let sha = w.split(row);
+        let dev = fullops_store::discover(&w.dev()).unwrap().unwrap();
+        std::fs::remove_file(dev.lint_dir().join("pass.json")).unwrap();
+        w.edit(|s| {
+            let reported = s.dispatches.iter_mut().filter_map(|d| d.reported.as_mut());
+            let extra = reported.map(|r| &mut r.extra);
+            extra.for_each(|extra| drop(extra.remove("recheck_from")));
+        });
+        let told = [
+            "FullOps[M-05]",
+            "`fullops lint`",
+            "`fullops lint --from main`",
+        ];
+        expect(&w.cli(&["merge", "A-1"]), 2, &told);
+        match row {
+            Row::Unpushed => w.lint_dev(&["--from", "main"]),
+            _ => w.lint_dev(&[]),
+        };
+        expect(&w.cli(&["merge", "A-1"]), 0, &[]);
+        assert!(w.online(&sha), "{row:?}");
+    }
 }
 
 // 같은 체크아웃의 다른 lint와 엇갈려도 과제를 탓하지 않는다

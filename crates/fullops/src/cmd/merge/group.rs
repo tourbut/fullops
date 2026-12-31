@@ -41,8 +41,8 @@ pub(super) struct Item {
     pub sha: Sha,
     pub completion: Completion,
     pub body: Vec<String>,
-    /// worker의 검사가 건너뛴 명령을 다시 볼 시작점. 있으면 그 lint 결과를 그대로 쓰지 않는다.
-    pub again: Vec<Sha>,
+    /// worker가 좁혀서 건너뛴 명령이 있는 통과. 있으면 그 lint 결과를 그대로 쓰지 않는다.
+    pub again: Vec<Narrowed>,
 }
 
 /// 묶음 병합의 결과와 다음 할 일.
@@ -589,6 +589,17 @@ fn full(ctx: &Ctx, keys: &[TaskKey], opts: &Options, seen: &Seen) -> Result<Outc
     })
 }
 
+/// 함께 검사하는 과제들의 통과. 같은 앞 과제를 담았으면 겹친다.
+fn union<'a>(all: impl Iterator<Item = &'a Vec<Narrowed>>) -> Vec<Narrowed> {
+    let mut out: Vec<Narrowed> = Vec::new();
+    for pass in all.flatten() {
+        if !out.contains(pass) {
+            out.push(pass.clone());
+        }
+    }
+    out
+}
+
 fn moved() -> CliError {
     CliError::External(
         "검사하는 동안 기본 브랜치가 움직여 통합 후보와 충돌했습니다. 다시 실행합니다.".into(),
@@ -647,9 +658,11 @@ impl Group<'_> {
         tip: Sha,
     ) -> Result<(Sha, Vec<usize>), CliError> {
         let who = which.iter().map(|&i| items[i].key.to_string()).collect();
-        let again = which.iter().flat_map(|&i| &items[i].again);
-        let range = starts(self.git, Some(from.unwrap_or(start)), again, &tip);
-        let tail = match self.lint(&range, &tip, who)? {
+        let check = Check {
+            from: from.unwrap_or(start).clone(),
+            again: union(which.iter().map(|&i| &items[i].again)),
+        };
+        let tail = match self.lint(&check, &tip, who)? {
             Lint::Passed => return Ok((tip, which)),
             Lint::Env(tail) => {
                 self.env = Some(tail);
@@ -681,15 +694,15 @@ impl Group<'_> {
     }
 
     /// 통합 후보 하나를 검사한다. 통합 워크트리에서 실패했는데 그곳이 맞는 자리인지 모르면 기본 워크트리에서 한 번 더 가린다.
-    fn lint(&mut self, from: &[Sha], tip: &Sha, who: Vec<String>) -> Result<Lint, CliError> {
+    fn lint(&mut self, check: &Check, tip: &Sha, who: Vec<String>) -> Result<Lint, CliError> {
         let mut bench = bench(self.ctx, self.git, tip);
         if !self.keep {
             self.guard = None;
         }
-        let sit = |who| lint_line::for_merge(self.ctx, self.git, (from, tip), who, &|| false);
+        let sit = |who| lint_line::for_merge(self.ctx, self.git, (check, tip), who, &|| false);
         let mut seat = sit(who.clone())?;
         if bench.fit != Some(false) {
-            match bench.lint(self.ctx, from, &[], seat.as_ref()) {
+            match bench.lint(self.ctx, check, &[], seat.as_ref()) {
                 Tried::Passed => return Ok(Lint::Passed),
                 Tried::Failed(tail) => return Ok(Lint::Failed(tail)),
                 Tried::Unsure => {}
@@ -730,7 +743,7 @@ impl Group<'_> {
                 out.stderr_text().trim()
             )));
         }
-        let ran = run_lint(self.ctx, root, from, &[], seat.as_ref());
+        let ran = run_lint(self.ctx, root, check, &[], seat.as_ref());
         drop(seat);
         let env = ran.is_err() && env_only(root);
         if !come_back(repo)? {
@@ -885,11 +898,13 @@ pub(super) fn check(
         return None;
     }
     let who = next.members.iter().map(|m| m.key.to_string()).collect();
-    let again = next.members.iter().flat_map(|m| &m.again);
-    let from = &starts(git, Some(from), again, tip)[..];
-    let seat = lint_line::for_merge(ctx, git, (from, tip), who, &|| stop.exists()).ok()?;
+    let check = Check {
+        from: from.clone(),
+        again: union(next.members.iter().map(|m| &m.again)),
+    };
+    let seat = lint_line::for_merge(ctx, git, (&check, tip), who, &|| stop.exists()).ok()?;
     let (name, stop) = ahead::stop_env(stop);
-    match bench.lint(ctx, from, &[(name, &stop)], seat.as_ref()) {
+    match bench.lint(ctx, &check, &[(name, &stop)], seat.as_ref()) {
         Tried::Passed => Some(true),
         Tried::Failed(_) => Some(false),
         Tried::Unsure => None,
@@ -901,12 +916,12 @@ impl Bench {
     fn lint(
         &mut self,
         ctx: &Ctx,
-        from: &[Sha],
+        check: &Check,
         env: &[(&str, &str)],
         seat: Option<&fullops_store::queue::Place>,
     ) -> Tried {
         let path = PathBuf::from(&self.path);
-        let ran = run_lint(ctx, &path, from, env, seat);
+        let ran = run_lint(ctx, &path, check, env, seat);
         let result = lint_result(&path);
         let told = result.is_some();
         let commands = result.map_or_else(Vec::new, |r| r.commands);

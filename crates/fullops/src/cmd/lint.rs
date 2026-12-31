@@ -1,7 +1,7 @@
 //! `fullops lint`: lint 실행과 통과 기록(설계 8.11절).
 
 pub(super) mod line;
-mod scope;
+pub(super) mod scope;
 mod stages;
 
 use crate::assets;
@@ -143,10 +143,12 @@ struct Options {
     from: Option<String>,
     raise: Option<TestLevel>,
     out: Option<PathBuf>,
+    /// worker가 건너뛴 명령을 함께 돌린다(병합만 준다). 돌릴 명령이 늘기만 한다.
+    recheck: Vec<scope::Narrowed>,
 }
 
 pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
-    let (mut from, mut raise, mut out) = (None, None, None);
+    let (mut from, mut raise, mut out, mut recheck) = (None, None, None, Vec::new());
     while let Some(arg) = args.next()? {
         match arg {
             Long("from") => from = Some(args.value()?.string()?),
@@ -159,6 +161,15 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                 })?);
             }
             Long("out") => out = Some(PathBuf::from(args.value()?)),
+            Long("recheck") => {
+                let text = args.value()?.string()?;
+                let pass = scope::Narrowed::parse(&text);
+                recheck.push(pass.ok_or_else(|| {
+                    CliError::Usage(format!(
+                        "--recheck는 `<커밋>..<커밋>..<커밋>`입니다: {text}"
+                    ))
+                })?);
+            }
             // 검사하지 않는다: 기다리는 검사를 앞에 세운다
             Long("first") => {
                 let key = args.value()?.string()?;
@@ -173,7 +184,12 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             other => return Err(other.unexpected().into()),
         }
     }
-    let options = Options { from, raise, out };
+    let options = Options {
+        from,
+        raise,
+        out,
+        recheck,
+    };
     let mut seat = None;
     // 차례를 기다리는 동안 커밋이나 작업 폴더가 바뀌었으면 자리를 쥔 채 처음부터 다시 셈한다
     loop {
@@ -186,7 +202,12 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
 /// 한 번의 검사. 기다리는 동안 검사할 글이 바뀌었으면 `None`이다.
 fn check(
     ctx: &Ctx,
-    Options { from, raise, out }: &Options,
+    Options {
+        from,
+        raise,
+        out,
+        recheck,
+    }: &Options,
     seat: &mut Option<fullops_store::queue::Place>,
 ) -> Result<Option<u8>, CliError> {
     let repo = ctx.repo()?;
@@ -410,9 +431,8 @@ fn check(
         .then(|| scope::merged_from(repo, &git, ctx.config().ok()?, &mb, &head))
         .flatten()
         .and_then(|from| {
-            let items = git.name_status(from.as_str(), head.as_str()).yes()?;
-            let both = |i: fullops_ext::NameStatus| i.old_path.into_iter().chain([i.path]);
-            Some((from, items.into_iter().flat_map(both).collect::<Vec<_>>()))
+            let names = scope::changed(&git, &from, &head)?;
+            Some((from, names))
         });
     let paths_from = own.as_ref().map(|(from, _)| from.clone());
     let wide = changed.clone();
@@ -422,11 +442,18 @@ fn check(
         let runs = |names| rules::skip_reason(command, level, names, code_changed).is_none();
         runs(&changed) == runs(&wide)
     });
+    let again = scope::recheck(&git, recheck, &config.commands);
+    let mut rechecked = Vec::new();
     let mut results: Vec<Option<LintCommandResult>> = config
         .commands
         .iter()
-        .map(|command| {
-            rules::skip_reason(command, level, &changed, code_changed)
+        .zip(again)
+        .map(|(command, again)| {
+            let skip = rules::skip_reason(command, level, &changed, code_changed);
+            if again && skip.is_some() {
+                rechecked.push(command.name.clone());
+            }
+            skip.filter(|_| !again)
                 .map(|reason| match &paths_from {
                     Some(from) if reason == msg::SKIP_PATHS => {
                         format!("{reason}(합친 기본 브랜치 {} 뒤의 변경)", from.short(12))
@@ -521,6 +548,7 @@ fn check(
         warnings,
         unrunnable,
         passed: errors == 0 && unrunnable == 0,
+        rechecked,
     };
     crate::usage::lint(
         repo,
