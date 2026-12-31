@@ -8,7 +8,7 @@
 
 1. 인박스는 `fullops task new --role <역할> --key <KEY> --goal "<한 줄 목표>" [--base <ref>]`로만 만든다. 파일을 직접 만들거나 과제 이름으로 된 지시서 파일을 만들지 않는다(hook이 거부한다). 먼저 `fullops route <KEY> --request "<요청>"`로 분류가 있어야 한다.
 2. 그 역할의 인박스가 사용 중이면 새 과제는 `PLANS.md`의 과제 표에 행으로 둔다: `fullops plan add <KEY> --role <역할> --goal "<목표>" --source "<지시와 날짜>" [--after <선행 KEY>,…] [--status "<상태>"]`. 상태 기본값은 `대기`다. 사람을 기다리는 행은 상태를 `대기(사람: <무엇>)`으로 적는다. 사람이 할 절차가 여러 단계면 [human-steps.md](human-steps.md)의 마법사 스크립트로 넘기고 행에 그 경로를 적는다. 그 행은 준비된 행에서 빠지고 뒤 행을 막지 않는다.
-3. 이미 끝난 같은 키의 수정은 `fullops task reopen --role <역할> --key <같은 KEY> --goal "<수정 목표>"`로 연다. 차수가 하나 오르고 이전 보고는 `.fullops/tasks/<KEY>/`에 그대로 남는다. 수정 차수가 예산을 넘으면 명령이 알리고, 그때는 사용자에게 올린다. 예외: 과제 선택 권한(`fullops rsi observe`의 `autonomy`가 `agent`)이 켜진 RSI 과제는 올리지 않고 `fullops rsi set <ID> --status rejected --note "<왜>"`로 닫는다. r2부터는 인박스에 지난 수정들이 공유한 전제와 그 전제를 확인한 결과를 적는다(`.fullops/guide/rules/common/testing.md`의 "진단").
+3. 이미 끝난 같은 키의 수정은 `fullops task reopen --role <역할> --key <같은 KEY> --goal "<수정 목표>"`로 연다. 차수가 하나 오르고 이전 보고는 `.fullops/tasks/<KEY>/`에 그대로 남는다. 수정 차수가 예산(2번)을 넘으면 그 과제의 결정을 열어 사용자에게 물어야 열린다(`fullops decision add --key <KEY> …`). 한 번이면 되고 답은 기다리지 않는다. 예외: 과제 선택 권한(`fullops rsi observe`의 `autonomy`가 `agent`)이 켜진 RSI 과제는 올리지 않고 `fullops rsi set <ID> --status rejected --note "<왜>"`로 닫는다. r2부터는 인박스에 지난 수정들이 공유한 전제와 그 전제를 확인한 결과를 적는다(`.fullops/guide/rules/common/testing.md`의 "진단").
 4. 끝난 과제의 지시서와 완료 보고 전문은 `.fullops/tasks/<KEY>/<역할>.r<차수>.md`에 남는다. 그 과제의 분류 기록(`route.json`), 요청 원문(`request.md`), 리뷰(`reviews/`), QA 보고서(`qa/`)도 같은 폴더에 모인다.
 
 ## 작성과 전달

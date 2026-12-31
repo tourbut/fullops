@@ -7015,3 +7015,114 @@ fn a_question_reopens_a_dispatch_settled_by_an_escalation() {
     assert_eq!(st["dispatches"][0]["settled"]["how"], "escalated", "{st}");
     assert!(st["dispatches"][1]["settled"].is_null(), "{st}");
 }
+
+/// A-1을 `task new`까지 만들고, `rounds`번 재오픈해 끝낸 자리. 돌려준 함수는 다음 재오픈을 부른다.
+fn reworked(d: &mut Driver, rounds: u32) -> impl Fn(&Driver) -> Run + use<> {
+    steps(
+        d,
+        "[[step]]\nact = \"lead_routes\"\nkey = \"A-1\"\nrole = \"dev\"\n\
+         [[step]]\nact = \"lead_writes_task\"\nkey = \"A-1\"\nrole = \"dev\"\nexpect = { verdict = \"pass\" }\n",
+    );
+    // 끝난 차수의 인박스는 완료 기록이 된다
+    let reopen = |d: &Driver| {
+        let lead = d.sb.path("lead");
+        let logs = lead.join(".fullops/tasks/A-1");
+        std::fs::create_dir_all(&logs).unwrap();
+        let inbox = lead.join(".fullops/inbox/to_dev.md");
+        if inbox.exists() {
+            let round = std::fs::read_dir(&logs).unwrap().flatten();
+            let round = round.filter(|e| e.file_name().to_string_lossy().starts_with("dev.r"));
+            std::fs::rename(&inbox, logs.join(format!("dev.r{}.md", round.count()))).unwrap();
+        }
+        let args = [
+            "task", "reopen", "--role", "dev", "--key", "A-1", "--goal", "수정",
+        ];
+        d.sb.cli(&lead, &args)
+    };
+    for _ in 0..rounds {
+        let run = reopen(d);
+        assert_eq!(run.code, Some(0), "{}{}", run.stdout, run.stderr);
+    }
+    reopen
+}
+
+fn edit_state(sb: &Sandbox, edit: impl Fn(&mut Value)) {
+    let mut st = state(sb);
+    edit(&mut st);
+    let path = sb.path("lead").join(".git/fullops/state.json");
+    std::fs::write(path, st.to_string()).unwrap();
+}
+
+fn ask(sb: &Sandbox, key: &str) {
+    let args = [
+        "decision",
+        "add",
+        "--key",
+        key,
+        "--question",
+        "거절이 되풀이된다. 어떻게 할까?",
+    ];
+    let run = sb.cli(&sb.path("lead"), &args);
+    assert_eq!(run.code, Some(0), "{}{}", run.stdout, run.stderr);
+}
+
+/// 예산(2번) 안의 재작업은 그대로 열린다. 넘으면 재작업이 시작된 뒤에 연 그 과제의 결정이 있어야 하고, 거절은 아무것도 바꾸지 않는다.
+#[test]
+fn reopen_over_the_budget_is_refused_without_a_decision() {
+    let mut d = Driver::new(&Setup::default());
+    // 재작업 전에 연 결정과 다른 과제의 결정은 세지 않는다
+    ask(&d.sb, "A-1");
+    edit_state(&d.sb, |st| st["decisions"][0]["asked_at"] = json!(10));
+    let reopen = reworked(&mut d, 2);
+    ask(&d.sb, "B-1");
+    let (before, tip) = (state(&d.sb)["tasks"].clone(), head(&d.sb, "lead"));
+    let run = reopen(&d);
+    assert_eq!(run.code, Some(2), "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stderr.contains("FullOps[reopen]")
+            && run.stderr.contains("`fullops decision add --key A-1 "),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(state(&d.sb)["tasks"], before);
+    assert_eq!(head(&d.sb, "lead"), tip);
+    assert!(!d.sb.path("lead").join(".fullops/inbox/to_dev.md").exists());
+}
+
+/// 결정을 열면 답이 없어도 재오픈과 배정이 되고, 과제마다 한 번이면 된다. 답을 받아 보관된 결정과,
+/// 재작업의 시작 시각이 없는 옛 기록(2.17.2까지)의 결정도 센다.
+#[test]
+fn a_decision_reopens_the_task_for_good() {
+    let mut d = Driver::new(&Setup::default());
+    let reopen = reworked(&mut d, 2);
+    assert_eq!(reopen(&d).code, Some(2));
+    ask(&d.sb, "A-1");
+    for rounds in 3..=4 {
+        let run = reopen(&d);
+        assert_eq!(run.code, Some(0), "{}{}", run.stdout, run.stderr);
+        assert_eq!(state(&d.sb)["tasks"]["A-1"]["rounds"], rounds);
+    }
+    assert_eq!(state(&d.sb)["decisions"][0]["status"], "open");
+    steps(
+        &mut d,
+        "[[step]]\nact = \"lead_dispatches\"\nkey = \"A-1\"\nrole = \"dev\"\npurpose = \"fix\"\nbare = true\nexpect = { verdict = \"pass\" }\n",
+    );
+    // 옛 기록: 시작 시각이 없고, 결정은 이미 답을 받았다
+    edit_state(&d.sb, |st| {
+        st["tasks"]["A-1"]
+            .as_object_mut()
+            .unwrap()
+            .remove("reworked_at");
+        st["decisions"][0]["status"] = json!("answered");
+        st["decisions"][0]["asked_at"] = json!(10);
+    });
+    let run = reopen(&d);
+    assert_eq!(run.code, Some(0), "{}{}", run.stdout, run.stderr);
+    // 오래된 결정은 보관 파일로 옮겨진다
+    let kept = state(&d.sb)["decisions"][0].clone();
+    let archive = d.sb.path("lead").join(".git/fullops/archive.jsonl");
+    std::fs::write(archive, format!("{}\n", json!({ "decision": kept }))).unwrap();
+    edit_state(&d.sb, |st| st["decisions"] = json!([]));
+    let run = reopen(&d);
+    assert_eq!(run.code, Some(0), "{}{}", run.stdout, run.stderr);
+}

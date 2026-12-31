@@ -410,7 +410,7 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 
 처리 표시를 누가 하는지는 `ack_by(state, message_id) -> AckBy`가 `state.json`만 보고 정한다. `merge`: 종류가 `worker_done`이고 `completions[]`에 `id`가 그 메시지 ID인 통합 대기 기록이 있다. `ack`: 그 밖 전부. 깨움 판정은 `orca_wakes(session_handle, coordinator) -> bool`(둘 다 있고 같으면 참)이다.
 
-`TaskCounters` (`tasks[<KEY>]`): `rounds`(정수, `task reopen`마다 1 증가), `budget`(정수, 기본 2), `limit_redispatch`(정수, `dispatch --reason limit`마다 1 증가), `last_tuple`(`ModelTuple` \| null).
+`TaskCounters` (`tasks[<KEY>]`): `rounds`(정수, `task reopen`마다 1 증가), `budget`(정수, 기본 2), `limit_redispatch`(정수, `dispatch --reason limit`마다 1 증가), `last_tuple`(`ModelTuple` \| null), `reworked_at`(시각. 첫 `task reopen` 때 쓴다. 없을 수 있다).
 
 `Snapshot` (`snapshots[]`):
 

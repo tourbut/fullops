@@ -483,6 +483,9 @@ pub struct TaskCounters {
     pub limit_redispatch: u32,
     #[serde(default)]
     pub last_tuple: Option<ModelTuple>,
+    /// 첫 `task reopen`의 시각. 2.17.2까지 재작업을 시작한 과제에는 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reworked_at: Option<i64>,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -501,6 +504,7 @@ impl Default for TaskCounters {
             budget: DEFAULT_BUDGET,
             limit_redispatch: 0,
             last_tuple: None,
+            reworked_at: None,
             extra: Extra::new(),
         }
     }
