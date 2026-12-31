@@ -2,6 +2,7 @@
 
 pub mod files;
 pub mod lock;
+pub mod queue;
 pub mod repo;
 pub mod session;
 pub mod state;

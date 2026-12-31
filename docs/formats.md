@@ -64,6 +64,7 @@
 | | `merges/<작업 ID>.json`(배치·백그라운드 병합의 진행 기록. `seen`은 부를 때 이미 있던 전체 보류와 열린 결정이다), `.log`, `.lock`(도는 동안 잡고 있다. 설계 8.8절) | (`merge`) |
 | | `integration.json`(통합 워크트리에서 이 레포의 검사가 도는가 `fit`과 거기서 통과한 적이 있는 명령 `proven`. 지우면 다시 정한다. 설계 8.8절) | (`merge`) |
 | | `checking.json`(기본 워크트리에서 검사하는 동안의 표시: `root`, `branch`, `at`. 설계 8.8절) | `Parked` |
+| | `lint-queue/`(검사 대기열. `lock`은 목록을 고치는 잠금, 표는 `<seq>-<pid>.json`의 `{"seq","who":[과제 키나 브랜치],"merge","at","started_at","first","passed"}`와 살아 있는 동안 쥐는 `.lock`이다. 잠금이 풀린 표는 죽은 것이라 다음에 보는 쪽이 지운다. 설계 8.11절) | `fullops_store::queue` |
 | | `integration.lock`(통합 워크트리를 쓰는 프로세스 하나), `ahead.json`(미리 검사한 통합 후보. 지우면 병합할 때 검사한다. 설계 8.8절), `ahead.log`, `ahead-<id>.stop`(있으면 그 검사를 멈춘다) | (`merge`) |
 | | `usage/<YYYY-MM-DD>.jsonl`(사용량 기록. 설계 6.2.4절) | (`fullops::usage`) |
 | | `rsi/ledger.jsonl`, `rsi/lock`, `rsi/records/`(RSI 레저와 회차 기록. 설계 8.16절) | (`rsi`) |
@@ -99,6 +100,7 @@
 | `test_level` | `"minimal"` \| `"lite"` \| `"standard"` \| `"full"` \| `"exhaustive"` | 필수 | 뒤로 갈수록 높다. 새 레포의 기본값은 `lite` |
 | `parallel` | `"off"` \| `"read"` \| `"on"` \| `"ultra"` | 필수 | 병렬 방침. 새 레포의 기본값은 `read`(`on`은 사람이 고른다). 1.24.0의 `subagent_level`은 받지 않는다(`migrate`가 옮긴다) |
 | `[test] browser` | `"orca"` \| `"ego"` \| `"chrome"` | 선택, 기본 `orca` | 에이전트가 화면을 직접 열어 볼 때 쓰는 브라우저(2.18.0). 적지 않았고 Orca를 쓸 수 없는 세션이면 `chrome`이다. 적은 값은 바꾸지 않는다. 레포의 E2E 시험, `measure.mjs`, `render.mjs`는 이 값을 보지 않는다 |
+| `[test] lint_slots` | 정수 | 선택, 기본 1 | 이 저장소의 모든 워크트리를 합쳐 동시에 도는 검사의 수(2.19.0). 0은 1로 본다. 각 체크아웃의 값을 쓴다 |
 | `[git] base` | 글 | 필수 | 기본 브랜치 |
 | `[git] remote` | 글 | 선택 | 없으면 로컬 전용이다. 원격 이름의 꼴만 받는다(영문·숫자로 시작, 영문·숫자·`._-/`, `..`·`//`·끝 `/` 금지. URL·경로·빈 문자열은 오류). 쓸 때는 이 레포에 등록된 원격이어야 한다(설계 9.1절) |
 | `[git] push_role_branch` | bool | 선택 | 기본 `false`. 참이면 `done`이 역할 브랜치를 원격에 올린다(R-07. 2.4.0) |

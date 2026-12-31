@@ -326,6 +326,8 @@ pub struct Config {
     pub test_level: TestLevel,
     /// `[test].browser`. 적지 않았으면 `None`이고 `browser()`가 고른다.
     pub test_browser: Option<Browser>,
+    /// `[test].lint_slots`. 이 저장소의 모든 워크트리를 합쳐 동시에 도는 검사의 수.
+    pub lint_slots: u32,
     pub parallel: Parallel,
     pub base: String,
     pub remote: Option<String>,

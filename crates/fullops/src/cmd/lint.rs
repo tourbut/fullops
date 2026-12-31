@@ -1,5 +1,6 @@
 //! `fullops lint`: lint 실행과 통과 기록(설계 8.11절).
 
+pub(super) mod line;
 mod scope;
 
 use crate::assets;
@@ -83,16 +84,23 @@ fn joined(mut stdout: String, stderr: &str) -> String {
 }
 
 /// 명령 하나를 셸 없이 실행한다. 출력 전체는 `logs/<name>.log`에, 끝 40줄은 결과에 둔다(설계 8.11절 8번).
-fn execute(root: &Path, logs: &Path, command: &LintCommand, timeout: u64) -> LintCommandResult {
+fn execute(
+    repo: &fullops_store::Repo,
+    logs: &Path,
+    command: &LintCommand,
+    timeout: u64,
+) -> LintCommandResult {
     let seconds = command.timeout_seconds.unwrap_or(timeout);
     // 실행 파일 찾기는 `fullops_ext::run`이 맡는다: PATHEXT를 붙이고 PATH의 상대 항목은 보지 않는다(R2-7)
     let argv = command.run.clone();
     let clock = Instant::now();
+    // 이 명령이 다시 부르는 `fullops lint`가 부른 쪽의 자리를 기다리지 않게 한다
+    let (seat, queue) = line::seated_env(repo);
     let done = fullops_ext::run_until(
         &argv,
-        &root.join(&command.cwd),
+        &repo.root.join(&command.cwd),
         Duration::from_secs(seconds),
-        &[],
+        &[(seat, &queue)],
         None,
         &super::merge::ahead::stopped,
     );
@@ -148,7 +156,7 @@ fn execute(root: &Path, logs: &Path, command: &LintCommand, timeout: u64) -> Lin
 /// 건너뛰지 않은 명령을 실행해 빈자리를 채운다(설계 8.11절 7번).
 /// 시험이 아닌 명령을 차례로 모두 돌리고, 하나라도 실패하면 시험 명령은 건너뛴다. 통과하면 시험 명령을 동시에 돌린다.
 fn run_stages(
-    root: &Path,
+    repo: &fullops_store::Repo,
     logs: &Path,
     config: &LintConfig,
     results: &mut [Option<LintCommandResult>],
@@ -158,7 +166,7 @@ fn run_stages(
             .filter(|&i| results[i].is_none() && config.commands[i].is_test() == test)
             .collect()
     };
-    let exec = |i: usize| execute(root, logs, &config.commands[i], config.timeout_seconds);
+    let exec = |i: usize| execute(repo, logs, &config.commands[i], config.timeout_seconds);
     let failed =
         |r: &LintCommandResult| matches!(r.status, LintStatus::Failed | LintStatus::Timeout);
     let mut broke = false;
@@ -266,6 +274,12 @@ fn human(result: &LintResult) -> String {
     lines.join("\n")
 }
 
+struct Options {
+    from: Option<String>,
+    raise: Option<TestLevel>,
+    out: Option<PathBuf>,
+}
+
 pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let (mut from, mut raise, mut out) = (None, None, None);
     while let Some(arg) = args.next()? {
@@ -280,9 +294,36 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                 })?);
             }
             Long("out") => out = Some(PathBuf::from(args.value()?)),
+            // 검사하지 않는다: 기다리는 검사를 앞에 세운다
+            Long("first") => {
+                let key = args.value()?.string()?;
+                let moved = line::put_first(ctx, &key)?;
+                let text = match moved {
+                    0 => format!("{key}: 기다리는 검사가 없습니다."),
+                    _ => format!("{key}: 기다리는 검사를 앞에 세웠습니다."),
+                };
+                ctx.print(&text, serde_json::json!({ "key": key, "moved": moved }));
+                return Ok(EXIT_OK);
+            }
             other => return Err(other.unexpected().into()),
         }
     }
+    let options = Options { from, raise, out };
+    let mut seat = None;
+    // 차례를 기다리는 동안 커밋이나 작업 폴더가 바뀌었으면 자리를 쥔 채 처음부터 다시 셈한다
+    loop {
+        if let Some(code) = check(ctx, &options, &mut seat)? {
+            return Ok(code);
+        }
+    }
+}
+
+/// 한 번의 검사. 기다리는 동안 검사할 글이 바뀌었으면 `None`이다.
+fn check(
+    ctx: &Ctx,
+    Options { from, raise, out }: &Options,
+    seat: &mut Option<fullops_store::queue::Place>,
+) -> Result<Option<u8>, CliError> {
     let repo = ctx.repo()?;
     // 리뷰 사본은 읽기 전용이다(설계 8.9절): 설치된 의존성이 없어 명령이 환경 탓에 실패하고, 실행 산출물이 사본을 더럽혀 정리를 막는다
     if ctx.caller()?.actor.seat == Seat::Reviewer {
@@ -311,7 +352,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         }]));
     }
     let head = known(git.rev_parse("HEAD^{commit}"))?;
-    let base = match &from {
+    let base = match from {
         Some(from) => git
             .rev_parse(&format!("{from}^{{commit}}"))
             .yes()
@@ -511,7 +552,21 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                 .map(|reason| entry(command, LintStatus::Skipped, reason))
         })
         .collect();
-    run_stages(&repo.root, &logs, &config, &mut results);
+    let mut waited = Duration::ZERO;
+    if seat.is_none() && results.iter().any(Option::is_none) {
+        let role = ctx.config().ok().zip(ctx.caller().ok());
+        let role = role.and_then(|(config, caller)| own_role(config, &caller.actor));
+        let who = vec![line::name(ctx, role.as_ref())];
+        let queued = Instant::now();
+        *seat = line::take(ctx, who, false, &super::merge::ahead::stopped)?;
+        waited = queued.elapsed();
+        let same = known(git.rev_parse("HEAD^{commit}"))? == head;
+        let left = known(git.status(None))?;
+        if !same || left.iter().any(|e| !layout::is_record(&e.path)) {
+            return Ok(None);
+        }
+    }
+    run_stages(repo, &logs, &config, &mut results);
     let mut commands: Vec<LintCommandResult> = results.into_iter().flatten().collect();
     for (command, done) in config.commands.iter().zip(&commands) {
         if done.status != LintStatus::Skipped {
@@ -570,7 +625,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         config_sha256,
         test_level: level,
         started_at,
-        seconds: tenths(clock.elapsed()),
+        seconds: tenths(clock.elapsed().saturating_sub(waited)),
         commands,
         findings,
         errors,
@@ -607,7 +662,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     fullops_store::write_json(&result_path, &result)?;
     // 다음 실행이 logs/를 지우므로 실패한 실행은 따로 남긴다(흔들리는 검사를 뒤에 추적한다). 통과 실행은 건드리지 않는다
     let last_fail = (!result.passed).then(|| keep_failure(&dir, &logs, &result_path));
-    if let Some(out) = &out {
+    if let Some(out) = out {
         fullops_store::write_json(out, &result)?;
     }
     if result.passed {
@@ -652,7 +707,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         ));
     }
     ctx.print(&text, fields);
-    Ok(if result.passed { EXIT_OK } else { EXIT_REFUSED })
+    Ok(Some(if result.passed { EXIT_OK } else { EXIT_REFUSED }))
 }
 
 /// 역할 없이 작업한 체크아웃(PR로 바로 올리는 변경)의 통과를 `state.json`에 남긴다. 역할이 있으면 `fullops done`이 남긴다.

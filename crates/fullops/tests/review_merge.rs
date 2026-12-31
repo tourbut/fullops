@@ -4563,3 +4563,39 @@ fn a_pass_that_skipped_a_withdrawn_base_commit_is_refused() {
     expect(&w.sb.cli(&w.dev(), &["lint"]), 0, &[]);
     expect(&w.cli(&["merge", "A-1"]), 0, &[]);
 }
+
+/// 병합은 차례가 올 때까지 기본 브랜치를 옮기지 않고, 차례가 오면 자기가 쥔 자리를 기다리지 않고 검사한다.
+/// 하나씩 하는 병합, 묶음 병합(통합 워크트리), 미리 하는 검사가 모두 같다.
+#[test]
+fn a_merge_waits_for_its_turn_before_it_moves_the_base_branch() {
+    for keys in [vec!["A-1"], vec!["B-1", "B-2"]] {
+        let mut w = World::new();
+        let (log, _) = w.counted();
+        let shas: Vec<Sha> = keys
+            .iter()
+            .map(|key| w.task(key, &[(&format!("src/{key}.py"), 3)]))
+            .collect();
+        // 기본 브랜치가 앞서 가 병합 뒤 검사가 돈다
+        w.commit("lead", "src/lead.py", "print('lead')\n");
+        w.git("lead", &["push", "-q", "origin", "main"]);
+        let (ran, tip) = (count(&log), w.git("lead", &["rev-parse", "main"]));
+        let line = w.repo().shared().join("lint-queue");
+        let held = fullops_store::queue::join(&line, vec!["Z-9".into()], false).unwrap();
+        assert!(held.start(1).unwrap().is_none());
+        std::thread::scope(|s| {
+            let args: Vec<&str> = ["merge"].iter().chain(&keys).copied().collect();
+            let w = &w;
+            let merge = s.spawn(move || w.cli(&args));
+            until("병합이 줄 서기", || {
+                let all = fullops_store::queue::list(&line);
+                all.iter().any(|t| t.merge && t.who == keys)
+            });
+            assert_eq!(w.git("lead", &["rev-parse", "main"]), tip);
+            assert_eq!(count(&log), ran);
+            drop(held);
+            expect(&merge.join().unwrap(), 0, &[]);
+        });
+        assert_eq!(count(&log), ran + 1);
+        w.all_in(&keys, &shas);
+    }
+}

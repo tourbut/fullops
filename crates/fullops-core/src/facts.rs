@@ -235,6 +235,7 @@ mod tests {
             tech_plan_role: None,
             test_level: TestLevel::Lite,
             test_browser: None,
+            lint_slots: 1,
             parallel: Parallel::On,
             base: "main".into(),
             remote: None,

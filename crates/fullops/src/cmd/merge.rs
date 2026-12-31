@@ -13,6 +13,7 @@ use super::hold::{
     ack, archive_done, fetch, is_record, known, landing, load_state, mark_landed, pick, refused,
     sweep_old, task_key, value,
 };
+use super::lint::line as lint_line;
 use super::merge_jobs;
 use super::review::{self, Evidence};
 use super::sync::{self, SyncReport};
@@ -551,7 +552,17 @@ fn blame_earlier(from: &Sha, tail: &str) -> String {
 }
 
 /// 기본 워크트리에서 `fullops lint --from <병합 전 tip>`을 한 번 돌린다(M-07). 실패하면 출력의 끝 몇 줄을 돌려준다.
-fn run_lint(base: &Path, from: &Sha, env: &[(&str, &str)]) -> Result<(), String> {
+/// `seat`는 부르기 전에 얻은 대기열의 자리다. 있으면 그 lint는 줄을 서지 않는다: 부른 쪽을 기다리지 않고, 기다린 시간이 아래 제한에 들지 않는다.
+fn run_lint(
+    base: &Path,
+    from: &Sha,
+    env: &[(&str, &str)],
+    seat: Option<&fullops_store::queue::Place>,
+) -> Result<(), String> {
+    let mut env = env.to_vec();
+    let seated = seat.and_then(|_| fullops_store::discover(base).ok().flatten());
+    let seated = seated.map(|repo| lint_line::seated_env(&repo));
+    env.extend(seated.as_ref().map(|(name, at)| (*name, at.as_str())));
     // 시작하지 못하고 끝나면 lint가 옛 결과를 지우지 못한다: 앞선 결과를 이번 것으로 읽지 않게 먼저 지운다
     if let Some(repo) = fullops_store::discover(base).ok().flatten() {
         let _ = std::fs::remove_file(repo.lint_dir().join("result.json"));
@@ -563,7 +574,7 @@ fn run_lint(base: &Path, from: &Sha, env: &[(&str, &str)]) -> Result<(), String>
         "--from".into(),
         from.to_string(),
     ];
-    let out = fullops_ext::run(&argv, base, Duration::from_secs(3600), env, None);
+    let out = fullops_ext::run(&argv, base, Duration::from_secs(3600), &env, None);
     if out.ok() {
         return Ok(());
     }
@@ -1371,6 +1382,8 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let mut map = Vec::new();
     // 검사한 기록이 없는 앞선 커밋이 있으면 검사를 시작할 통합 기준 ref
     let mut behind = None;
+    // 검사 대기열의 자리
+    let mut seat = None;
     if ungated {
         body.push(
             "리뷰 판정: 병합 기록 커밋 없이 통합된 SHA라 리뷰·lint를 판정하지 못했다".to_string(),
@@ -1434,6 +1447,38 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             };
             return merge_jobs::start(ctx, vec![key], &opts, seen);
         }
+        // 병합 뒤 검사가 돌 것이면 병합하기 전에 차례를 기다린다: 검사하지 않은 글이 기본 브랜치에서 기다리지 않게 한다
+        let wait = || -> Result<_, CliError> {
+            let joined = match ours {
+                true => Some(sha.clone()),
+                false => review::batch::join(&git, &before, &sha)?,
+            };
+            let Some(joined) = joined.filter(|_| !merged) else {
+                return Ok(None);
+            };
+            let from = match &rejoined {
+                Some(_) => git.rev_parse(&upstream).yes(),
+                None => behind.clone(),
+            };
+            if !ours && from.is_none() && group::records_only(&git, &sha, &joined) {
+                return Ok(None);
+            }
+            let range = (from.as_ref().unwrap_or(&before), &joined);
+            let seat = lint_line::for_merge(ctx, &git, range, vec![key.to_string()], &|| false)?;
+            if known(base.rev_parse("HEAD"), "기본 브랜치 tip")? != before {
+                return Err(CliError::External(
+                    "차례를 기다리는 동안 기본 브랜치가 움직였습니다. 다시 실행합니다.".into(),
+                ));
+            }
+            Ok(seat)
+        };
+        seat = match (wait(), &rejoined) {
+            (Err(e), Some(local)) => {
+                roll_back(&base, &before, local)?;
+                return Err(e);
+            }
+            (waited, _) => waited?,
+        };
         // M-06
         if ours {
             finish()?;
@@ -1483,7 +1528,13 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             || behind.is_some()
             || (tree("HEAD") != tree(sha.as_str()) && !records_only()))
     {
-        if let Err(tail) = run_lint(&base_wt, &pre, &[]) {
+        if seat.is_none() {
+            let who = vec![key.to_string()];
+            seat = lint_line::for_merge(ctx, &git, (&pre, &head), who, &|| false)?;
+        }
+        let ran = run_lint(&base_wt, &pre, &[], seat.as_ref());
+        drop(seat);
+        if let Err(tail) = ran {
             let tail = match &behind {
                 Some(from) => blame_earlier(from, &tail),
                 None => tail,

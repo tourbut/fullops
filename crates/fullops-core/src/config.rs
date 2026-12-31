@@ -110,11 +110,13 @@ pub struct RawConfig {
 pub struct RawTest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub browser: Option<Browser>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lint_slots: Option<u32>,
 }
 
 impl RawTest {
     fn is_default(&self) -> bool {
-        self.browser.is_none()
+        self.browser.is_none() && self.lint_slots.is_none()
     }
 }
 
@@ -476,6 +478,7 @@ pub fn validate(raw: RawConfig) -> Result<Config, PolicyError> {
         tech_plan_role: raw.tech_plan_role,
         test_level: raw.test_level,
         test_browser: raw.test.browser,
+        lint_slots: raw.test.lint_slots.unwrap_or(1).max(1),
         parallel: raw.parallel,
         base: raw.git.base,
         remote: raw.git.remote,
