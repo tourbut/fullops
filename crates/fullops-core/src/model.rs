@@ -193,6 +193,10 @@ words!(
     Parallel { Off = "off", Read = "read", On = "on", Ultra = "ultra" }
 );
 words!(
+    /// 에이전트가 화면을 직접 열어 볼 브라우저. `fullops.toml`의 `[test] browser`.
+    Browser { Orca = "orca", Ego = "ego", Chrome = "chrome" }
+);
+words!(
     /// 1.24.0의 simple·implementation = Direct, design = Design, product = Product.
     RouteClass { Direct = "direct", Design = "design", Product = "product", Unresolved = "unresolved", Untracked = "untracked" }
 );
@@ -320,6 +324,8 @@ pub struct Config {
     pub routing: Routing,
     pub tech_plan_role: Option<RoleId>,
     pub test_level: TestLevel,
+    /// `[test].browser`. 적지 않았으면 `None`이고 `browser()`가 고른다.
+    pub test_browser: Option<Browser>,
     pub parallel: Parallel,
     pub base: String,
     pub remote: Option<String>,
@@ -355,6 +361,15 @@ pub struct Config {
 pub type ModeTuple = (Mode, Option<RoleId>, Option<String>);
 
 impl Config {
+    /// 화면을 열어 볼 브라우저. 적은 값은 바꾸지 않고, 적지 않았으면 orca다. Orca를 쓸 수 없는 세션에서만 chrome이다.
+    pub fn browser(&self, orca_usable: bool) -> Browser {
+        self.test_browser.unwrap_or(if orca_usable {
+            Browser::Orca
+        } else {
+            Browser::Chrome
+        })
+    }
+
     pub fn mode_tuple(&self) -> ModeTuple {
         (
             self.mode,

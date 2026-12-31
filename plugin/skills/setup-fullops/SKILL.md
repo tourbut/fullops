@@ -23,6 +23,7 @@ FullOps는 레포마다 켠다. 활성 표식은 `.fullops/fullops.toml`이고 �
 - 역할 종류: 설계 역할은 `design`, 조율 역할은 `coordinator`, 검증 역할은 `tester`, 그 밖은 `worker`다. `design`·`coordinator`·`tester`는 각각 하나까지다.
 - 테스트 레벨: `minimal`·`lite`·`standard`·`full`·`exhaustive`. 새 레포의 기본은 `lite`다. 범위의 정본은 `.fullops/guide/rules/common/testing.md`다.
 - 병렬 방침: `off`·`read`·`on`·`ultra`. 새 레포의 기본은 `read`(읽기 전용 조사·리뷰만 하위 에이전트)다(근거: 단일 에이전트 루프 원칙, 기본은 한 루프로 접는다). `on`은 사용자가 고를 때만 쓴다. 나눌 수 있는 구현과 조사를 하위 에이전트로 동시에 진행하게 하고 사용량이 빨리 준다. `ultra`는 Claude Code worker를 울트라코드로 띄우며, worker의 권한 모드가 auto나 bypass가 아니면 Workflow 실행마다 승인 창에서 멈춘다. 정본은 `.fullops/guide/rules/delegation.md`다.
+- 화면 확인 브라우저: 에이전트가 화면을 직접 열어 볼 때 쓴다. 기본은 Orca 브라우저이고 묻지 않는다. 사용자가 다른 것을 원하면 초기화 뒤 `.fullops/fullops.toml`에 `[test]` 절을 만들고 `browser = "ego"`나 `"chrome"`을 적는다. 쓸 수 있는지는 `fullops doctor`의 `화면 확인 브라우저` 행이 보인다.
 - 원격과 기준 브랜치: 기본은 `origin`과 `main`이다. 원격 없이 쓰려면 `--local-only`를 준다.
 - LLM 위키(선택): "배경 지식으로 쓸 LLM 위키(MCP 서버나 커넥터)가 있나요? 없으면 건너뜁니다"라고 묻는다. 있으면 호스트에 등록된 서버 이름(Claude 커넥터 이름이나 로컬 MCP 이름. 호스트마다 이름이 다르면 모두), 찾기 도구, 쪽 읽기 도구, 쓰기를 허용할지와 그 도구를 받는다. 서버 등록과 인증은 사람이 호스트 쪽(`claude mcp add`, claude.ai 커넥터, Codex `config.toml`의 `[mcp_servers]` 등)에서 한다. 3단계 6번에서 적는다.
 

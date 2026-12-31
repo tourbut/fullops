@@ -216,6 +216,23 @@ kind = \"worker\"\nabout = \"서버 코드\"\n\n[roles.architecture]\nbranch = \
         assert_eq!(parse_config(&text).unwrap().parallel, parallel);
     }
 
+    // [test] browser: 적지 않은 옛 파일은 그대로 읽히고 orca다. Orca를 쓸 수 없을 때만 chrome이고, 적은 값은 바꾸지 않는다
+    assert_eq!(config.test_browser, None);
+    assert_eq!(config.browser(true), Browser::Orca);
+    assert_eq!(config.browser(false), Browser::Chrome);
+    for browser in [Browser::Orca, Browser::Ego, Browser::Chrome] {
+        let picked = parse_config(&format!("{valid}\n[test]\nbrowser = \"{browser}\"\n")).unwrap();
+        assert_eq!(
+            (picked.browser(true), picked.browser(false)),
+            (browser, browser)
+        );
+    }
+    let unknown = parse_config(&format!("{valid}\n[test]\nbrowser = \"safari\"\n")).unwrap_err();
+    assert_eq!(unknown.kind, PolicyKind::Unreadable);
+    for word in ["safari", "orca", "ego", "chrome"] {
+        assert!(unknown.detail.contains(word), "{}", unknown.detail);
+    }
+
     let dev = valid.replace(
         "mode = \"coor\"",
         "mode = \"dev\"\nprimary_role = \"dev\"\nprimary_branch = \"main\"",
