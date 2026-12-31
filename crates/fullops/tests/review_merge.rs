@@ -4599,3 +4599,30 @@ fn a_merge_waits_for_its_turn_before_it_moves_the_base_branch() {
         w.all_in(&keys, &shas);
     }
 }
+
+/// 묶음 병합: 모두 실패하면 로컬과 원격의 기본 브랜치가 그대로다. 함께일 때만 실패하는 짝은 검사를 통과한 앞의 과제만 들어간다.
+#[test]
+fn a_group_that_fails_together_never_lands_together() {
+    let mut w = World::new();
+    let script = "import glob,os,sys\npair=os.path.exists('src/left.py') and os.path.exists('src/right.py')\nsys.exit(bool(glob.glob('src/bad*.py')) or pair)\n";
+    w.commit("lead", "tools/check.py", script);
+    w.commit("lead", ".fullops/config/lint.json", &python_check(None));
+    w.git("lead", &["push", "-q", "origin", "main"]);
+    let tips = |w: &World| ["main", "origin/main"].map(|r| w.git("lead", &["rev-parse", r]));
+    let before = tips(&w);
+    w.task("A-1", &[("src/bad1.py", 3)]);
+    w.task("A-2", &[("src/bad2.py", 3)]);
+    let words = ["A-1: 검사 실패(뺌) M-07", "A-2: 검사 실패(뺌) M-07"];
+    expect(&w.cli(&["merge", "A-1", "A-2"]), 2, &words);
+    assert_eq!(tips(&w), before);
+    assert_eq!(w.git("lead", &["status", "--porcelain"]), "");
+    assert_eq!(w.state().pending().count(), 2);
+
+    let left = w.task("B-1", &[("src/left.py", 3)]);
+    let right = w.task("B-2", &[("src/right.py", 3)]);
+    let run = w.cli(&["merge", "B-1", "B-2"]);
+    expect(&run, 2, &["B-2: 검사 실패(뺌) M-07"]);
+    for base in ["main", "origin/main"] {
+        assert!(w.contains(left.as_str(), base) && !w.contains(right.as_str(), base));
+    }
+}
