@@ -23,6 +23,13 @@ pub fn refusal(rule: &'static str, case: &str, args: &[&str]) -> Refusal {
     }
 }
 
+/// worker가 좁혀서 건너뛴 명령이 합친 결과에서 실패했을 때 M-07 앞에 붙이는 글.
+pub fn skipped_failed(names: &str, runs: &str) -> String {
+    format!(
+        "worker가 건너뛰어 여기서 돌린 검사 {names}가 실패했습니다. 과제가 아니라 기본 브랜치가 이미 깨져 있어도 이렇게 됩니다. 기본 브랜치에서 {runs}를 먼저 돌려 봅니다. 거기서도 실패하면 기본 브랜치를 고친 뒤 다시 배정하지 않고 `fullops merge`를 다시 실행합니다. 거기서 통과하면 과제의 문제입니다."
+    )
+}
+
 /// 사람 손이 필요한 종료(코드 3)의 글. 거절과 같은 꼴이라 규칙 ID가 보인다.
 pub fn human(rule: &str, case: &str, args: &[&str]) -> String {
     let (reason, escape) =
@@ -170,8 +177,9 @@ fn text(id: &str, case: &str, a: &[&str]) -> Option<(String, String)> {
         ("M-05", _) => (
             format!("{} {}을 덮는 lint 통과 기록이 없습니다.", v(0), v(1)),
             format!(
-                "worker 워크트리에서 `fullops lint`, 또는 `fullops merge {} --accept-missing-lint \"<사유>\"`",
-                v(0)
+                "worker 워크트리에서 `fullops lint`(로컬 `{1}`이 원격에 아직 없는 커밋을 담고 있으면 `fullops lint --from {1}`), 또는 `fullops merge {0} --accept-missing-lint \"<사유>\"`",
+                v(0),
+                v(2)
             ),
         ),
         ("M-06", _) => (

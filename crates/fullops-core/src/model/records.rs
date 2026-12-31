@@ -99,6 +99,29 @@ pub struct LintPass {
     pub at: i64,
 }
 
+/// `lint/pass.json`의 전체 글: 통과 기록과, 그 통과를 어디까지 믿을지 가리는 값. 2.19.0 전의 기록에는 뒤의 값이 없다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LintProof {
+    #[serde(flatten)]
+    pub pass: LintPass,
+    /// 검사 명령이 모두 끝난 뒤에도 작업 폴더가 커밋 그대로였다. 명령이 파일을 고쳤으면 검사한 글과 커밋이 다르다.
+    #[serde(default)]
+    pub clean: bool,
+    /// 과제가 합친 기본 브랜치의 커밋. 있으면 명령의 `paths`를 이 커밋 뒤의 변경에만 견줬다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paths_from: Option<Sha>,
+    /// 좁히지 않았어도 같은 명령이 돌았다. 아니거나 모르면 이 통과가 건너뛴 명령이 있다.
+    #[serde(default)]
+    pub whole: bool,
+}
+
+impl LintProof {
+    /// 좁혀서 건너뛴 명령이 있으면 이 통과의 시작점. 병합은 그 명령을 합친 결과에서 돌린다.
+    pub fn recheck_from(&self) -> Option<&Sha> {
+        (self.paths_from.is_some() && !self.whole).then_some(&self.pass.base)
+    }
+}
+
 /// `lint/result.json`(설계 8.11절 10번).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LintResult {
@@ -116,6 +139,9 @@ pub struct LintResult {
     pub warnings: u32,
     pub unrunnable: u32,
     pub passed: bool,
+    /// 이 범위에서는 돌지 않을 것인데 worker가 건너뛰어 돌린 명령의 이름(`lint --recheck`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rechecked: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -133,6 +159,20 @@ pub struct LintCommandResult {
     pub output_tail: String,
     #[serde(default)]
     pub log: String,
+    /// 나눠 돌린 시험의 묶음마다의 결과. 나누지 않았으면 비어 있다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shards: Vec<LintShard>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LintShard {
+    /// 1부터다.
+    pub shard: u32,
+    pub status: LintStatus,
+    pub exit_code: Option<i32>,
+    pub seconds: f64,
+    /// 돌린 시험의 수. 도구의 요약 줄에서 읽지 못했으면 `None`(모름)이다.
+    pub tests: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

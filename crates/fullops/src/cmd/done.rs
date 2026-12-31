@@ -656,6 +656,32 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         }
     }
     // R-08
+    // 병합이 볼 것: 이 통과가 `paths`를 어디부터 견줬는가, 그래서 건너뛴 명령이 있어 어디부터 다시 볼 것인가
+    let mut scope = Extra::new();
+    if evidence.is_some() {
+        let proof = fullops_store::read_lint_proof(repo).yes().flatten();
+        match proof.filter(|proof| evidence.as_ref() == Some(&proof.pass)) {
+            Some(proof) => {
+                if let Some(from) = &proof.paths_from {
+                    scope.insert("paths_from".into(), from.as_str().into());
+                    let recheck = proof.recheck_from().map(Sha::as_str);
+                    scope.insert("recheck_from".into(), recheck.into());
+                }
+            }
+            // 인정한 통과가 그 사이 바뀌었거나 읽히지 않는다: 모른다고 적으면 병합이 막는다
+            None => drop(scope.insert("paths_from".into(), serde_json::Value::Null)),
+        }
+    }
+    // 이번에 인정한 통과가 없으면 앞서 적은 것을 남긴다
+    let rescope = |extra: &mut Extra, old: &Extra| {
+        for name in ["paths_from", "recheck_from"] {
+            let kept = if evidence.is_some() { &scope } else { old };
+            match kept.get(name).cloned() {
+                Some(value) => drop(extra.insert(name.into(), value)),
+                None => drop(extra.remove(name)),
+            }
+        }
+    };
     let reported = Reported {
         branch: branch.clone(),
         sha: sha.clone(),
@@ -675,6 +701,8 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                 && c.key.as_ref() == Some(&key)
         });
         if let Some(c) = open {
+            let old = c.extra.clone();
+            rescope(&mut c.extra, &old);
             if c.sha.as_ref() != Some(&sha) {
                 moved = c.sha.replace(sha.clone());
                 c.sha_source = Some(ShaSource::Done);
@@ -700,12 +728,19 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                     released_hold: None,
                     landed_at: None,
                     drift: None,
-                    extra: Extra::new(),
+                    extra: scope.clone(),
                 });
             }
         }
         let found = target.as_ref().and_then(|d| s.dispatch_mut(&d.id));
-        found.map(|d| d.reported = Some(reported)).is_some()
+        found
+            .map(|d| {
+                let mut new = reported;
+                let old = d.reported.take().map(|r| r.extra).unwrap_or_default();
+                rescope(&mut new.extra, &old);
+                d.reported = Some(new);
+            })
+            .is_some()
     })?;
     if !wrote && !direct {
         ctx.note(messages::flow::DONE_NO_DISPATCH);

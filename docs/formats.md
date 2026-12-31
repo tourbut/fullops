@@ -64,6 +64,7 @@
 | | `merges/<작업 ID>.json`(배치·백그라운드 병합의 진행 기록. `seen`은 부를 때 이미 있던 전체 보류와 열린 결정이다), `.log`, `.lock`(도는 동안 잡고 있다. 설계 8.8절) | (`merge`) |
 | | `integration.json`(통합 워크트리에서 이 레포의 검사가 도는가 `fit`과 거기서 통과한 적이 있는 명령 `proven`. 지우면 다시 정한다. 설계 8.8절) | (`merge`) |
 | | `checking.json`(기본 워크트리에서 검사하는 동안의 표시: `root`, `branch`, `at`. 설계 8.8절) | `Parked` |
+| | `lint-queue/`(검사 대기열. `lock`은 목록을 고치는 잠금, 표는 `<seq>-<pid>.json`의 `{"seq","who":[과제 키나 브랜치],"merge","at","started_at","first","passed"}`와 살아 있는 동안 쥐는 `.lock`이다. 잠금이 풀린 표는 죽은 것이라 다음에 보는 쪽이 지운다. 설계 8.11절) | `fullops_store::queue` |
 | | `integration.lock`(통합 워크트리를 쓰는 프로세스 하나), `ahead.json`(미리 검사한 통합 후보. 지우면 병합할 때 검사한다. 설계 8.8절), `ahead.log`, `ahead-<id>.stop`(있으면 그 검사를 멈춘다) | (`merge`) |
 | | `usage/<YYYY-MM-DD>.jsonl`(사용량 기록. 설계 6.2.4절) | (`fullops::usage`) |
 | | `rsi/ledger.jsonl`, `rsi/lock`, `rsi/records/`(RSI 레저와 회차 기록. 설계 8.16절) | (`rsi`) |
@@ -74,7 +75,7 @@
 | | `sessions/<sid>.seen/<이벤트>` | `seen_path(sid, event)` |
 | | `current.json` | `current_path()` |
 | | `trace/<sid>.jsonl` | `trace_path(sid)` |
-| | `lint/result.json`, `lint/pass.json`, `lint/logs/<명령>.log`, `lint/lock` | `lint_dir()` |
+| | `lint/result.json`, `lint/pass.json`, `lint/logs/<명령>.log`, `lint/lock`, `lint/run.lock` | `lint_dir()` |
 | 사용자 홈 | `~/.fullops/` (Windows는 `USERPROFILE`, 그 밖은 `HOME`) | `fullops_store::home()`, `fullops_home()` |
 | | `bin/fullops`(Windows는 `bin/fullops.exe`). 고정 위치 실행본(설계 10.3절) | `fullops_store::fixed_bin()` |
 
@@ -99,6 +100,7 @@
 | `test_level` | `"minimal"` \| `"lite"` \| `"standard"` \| `"full"` \| `"exhaustive"` | 필수 | 뒤로 갈수록 높다. 새 레포의 기본값은 `lite` |
 | `parallel` | `"off"` \| `"read"` \| `"on"` \| `"ultra"` | 필수 | 병렬 방침. 새 레포의 기본값은 `read`(`on`은 사람이 고른다). 1.24.0의 `subagent_level`은 받지 않는다(`migrate`가 옮긴다) |
 | `[test] browser` | `"orca"` \| `"ego"` \| `"chrome"` | 선택, 기본 `orca` | 에이전트가 화면을 직접 열어 볼 때 쓰는 브라우저(2.18.0). 적지 않았고 Orca를 쓸 수 없는 세션이면 `chrome`이다. 적은 값은 바꾸지 않는다. 레포의 E2E 시험, `measure.mjs`, `render.mjs`는 이 값을 보지 않는다 |
+| `[test] lint_slots` | 정수 | 선택, 기본 1 | 이 저장소의 모든 워크트리를 합쳐 동시에 도는 검사의 수(2.19.0). 0은 1로 본다. 각 체크아웃의 값을 쓴다 |
 | `[git] base` | 글 | 필수 | 기본 브랜치 |
 | `[git] remote` | 글 | 선택 | 없으면 로컬 전용이다. 원격 이름의 꼴만 받는다(영문·숫자로 시작, 영문·숫자·`._-/`, `..`·`//`·끝 `/` 금지. URL·경로·빈 문자열은 오류). 쓸 때는 이 레포에 등록된 원격이어야 한다(설계 9.1절) |
 | `[git] push_role_branch` | bool | 선택 | 기본 `false`. 참이면 `done`이 역할 브랜치를 원격에 올린다(R-07. 2.4.0) |
@@ -279,6 +281,7 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 | `commands[].required` | 불, 기본 `false` | |
 | `commands[].paths` | glob 배열 | 있으면 비어 있지 않아야 한다 |
 | `commands[].timeout_seconds` | 정수 | 없으면 최상위 값 |
+| `commands[].shards` | 정수 1~64 | 시험을 나눠 동시에 돌릴 묶음의 수(2.19.0). test 명령만. 1보다 크면 `run`에 `{shard}`가 있어야 한다. 적지 않으면 나누지 않고 `{shard}`도 채우지 않는다 |
 | `rules[].code`, `description`, `pattern`, `suggestion` | 글 | 레포 정규식 규칙(fancy-regex) |
 | `rules[].file_extensions`, `exclude_patterns`, `exclude_paths` | 글 배열 | `exclude_paths`는 glob |
 | `rules[].severity` | 기본 `WARNING` | |
@@ -596,14 +599,15 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 | `test_level` | `TestLevel` | 적용 레벨 |
 | `started_at` | 시각 | |
 | `seconds` | 수 | |
-| `commands[]` | | `name`, `kind`, `run[]`, `cwd`, `status`(`passed` \| `failed` \| `timeout` \| `unrunnable` \| `skipped`), `exit_code`(정수 \| null), `seconds`, `reason`, `output_tail`(끝 40줄), `log`(로그 경로. 출력이 없으면 빈 글). skipped 항목은 `exit_code: null`, `seconds: 0`이다. 컴파일하지 못한 정규식 규칙은 `{name: <규칙 코드>, kind: "rule", status: "unrunnable", reason}` 항목으로 들어간다 |
+| `commands[]` | | `name`, `kind`, `run[]`, `cwd`, `status`(`passed` \| `failed` \| `timeout` \| `unrunnable` \| `skipped`), `exit_code`(정수 \| null), `seconds`, `reason`, `output_tail`(끝 40줄), `log`(로그 경로. 출력이 없으면 빈 글), `shards[]`(나눠 돌린 시험만. `shard`(1부터), `status`, `exit_code`, `seconds`, `tests`(돌린 시험의 수. 모르면 null)). skipped 항목은 `exit_code: null`, `seconds: 0`이다. 컴파일하지 못한 정규식 규칙은 `{name: <규칙 코드>, kind: "rule", status: "unrunnable", reason}` 항목으로 들어간다 |
 | `findings[]` | | `code`, `severity`(`ERROR` \| `WARNING`), `path`, `line`(정수 \| null), `message`, `suggestion`. SIZE-002의 `path`는 빈 글이다 |
 | `errors`, `warnings`, `unrunnable` | 정수 | `failed`·`timeout`은 ERROR로 센다 |
 | `passed` | 불 | `errors == 0 && unrunnable == 0` |
+| `rechecked[]` | 글 배열, 선택 | 바뀐 파일로는 돌지 않을 것인데 `--recheck` 때문에 돌린 명령의 이름(2.19.0). 없으면 적지 않는다 |
 
 ### 5.7 `lint/pass.json`
 
-타입은 `LintPass`다. 통과했을 때만 있다(`fullops_store::read_lint_pass`). 필드는 `v`(1), `base`(`Sha`, merge-base), `head`(`Sha`), `tree`(`Sha`), `config_sha256`(글), `test_level`(`TestLevel`), `at`(시각)이다.
+타입은 `LintPass`다. 통과했을 때만 있다(`fullops_store::read_lint_pass`). 필드는 `v`(1), `base`(`Sha`, merge-base), `head`(`Sha`), `tree`(`Sha`), `config_sha256`(글), `test_level`(`TestLevel`), `at`(시각)이다. 2.19.0부터 `clean`(불. 검사 명령이 끝난 뒤에도 커밋과 작업 폴더가 그대로였다. 없으면 거짓)과 `paths_from`(`Sha`, 선택. 명령의 `paths`를 견준 시작점인 기본 브랜치 커밋. `done`이 `reported.paths_from`으로 옮겨 적는다)과 `whole`(불. 좁히지 않았어도 같은 명령이 돌았다. 없으면 거짓)이 있고, 전체 글은 `LintProof`(`read_lint_proof`)로 읽는다. `paths_from`이 있으면 `done`은 `reported.recheck_from`도 적는다: `whole`이면 `null`, 아니면 `base`이고, 병합은 그 통과가 건너뛴 명령을 셈할 때 쓴다. 두 칸은 completion에도 같은 이름으로 적는다(배정 없이 한 보고는 여기에만 있다). 인정한 통과의 기록을 읽지 못했으면 `paths_from`만 `null`로 적고, 병합은 다시 검사한 통과가 있을 때까지 막는다. 다시 보고할 때 인정한 통과가 없으면 앞서 적은 값이 남는다.
 
 ## 6. 사용자 홈 `~/.fullops/`
 

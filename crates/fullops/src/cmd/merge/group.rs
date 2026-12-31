@@ -10,8 +10,10 @@ use fullops_core::model::{Config, HeadRef, Known, LintStatus, sha256_hex};
 use fullops_store::LockGuard;
 use serde::{Deserialize, Serialize};
 
-/// 기본 워크트리의 잠금을 기다리는 시간. 뒤에서 도는 작업이라 넉넉히 기다린다.
-pub(super) const PATIENT: Duration = Duration::from_secs(3600);
+/// 기본 워크트리의 잠금을 기다리는 시간. 뒤에서 도는 작업이라 넉넉히 기다린다. 앞의 병합이 검사 대기열에서 기다리는 시간도 든다.
+pub(super) const PATIENT: Duration = Duration::from_secs(4 * 3600);
+/// `[integration] setup`의 제한 시간.
+const SET_UP: Duration = Duration::from_secs(3600);
 /// 검사하는 동안 기본 브랜치의 코드가 움직이면 다시 검사한다. 이만큼 되풀이하면 잠근 채 검사한다.
 const RETRIES: usize = 2;
 /// 의존성을 정하는 파일. 바뀌면 통합 워크트리를 다시 준비한다.
@@ -39,6 +41,8 @@ pub(super) struct Item {
     pub sha: Sha,
     pub completion: Completion,
     pub body: Vec<String>,
+    /// worker가 좁혀서 건너뛴 명령이 있는 통과. 있으면 그 lint 결과를 그대로 쓰지 않는다.
+    pub again: Vec<Narrowed>,
 }
 
 /// 묶음 병합의 결과와 다음 할 일.
@@ -154,11 +158,12 @@ fn sort_out(
                 need,
             };
             match gate(ctx, git, &state, &worktrees, &candidate)? {
-                Gated::Pass { body, .. } => Ok(Some(Item {
+                Gated::Pass { body, again, .. } => Ok(Some(Item {
                     key: key.clone(),
                     sha,
                     completion,
                     body,
+                    again,
                 })),
                 Gated::Wait => {
                     out.results.push(JobResult::gathered(key));
@@ -296,7 +301,7 @@ fn quick(
     let items: Vec<&Item> = sorted.items.iter().collect();
     if items
         .iter()
-        .any(|i| halted(&state, &i.key, &i.sha, seen).is_err())
+        .any(|i| halted(&state, &i.key, &i.sha, seen).is_err() || !found.rechecked(i))
     {
         return Ok(None);
     }
@@ -339,6 +344,9 @@ fn quick(
 fn linted(items: &[&Item], from: &Sha, when: &str) -> String {
     let keys: Vec<&str> = items.iter().map(|i| i.key.as_str()).collect();
     match keys.as_slice() {
+        [_] if !items[0].again.is_empty() => {
+            format!("lint: worker의 검사가 건너뛴 명령까지 병합 전에 {when}다시 실행했다")
+        }
         [_] => format!("lint: 병합 결과의 트리가 달라 병합 전에 {when}한 번 실행했다"),
         _ => format!(
             "lint: {}을 모은 커밋에서 {when}한 번 실행했다({}부터)",
@@ -487,7 +495,8 @@ fn full(ctx: &Ctx, keys: &[TaskKey], opts: &Options, seen: &Seen) -> Result<Outc
                 results.push(JobResult::conflict(&items[i].key));
             }
             group.failed.clear();
-            let single = matches!(good.as_slice(), [_]) && from.is_none();
+            let single = matches!(good.as_slice(), [i] if items[*i].again.is_empty());
+            let single = single && from.is_none();
             if good.is_empty() || (single && records_only(&git, &items[good[0]].sha, &tip)) {
                 landed = good;
                 break (before, tip, behind);
@@ -497,7 +506,9 @@ fn full(ctx: &Ctx, keys: &[TaskKey], opts: &Options, seen: &Seen) -> Result<Outc
             let checked = from.is_none()
                 && ahead::usable(repo, &load_state(ctx)?, &fresh).is_some_and(|a| {
                     let differs = git.diff_names(a.tip.as_str(), tip.as_str());
-                    a.base == before && differs.yes().is_some_and(|names| names.is_empty())
+                    a.base == before
+                        && good.iter().all(|&i| a.rechecked(&items[i]))
+                        && differs.yes().is_some_and(|names| names.is_empty())
                 });
             let (tip, good) = match checked {
                 true => (tip, good),
@@ -578,6 +589,17 @@ fn full(ctx: &Ctx, keys: &[TaskKey], opts: &Options, seen: &Seen) -> Result<Outc
     })
 }
 
+/// 함께 검사하는 과제들의 통과. 같은 앞 과제를 담았으면 겹친다.
+fn union<'a>(all: impl Iterator<Item = &'a Vec<Narrowed>>) -> Vec<Narrowed> {
+    let mut out: Vec<Narrowed> = Vec::new();
+    for pass in all.flatten() {
+        if !out.contains(pass) {
+            out.push(pass.clone());
+        }
+    }
+    out
+}
+
 fn moved() -> CliError {
     CliError::External(
         "검사하는 동안 기본 브랜치가 움직여 통합 후보와 충돌했습니다. 다시 실행합니다.".into(),
@@ -635,7 +657,12 @@ impl Group<'_> {
         which: Vec<usize>,
         tip: Sha,
     ) -> Result<(Sha, Vec<usize>), CliError> {
-        let tail = match self.lint(from.unwrap_or(start), &tip)? {
+        let who = which.iter().map(|&i| items[i].key.to_string()).collect();
+        let check = Check {
+            from: from.unwrap_or(start).clone(),
+            again: union(which.iter().map(|&i| &items[i].again)),
+        };
+        let tail = match self.lint(&check, &tip, who)? {
             Lint::Passed => return Ok((tip, which)),
             Lint::Env(tail) => {
                 self.env = Some(tail);
@@ -667,19 +694,32 @@ impl Group<'_> {
     }
 
     /// 통합 후보 하나를 검사한다. 통합 워크트리에서 실패했는데 그곳이 맞는 자리인지 모르면 기본 워크트리에서 한 번 더 가린다.
-    fn lint(&mut self, from: &Sha, tip: &Sha) -> Result<Lint, CliError> {
+    fn lint(&mut self, check: &Check, tip: &Sha, who: Vec<String>) -> Result<Lint, CliError> {
         let mut bench = bench(self.ctx, self.git, tip);
+        if !self.keep {
+            self.guard = None;
+        }
+        let sit = |who| lint_line::for_merge(self.ctx, self.git, (check, tip), who, &|| false);
+        let mut seat = sit(who.clone())?;
         if bench.fit != Some(false) {
-            if !self.keep {
-                self.guard = None;
-            }
-            match bench.lint(self.ctx, from, &[]) {
+            match bench.lint(self.ctx, check, &[], seat.as_ref()) {
                 Tried::Passed => return Ok(Lint::Passed),
                 Tried::Failed(tail) => return Ok(Lint::Failed(tail)),
                 Tried::Unsure => {}
             }
         }
-        self.lock()?;
+        // 자리를 쥔 채 잠금을 오래 기다리지 않는다: 잠금을 쥔 병합이 이 자리를 기다리고 있을 수 있다
+        if self.guard.is_none() {
+            let repo = self.ctx.repo()?;
+            match landing_lock(repo, fullops_store::CLI_WAIT) {
+                Ok(guard) => self.guard = Some(guard),
+                Err(_) => {
+                    drop(seat.take());
+                    self.guard = Some(landing_lock(repo, PATIENT)?);
+                    seat = sit(who)?;
+                }
+            }
+        }
         let root = &self.base.repo_root;
         let back = known(self.base.rev_parse("HEAD"), "기본 브랜치 tip")?;
         let Some(here) = review::batch::join(self.git, &back, tip)? else {
@@ -703,7 +743,8 @@ impl Group<'_> {
                 out.stderr_text().trim()
             )));
         }
-        let ran = run_lint(root, from, &[]);
+        let ran = run_lint(self.ctx, root, check, &[], seat.as_ref());
+        drop(seat);
         let env = ran.is_err() && env_only(root);
         if !come_back(repo)? {
             return Err(CliError::External(
@@ -844,13 +885,26 @@ pub(super) fn unfit(repo: &fullops_store::Repo) -> bool {
 }
 
 /// 통합 후보 하나를 통합 워크트리에서만 검사한다. 이 자리가 맞는지 모르는 실패는 `None`이다: 병합할 때 가린다.
-pub(super) fn check(ctx: &Ctx, git: &GitCli, from: &Sha, tip: &Sha, stop: &Path) -> Option<bool> {
+pub(super) fn check(
+    ctx: &Ctx,
+    git: &GitCli,
+    from: &Sha,
+    next: &Ahead,
+    stop: &Path,
+) -> Option<bool> {
+    let tip = &next.tip;
     let mut bench = bench(ctx, git, tip);
     if bench.fit == Some(false) {
         return None;
     }
+    let who = next.members.iter().map(|m| m.key.to_string()).collect();
+    let check = Check {
+        from: from.clone(),
+        again: union(next.members.iter().map(|m| &m.again)),
+    };
+    let seat = lint_line::for_merge(ctx, git, (&check, tip), who, &|| stop.exists()).ok()?;
     let (name, stop) = ahead::stop_env(stop);
-    match bench.lint(ctx, from, &[(name, &stop)]) {
+    match bench.lint(ctx, &check, &[(name, &stop)], seat.as_ref()) {
         Tried::Passed => Some(true),
         Tried::Failed(_) => Some(false),
         Tried::Unsure => None,
@@ -859,9 +913,15 @@ pub(super) fn check(ctx: &Ctx, git: &GitCli, from: &Sha, tip: &Sha, stop: &Path)
 
 impl Bench {
     /// 통합 워크트리에서 검사한다. 과제를 탓하는 것은 여기서 통과한 적이 있는 명령만 실패했을 때다.
-    fn lint(&mut self, ctx: &Ctx, from: &Sha, env: &[(&str, &str)]) -> Tried {
+    fn lint(
+        &mut self,
+        ctx: &Ctx,
+        check: &Check,
+        env: &[(&str, &str)],
+        seat: Option<&fullops_store::queue::Place>,
+    ) -> Tried {
         let path = PathBuf::from(&self.path);
-        let ran = run_lint(&path, from, env);
+        let ran = run_lint(ctx, &path, check, env, seat);
         let result = lint_result(&path);
         let told = result.is_some();
         let commands = result.map_or_else(Vec::new, |r| r.commands);
@@ -956,7 +1016,7 @@ fn set_up(ctx: &Ctx, git: &GitCli, tip: &Sha) -> Result<Bench, CliError> {
         };
         if !config.integration_setup.is_empty() {
             let argv = &config.integration_setup;
-            let out = fullops_ext::run(argv, &path, PATIENT, &[], None);
+            let out = fullops_ext::run(argv, &path, SET_UP, &[], None);
             if !out.ok() {
                 let why = out.stderr_text();
                 let why = why.lines().last().unwrap_or("응답 없음").to_string();

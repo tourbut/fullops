@@ -29,6 +29,9 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     if let Some(left) = super::merge::left_apart(ctx.repo()?) {
         ctx.note(&left);
     }
+    if let Some(line) = super::lint::line::summary(ctx.repo()?) {
+        ctx.note(&line);
+    }
     if summary {
         return print_summary(ctx);
     }

@@ -5,8 +5,8 @@ use fullops_core::config::{PolicyError, PolicyKind, RawConfig, validate};
 use fullops_core::deps::CLAUDE_BUILTIN_MARKET;
 use fullops_core::frontmatter::{inbox_of, parse_front_matter};
 use fullops_core::model::{
-    ArchiveLine, Baseline, Config, Current, Deps, DepsState, HostId, Inbox, Known, LintPass, Plan,
-    RoleId, Route, TaskKey,
+    ArchiveLine, Baseline, Config, Current, Deps, DepsState, HostId, Inbox, Known, LintPass,
+    LintProof, Plan, RoleId, Route, TaskKey,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -151,6 +151,11 @@ pub fn read_route(repo: &Repo, key: &TaskKey) -> Known<Option<Route>> {
 /// `tasks/<KEY>/route.json`을 쓴다. 커밋하지 않는다.
 pub fn write_route(repo: &Repo, route: &Route) -> io::Result<()> {
     write_json(&repo.route_path(&route.key), route)
+}
+
+/// 이 워크트리의 `lint/pass.json`의 전체 글.
+pub fn read_lint_proof(repo: &Repo) -> Known<Option<LintProof>> {
+    read_json(&repo.lint_dir().join("pass.json"))
 }
 
 /// 이 워크트리의 `lint/pass.json`.

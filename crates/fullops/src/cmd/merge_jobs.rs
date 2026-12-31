@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-/// 하위 `merge` 하나의 상한. 시험이 긴 레포도 넘기지 않게 넉넉히 둔다.
-const ONE_MERGE: Duration = Duration::from_secs(3600);
+/// 하위 `merge` 하나의 상한. 시험이 긴 레포도, 검사 대기열에서 기다리는 병합도 넘기지 않게 넉넉히 둔다.
+const ONE_MERGE: Duration = Duration::from_secs(5 * 3600);
 /// 결과를 보내는 시간의 상한.
 pub const TELL: Duration = Duration::from_secs(60);
 /// 띄운 프로세스가 작업의 잠금을 잡기까지 기다리는 시간(초). 이만큼 지나도 잡지 않으면 뜨지 못한 것이다.

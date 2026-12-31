@@ -228,6 +228,7 @@ parallel = "read"             # off|read|on|ultra. 병렬 방침(8.15절)
 
 [test]                        # 생략 가능(2.18.0)
 browser = "orca"              # orca|ego|chrome. 에이전트가 화면을 직접 열어 볼 브라우저. 생략하면 orca, Orca를 쓸 수 없는 세션이면 chrome. 적은 값은 바꾸지 않는다. 여는 방법은 `fullops-test` 스킬의 `browser.md`
+lint_slots = 1                # 이 저장소의 모든 워크트리를 합쳐 동시에 도는 검사(`lint`·`done --lint`·`merge`)의 수. 생략하면 1(2.19.0. 8.11절 7번)
 
 [git]
 base = "main"
@@ -439,6 +440,7 @@ parallel: on
 | `requests/<KEY>.md` | 텍스트 | `route` | 비밀값 무늬가 있는 요청 글(6.1.4절 `request_file`) |
 | `merges/<작업 ID>.json` | JSON | `merge` | 배치·백그라운드 병합의 진행 기록(8.8절) |
 | `ahead.json` | JSON | `merge` | 미리 검사한 통합 후보(8.8절). 지우면 병합할 때 검사한다 |
+| `lint-queue/` | JSON·잠금 | `lint`, `merge` | 검사 대기열의 표(8.11절 7번). 죽은 표는 다음에 보는 쪽이 치운다 |
 | `checking.json` | JSON | `merge` | 기본 워크트리에서 검사하는 동안의 표시(8.8절). 끊긴 뒤 되돌리는 데 쓰니 지우지 않는다 |
 | `waiters/<run>.json` | JSON | `wait` | 대기 중. 30초마다 갱신. 파일 이름의 `<run>`은 Run ID에서 `[A-Za-z0-9_.-]` 밖 글자를 `_`로 바꾼 것이다 |
 | `status.json` | JSON | `update_state`가 같은 잠금 안에서 다시 만든다. 유도값은 넘겨받았을 때만 바꾼다(6.2.3절) | 덮어쓴다 |
@@ -604,7 +606,7 @@ for f in sorted(glob.glob(sys.argv[1] + '/fullops/usage/*.jsonl')):  # 인자: g
 | `sessions/<sid>.seen/<이벤트>` | 빈 파일 | hook | 그 세션에서 이벤트 종류가 처음 실행됐다는 표식 |
 | `current.json` | JSON | PreToolUse(명령에 `fullops`가 있을 때) | `{"sid","terminal","at"}`. CLI가 자기 세션을 찾는 데 쓴다 |
 | `trace/<sid>.jsonl` | JSONL | hook | 통과가 아닌 판정, 오류, 시간 초과. `FULLOPS_TRACE=1`이면 모든 호출 |
-| `lint/result.json`, `lint/pass.json`, `lint/logs/<명령>.log`, `lint/lock` | JSON·텍스트 | `lint` | 8.11절 |
+| `lint/result.json`, `lint/pass.json`, `lint/logs/<명령>.log`, `lint/lock`, `lint/run.lock` | JSON·텍스트 | `lint` | 8.11절 |
 
 세션 파일:
 
@@ -1728,9 +1730,9 @@ fullops sync [--role <R>] [--self]
 | M-02 | KEY의 통합 대기 completion이 하나이고 `sha`가 있다. 여럿이면 `--completion`을 받는다. 묶음 리뷰를 기다리는 보고도 고른다. 모은 보고가 앞선 보고의 커밋을 담고 있으면 앞선 것은 자리를 내준 것(`replaced`)이라 세지 않고, 모은 보고를 닫으면 다시 센다. 넣기 바로 전에 다시 읽어, 검사하는 동안 보류·병합 보류·열린 결정이 생겼거나 보고가 바뀌었으면 넣지 않는다. 부를 때 이미 있던 병합 보류와 결정은 기록해 두고 견준다(시각은 초 단위라 가르지 못한다) | 거절. SHA가 없으면 `completion set-sha` |
 | M-03 | 기본 브랜치를 체크아웃한 워크트리(기본 워크트리)가 있고 깨끗하다. 원격이 있으면 `git fetch <remote> refs/heads/<base>` 뒤 `git merge --ff-only <통합 기준 ref>`. ff가 안 되면(로컬에 push하지 못한 병합이 있는데 원격이 먼저 나아갔다) 통합 기준 ref를 `git merge --no-edit`로 합치고, 합쳤으면 M-07의 lint를 통합 기준 ref부터 한 번 돌린다(실패하면 합치기 전의 로컬 tip으로 `reset --keep` 뒤 M-07로 거절). `FULLOPS_OFFLINE=1`이면 fetch를 건너뛰고 그 사실을 출력한다 | 워크트리가 없거나 더러우면 종료 코드 2. 합치기가 충돌하면 종료 코드 3(`FullOps[M-03]`, 충돌 파일, `--continue`·`--abort` 안내). fetch 실패는 종료 코드 4 |
 | M-04 | 리뷰 판정: `need = review_need(merge-base(base, sha), sha)`. 불필요면 통과. 필요면 아래 표. 표에서 막히기 전에 모을 수 있으면 모으고 종료 코드 0으로 끝낸다(8.9절 묶음 리뷰) | 아래 표 |
-| M-05 | lint 증거: `reported.lint_head`가 `sha`를 덮는다(같거나, 조상이고 차이가 기록 경로뿐). 없으면 worker 워크트리의 `lint/pass.json`으로 같은 확인을 하되, 시작점을 merge-base로 준 `pass_covers`(6.6절)라 `pass.base`가 merge-base와 같거나 그 조상이고 설정 지문이 같아야 한다(R1-1). 그 과제의 `changed`가 비어 있으면(문서만) 통과 | 거절. 탈출구: worker 워크트리에서 `fullops lint`, 또는 `--accept-missing-lint "<사유>"` |
+| M-05 | lint 증거: `reported.lint_head`가 `sha`를 덮는다(같거나, 조상이고 차이가 기록 경로뿐). 없으면 worker 워크트리의 `lint/pass.json`으로 같은 확인을 하되, 시작점을 merge-base로 준 `pass_covers`(6.6절)라 `pass.base`가 merge-base와 같거나 그 조상이고 설정 지문이 같아야 한다(R1-1). `lint_head`가 있는데 `sha`를 덮지 못하면 같은 확인에 더해 `pass.head == sha`, `pass.base == merge-base`, merge-base의 `lint.json` 지문과 시험 레벨, `clean`까지 모두 맞아야 한다(2.19.0). 통과 기록에 `paths_from`이 있으면(보고에는 `reported.paths_from`) 그 커밋이 merge-base와 같거나 그 조상이어야 한다. 좁힌 `paths` 탓에 건너뛴 명령이 있는 통과(`whole`이 참이 아니다. 보고에는 `reported.recheck_from`)는 M-05로는 받되 그 결과를 다시 쓰지 않고 M-07이 건너뛴 명령을 돌린다. 그 과제의 코드 파일이 0이면 증거는 묻지 않지만, 좁힌 통과의 기록이 있으면 똑같이 M-07이 돌린다. 기록은 이 과제의 것만이 아니라, 담고 있는 커밋 가운데 아직 기본 브랜치에 없는 앞 회차와 앞 과제의 보고까지 본다. 어느 커밋인지 읽지 못하는 보고는, 바로 이 변경을 검사한 통과(위의 모두 같은 `pass.json`)가 뒤에 없으면 거절한다. 기록이 아예 없으면 코드 파일이 0인 과제는 전처럼 통과 | 거절. 탈출구: worker 워크트리에서 `fullops lint`(로컬 기본 브랜치를 push하지 않았으면 `fullops lint --from <기본 브랜치>`), 또는 `--accept-missing-lint "<사유>"` |
 | M-06 | 기본 워크트리에서 `git merge --no-edit <sha>`(fast-forward 허용, squash·cherry-pick 금지) | 충돌이면 병합을 진행 중 상태로 두고 종료 코드 3. 해결 뒤 `--continue`, 포기는 `--abort`(`git merge --abort`) |
-| M-07 | 병합 결과의 tree가 `sha`의 tree와 다르면 기본 워크트리에서 `fullops lint --from <병합 전 base tip>`을 한 번 돌린다. 같거나, 다른 경로가 모두 `.fullops/`의 기록 파일(`PLANS.md`, `inbox/`, `rsi/`, 과제 폴더 바로 아래 파일. `config/`·지침·문서·양식과 과제의 `qa/`·`reviews/`는 아니다)이면 worker lint를 재사용한다(2.9.20). LLM 리뷰는 더하지 않는다 | 실패하면 끝이 이 병합이 만든 커밋일 때 `git reset --keep <병합 전 tip>` 뒤 종료 코드 2(아니면 그대로 두고 알린다). 탈출구: 그 보고의 역할(`--role <그 역할>`. 역할을 모르면 `<역할>`)로 `fullops task reopen --role <R> --key <KEY> --goal …` → `fullops dispatch <KEY> --role <R> --purpose fix`(8.3절 `fix_round`. 반려된 보고가 설계 역할의 것이면 `route --force --request` → 설계 역할 배정), 또는 `fullops hold` |
+| M-07 | 병합 결과의 tree가 `sha`의 tree와 다르면 기본 워크트리에서 `fullops lint --from <병합 전 base tip>`을 한 번 돌린다. 같거나, 다른 경로가 모두 `.fullops/`의 기록 파일(`PLANS.md`, `inbox/`, `rsi/`, 과제 폴더 바로 아래 파일. `config/`·지침·문서·양식과 과제의 `qa/`·`reviews/`는 아니다)이면 worker lint를 재사용한다(2.9.20). worker의 통과가 건너뛴 명령이 있으면(M-05) 재사용하지 않고, 같은 `--from <병합 전 base tip>`에 `--recheck`를 더해 그 명령까지 한 번에 돌린다(8.11절 6번). 기준과 설정은 언제나 병합 전 tip의 것이다. 그 명령이 실패하면 거절 글이 기본 브랜치에서 먼저 돌려 볼 명령을 함께 적는다. 묶음 병합과 미리 하는 검사도 같다. 하위 lint가 같은 체크아웃의 다른 lint 때문에 시작하지 못했으면 실패가 아니다: 그것이 끝나기를 기다려 돌리고, 기다리기 시작할 때 stderr에 한 번 알린다(2.19.0). 띄우기 전에 잠금을 살펴보므로 기다림이 사용 기록에 오류 종료로 쌓이지 않는다. 돌 검사가 있으면 병합 커밋을 만들기 전에 검사 대기열의 자리를 얻고(8.11절 7번), 하위 lint에는 자리를 쥐었다는 표시를 넘긴다(2.19.0). 잠금은 `landing.lock` 다음이 자리다. LLM 리뷰는 더하지 않는다 | 실패하면 끝이 이 병합이 만든 커밋일 때 `git reset --keep <병합 전 tip>` 뒤 종료 코드 2(아니면 그대로 두고 알린다). 탈출구: 그 보고의 역할(`--role <그 역할>`. 역할을 모르면 `<역할>`)로 `fullops task reopen --role <R> --key <KEY> --goal …` → `fullops dispatch <KEY> --role <R> --purpose fix`(8.3절 `fix_round`. 반려된 보고가 설계 역할의 것이면 `route --force --request` → 설계 역할 배정), 또는 `fullops hold` |
 | M-08 | 병합 기록 커밋 하나(`fullops: 병합 기록 <KEY>`): `PLANS.md`에서 그 키의 행 상태를 `완료(<sha 7자>)`로 바꾸고(행이 있을 때), `## 배정 기록`에 그 과제의 dispatch 줄을 덧붙이고, `reported.followups`를 `## 완료 보고 후속 요청`에 덧붙이고, `tasks/<KEY>/reviews/…`의 미커밋 파일을 넣는다. 기본 워크트리에서 메모 위생(6.1.6절)에 경고가 있고 키가 `MEMO-TIDY`로 시작하는 열린 행(상태가 `완료`로 시작하지 않는 행)이 없으면 정리 과제 행 하나를 더한다. 행의 키는 `MEMO-TIDY-<YYYYMMDD>`이고 상태는 `대기`다. 담당은 경고가 난 역할 메모의 주인이고, 없으면 `primary_role`, 그다음 kind `coordinator`인 역할이다. 그것도 없으면 더하지 않는다. 목표에는 '낮은 effort', 경고 건수, 경로 셋, 할 일(`tasks/<KEY>/`와 대조해 고치기, 중복 합치기, 승격)을 적는다. 리뷰 기록은 lead 체크아웃에 쓰이므로, lead가 기본 워크트리가 아니면(coordinator 역할 워크트리) 그 체크아웃의 미커밋 리뷰 파일을 기본 워크트리의 같은 경로로 복사해 이 커밋에 넣고, 커밋한 뒤 lead 쪽 사본을 치운다(미추적 파일은 지우고 추적되던 파일은 lead 브랜치의 것으로 되돌린다. 남기면 M-11이 lead 체크아웃을 '깨끗하지 않다'로 예약만 남긴다. M-11의 동기화가 커밋된 기록을 lead 체크아웃에 가져온다). 커밋 본문에 리뷰 판정 사유(`need.reason`)와 lint 재사용 여부를 적는다 | 종료 코드 1 |
 | M-09 | 원격이 있고 `--no-push`가 아니면 `git push <remote> refs/heads/<base>:refs/heads/<base>`. force는 쓰지 않는다 | 종료 코드 4. completion은 통합 대기로 남는다. 다시 실행하면 M-06~M-08을 건너뛰고 push만 한다. 오프라인이라 fetch를 못 해 거절된 push면 'FULLOPS_OFFLINE 없이 다시 실행' 한 문장을 붙인다 |
 | M-10 | `landing(sha) == Landed`를 확인하고 `landed_at`을 쓴다. hold가 있었으면 `released_hold`로 옮긴다. 처리 표시: 그 completion의 메시지(`messages[]`에서 `id`가 completion의 `id`와 같은 것)와, `messages[].dispatch`가 이 과제 키의 dispatch(목적 무관)인 `worker_done` 메시지 가운데 `acked_at`이 없는 것 전부에 쓴다. 병합이 끝났으면 그 과제의 리뷰 보고와 앞선 실패 보고도 처리된 것이기 때문이다. 같은 키의 다른 통합 대기 보고 가운데 이미 `Landed`인 것(병합한 SHA에 담긴 앞선 보고)도 함께 닫는다(R4-3). 다른 종류(`question`·`escalation` 등)와 다른 과제의 메시지는 건드리지 않는다. 실패하거나 끊겨 다시 배정한 옛 dispatch도 함께 정산한다(이슈 #216): 같은 키·역할이고, 병합한 보고보다 먼저 시작했고, Orca가 끝났다고 답한 것만이다. 병합된 과제의 리뷰·조사 dispatch는 역할과 시작 시각을 묻지 않고, 묶음 리뷰의 dispatch는 병합도 묻지 않고 Orca의 답만 본다. 이 둘은 `settled`만 쓰고 메시지를 적지도 처리 표시하지도 않으며, 받지 않은 `worker_done`이 있으면 닫지 않는다(`docs/design-changes.md` 48절). 도는 것과 확인하지 못한 것은 남기고 `settle`이나 다음 배정이 다시 본다. 병합과 배정은 Orca를 통틀어 5초까지만 기다리고 `settle`은 60초까지 기다린다. 과제에 열린 dispatch가 없으면 `archive.jsonl`로 옮긴다 | - |
@@ -1916,21 +1918,23 @@ fullops decision list [--open]
 ### 8.11 `lint`
 
 ```
-fullops lint [--from <ref>] [--level <레벨>] [--out <경로>]
+fullops lint [--from <ref>] [--level <레벨>] [--out <경로>] [--recheck <base>..<main>..<head>]...
 ```
 
 0. 리뷰 snapshot 안(좌석 `Reviewer`)에서는 실행하지 않는다(`FullOps[LINT]`, 종료 코드 2. 탈출구는 리뷰 폴더의 `lint.json`). 사유는 8.9절에 있다. 그 밖의 체크아웃에는 영향이 없다.
 1. 작업 트리가 깨끗해야 한다(아니면 `FullOps[LINT]`, 종료 코드 2). 기록 경로(6.6절 5번)의 미커밋 변경은 세지 않는다(M-03과 같은 예외다. 리뷰 뒤의 lead 체크아웃에는 미커밋 리뷰 파일이 있고 M-07이 그 상태에서 lint를 돌린다. lint는 커밋된 차이만 검사하므로 결과는 달라지지 않는다). `--from` 기본값은 `changed()`의 시작점(6.6절 1~3번: 역할 인박스의 `base`, 없으면 세션 anchor, 바닥은 통합 기준 ref와의 merge-base)이다. 예외: 설계 역할 좌석은 세션 anchor를 쓰지 않고 인박스의 `base`, 없으면 바닥이다(설계 역할을 다시 배정하면 리뷰 범위가 이전 세션의 반려된 커밋까지 담아 anchor로는 덮지 못하고 `review check`가 RV-09에 멈춘다). X-01·R-03·hook의 `changed()` 시작점은 그대로라 lint가 더 넓은 범위를 검사할 뿐이다. 인박스도 anchor도 없으면 바닥을 쓰고, 바닥도 없으면 `--from`을 요구한다(종료 코드 1).
-2. `lint/lock`을 잡는다(못 잡으면 종료 코드 1). 이전 `result.json`·`pass.json`을 지운다.
+2. `lint/lock`을 끝날 때까지 잡는다(못 잡으면 종료 코드 1). 차례를 기다리는 동안에도 쥐므로 hook의 X-01은 기다리는 검사도 도는 것으로 본다. 자리를 쥔 병합이 부른 lint는 이 잠금을 못 얻어도 이어 간다: 쥔 쪽이 바로 그 자리를 기다리는 중일 수 있다(2.19.0).
 3. `mb = merge-base(from, HEAD)`. 설정은 `mb` 시점의 `lint/lint.json`과 `fullops.toml`이다. 한 번의 `git cat-file --batch`로 읽는다. `mb`에 `lint.json`이 없으면 바이너리에 내장한 템플릿의 `lint/lint.json`을 쓴다(1.24.0과 같다). 제외 목록은 `lint_excludes`(10.2절) 하나가 만들고 `lint`·`changed()`·`review_need`가 함께 쓴다. `HEAD`의 `lint.json`이 `mb`와 다르면 LINT-001 경고를 낸다.
 4. 바뀐 파일: `git diff --name-status -z mb HEAD`에서 `exclude` glob에 안 맞는 것. 추가된 줄은 `git diff -U0 mb HEAD`에서 얻는다(diff 계열 호출은 9.1절의 고정 인자를 쓴다. 작업 트리의 `.gitattributes`와 저장소·사용자 설정이 추가 줄 검사를 끄지 못한다. R1-2). 안전망 둘: git이 그 파일의 diff를 내지 않았는데 옛 글과 새 글이 다르면(`info/attributes` 같은 남은 통로) 새 글의 모든 줄이 추가 줄이다. 기준 시점의 글이 바이너리(NUL 포함)였고 새 글이 텍스트면 새 파일처럼 검사한다(R1-9. DOC-001도 적용된다). 새 글이 바이너리면 지금처럼 내용 검사를 건너뛴다(git은 앞 8000바이트만 보므로 뒤쪽에 NUL을 넣은 소스는 검사되지 않는다). 다만 6번의 `paths` 맞춤은 `exclude`와 무관하게 바뀐 경로 전부(이름 변경은 앞뒤 모두)로 한다(1.24.0과 같다. 제외 경로만 바꾼 변경에서 명령이 건너뛰어 게이트가 약해지지 않게 한다).
 5. 코드 파일 `is_code(path)`: 확장자가 `[code].extensions`에 있고 `exclude`에 안 맞는다. 내장 확장자 목록은 `.py .sh .bash .rb .gd .pl .r .js .jsx .ts .tsx .mjs .cjs .svelte .vue .go .rs .java .kt .kts .scala .c .h .cc .cpp .hpp .cs .swift .php .dart .css .scss .less .html .gdshader .shader`다.
-6. 명령 선택(`commands[]`의 각 항목 `{name, run[], cwd, kind, level, required, paths, timeout_seconds}`):
-   - `paths`가 있고 바뀐 파일이 하나도 안 맞으면 skipped(사유 `바뀐 파일이 명령의 paths와 맞지 않음`). `required`보다 우선한다.
+6. 명령 선택(`commands[]`의 각 항목 `{name, run[], cwd, kind, level, required, paths, timeout_seconds, shards}`):
+   - `paths`가 있고 바뀐 파일이 하나도 안 맞으면 skipped(사유 `바뀐 파일이 명령의 paths와 맞지 않음`). `required`보다 우선한다. 역할이 있는 체크아웃의 브랜치가 병합 커밋으로 기본 브랜치를 합쳤고 `--level`이 없으면, 바뀐 파일은 합친 기본 브랜치 커밋 M과 HEAD가 다른 파일이다(2.19.0. 이름 변경은 앞뒤 모두). 가릴 수 없으면 4번의 전체다. 좁혔으면 `pass.json`과 `--json`에 `paths_from`(M)이 남고, 4번의 전체로 견줘도 같은 명령이 돌았으면 `pass.json`의 `whole`이 참이다. 조건은 `docs/design-changes.md` 51절. `--recheck`는 병합만 준다: 좁힌 통과가 `<base>`의 설정으로 `<head>`를 검사하며 건너뛴 명령을, 지금 기준의 설정에서 이 절의 판정과 상관없이 돌린다. 같은 명령인지는 이름이 아니라 정의 전체로 보고, 사라졌거나 달라졌을 때의 규칙은 51절의 표다.
    - `kind == "test"`이고 `level`이 있으며 적용 레벨(`--level`과 기준 `test_level` 가운데 높은 쪽)보다 높고 `required`가 아니면 skipped.
    - `kind == "test"`이고 `required`가 아니며 `paths`가 없고 코드 파일 변경이 없으면 skipped(사유 `코드 파일 변경 없음`).
    - 그 밖은 실행한다. `level`이 없는 명령은 항상 실행한다.
-7. 실행 순서: 문서 머리글 오류(DOC-002·DOC-003의 ERROR)가 있으면 어차피 미통과이므로 명령을 모두 skipped로 두고(사유 `문서 머리글 오류(DOC-002·DOC-003)를 먼저 고치도록 실행하지 않음`) 바로 알린다. 없으면 `kind`가 `test`가 아닌 명령을 등록 순서대로 차례로 모두 실행한다. 하나라도 실패하면 test 명령은 skipped(사유 `앞 단계 명령이 실패해 실행하지 않음`). 통과하면 test 명령을 동시에 실행한다. `parallel_tests: false`면 차례로 실행하고 하나가 실패하면 나머지를 건너뛴다.
+7. 차례(2.19.0): 돌릴 명령이 하나라도 있으면 레포 단위 대기열 `<공용 폴더>/lint-queue/`에 표를 두고, 먼저 온 표부터 `[test] lint_slots`개까지 동시에 돈다. 표마다 OS 잠금을 쥐므로 프로세스가 죽거나 PC가 꺼지면 다음에 보는 쪽이 치운다. 기다린 시간은 명령의 제한 시간, 결과의 `seconds`, M-07의 제한에 들지 않는다. 기다리는 동안 HEAD나 작업 폴더가 바뀌었으면 자리를 쥔 채 1번부터 다시 한다. `fullops lint --first <KEY>`는 기다리는 표를 앞에 세운다. 두 번 앞지름을 당한 표는 급한 표와 같은 줄에서 온 차례대로 선다. 환경 변수 `FULLOPS_LINT_SEAT`(그 대기열의 경로)는 부른 쪽이 이미 자리를 쥐었다는 뜻이고 차례만 건너뛴다. 검사는 그대로 돈다. 기다리는 표가 있으면 `status`가 한 줄로 알린다. 자리를 얻으면(돌릴 명령이 없으면 바로) `lint/run.lock`을 잡고(못 잡으면 종료 코드 1) 이전 `result.json`·`pass.json`·`logs/`를 지운다. 기다리다 끊긴 lint는 앞의 통과를 지우지 않는다.
+   실행 순서: 문서 머리글 오류(DOC-002·DOC-003의 ERROR)가 있으면 어차피 미통과이므로 명령을 모두 skipped로 두고(사유 `문서 머리글 오류(DOC-002·DOC-003)를 먼저 고치도록 실행하지 않음`) 바로 알린다. 없으면 `kind`가 `test`가 아닌 명령을 등록 순서대로 차례로 모두 실행한다. 하나라도 실패하면 test 명령은 skipped(사유 `앞 단계 명령이 실패해 실행하지 않음`). 통과하면 test 명령을 동시에 실행한다. `parallel_tests: false`면 차례로 실행하고 하나가 실패하면 나머지를 건너뛴다.
+   시험 나누기(2.19.0): `shards: N`을 적은 시험 명령은 `run`의 `{shard}`(1부터 N)와 `{shards}`를 채워 N개를 동시에 돌리고 한 명령의 결과로 합친다. 묶음이 모두 통과해야 `passed`다. 모두 시작하지 못했으면 `unrunnable`, 하나라도 실패했거나 일부만 시작하지 못했으면 `failed`, 남은 것이 시간 초과뿐이면 `timeout`이다. 제한 시간은 묶음마다 같고 `seconds`는 전체가 걸린 시간이다. 묶음마다의 상태와 시험 수가 결과의 `shards`에 남고, 도구의 요약 줄에서 수를 읽지 못하면 `null`(글에서는 `모름`)이다. 대기열의 자리는 명령이 아니라 검사 하나가 쥔다.
 8. 실행기: 셸을 거치지 않는 인자 배열, `cwd`는 레포 안이어야 한다. 타임아웃은 명령의 `timeout_seconds`, 없으면 설정의 `timeout_seconds`(기본 600). 넘으면 프로세스 트리를 끝낸다. Windows는 `taskkill /T /F /PID`다(Job Object는 unsafe FFI나 `windows-sys` 크레이트가 있어야 해서 쓰지 않았다. 17절 H17. 한계: 직접 띄운 프로세스가 먼저 끝난 뒤 남은 손자는 찾지 못한다. 그때도 5초만 더 기다리고 `TimedOut`으로 돌아온다). POSIX는 프로세스 그룹이다(`process_group(0)`으로 띄우고 `kill -KILL -- -<pgid>` 명령으로 끝낸다). 이 동작은 `proc::run`의 것이라 `run`으로 띄우는 모든 프로세스(git·orca·curl 포함)에 적용된다. 실행 파일을 못 찾으면 `unrunnable`이다. Windows에서 확장자 없이 적은 명령(`npx`·`npm`처럼 `.cmd`인 도구)은 PATH와 PATHEXT로 찾는다. 찾기는 다른 바깥 호출과 같은 `proc::find_program`이라 PATH의 상대 항목(`.`)은 보지 않는다(레포에 심은 `git.exe`·`node.cmd`를 집지 않는다. 9.3절). 출력 전체는 `lint/logs/<name>.log`에, 끝 40줄은 결과의 `output_tail`에 둔다.
 9. 내장 검사(코드·심각도는 템플릿 `guide/lint.md`의 검사 표와 같다):
 
@@ -1952,6 +1956,8 @@ fullops lint [--from <ref>] [--level <레벨>] [--out <경로>]
    | LINT-000 | WARNING | `commands`가 비었다 |
    | LINT-001 | WARNING | 브랜치가 `lint.json`을 바꿨다 |
    | LINT-002 | WARNING | 범위 없는 명령이 120초를 넘었다 |
+   | LINT-003 | WARNING | 끝난 명령이 자기 제한 시간(`commands[].timeout_seconds`, 없으면 레포 값)의 80%를 넘게 썼다(2.19.0. 대기열에서 기다린 시간은 넣지 않는다) |
+   | LINT-004 | WARNING | 통과한 묶음(`shards`) 가운데 시험 수가 0인 것이 있다. 수를 읽지 못한 묶음은 세지 않는다. 통과는 그대로다(2.19.0) |
    | LINT-ENV | WARNING | 등록 명령이 시작하지 못했다(실행 파일 없음, 종료 127·9009. 2.4.0). 상태는 `unrunnable`이다. `merge`의 M-07은 병합 뒤 lint의 오류가 없고 실행 불가만 있으면 병합을 되돌리지 않고 거절(`M-07` `env`)하며 환경 정비 뒤 다시 실행이나 `hold`를 권한다. `doctor`가 등록 명령의 실행 파일을 본다 |
    | `rules[].code` | 규칙별 | 레포 정규식 규칙. `file_extensions`, `exclude_paths`(glob), `exclude_patterns`, `multiline`, `enabled`를 지킨다. 추가된 줄(여러 줄 규칙은 일치 구간에 추가 줄이 있을 때)에만 적용한다 |
 
@@ -1969,7 +1975,7 @@ fullops lint [--from <ref>] [--level <레벨>] [--out <경로>]
     ```
 
     `commands[].status`: `passed`·`failed`·`timeout`·`unrunnable`·`skipped`. skipped는 통과가 아니고 사유와 함께 남는다. `failed`·`timeout`은 ERROR로 센다.
-11. 통과(`errors == 0 && unrunnable == 0`)일 때만 `lint/pass.json`을 쓴다: `{"v":1,"base":<mb>,"head","tree","config_sha256","test_level","at"}`. WARNING은 통과를 막지 않는다. 역할이 없는 체크아웃의 통과는 `state.json`의 `lint_passes`에도 한 줄 남긴다(기본 브랜치의 lint와 바뀐 것이 없는 lint는 뺀다). 역할 있는 작업은 `done`이 남긴다.
+11. 통과(`errors == 0 && unrunnable == 0`)일 때만 `lint/pass.json`을 쓴다: `{"v":1,"base":<mb>,"head","tree","config_sha256","test_level","at","clean","whole"}`(좁혔으면 `paths_from`도). `clean`은 명령이 모두 끝난 뒤에도 HEAD가 그대로이고 기록 경로 밖에 미커밋 변경이 없다는 뜻이다(2.19.0). WARNING은 통과를 막지 않는다. 역할이 없는 체크아웃의 통과는 `state.json`의 `lint_passes`에도 한 줄 남긴다(기본 브랜치의 lint와 바뀐 것이 없는 lint는 뺀다). 역할 있는 작업은 `done`이 남긴다.
 12. 종료 코드: 통과 0, 미통과 2, 실행 실패 1. `--json`은 `{"ok": <passed>, "result": <result.json의 경로>, …result.json의 필드}`다(미통과도 이 형태다. 8.1절의 네 형태에 더한 것이다).
 
 **구현 묶음이 정한 것**(2026-11-14. 건별 근거는 `docs/design-changes.md` 7절).

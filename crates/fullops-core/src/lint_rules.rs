@@ -2,17 +2,21 @@
 //! `header_summary`·`lint_excludes`·`parse_deliverable_index`는 다른 묶음이 부르는 공개 함수다(설계 10.2절 끝의 표).
 
 mod docs;
+mod tally;
 
 pub use docs::{
     DOC_STATUSES, doc_findings, doc_problems, document_status, identities, ordered, owns,
     parse_deliverable_index,
 };
+pub use tally::tests_run;
 
 use crate::config::{CODE_EXTENSIONS, is_code};
 use crate::frontmatter::{FmValue, FrontMatter, parse_front_matter};
 use crate::layout;
 use crate::messages::lint as msg;
-use crate::model::{CodeDef, DeliverableRow, LintFinding, Severity, TestLevel};
+use crate::model::{
+    CodeDef, DeliverableRow, LintFinding, LintShard, LintStatus, Severity, TestLevel,
+};
 use fancy_regex::Regex;
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use serde::Deserialize;
@@ -121,7 +125,7 @@ fn lint_kind() -> String {
     "lint".into()
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct LintCommand {
     pub name: String,
     /// 셸을 거치지 않는 인자 배열.
@@ -141,9 +145,27 @@ pub struct LintCommand {
     pub paths: Option<Vec<String>>,
     #[serde(default)]
     pub timeout_seconds: Option<u64>,
+    /// 시험을 나눠 동시에 돌릴 묶음의 수. 적지 않으면 나누지 않는다.
+    #[serde(default)]
+    pub shards: Option<u32>,
 }
 
+/// `shards`의 상한. 잘못 적은 값이 PC를 멈추게 하지 않는다.
+const SHARDS_MAX: u32 = 64;
+
 impl LintCommand {
+    /// `shard`번째(1부터) 묶음의 인자. `shards`를 적은 명령만 `{shard}`와 `{shards}`를 채운다.
+    pub fn shard_args(&self, shard: u32) -> Vec<String> {
+        let Some(shards) = self.shards else {
+            return self.run.clone();
+        };
+        let fill = |arg: &String| {
+            arg.replace("{shard}", &shard.to_string())
+                .replace("{shards}", &shards.to_string())
+        };
+        self.run.iter().map(fill).collect()
+    }
+
     pub fn is_test(&self) -> bool {
         self.kind == "test"
     }
@@ -245,6 +267,20 @@ pub fn parse_lint_config(lint_json: Option<&str>, template: &str) -> Result<Lint
         if !inside_repo(&command.cwd) {
             return Err(format!("cwd가 레포 밖입니다: {name}"));
         }
+        if let Some(shards) = command.shards {
+            if !command.is_test() {
+                return Err(format!("shards는 kind가 test인 명령만 씁니다: {name}"));
+            }
+            if !(1..=SHARDS_MAX).contains(&shards) {
+                return Err(format!("shards는 1부터 {SHARDS_MAX}까지입니다: {name}"));
+            }
+            // 묶음마다 같은 시험을 되풀이하고 나눈 것으로 알지 않게 한다
+            if shards > 1 && !command.run.iter().any(|arg| arg.contains("{shard}")) {
+                return Err(format!(
+                    "shards를 쓰는 명령의 run에는 묶음 번호가 들어갈 {{shard}}가 있어야 합니다: {name}"
+                ));
+            }
+        }
     }
     Ok(config)
 }
@@ -285,6 +321,50 @@ pub fn slow_finding(command: &LintCommand, seconds: f64, config_path: &str) -> O
             config_path,
             None,
             &[command.name.clone(), format!("{seconds:.0}")],
+        )
+    })
+}
+
+/// LINT-003: 끝난 명령이 제한 시간(`limit`초)의 80%를 넘게 썼다. 조금만 느려져도 시간 초과로 실패한다.
+pub fn limit_finding(
+    command: &LintCommand,
+    seconds: f64,
+    limit: u64,
+    config_path: &str,
+) -> Option<LintFinding> {
+    (seconds > limit as f64 * 0.8).then(|| {
+        finding(
+            "LINT-003",
+            Severity::Warning,
+            config_path,
+            None,
+            &[
+                command.name.clone(),
+                format!("{seconds:.0}"),
+                limit.to_string(),
+            ],
+        )
+    })
+}
+
+/// LINT-004: 통과한 묶음(`shards`)이 시험을 하나도 돌리지 않았다. 나누기 옵션이 틀려도 도구는 통과로 끝날 수 있다.
+pub fn empty_shard_finding(
+    command: &LintCommand,
+    shards: &[LintShard],
+    config_path: &str,
+) -> Option<LintFinding> {
+    let empty: Vec<String> = shards
+        .iter()
+        .filter(|s| s.status == LintStatus::Passed && s.tests == Some(0))
+        .map(|s| s.shard.to_string())
+        .collect();
+    (!empty.is_empty()).then(|| {
+        finding(
+            "LINT-004",
+            Severity::Warning,
+            config_path,
+            None,
+            &[command.name.clone(), empty.join(", ")],
         )
     })
 }
@@ -1220,5 +1300,46 @@ mod tests {
             skip_reason(&plain, TestLevel::Standard, &changed("Makefile"), false).as_deref(),
             Some(msg::SKIP_NO_CODE)
         );
+    }
+
+    /// 제한 시간의 80%를 넘으면 알린다. 80%까지는 조용하다.
+    #[test]
+    fn a_command_close_to_its_limit_is_warned() {
+        let command: LintCommand =
+            serde_json::from_str(r#"{"name":"test","kind":"test","run":["make"]}"#).unwrap();
+        assert_eq!(limit_finding(&command, 80.0, 100, "lint.json"), None);
+        let found = limit_finding(&command, 80.1, 100, "lint.json").unwrap();
+        assert_eq!(
+            (found.code.as_str(), found.severity),
+            ("LINT-003", Severity::Warning)
+        );
+        assert!(found.message.contains("100초"), "{}", found.message);
+    }
+
+    /// 적지 않은 레포는 `run`의 글자를 그대로 쓴다. 나누면 1부터 세는 번호를 채운다. 잘못 적은 설정은 시작 전에 막는다.
+    #[test]
+    fn shards_fill_the_command_and_reject_bad_settings() {
+        let base = r#"{"schema_version":1,"size":{"severity":"WARNING","max_code_lines":0,"max_doc_lines":0,"max_diff_added":0}}"#;
+        let parse = |more: &str| {
+            let text = format!(
+                r#"{{"commands":[{{"name":"t","kind":"test","run":["x","{{shard}}/{{shards}}"]{more}}}]}}"#
+            );
+            parse_lint_config(Some(&text), base)
+        };
+        let args =
+            |more: &str, shard| parse(more).unwrap().commands[0].shard_args(shard)[1].clone();
+        assert_eq!(args("", 1), "{shard}/{shards}");
+        assert_eq!(args(r#","shards":4"#, 1), "1/4");
+        assert_eq!(args(r#","shards":4"#, 4), "4/4");
+        assert_eq!(args(r#","shards":1"#, 1), "1/1");
+        for bad in [r#","shards":0"#, r#","shards":65"#] {
+            assert!(parse(bad).is_err_and(|e| e.contains("shards")), "{bad}");
+        }
+        for (kind, run) in [("lint", "{shard}"), ("test", "all")] {
+            let text = format!(
+                r#"{{"commands":[{{"name":"t","kind":"{kind}","shards":2,"run":["x","{run}"]}}]}}"#
+            );
+            assert!(parse_lint_config(Some(&text), base).is_err_and(|e| e.contains("shards")));
+        }
     }
 }
