@@ -84,6 +84,32 @@ impl FrontMatter {
         out.push_str("---\n");
         out
     }
+
+    /// `block`이 `render`의 표기와 같은가. 글 값의 따옴표 차이(없음, `"`, `'`)는 같은 것으로 본다.
+    pub fn same_format(&self, block: &str) -> bool {
+        let quotes_evened = |(at, line): (usize, &str)| {
+            // 첫 줄은 `---`다
+            let Some((name, FmValue::Text(t))) = at.checked_sub(1).and_then(|i| self.fields.get(i))
+            else {
+                return line.to_string();
+            };
+            let single = (!t.contains('\'')).then(|| format!("'{t}'"));
+            let same = [Some(t.clone()), Some(json(t)), single]
+                .into_iter()
+                .flatten()
+                .any(|v| !t.is_empty() && line == format!("{name}: {v}\n"));
+            match same {
+                true => format!("{name}: {}\n", scalar(t)),
+                false => line.to_string(),
+            }
+        };
+        let evened: String = block
+            .split_inclusive('\n')
+            .enumerate()
+            .map(quotes_evened)
+            .collect();
+        evened == self.render()
+    }
 }
 
 fn json(text: &str) -> String {

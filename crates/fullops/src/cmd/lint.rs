@@ -18,6 +18,7 @@ use fullops_core::model::{
 use fullops_ext::{Git, GitCli};
 use fullops_store::StoreError;
 use lexopt::prelude::*;
+pub use stages::NOT_PROGRAM;
 use stages::{entry, run_stages};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

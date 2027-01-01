@@ -684,7 +684,9 @@ static SKIP: LazyLock<Pat> = LazyLock::new(|| {
     Pat::new(concat!(
         // skip·todo·only는 시험 API 뒤에 붙은 것만 본다(반복자 `.skip(n)` 같은 평범한 호출은 아니다)
         r"\b(?:it|test|describe|context|suite|this)(?:\.\w+)*\.(?:skip|todo|only)\s*\(|",
-        r"\b[xf](?:it|test|describe)\s*\(|@pytest\.mark\.(?:skip|xfail)|",
+        r"\b(?:x(?:it|test|describe)|f(?:test|describe))\s*\(|@pytest\.mark\.(?:skip|xfail)|",
+        // fit은 흔한 낱말이라 문장이 시작하는 자리에 온 것만 본다(글 `to fit (…)`, 값을 받는 `= fit(…)`은 아니다)
+        r"(?:^|(?<!\$)\{|[;})]|=>)\s*fit\s*\(|",
         r"\bpytest\.(?:skip|xfail)\(|@unittest\.skip|\bt\.Skip(?:f|Now)?\(|#\[ignore\]|@Ignore\b|",
         r"@Disabled\b|XCTSkip|(?<![\w.$])pending\s*\("
     ))
@@ -693,7 +695,10 @@ static EVAL: LazyLock<Pat> = LazyLock::new(|| Pat::new(r"(?<![\w.$])(?:eval|exec
 static SECRET: LazyLock<Pat> = LazyLock::new(|| {
     Pat::new(concat!(
         r"(?i)(?:password|passwd|pwd|api[_-]?key|apikey|secret(?:_key)?|(?:access_|auth_)?token|",
-        r#"db_password|database_password)\s*[:=]\s*["'][^"']+["']"#
+        r"db_password|database_password)\s*[:=]\s*",
+        // 따옴표 안이 셸 변수 하나뿐이고 뒤에 이어 붙인 글이 없으면 넘겨주기만 하는 줄이다
+        r#"(?!"\$(?:[a-z_][a-z0-9_]*|\{[a-z_][a-z0-9_]*\})"(?:[\s;,)}\]&|`]|$))"#,
+        r#"["'][^"']+["']"#
     ))
 });
 static SECRET_OK: LazyLock<Pat> = LazyLock::new(|| {
@@ -1271,6 +1276,62 @@ mod tests {
             "#[ignore]",
         ] {
             assert!(SKIP.hit(line), "{line}");
+        }
+    }
+
+    /// `fit`은 문장이 시작하는 자리에 온 것만 표식이다. 다른 `x`·`f` 표식은 어디에 있어도 잡는다.
+    #[test]
+    fn fit_is_a_mark_only_where_a_statement_starts() {
+        for line in [
+            "  // 긴 이름은 cut to fit (\"세 줄까지\")",
+            "  const short = fit('긴 글', 3);",
+            "  expect(fit('긴 글', 3)).toBe('긴 글');",
+            "  const label = `${fit('긴 글', 3)}`;",
+            "    model.fit(rows)",
+        ] {
+            assert!(!SKIP.hit(line), "{line}");
+        }
+        for line in [
+            "fit('a', () => {})",
+            "  fit (name, () => {})",
+            "  fit(",
+            "describe('a', () => { fit('b', run) })",
+            "describe('a', () => fit('b', run))",
+            "setup(); fit(`b`, run)",
+            "if (only) fit('b', run)",
+            "only && fdescribe('a', run)",
+            "only && ftest('a', run)",
+            "only && xit('a', run)",
+            "it.only('a', run)",
+            "describe.skip('a', run)",
+        ] {
+            assert!(SKIP.hit(line), "{line}");
+        }
+    }
+
+    /// SEC-001: 큰따옴표 안이 셸 변수 하나뿐인 줄만 넘긴다.
+    #[test]
+    fn a_lone_shell_variable_is_not_a_secret() {
+        let flagged = |line: &str| SECRET.hit(line) && !SECRET_OK.hit(line);
+        for line in [
+            r#"API_KEY="$API_KEY" run"#,
+            r#"export API_KEY="${API_KEY}""#,
+            r#"(TOKEN="$OTHER_TOKEN"; run)"#,
+        ] {
+            assert!(!flagged(line), "{line}");
+        }
+        for line in [
+            r#"API_KEY="k3y-9f21""#,
+            r#"API_KEY="${API_KEY:-k3y-9f21}""#,
+            r#"API_KEY="$PREFIX-9f21""#,
+            r#"API_KEY="k3y$SUFFIX""#,
+            r#"API_KEY="$A$B""#,
+            r#"API_KEY="$A"k3y-9f21"#,
+            r#"API_KEY="$A""k3y-9f21""#,
+            r#"API_KEY='$API_KEY'"#,
+            r#"API_KEY="$API_KEY" TOKEN="k3y-9f21""#,
+        ] {
+            assert!(flagged(line), "{line}");
         }
     }
 

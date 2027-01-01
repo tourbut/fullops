@@ -1935,7 +1935,7 @@ fullops lint [--from <ref>] [--level <레벨>] [--out <경로>] [--recheck <base
 7. 차례(2.19.0): 돌릴 명령이 하나라도 있으면 레포 단위 대기열 `<공용 폴더>/lint-queue/`에 표를 두고, 먼저 온 표부터 `[test] lint_slots`개까지 동시에 돈다. 표마다 OS 잠금을 쥐므로 프로세스가 죽거나 PC가 꺼지면 다음에 보는 쪽이 치운다. 기다린 시간은 명령의 제한 시간, 결과의 `seconds`, M-07의 제한에 들지 않는다. 기다리는 동안 HEAD나 작업 폴더가 바뀌었으면 자리를 쥔 채 1번부터 다시 한다. `fullops lint --first <KEY>`는 기다리는 표를 앞에 세운다. 두 번 앞지름을 당한 표는 급한 표와 같은 줄에서 온 차례대로 선다. 환경 변수 `FULLOPS_LINT_SEAT`(그 대기열의 경로)는 부른 쪽이 이미 자리를 쥐었다는 뜻이고 차례만 건너뛴다. 검사는 그대로 돈다. 기다리는 표가 있으면 `status`가 한 줄로 알린다. 자리를 얻으면(돌릴 명령이 없으면 바로) `lint/run.lock`을 잡고(못 잡으면 종료 코드 1) 이전 `result.json`·`pass.json`·`logs/`를 지운다. 기다리다 끊긴 lint는 앞의 통과를 지우지 않는다.
    실행 순서: 문서 머리글 오류(DOC-002·DOC-003의 ERROR)가 있으면 어차피 미통과이므로 명령을 모두 skipped로 두고(사유 `문서 머리글 오류(DOC-002·DOC-003)를 먼저 고치도록 실행하지 않음`) 바로 알린다. 없으면 `kind`가 `test`가 아닌 명령을 등록 순서대로 차례로 모두 실행한다. 하나라도 실패하면 test 명령은 skipped(사유 `앞 단계 명령이 실패해 실행하지 않음`). 통과하면 test 명령을 동시에 실행한다. `parallel_tests: false`면 차례로 실행하고 하나가 실패하면 나머지를 건너뛴다.
    시험 나누기(2.19.0): `shards: N`을 적은 시험 명령은 `run`의 `{shard}`(1부터 N)와 `{shards}`를 채워 N개를 동시에 돌리고 한 명령의 결과로 합친다. 묶음이 모두 통과해야 `passed`다. 모두 시작하지 못했으면 `unrunnable`, 하나라도 실패했거나 일부만 시작하지 못했으면 `failed`, 남은 것이 시간 초과뿐이면 `timeout`이다. 제한 시간은 묶음마다 같고 `seconds`는 전체가 걸린 시간이다. 묶음마다의 상태와 시험 수가 결과의 `shards`에 남고, 도구의 요약 줄에서 수를 읽지 못하면 `null`(글에서는 `모름`)이다. 대기열의 자리는 명령이 아니라 검사 하나가 쥔다.
-8. 실행기: 셸을 거치지 않는 인자 배열, `cwd`는 레포 안이어야 한다. 타임아웃은 명령의 `timeout_seconds`, 없으면 설정의 `timeout_seconds`(기본 600). 넘으면 프로세스 트리를 끝낸다. Windows는 `taskkill /T /F /PID`다(Job Object는 unsafe FFI나 `windows-sys` 크레이트가 있어야 해서 쓰지 않았다. 17절 H17. 한계: 직접 띄운 프로세스가 먼저 끝난 뒤 남은 손자는 찾지 못한다. 그때도 5초만 더 기다리고 `TimedOut`으로 돌아온다). POSIX는 프로세스 그룹이다(`process_group(0)`으로 띄우고 `kill -KILL -- -<pgid>` 명령으로 끝낸다). 이 동작은 `proc::run`의 것이라 `run`으로 띄우는 모든 프로세스(git·orca·curl 포함)에 적용된다. 실행 파일을 못 찾으면 `unrunnable`이다. Windows에서 확장자 없이 적은 명령(`npx`·`npm`처럼 `.cmd`인 도구)은 PATH와 PATHEXT로 찾는다. 찾기는 다른 바깥 호출과 같은 `proc::find_program`이라 PATH의 상대 항목(`.`)은 보지 않는다(레포에 심은 `git.exe`·`node.cmd`를 집지 않는다. 9.3절). 출력 전체는 `lint/logs/<name>.log`에, 끝 40줄은 결과의 `output_tail`에 둔다.
+8. 실행기: 셸을 거치지 않는 인자 배열, `cwd`는 레포 안이어야 한다. 타임아웃은 명령의 `timeout_seconds`, 없으면 설정의 `timeout_seconds`(기본 600). 넘으면 프로세스 트리를 끝낸다. Windows는 `taskkill /T /F /PID`다(Job Object는 unsafe FFI나 `windows-sys` 크레이트가 있어야 해서 쓰지 않았다. 17절 H17. 한계: 직접 띄운 프로세스가 먼저 끝난 뒤 남은 손자는 찾지 못한다. 그때도 5초만 더 기다리고 `TimedOut`으로 돌아온다). POSIX는 프로세스 그룹이다(`process_group(0)`으로 띄우고 `kill -KILL -- -<pgid>` 명령으로 끝낸다). 이 동작은 `proc::run`의 것이라 `run`으로 띄우는 모든 프로세스(git·orca·curl 포함)에 적용된다. 실행 파일을 못 찾으면 `unrunnable`이다. 상대 경로로 적은 실행 파일은 모든 OS에서 `cwd` 기준이다(2.19.1). 파일은 있는데 Windows가 바로 띄울 수 없으면(오류 193. `.sh` 등) 사유가 실행기를 앞에 적으라고 알리고, `doctor`도 확장자를 보고 같은 글을 낸다. 대신 실행해 주지는 않는다. Windows에서 확장자 없이 적은 명령(`npx`·`npm`처럼 `.cmd`인 도구)은 PATH와 PATHEXT로 찾는다. 찾기는 다른 바깥 호출과 같은 `proc::find_program`이라 PATH의 상대 항목(`.`)은 보지 않는다(레포에 심은 `git.exe`·`node.cmd`를 집지 않는다. 9.3절). 출력 전체는 `lint/logs/<name>.log`에, 끝 40줄은 결과의 `output_tail`에 둔다.
 9. 내장 검사(코드·심각도는 템플릿 `guide/lint.md`의 검사 표와 같다):
 
    | 코드 | 심각도 | 대상과 조건 |
@@ -1945,9 +1945,9 @@ fullops lint [--from <ref>] [--level <레벨>] [--out <경로>] [--recheck <base
    | DEP-001 | WARNING | `package.json`, `pyproject.toml`, `requirements*.txt`, `go.mod`, `build.gradle*`의 변경·삭제·이름 변경 |
    | ANTI-002 | ERROR | 추가된 줄의 `eval(`·`exec(`(Python·JS 계열, 앞 글자가 단어·`.`·`$`가 아닐 때) |
    | ANTI-003 | ERROR | 추가된 줄의 범위 없는 억제: `# type: ignore`(뒤에 `[` 없음), `# pyright: ignore`(뒤에 `[` 없음), `# noqa`(뒤에 `:` 없음), `@ts-ignore`, `@ts-nocheck`, 규칙 이름 없는 `eslint-disable` |
-   | ANTI-004 | ERROR | 테스트 파일의 추가된 줄에 skip·only 표식(시험 API(`it`·`test`·`describe`·`context`·`suite`·`this`) 뒤의 `.skip(`·`.only(`·`.todo(`, `xit(`·`fit(` 계열, `@pytest.mark.skip`·`xfail`, `pytest.skip(`, `@unittest.skip`, `t.Skip(`, `#[ignore]`, `@Ignore`, `@Disabled`, `XCTSkip`, 앞에 단어·점이 없는 `pending(`). 반복자 `.skip(n)`·`state.pending()` 같은 평범한 호출은 아니다 |
+   | ANTI-004 | ERROR | 테스트 파일의 추가된 줄에 skip·only 표식(시험 API(`it`·`test`·`describe`·`context`·`suite`·`this`) 뒤의 `.skip(`·`.only(`·`.todo(`, `xit(`·`fdescribe(` 계열, 문장이 시작하는 자리(줄 머리, `;`·`{`·`}`·`)`·`=>` 뒤. `${`는 아니다)의 `fit(`, `@pytest.mark.skip`·`xfail`, `pytest.skip(`, `@unittest.skip`, `t.Skip(`, `#[ignore]`, `@Ignore`, `@Disabled`, `XCTSkip`, 앞에 단어·점이 없는 `pending(`). 반복자 `.skip(n)`·`state.pending()` 같은 평범한 호출은 아니다 |
    | ANTI-005 | WARNING | 테스트 케이스 수 감소 또는 테스트 파일 삭제 |
-   | SEC-001 | ERROR(테스트 파일·`.md`는 WARNING) | 추가된 줄에 `password`·`api_key`·`secret`·`token` 계열 이름에 따옴표 리터럴 대입. 값이 `test`·`example`·`dummy`·`placeholder`·`changeme`·`xxx`·`your_`·`<`로 시작하거나 환경 변수 참조면 예외 |
+   | SEC-001 | ERROR(테스트 파일·`.md`는 WARNING) | 추가된 줄에 `password`·`api_key`·`secret`·`token` 계열 이름에 따옴표 리터럴 대입. 값이 `test`·`example`·`dummy`·`placeholder`·`changeme`·`xxx`·`your_`·`<`로 시작하거나 환경 변수 참조면 예외. 셸의 참조는 큰따옴표 안이 `$이름`이나 `${이름}` 하나뿐이고 닫는 따옴표에 이어 붙인 글이 없을 때만이다(2.19.1) |
    | DOC-001 | WARNING | 새 코드 파일 맨 위에 헤더 설명(주석·docstring 1~3줄)이 없다 |
    | DOC-002 | ERROR | 바뀐 산출물 원천 문서의 front matter가 8.12절 규칙에 어긋난다 |
    | DOC-003 | ERROR | 바뀐 `.fullops/**/*.md`(인박스·끝난 지시서와 요청 원문·템플릿·`guide/rules/`·`guide/FULLOPS.md`·`PLANS.md` 제외)의 공통 front matter가 없거나 어긋난다. 보관(`archive/`)과 리뷰 기록(`tasks/*/reviews/`)은 DOC-002·DOC-003 둘 다의 대상이 아니다. 코드 lint의 `exclude`와 별도로 적용한다 |
@@ -1958,7 +1958,7 @@ fullops lint [--from <ref>] [--level <레벨>] [--out <경로>] [--recheck <base
    | LINT-002 | WARNING | 범위 없는 명령이 120초를 넘었다 |
    | LINT-003 | WARNING | 끝난 명령이 자기 제한 시간(`commands[].timeout_seconds`, 없으면 레포 값)의 80%를 넘게 썼다(2.19.0. 대기열에서 기다린 시간은 넣지 않는다) |
    | LINT-004 | WARNING | 통과한 묶음(`shards`) 가운데 시험 수가 0인 것이 있다. 수를 읽지 못한 묶음은 세지 않는다. 통과는 그대로다(2.19.0) |
-   | LINT-ENV | WARNING | 등록 명령이 시작하지 못했다(실행 파일 없음, 종료 127·9009. 2.4.0). 상태는 `unrunnable`이다. `merge`의 M-07은 병합 뒤 lint의 오류가 없고 실행 불가만 있으면 병합을 되돌리지 않고 거절(`M-07` `env`)하며 환경 정비 뒤 다시 실행이나 `hold`를 권한다. `doctor`가 등록 명령의 실행 파일을 본다 |
+   | LINT-ENV | WARNING | 등록 명령이 시작하지 못했다(실행 파일 없음, Windows가 바로 띄울 수 없는 파일, 종료 127·9009. 2.4.0). 상태는 `unrunnable`이다. `merge`의 M-07은 병합 뒤 lint의 오류가 없고 실행 불가만 있으면 병합을 되돌리지 않고 거절(`M-07` `env`)하며 환경 정비 뒤 다시 실행이나 `hold`를 권한다. `doctor`가 등록 명령의 실행 파일을 본다 |
    | `rules[].code` | 규칙별 | 레포 정규식 규칙. `file_extensions`, `exclude_paths`(glob), `exclude_patterns`, `multiline`, `enabled`를 지킨다. 추가된 줄(여러 줄 규칙은 일치 구간에 추가 줄이 있을 때)에만 적용한다 |
 
    정규식 엔진은 lookaround와 인라인 플래그를 받는 `fancy-regex`다. 템플릿의 DESIGN 규칙이 lookbehind를 쓰기 때문이다. 컴파일에 실패한 규칙은 `unrunnable` 한 건으로 세고 사유에 규칙 코드를 적는다. 자리는 `result.json`의 `commands[]`이고 `{name: <규칙 코드>, kind: "rule", status: "unrunnable", reason}` 항목이다(`unrunnable` 수와 항목 수가 맞는다). 다른 규칙은 계속 돈다.
@@ -1996,7 +1996,7 @@ fullops doc check --stale
 fullops doc stamp --path <경로> [--owner <담당>] [--summary "<요약>"] [--task <KEY>] [--status draft|review|approved] [--describes <경로나 ID>]…
 ```
 
-- 공통 front matter 필수 필드: `id`, `title`, `status`(`draft`·`review`·`approved`), `updated`(`YYYY-MM-DD`), `owner`, `summary`. 목록 필드: `tasks`, `upstream`, `downstream`, `describes`(이 문서가 설명하는 코드 경로나 ID. 선택). 쓰는 순서는 `id, title, status, statuses, updated, owner, tasks, upstream, downstream, describes, summary`이고 모르는 키는 그 뒤에 이름순으로 둔다(1.24.0과 같다). 문법은 6.1.3절이다. `id`가 목록인 문서(산출물 여럿을 한 파일이 가진다)와 `statuses` 객체(산출물 ID → 상태)는 1.24.0의 뜻 그대로 읽고 쓴다: 산출물 하나의 상태는 `statuses[<ID>]`, 없으면 `status`다.
+- 공통 front matter 필수 필드: `id`, `title`, `status`(`draft`·`review`·`approved`), `updated`(`YYYY-MM-DD`), `owner`, `summary`. 목록 필드: `tasks`, `upstream`, `downstream`, `describes`(이 문서가 설명하는 코드 경로나 ID. 선택). 쓰는 순서는 `id, title, status, statuses, updated, owner, tasks, upstream, downstream, describes, summary`이고 모르는 키는 그 뒤에 이름순으로 둔다(1.24.0과 같다). 검사는 이 표기와 글자까지 같은지 보되, 글 값의 따옴표 차이(없음, `"`, `'`)는 같은 것으로 본다(2.19.1). 문법은 6.1.3절이다. `id`가 목록인 문서(산출물 여럿을 한 파일이 가진다)와 `statuses` 객체(산출물 ID → 상태)는 1.24.0의 뜻 그대로 읽고 쓴다: 산출물 하나의 상태는 `statuses[<ID>]`, 없으면 `status`다.
 - `stamp`는 그 순서로 front matter를 다시 쓰고 `updated`를 오늘(지역 시간대. 날짜 크레이트 없이 `git var GIT_COMMITTER_IDENT` 끝의 `+0900` 같은 오프셋을 쓰고, 읽지 못하면 UTC다. 인박스의 `updated`와 배정 기록의 시각도 같다. `state.json`의 `*_at`은 에폭 초 그대로다)로, `--task`를 `tasks`에 더한다. 본문은 건드리지 않는다.
 - `check`: 인덱스(`docs/deliverables/README.md`)의 D01–D13 행마다 원천 문서의 존재, 로컬 링크의 존재, front matter 필수 필드, 인덱스 상태와 문서 상태의 일치를 본다. 인덱스 표의 열 문법은 묶음 D가 확정했다(`docs/formats.md` 3.6절): 행은 `|`로 시작하고 칸이 정확히 다섯(`ID | 단계 | 산출물 | 원천 | 상태`)이며 첫 칸이 `D`+숫자 두 자리다. 원천 칸의 백틱 안 글마다 첫 공백 앞까지가 `.fullops/` 기준 경로이고 `/`로 끝나면 그 폴더 아래의 `.md` 파일 전부다. 같은 ID가 두 번이면 뒤 행이 이긴다.
 - `check --changed`: 영향받는 산출물을 보인다. 판정은 `fullops-core::deliverables::impact`이고 바뀐 파일과 문서의 글만 본다(모델과 코드 그래프를 쓰지 않는다). 시험 파일과 `.md`는 바뀐 코드로 세지 않는다. 고쳤는지는 머리글·개정이력·날짜·공백을 뺀 본문으로 본다.
@@ -2565,7 +2565,7 @@ pub struct HostInstall { pub at: i64, pub self_version: String, pub complete: bo
 
 // fullops-ext
 pub fn run(argv: &[String], cwd: &Path, timeout: Duration, env: &[(&str, &str)], stdin: Option<&[u8]>) -> ProcResult;
-        // ProcResult { status: Exited(i32) | TimedOut | NotFound, stdout, stderr }. 타임아웃이면 프로세스 트리를 끝낸다
+        // ProcResult { status: Exited(i32) | TimedOut | NotFound | NotProgram, stdout, stderr }. 타임아웃이면 프로세스 트리를 끝낸다
 pub trait Git {   // 구현: GitCli { repo_root, timeout }. A가 메서드 전부의 완성본을 둔다(모든 묶음이 첫날부터 기댄다. 18.1절)
     fn is_ancestor(&self, older: &str, newer: &str) -> Known<bool>;
     fn merge_base(&self, a: &str, b: &str) -> Known<Sha>;
@@ -2899,7 +2899,7 @@ Claude Code 등록을 exec form으로 고른 이유는 셋이다. (1) Git Bash�
 
 - `init`을 다시 실행하면 `fullops.toml`의 최상위 키 줄(`mode`·`primary_*`·`test_level`·`parallel`)만 바꾸고 새 역할 표를 끝에 덧붙인다(주석을 보존하는 TOML 편집 크레이트를 쓰지 않는다). `[git]`은 다시 실행으로 바꾸지 않는다.
 - 심볼릭 링크: `.fullops`나 `fullops.toml`이 링크면 명령 전체를 거절한다. 엔트리 문서(`CLAUDE.md`가 `AGENTS.md`의 링크인 레포가 흔하다)나 개별 템플릿이 링크면 그 대상만 건너뛰고 결과에 낸다.
-- dev 모드의 `primary_branch`는 `init --mode dev`와 `mode dev`를 실행한 체크아웃의 브랜치다(detached면 `mode`는 거절한다). `init --local-only`는 역할 브랜치를 만들지 않는다.
+- dev 모드의 `primary_branch`는 `init --mode dev`와 `mode dev`를 실행한 체크아웃의 브랜치다(detached면 `mode`는 거절한다). 이미 dev 모드인 레포에서 `init --mode dev`를 다시 부르면 있는 값을 그대로 둔다(2.19.1). `init --local-only`는 역할 브랜치를 만들지 않는다.
 - `doctor`는 알림이 있어도 종료 코드 0이다. 종료 코드 2를 내는 것은 `install --check`다. `FULLOPS_OFFLINE=1`이면 호스트 CLI를 부르지 않는다.
 - `doctor`의 Git Bash 행은 Claude Code 등록이 shell form일 때만 보는 항목이라 넣지 않았다(지금 등록은 exec form이다). agy 패키지 행의 'agy를 쓰는 레포'는 '활성 레포이고 설치 기록에 agy가 있다'로 판별한다.
 - `upgrade`: 2.0.0의 필수 적용 검사 둘(관리 블록, `delegation.md`. `.gitignore`의 history 줄 검사는 2.1.0에서 뺐다)은 `applied_version`이 2.0.0보다 낮은 레포에서만 돈다. `--verify`가 통과하지 못하면 종료 코드 2다.

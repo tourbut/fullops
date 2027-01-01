@@ -24,12 +24,12 @@
 | DESIGN-001–003 | WARNING | 하드코딩 색(hex·숫자로 시작하는 CSS 색 함수), 인라인 style 속성, 임의 Tailwind 값 의심. 추가 줄만 검사하며 실제 테마·컴포넌트 계약 준수는 프로젝트 디자인 린트로 확인한다. |
 | ANTI-002 | ERROR | `eval()`/`exec()` (Python·JS 계열) |
 | ANTI-003 | ERROR | 범위 없는 억제: `# type: ignore`, `# noqa`, `# pyright: ignore`, `@ts-ignore`, `@ts-nocheck`, 규칙을 적지 않은 `eslint-disable`. 오류 코드나 규칙 이름을 적어 범위를 좁히면 허용한다. |
-| ANTI-004 | ERROR | 테스트 파일에 skip·only 표식 추가(`.skip(`, `.only(`, `xit(`, `@pytest.mark.skip`, `t.Skip(`, `#[ignore]`, `@Disabled` 등) |
+| ANTI-004 | ERROR | 테스트 파일에 skip·only 표식 추가(`.skip(`, `.only(`, `xit(`, `@pytest.mark.skip`, `t.Skip(`, `#[ignore]`, `@Disabled` 등). `fit(`은 문장이 시작하는 자리에 온 것만 본다 |
 | ANTI-005 | WARNING | 테스트 케이스 수 감소 또는 테스트 파일 삭제. 대체 테스트나 삭제 이유를 검토자가 확인한다 |
-| SEC-001 | ERROR (테스트·`.md`는 WARNING) | 하드코딩 비밀값 의심. `test`·`example`·`dummy` 등 더미 값과 환경변수 참조는 예외다. |
+| SEC-001 | ERROR (테스트·`.md`는 WARNING) | 하드코딩 비밀값 의심. `test`·`example`·`dummy` 등 더미 값과 환경변수 참조는 예외다. 셸은 `"$NAME"`이나 `"${NAME}"`처럼 큰따옴표 안이 변수 하나뿐일 때만이다. 기본값(`${NAME:-…}`)이나 다른 글이 붙으면 잡는다. |
 | DOC-001 | WARNING | 새 코드 파일에 무엇을 하는지 적은 헤더 설명(docstring·주석 1~3줄)이 없음 |
 | DOC-002 | ERROR | 바뀐 산출물 원천 문서의 front matter가 없거나, 필수 필드·id·상태·날짜가 틀리거나, 인덱스 상태와 다르거나, `fullops doc stamp`의 출력 형식과 다름. `fullops doc stamp`로 다시 쓴다 |
-| DOC-003 | ERROR | 바뀐 FullOps 일반 Markdown의 front matter가 없거나 필수 필드·상태·날짜·형식이 틀림. `fullops doc stamp --path <경로>`로 쓴다. 빈 인박스·끝난 지시서·템플릿·외부 공통 규칙은 제외한다. 보관(`archive/`)과 리뷰 기록(`tasks/<KEY>/reviews/`)은 DOC-002·DOC-003의 대상이 아니다. 문서 검사는 코드 lint의 exclude와 별도로 적용한다 |
+| DOC-003 | ERROR | 바뀐 FullOps 일반 Markdown의 front matter가 없거나 필수 필드·상태·날짜·형식이 틀림. 글 값의 따옴표만 다른 것은 DOC-002·DOC-003 모두 통과다. `fullops doc stamp --path <경로>`로 쓴다. 빈 인박스·끝난 지시서·템플릿·외부 공통 규칙은 제외한다. 보관(`archive/`)과 리뷰 기록(`tasks/<KEY>/reviews/`)은 DOC-002·DOC-003의 대상이 아니다. 문서 검사는 코드 lint의 exclude와 별도로 적용한다 |
 | QA-001 | ERROR | 바뀐 QA 증거(`tasks/<KEY>/qa/` 아래, `raw/` 제외)에 압축(`.zip`)·영상(`.webm`·`.mp4`·`.mov`)·trace(`.trace`) 파일이 있음. 판정에 쓴 장면만 이미지로 남기고 원본은 `raw/`로 옮긴다(`raw/`는 커밋되지 않는다) |
 | QA-002 | WARNING | 바뀐 QA 폴더에 커밋하는 이미지가 12장을 넘거나 바뀐 이미지 한 장이 1MB를 넘음. 보고서의 판정 항목이 링크하는 이미지만 남긴다. QA 검사는 코드 lint의 exclude와 별도로 적용한다 |
 | LINT-000 | WARNING | 프로젝트 lint 명령이 등록되지 않음 |
@@ -37,14 +37,14 @@
 | LINT-002 | WARNING | 매번 도는 명령이 120초를 넘게 걸림. `required: true` 시험 명령과 `paths`·`level`이 없는 명령이 대상이다. 개발 중 매번 돌 필요가 없으면 `level`이나 `paths`로 범위를 좁힌다(예: `"paths": ["backend/**"]`) |
 | LINT-003 | WARNING | 명령이 제한 시간의 80%를 넘게 씀. 통과는 그대로다. 시간 초과로 실패하기 전에 그 명령의 `timeout_seconds`를 올리거나 나눈다 |
 | LINT-004 | WARNING | 통과한 묶음(`shards`)이 시험을 하나도 돌리지 않음. `{shard}`가 도구의 나누기 옵션에 맞게 들어갔는지 보고, 묶음의 시험 수를 더해 나누기 전과 견준다. 시험보다 묶음이 많으면 `shards`를 줄인다 |
-| LINT-ENV | WARNING | 등록 명령이 시작하지 못함(실행 파일 없음, 셸의 종료 127·9009). 코드 실패가 아니다. 결과는 실행 불가로 남고, `fullops merge`는 병합 뒤 lint가 이것뿐이면 병합을 되돌리지 않고 보류를 권한다. `fullops doctor`가 등록 명령의 실행 파일을 확인한다 |
+| LINT-ENV | WARNING | 등록 명령이 시작하지 못함(실행 파일이 없거나 Windows가 바로 띄울 수 없는 파일(`.sh` 등), 셸의 종료 127·9009). 코드 실패가 아니다. 결과는 실행 불가로 남고, `fullops merge`는 병합 뒤 lint가 이것뿐이면 병합을 되돌리지 않고 보류를 권한다. `fullops doctor`가 등록 명령의 실행 파일을 확인한다 |
 | CUSTOM-NNN | 규칙별 | `rules`에 등록한 레포별 정규식 규칙 |
 
 ## 설정
 
 설정은 검사 대상 HEAD가 아니라 **merge-base 시점**의 `lint.json`을 쓴다. 브랜치가 스스로 규칙을 끄거나 `exclude`를 넓혀 통과할 수 없다. 설정 변경은 별도 과제로 병합한 뒤 적용된다.
 
-- `commands`: `[{"name": "ruff", "run": ["ruff", "check", "."], "cwd": "backend"}]` 형식이다. 셸을 거치지 않는 인자 배열이며, `cwd`는 레포 안이어야 한다. setup은 기존 도구를 우선 연결하고 부족한 설정은 아래 레포별 구성 절차로 보완한다.
+- `commands`: `[{"name": "ruff", "run": ["ruff", "check", "."], "cwd": "backend"}]` 형식이다. 셸을 거치지 않는 인자 배열이며, `cwd`는 레포 안이어야 한다. 상대 경로로 적은 실행 파일은 `cwd`에서 찾는다. Windows에서 스크립트는 앞에 실행기를 적는다(`["node", "scripts/check.js"]`). setup은 기존 도구를 우선 연결하고 부족한 설정은 아래 레포별 구성 절차로 보완한다.
 - 프로젝트 테스트 명령도 `{"name":"test","kind":"test","run":["npm","test"]}`처럼 등록한다. 실제 프로젝트 명령과 cwd를 사용한다. lint는 각 명령의 kind·종료코드·결과를 같은 HEAD에 기록한다. 테스트 명령이 없으면 미정과 영향을 보고하고, 테스트를 실행했다고 표시하지 않는다. lint 제외를 뺀 코드 파일 변경이 없으면 `required: true`가 아닌 `kind: test` 명령은 skipped와 고정 사유로 기록하고 실행하지 않는다. 문서 변경도 검사해야 하는 테스트는 `required: true`로 등록한다.
 - `level`(최소 테스트 레벨)을 둔 시험 명령은 기준 `test_level`이 그보다 낮으면 skipped와 사유를 남긴다. `level`이 없거나 `required: true`인 명령은 레벨로 거르지 않는다.
 - `paths`(glob 배열, 예: `["server/**"]`)를 둔 명령은 바뀐 파일이 하나라도 맞을 때만 실행하고, 아니면 skipped와 고정 사유를 남긴다. `required`보다 우선한다. 맞으면 코드 확장자 밖 파일이어도 실행한다. 모노레포에서 무관한 명령을 거르고, 코드 확장자(`[code]`)에 없는 빌드·의존성 파일(Makefile, go.mod·go.sum, package.json·잠금 파일, Cargo.toml·Cargo.lock, Dockerfile)·`.sql`·`.ps1`만 바뀌어도 시험을 돌리려면 그 파일을 `paths`에 넣는다(예: `["src/**","Makefile","**/package-lock.json","db/**"]`). 과제 브랜치가 기본 브랜치를 병합했으면 거기서 온 변경은 빼고 과제가 바꾼 파일(손으로 푼 충돌 포함)만 견준다. 가릴 수 없거나 `--level`을 주면 전체를 본다. 역할이 없는 브랜치도 전체를 본다. 이렇게 건너뛴 명령은 `fullops merge`가 합친 결과에서 지금 기본 브랜치의 설정으로 돌린다(문서만 바꾼 과제도 같다). 그 사이 `lint.json`에서 그 명령이 사라졌거나 달라졌으면 새로 생기거나 달라진 명령도 모두, 그런 것이 없으면 모든 명령을 돌린다. 날것 `git merge`나 push, PR로 넣으면 돌지 않으므로 역할 브랜치는 `fullops merge`로 넣는다. 원격이 없는 레포에서는 검사하는 도중에 병합이 강제로 끝나도 건너뛴 명령 없이 통합된 것으로 닫힐 수 있다: 그 명령을 기본 브랜치에서 직접 돌려 본다. 2.18.0까지는 둘 다 worker의 lint가 막던 것이다. 그 명령이 기본 브랜치에서도 실패하고 있으면 과제가 막힌다: 기본 브랜치를 고친 뒤 다시 배정하지 않고 병합한다. 한 폴더의 변경이 다른 폴더의 검사를 깨뜨릴 수 있으면 두 폴더를 모두 `paths`에 적는다.

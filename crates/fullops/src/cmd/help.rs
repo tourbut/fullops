@@ -135,7 +135,10 @@ fullops rsi resume [--autonomy agent]   (사람이 터미널에서 직접)",
         "light",
         "fullops light [--days <N>] [--keep <이름>]... [--write]",
     ),
-    ("upgrade", "fullops upgrade [--verify | --templates [--apply]]"),
+    (
+        "upgrade",
+        "fullops upgrade [--verify | --templates [--apply]]   # --verify는 검사가 통과하면 `fullops.toml`을 고친다. 보기만 하려면 옵션 없이 부른다",
+    ),
     ("rules", "fullops rules [--markdown]"),
     (
         "init",
@@ -236,6 +239,13 @@ mod tests {
             "doctor" => include_str!("doctor.rs"),
             other => panic!("소스 파일을 모르는 명령: {other}"),
         }
+    }
+
+    /// `upgrade --verify`가 파일을 고친다는 것을 도움말이 알린다.
+    #[test]
+    fn upgrade_help_says_verify_writes() {
+        let upgrade = super::super::COMMANDS.iter().find(|c| c.name == "upgrade");
+        assert!(text(upgrade.unwrap()).contains("`fullops.toml`을 고친다"));
     }
 
     #[test]

@@ -136,7 +136,7 @@ fn refused(what: &str) -> ExtError {
 
 fn fail(out: ProcResult) -> ExtError {
     match out.status {
-        ProcStatus::NotFound => ExtError::NotFound,
+        ProcStatus::NotFound | ProcStatus::NotProgram => ExtError::NotFound,
         ProcStatus::TimedOut => ExtError::TimedOut,
         ProcStatus::Exited(code) => ExtError::Failed {
             code,

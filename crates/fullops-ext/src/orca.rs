@@ -192,7 +192,7 @@ fn envelope(out: &ProcResult) -> Option<Value> {
 /// 성공한 호출의 `result`. 실패의 종류는 오류 문구나 `error.code`로 가르지 않는다.
 fn result(out: &ProcResult) -> Result<Value, ExtError> {
     let code = match out.status {
-        ProcStatus::NotFound => return Err(ExtError::NotFound),
+        ProcStatus::NotFound | ProcStatus::NotProgram => return Err(ExtError::NotFound),
         ProcStatus::TimedOut => return Err(ExtError::TimedOut),
         ProcStatus::Exited(code) => code,
     };
@@ -414,7 +414,7 @@ impl Orca for OrcaCli {
             Some(req.spec.as_bytes()),
         );
         let code = match out.status {
-            ProcStatus::NotFound => return Err(ExtError::NotFound),
+            ProcStatus::NotFound | ProcStatus::NotProgram => return Err(ExtError::NotFound),
             ProcStatus::TimedOut => return Ok(StartOutcome::Unknown("제한 시간 초과".into())),
             ProcStatus::Exited(code) => code,
         };
