@@ -1947,7 +1947,7 @@ fullops lint [--from <ref>] [--level <레벨>] [--out <경로>] [--recheck <base
    | ANTI-003 | ERROR | 추가된 줄의 범위 없는 억제: `# type: ignore`(뒤에 `[` 없음), `# pyright: ignore`(뒤에 `[` 없음), `# noqa`(뒤에 `:` 없음), `@ts-ignore`, `@ts-nocheck`, 규칙 이름 없는 `eslint-disable` |
    | ANTI-004 | ERROR | 테스트 파일의 추가된 줄에 skip·only 표식(시험 API(`it`·`test`·`describe`·`context`·`suite`·`this`) 뒤의 `.skip(`·`.only(`·`.todo(`, `xit(`·`fdescribe(` 계열, 문장이 시작하는 자리(줄 머리, `;`·`{`·`}`·`)`·`=>` 뒤. `${`는 아니다)의 `fit(`, `@pytest.mark.skip`·`xfail`, `pytest.skip(`, `@unittest.skip`, `t.Skip(`, `#[ignore]`, `@Ignore`, `@Disabled`, `XCTSkip`, 앞에 단어·점이 없는 `pending(`). 반복자 `.skip(n)`·`state.pending()` 같은 평범한 호출은 아니다 |
    | ANTI-005 | WARNING | 테스트 케이스 수 감소 또는 테스트 파일 삭제 |
-   | SEC-001 | ERROR(테스트 파일·`.md`는 WARNING) | 추가된 줄에 `password`·`api_key`·`secret`·`token` 계열 이름에 따옴표 리터럴 대입. 값이 `test`·`example`·`dummy`·`placeholder`·`changeme`·`xxx`·`your_`·`<`로 시작하거나 환경 변수 참조면 예외. 셸의 참조는 큰따옴표 안이 `$이름`이나 `${이름}` 하나뿐이고 닫는 따옴표에 이어 붙인 글이 없을 때만이다(2.19.1) |
+   | SEC-001 | ERROR(테스트 파일·`.md`는 WARNING) | 추가된 줄에 `password`·`api_key`·`secret`·`token` 계열 이름에 따옴표 리터럴 대입. 값이 `test`·`example`·`dummy`·`placeholder`·`changeme`·`xxx`·`your_`·`<`로 시작하거나 환경 변수 참조면 예외. 셸의 참조는 큰따옴표 안이 `$이름`이나 `${이름}`(이름은 대문자·숫자·`_`) 하나뿐이고 닫는 따옴표에 이어 붙인 글이 없을 때만이다(2.19.1) |
    | DOC-001 | WARNING | 새 코드 파일 맨 위에 헤더 설명(주석·docstring 1~3줄)이 없다 |
    | DOC-002 | ERROR | 바뀐 산출물 원천 문서의 front matter가 8.12절 규칙에 어긋난다 |
    | DOC-003 | ERROR | 바뀐 `.fullops/**/*.md`(인박스·끝난 지시서와 요청 원문·템플릿·`guide/rules/`·`guide/FULLOPS.md`·`PLANS.md` 제외)의 공통 front matter가 없거나 어긋난다. 보관(`archive/`)과 리뷰 기록(`tasks/*/reviews/`)은 DOC-002·DOC-003 둘 다의 대상이 아니다. 코드 lint의 `exclude`와 별도로 적용한다 |

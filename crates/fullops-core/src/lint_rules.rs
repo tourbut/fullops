@@ -696,8 +696,9 @@ static SECRET: LazyLock<Pat> = LazyLock::new(|| {
     Pat::new(concat!(
         r"(?i)(?:password|passwd|pwd|api[_-]?key|apikey|secret(?:_key)?|(?:access_|auth_)?token|",
         r"db_password|database_password)\s*[:=]\s*",
-        // 따옴표 안이 셸 변수 하나뿐이고 뒤에 이어 붙인 글이 없으면 넘겨주기만 하는 줄이다
-        r#"(?!"\$(?:[a-z_][a-z0-9_]*|\{[a-z_][a-z0-9_]*\})"(?:[\s;,)}\]&|`]|$))"#,
+        // 따옴표 안이 환경 변수(대문자 이름) 하나뿐이고 뒤에 이어 붙인 글이 없으면 넘겨주기만 하는 줄이다.
+        // 소문자가 든 이름은 셸이 아닌 언어의 진짜 값(`"$ecret123"`)일 수 있어 잡는다
+        r#"(?!"\$(?-i:[A-Z_][A-Z0-9_]*|\{[A-Z_][A-Z0-9_]*\})"(?:[\s;,)}\]&|`]|$))"#,
         r#"["'][^"']+["']"#
     ))
 });
@@ -1309,7 +1310,7 @@ mod tests {
         }
     }
 
-    /// SEC-001: 큰따옴표 안이 셸 변수 하나뿐인 줄만 넘긴다.
+    /// SEC-001: 큰따옴표 안이 대문자 이름의 환경 변수 하나뿐인 줄만 넘긴다.
     #[test]
     fn a_lone_shell_variable_is_not_a_secret() {
         // 예시가 이 레포의 lint에 걸리지 않게 이름과 값을 나눠 적는다
@@ -1332,6 +1333,9 @@ mod tests {
             r#""$A"k3y-9f21"#,
             r#""$A""k3y-9f21""#,
             r#"'$API_KEY'"#,
+            r#""$ecret123""#,
+            r#""$Ecret123""#,
+            r#""${api_key}""#,
             &format!(r#""$API_KEY" {}"#, line(real)),
         ] {
             assert!(flagged(&line(value)), "{value}");

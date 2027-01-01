@@ -26,7 +26,7 @@
 | ANTI-003 | ERROR | 범위 없는 억제: `# type: ignore`, `# noqa`, `# pyright: ignore`, `@ts-ignore`, `@ts-nocheck`, 규칙을 적지 않은 `eslint-disable`. 오류 코드나 규칙 이름을 적어 범위를 좁히면 허용한다. |
 | ANTI-004 | ERROR | 테스트 파일에 skip·only 표식 추가(`.skip(`, `.only(`, `xit(`, `@pytest.mark.skip`, `t.Skip(`, `#[ignore]`, `@Disabled` 등). `fit(`은 문장이 시작하는 자리에 온 것만 본다 |
 | ANTI-005 | WARNING | 테스트 케이스 수 감소 또는 테스트 파일 삭제. 대체 테스트나 삭제 이유를 검토자가 확인한다 |
-| SEC-001 | ERROR (테스트·`.md`는 WARNING) | 하드코딩 비밀값 의심. `test`·`example`·`dummy` 등 더미 값과 환경변수 참조는 예외다. 셸은 `"$NAME"`이나 `"${NAME}"`처럼 큰따옴표 안이 변수 하나뿐일 때만이다. 기본값(`${NAME:-…}`)이나 다른 글이 붙으면 잡는다. |
+| SEC-001 | ERROR (테스트·`.md`는 WARNING) | 하드코딩 비밀값 의심. `test`·`example`·`dummy` 등 더미 값과 환경변수 참조는 예외다. 셸은 `"$API_KEY"`나 `"${API_KEY}"`처럼 큰따옴표 안이 대문자·숫자·`_`로 된 변수 하나뿐일 때만이다. 이름에 소문자가 있거나, 기본값(`${API_KEY:-…}`)이나 다른 글이 붙으면 잡는다. |
 | DOC-001 | WARNING | 새 코드 파일에 무엇을 하는지 적은 헤더 설명(docstring·주석 1~3줄)이 없음 |
 | DOC-002 | ERROR | 바뀐 산출물 원천 문서의 front matter가 없거나, 필수 필드·id·상태·날짜가 틀리거나, 인덱스 상태와 다르거나, `fullops doc stamp`의 출력 형식과 다름. `fullops doc stamp`로 다시 쓴다 |
 | DOC-003 | ERROR | 바뀐 FullOps 일반 Markdown의 front matter가 없거나 필수 필드·상태·날짜·형식이 틀림. 글 값의 따옴표만 다른 것은 DOC-002·DOC-003 모두 통과다. `fullops doc stamp --path <경로>`로 쓴다. 빈 인박스·끝난 지시서·템플릿·외부 공통 규칙은 제외한다. 보관(`archive/`)과 리뷰 기록(`tasks/<KEY>/reviews/`)은 DOC-002·DOC-003의 대상이 아니다. 문서 검사는 코드 lint의 exclude와 별도로 적용한다 |
