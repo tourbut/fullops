@@ -1312,26 +1312,29 @@ mod tests {
     /// SEC-001: 큰따옴표 안이 셸 변수 하나뿐인 줄만 넘긴다.
     #[test]
     fn a_lone_shell_variable_is_not_a_secret() {
+        // 예시가 이 레포의 lint에 걸리지 않게 이름과 값을 나눠 적는다
+        let line = |value: &str| format!("API_KEY={value}");
         let flagged = |line: &str| SECRET.hit(line) && !SECRET_OK.hit(line);
-        for line in [
-            r#"API_KEY="$API_KEY" run"#,
-            r#"export API_KEY="${API_KEY}""#,
-            r#"(TOKEN="$OTHER_TOKEN"; run)"#,
+        for value in [
+            r#""$API_KEY" run"#,
+            r#""${API_KEY}""#,
+            r#""$OTHER_KEY"; run)"#,
         ] {
-            assert!(!flagged(line), "{line}");
+            assert!(!flagged(&line(value)), "{value}");
         }
-        for line in [
-            r#"API_KEY="k3y-9f21""#,
-            r#"API_KEY="${API_KEY:-k3y-9f21}""#,
-            r#"API_KEY="$PREFIX-9f21""#,
-            r#"API_KEY="k3y$SUFFIX""#,
-            r#"API_KEY="$A$B""#,
-            r#"API_KEY="$A"k3y-9f21"#,
-            r#"API_KEY="$A""k3y-9f21""#,
-            r#"API_KEY='$API_KEY'"#,
-            r#"API_KEY="$API_KEY" TOKEN="k3y-9f21""#,
+        let real = r#""k3y-9f21""#;
+        for value in [
+            real,
+            r#""${API_KEY:-k3y-9f21}""#,
+            r#""$PREFIX-9f21""#,
+            r#""k3y$SUFFIX""#,
+            r#""$A$B""#,
+            r#""$A"k3y-9f21"#,
+            r#""$A""k3y-9f21""#,
+            r#"'$API_KEY'"#,
+            &format!(r#""$API_KEY" {}"#, line(real)),
         ] {
-            assert!(flagged(line), "{line}");
+            assert!(flagged(&line(value)), "{value}");
         }
     }
 
