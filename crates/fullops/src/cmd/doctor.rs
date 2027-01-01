@@ -653,27 +653,45 @@ fn lint_row(report: &mut Report, root: &Path) {
         Ok(config) => config,
         Err(why) => return report.item("lint 명령", "lint.json을 읽지 못했다".into(), vec![why]),
     };
-    let missing: Vec<String> = config
-        .commands
-        .iter()
-        .filter_map(|c| {
-            let program = c.run.first()?;
-            let found = if Path::new(program).components().count() > 1 {
-                root.join(&c.cwd).join(program).is_file()
-            } else {
-                fullops_ext::proc::find_program(program).is_some()
-            };
-            (!found).then(|| format!("{}: `{program}`", c.name))
-        })
-        .collect();
-    let notes = if missing.is_empty() {
-        Vec::new()
-    } else {
-        vec![format!(
+    let (mut missing, mut scripts) = (Vec::new(), Vec::new());
+    for c in &config.commands {
+        let Some(program) = c.run.first() else {
+            continue;
+        };
+        let path = Path::new(program);
+        let by_path = path.components().count() > 1;
+        let found = if by_path {
+            root.join(&c.cwd).join(program).is_file()
+        } else {
+            fullops_ext::proc::find_program(program).is_some()
+        };
+        let name = format!("{}: `{program}`", c.name);
+        // PATHEXT를 쓰지 않는다: 거기 든 `.js`·`.vbs`도 바로 띄우면 같은 오류(193)다
+        let starts = path.extension().is_some_and(|e| {
+            ["exe", "com", "bat", "cmd"]
+                .iter()
+                .any(|s| e.eq_ignore_ascii_case(s))
+        });
+        if !found {
+            missing.push(name);
+        } else if cfg!(windows) && by_path && !starts {
+            scripts.push(name);
+        }
+    }
+    let mut notes = Vec::new();
+    if !scripts.is_empty() {
+        notes.push(format!(
+            "{}: {}. 이대로면 lint가 LINT-ENV(실행 불가)로 끝난다.",
+            scripts.join(", "),
+            super::lint::NOT_PROGRAM
+        ));
+    }
+    if !missing.is_empty() {
+        notes.push(format!(
             "실행 파일이 없는 등록 명령: {}. 이대로면 lint가 LINT-ENV(실행 불가)로 끝난다. 설치하거나 `.fullops/config/lint.json`의 `run`을 이 PC에서 도는 명령으로 고친다.",
             missing.join(", ")
-        )]
-    };
+        ));
+    }
     report.item(
         "lint 명령",
         format!("등록 {}개", config.commands.len()),

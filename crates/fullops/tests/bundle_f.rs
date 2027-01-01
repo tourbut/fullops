@@ -1868,6 +1868,23 @@ fn init_mode_and_upgrade() {
     assert_eq!(config["primary_branch"].as_str(), Some("main"));
     assert_eq!(config["parallel"].as_str(), Some("ultra"));
 
+    // 이미 dev 모드면 다른 브랜치에서 init을 다시 불러도 주 담당 브랜치는 그대로다
+    sb.git_ok(&repo, &["switch", "-q", "-c", "side"]);
+    let dev = ["init", "--mode", "dev", "--primary-role", "ops"];
+    let rerun = sb.cli(&repo, &dev);
+    assert_eq!(rerun.code, Some(0), "{}", rerun.stderr);
+    let path = squad.join("fullops.toml");
+    let config = toml_of(&path);
+    assert_eq!(config["primary_role"].as_str(), Some("ops"));
+    assert_eq!(config["primary_branch"].as_str(), Some("main"));
+    // coor에서 dev로 바꿀 때는 지금 브랜치를 적는다
+    let text = std::fs::read_to_string(&path).unwrap();
+    sb.write(&path, &text.replace("mode = \"dev\"", "mode = \"coor\""));
+    assert_eq!(sb.cli(&repo, &dev).code, Some(0));
+    assert_eq!(toml_of(&path)["primary_branch"].as_str(), Some("side"));
+    sb.git_ok(&repo, &["switch", "-q", "main"]);
+    sb.write(&path, &text);
+
     // upgrade: 적용 버전이 낮으면 릴리스 노트와 필수 적용을 내고, 통과한 --verify만 버전을 올린다
     let path = squad.join("fullops.toml");
     let lowered = std::fs::read_to_string(&path).unwrap().replace(

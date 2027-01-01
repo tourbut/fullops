@@ -307,3 +307,35 @@ fn one_bad_shard_fails_the_command() {
         "{out}"
     );
 }
+
+/// Windows에서 `.sh`를 바로 등록하면 lint와 doctor가 같은 까닭을 알린다. 상대 경로는 명령의 `cwd`에서 찾는다.
+#[cfg(windows)]
+#[test]
+fn a_script_windows_cannot_start_is_explained() {
+    let sb = Sandbox::with(&Setup::default());
+    commit(&sb, "lead", "tools/bin/check.sh", "exit 0\n");
+    commit(&sb, "lead", "tools/bin/ok.cmd", "@exit /b 0\r\n");
+    let command =
+        |name: &str| json!({ "name": name, "cwd": "tools", "run": [format!("bin/{name}")] });
+    let config =
+        json!({ "schema_version": 1, "commands": [command("check.sh"), command("ok.cmd")] });
+    commit(
+        &sb,
+        "lead",
+        ".fullops/config/lint.json",
+        &config.to_string(),
+    );
+    sb.git_ok(&sb.path("dev"), &["merge", "-q", "main"]);
+    commit(&sb, "dev", "src/a.py", "print(1)\n");
+
+    let out = lint(&sb);
+    let why = "Windows가 바로 띄울 수 없는 파일";
+    assert_eq!(out["commands"][0]["status"], json!("unrunnable"), "{out}");
+    assert!(out["commands"][0]["reason"].as_str().unwrap().contains(why));
+    assert_eq!(out["commands"][1]["status"], json!("passed"), "{out}");
+
+    let doctor = sb.fullops(&sb.path("lead"), &["doctor"], &[("PATH", "../bin")], b"");
+    let row = doctor.stdout.lines().find(|l| l.contains(why));
+    let row = row.unwrap_or_else(|| panic!("{}", doctor.stdout));
+    assert!(row.contains("check.sh") && !row.contains("ok.cmd"), "{row}");
+}

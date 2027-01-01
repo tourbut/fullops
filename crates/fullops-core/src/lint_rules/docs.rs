@@ -148,7 +148,7 @@ pub fn doc_problems(text: &str, doc_id: Option<&str>, index_status: Option<&str>
     }
     let bom = text.len() - text.trim_start_matches('\u{feff}').len();
     let block = text.get(bom..body_at).unwrap_or("");
-    if found.is_empty() && block.replace("\r\n", "\n") != ordered(&fm).render() {
+    if found.is_empty() && !ordered(&fm).same_format(&block.replace("\r\n", "\n")) {
         found.push("정해진 형식과 다름(필드 순서·목록 표기·주석)".into());
     }
     found
@@ -263,4 +263,54 @@ pub fn doc_findings(path: &str, text: &str, index: &[DeliverableRow]) -> Vec<Lin
         .into_iter()
         .map(|p| hit("DOC-003", p, ""))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 글 값의 따옴표만 다른 것은 통과한다. 그 밖의 모양 차이와 틀린 값은 그대로 막는다.
+    #[test]
+    fn only_quotes_of_text_values_may_differ() {
+        let doc = |title: &str, rest: &str| {
+            format!(
+                "---\ntitle: {title}\nstatus: draft\nupdated: 2026-12-01\nowner: dev\nsummary: 요약\n{rest}---\n\n# 글\n"
+            )
+        };
+        let problems = |text: &str| doc_problems(text, None, None);
+        for title in [
+            "설계 (1차)",
+            "\"설계 (1차)\"",
+            "'설계 (1차)'",
+            "설계, 구현",
+            "\"설계, 구현\"",
+            "설계: 1차",
+        ] {
+            let text = doc(title, "");
+            assert!(problems(&text).is_empty(), "{title}: {:?}", problems(&text));
+            let crlf = text.replace('\n', "\r\n");
+            assert!(problems(&crlf).is_empty(), "{title}");
+        }
+        let good = doc("설계", "");
+        for bad in [
+            doc("설계  # 주석", ""),
+            doc("\"설계\"  # 주석", ""),
+            doc(" 설계", ""),
+            doc("'it''s'", ""),
+            doc("설계", "tasks: [\"A-1\"]\n"),
+            doc("설계", "tasks: [A-1,A-2]\n"),
+            doc("설계", "title: 설계\n"),
+            doc("설계", "이름 없는 줄\n"),
+            good.replace("owner: dev\nsummary: 요약\n", "summary: 요약\nowner: dev\n"),
+        ] {
+            assert!(problems(&bad)[0].contains("정해진 형식과 다름"), "{bad}");
+        }
+        for (from, to) in [
+            ("owner: dev\n", ""),
+            ("status: draft", "status: \"done\""),
+            ("updated: 2026-12-01", "updated: \"2026/12/01\""),
+        ] {
+            assert!(!problems(&good.replace(from, to)).is_empty(), "{to}");
+        }
+    }
 }

@@ -77,7 +77,9 @@ pub(super) fn why(out: &fullops_ext::ProcResult) -> String {
     match out.status {
         _ if !err.is_empty() => err,
         fullops_ext::ProcStatus::TimedOut => "제한 시간 안에 끝나지 않았다. 원격이면 자격 증명 도우미(키체인 허용 창 등)가 인증을 기다렸을 수 있다".into(),
-        fullops_ext::ProcStatus::NotFound => "git을 찾지 못했다".into(),
+        fullops_ext::ProcStatus::NotFound | fullops_ext::ProcStatus::NotProgram => {
+            "git을 찾지 못했다".into()
+        }
         fullops_ext::ProcStatus::Exited(code) => format!("종료 코드 {code}, 출력 없음"),
     }
 }
@@ -523,8 +525,12 @@ fn merged_config(args: &Args, before: &str, root: &Path) -> Result<String, CliEr
                 CliError::Usage("dev 모드에는 --primary-role <역할>이 필요합니다.".into())
             })?;
             text = set_top_key(&text, "primary_role", role);
-            let branch = current_branch(root).unwrap_or_else(|| "main".into());
-            text = set_top_key(&text, "primary_branch", &branch);
+            // 이미 dev 모드면 주 담당 브랜치를 그대로 둔다. 다른 브랜치에서 다시 불러도 lead가 바뀌지 않는다
+            let now = |key: &str| table.get(key).and_then(toml::Value::as_str);
+            if now("mode") != Some("dev") || now("primary_branch").is_none() {
+                let branch = current_branch(root).unwrap_or_else(|| "main".into());
+                text = set_top_key(&text, "primary_branch", &branch);
+            }
         }
     }
     for role in &args.roles {

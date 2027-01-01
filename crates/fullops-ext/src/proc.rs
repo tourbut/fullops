@@ -15,6 +15,8 @@ pub enum ProcStatus {
     TimedOut,
     /// 실행 파일을 찾지 못했거나 띄우지 못했다.
     NotFound,
+    /// 파일은 있으나 Windows가 바로 띄울 수 없다(`.sh` 등. 오류 193).
+    NotProgram,
 }
 
 /// `TimedOut`이면 `stdout`·`stderr`는 끝내기 전까지 나온 출력이다.
@@ -219,6 +221,8 @@ pub fn run_until(
             Some(found) => found,
             None => return failed(ProcStatus::NotFound),
         },
+        // Windows는 상대 경로를 `cwd`가 아니라 부른 쪽의 폴더에서 찾는다. 다른 OS는 `cwd`에서 찾는다
+        _ if cfg!(windows) => cwd.join(program),
         _ => PathBuf::from(program),
     };
     let mut command = Command::new(program);
@@ -238,8 +242,12 @@ pub fn run_until(
         // 제한 시간이 지나면 자손까지 끝낼 수 있게 자기 프로세스 그룹을 준다
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
     }
-    let Ok(mut child) = command.spawn() else {
-        return failed(ProcStatus::NotFound);
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(e) if cfg!(windows) && e.raw_os_error() == Some(193) => {
+            return failed(ProcStatus::NotProgram);
+        }
+        Err(_) => return failed(ProcStatus::NotFound),
     };
 
     // 파이프가 차서 서로 멈추지 않도록 입출력을 스레드로 나눈다
@@ -344,6 +352,30 @@ mod tests {
         assert_eq!(
             run(&[], &cwd, Duration::from_secs(1), &[], None).status,
             ProcStatus::NotFound
+        );
+    }
+
+    /// 상대 경로는 `cwd`에서 찾고, 있지만 바로 띄울 수 없는 파일은 없는 파일과 가른다.
+    #[cfg(windows)]
+    #[test]
+    fn a_relative_program_is_found_in_cwd_and_a_script_is_not_missing() {
+        let dir = std::env::temp_dir().join(format!("fullops-proc-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        std::fs::write(dir.join("bin/ok.cmd"), "@exit /b 0\r\n").unwrap();
+        std::fs::write(dir.join("bin/check.sh"), "exit 0\n").unwrap();
+        let status = |program: &str| {
+            let argv = [program.to_string()];
+            run(&argv, &dir, Duration::from_secs(20), &[], None).status
+        };
+        let got = ["bin/ok.cmd", "bin/check.sh", "bin/none.sh"].map(status);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            got,
+            [
+                ProcStatus::Exited(0),
+                ProcStatus::NotProgram,
+                ProcStatus::NotFound
+            ]
         );
     }
 }

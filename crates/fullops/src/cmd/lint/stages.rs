@@ -46,6 +46,9 @@ struct Ran {
     output: String,
 }
 
+/// 파일은 있는데 띄우지 못한 까닭. `fullops doctor`도 같은 글을 쓴다.
+pub const NOT_PROGRAM: &str = "Windows가 바로 띄울 수 없는 파일이다. `.fullops/config/lint.json`의 `run` 앞에 실행기(`node`, `bash`)를 적는다";
+
 /// `argv`를 셸 없이 실행한다(설계 8.11절 8번).
 fn spawn(repo: &Repo, command: &LintCommand, argv: &[String], limit: u64) -> Ran {
     // 실행 파일 찾기는 `fullops_ext::run`이 맡는다: PATHEXT를 붙이고 PATH의 상대 항목은 보지 않는다(R2-7)
@@ -79,6 +82,7 @@ fn spawn(repo: &Repo, command: &LintCommand, argv: &[String], limit: u64) -> Ran
             None,
             "실행 파일이나 cwd를 찾지 못함".into(),
         ),
+        ProcStatus::NotProgram => (LintStatus::Unrunnable, None, NOT_PROGRAM.into()),
     };
     Ran {
         status,
