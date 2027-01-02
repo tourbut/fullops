@@ -138,7 +138,7 @@ expect = { verdict = "pass", escape = "fullops merge A-1" }
 # 미처리 메시지(X-05 (a))가 표 순서로 먼저다. 걸린 보고는 부모의 것 하나다
 [[step]]
 act = "stops"
-expect = { verdict = "block", rule = "X-05", escape = "완료 보고: A-1(msg_parent). 다음" }
+expect = { verdict = "block", rule = "X-05", escape = "완료 보고 1개: A-1(msg_parent). 다음" }
 
 [[step]]
 act = "stops"
