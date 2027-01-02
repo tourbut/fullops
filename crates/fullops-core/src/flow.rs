@@ -1060,7 +1060,7 @@ mod tests {
         }
     }
 
-    /// 보고 전에 건 보류는 다시 배정해도 남아 그 과제의 첫 성공 보고로 옮겨 가고, 그다음 보고에는 이어지지 않는다.
+    /// 보고 전에 건 보류는 다시 배정해도 남아 그 과제의 첫 성공 보고로 옮겨 가고, 보고가 더 와도 과제는 보류된 채다.
     #[test]
     fn a_hold_before_the_report_moves_to_the_next_success() {
         let dispatch = |id: &str, key: &str, more: serde_json::Value| {
@@ -1113,7 +1113,12 @@ mod tests {
         assert_eq!(report("5", "succeeded"), None);
         assert_eq!(report("2", "failed"), None);
         assert_eq!(report("3", "succeeded").as_deref(), Some("리뷰 전"));
+        // 뒤의 보고에는 옮길 것이 없다. 앞 보고에 남은 보류가 과제를 계속 붙든다
         assert_eq!(report("4", "succeeded"), None);
+        let held = |state: &State, key: &str| state.on_hold(&TaskKey::new(key).unwrap());
+        assert!(held(&state, "A-1") && !held(&state, "B-2"));
+        state.completions.iter_mut().for_each(|c| c.hold = None);
+        assert!(!held(&state, "A-1"));
     }
 
     /// RSI-43: 성공한 직접 작업 보고는 landed_at 없이도 첫 사람 턴 뒤면 완료 과제다. 실패한 보고와 첫 사람 턴 전 보고는 세지 않는다.

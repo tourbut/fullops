@@ -393,7 +393,7 @@ fn finish(
         .iter()
         .map(|i| (&i.key, &i.completion, &i.sha))
         .collect();
-    let places = close(ctx, git, state, &closing, &pushed.spent, &pushed.done)?;
+    let (places, expired) = close(ctx, git, state, &closing, &pushed.spent, &pushed.done)?;
     let mut merged = Vec::new();
     for (item, place) in items.iter().zip(places) {
         results.push(match &pushed.push {
@@ -405,15 +405,11 @@ fn finish(
     drop(guard);
     let dropped = results.iter().filter(|r| r.outcome != "merged");
     let dropped: Vec<TaskKey> = dropped.map(|r| r.key.clone()).collect();
-    Ok(after(
-        ctx,
-        git,
-        state,
-        &merged,
-        &dropped,
-        pushed.done.synced.map(|(report, _)| report),
-    )?
-    .next)
+    let synced = pushed.done.synced.map(|(report, _)| report);
+    let next = after(ctx, git, state, &merged, &dropped, synced)?.next;
+    // 뒤에서 도는 병합의 글은 이것만 lead에게 간다
+    let lines = [Some(next).filter(|n| !n.is_empty()), expired];
+    Ok(lines.into_iter().flatten().collect::<Vec<_>>().join("\n"))
 }
 
 /// fetch부터 검사까지 모두 하는 병합.

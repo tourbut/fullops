@@ -396,6 +396,7 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 | `outcome` | `succeeded` \| `failed` | 타입은 `WorkOutcome`. `failed`는 통합 대기로 세지 않는다 | `wait`·T-11 |
 | `received_at` | 시각 | | 같음 |
 | `hold` | `Hold` \| null | 보류 | `hold` |
+| `hold.report` | 불 | `hold --completion <ID>`로 건 보류에만 있다. 그 보고만의 보류라 과제의 다른 보고의 자동 병합을 막지 않는다(설계 8.6절) | `hold` |
 | `hold.batch` | `{lines, key}` | 묶음 리뷰를 기다린다는 표시. `lines`는 그 과제의 코드 줄 수, `key`는 든 묶음(아직 열지 않았으면 null). 옛 판은 보통 보류로 읽는다 | `merge`, `review` |
 | `auto_merge` | 글 | 자동 병합을 띄운 작업 ID. 있으면 다시 자동으로 병합하지 않는다 | `wait`, `review` |
 | `replaced` | `MessageId` | 이 커밋을 담은 같은 과제의 뒤 보고가 묶음 리뷰로 모였다. 있으면 통합 대기로 세지 않는다. 그 보고를 닫으면 지운다 | `merge`, `completion close` |

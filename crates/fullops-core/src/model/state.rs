@@ -185,6 +185,21 @@ impl State {
         self.completions.iter().filter(|c| c.is_pending())
     }
 
+    /// lead가 `hold <KEY>`로 보류한 채 아직 풀지 않은 과제인가. 어느 보고나 배정에 적혔든 과제의 보류다.
+    /// `hold --completion <ID>`는 그 보고만의 보류이고, 묶음 리뷰를 기다리는 표시는 사람이 건 보류가 아니다.
+    pub fn on_hold(&self, key: &TaskKey) -> bool {
+        let report = |c: &Completion| {
+            c.key.as_ref() == Some(key)
+                && c.landed_at.is_none()
+                && c.gathered().is_none()
+                && c.hold
+                    .as_ref()
+                    .is_some_and(|h| !h.extra.contains_key("report"))
+        };
+        let work = |d: &Dispatch| &d.key == key && d.counts() && d.hold().is_some();
+        self.completions.iter().any(report) || self.dispatches.iter().any(work)
+    }
+
     /// 하위 작업 남음(설계 6.6절): `parent`가 소유한 열린 Run에 정산되지 않은 dispatch나 미처리 메시지가 있다.
     /// X-01·X-03이 건너뛰는 조건이고 `done`의 R-11이 거절하는 조건이다. 예약 기록은 세지 않는다.
     pub fn sub_open(&self, parent: &DispatchId) -> bool {

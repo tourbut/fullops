@@ -742,7 +742,7 @@ for f in sorted(glob.glob(sys.argv[1] + '/fullops/usage/*.jsonl')):  # 인자: g
 - 하위 배정의 뒷정리: 부모 dispatch가 돌아오지 않는 것이 확실하면(기록이 없거나, `done`으로 정산됐거나, 그 배정 뒤에 받은 보고가 통합됐다) `settled`가 없는 하위 dispatch는 `merge`가 `settled = { how: "lost" }`로 닫고, 그 부모가 소유한 Run(`owner == "dispatch:<부모 ID>"`)을 닫는다. `escalated`·`lost`로 정산된 부모는 이어서 일하거나 다시 배정되므로 남긴다. Run을 연 지, 그리고 그 Run의 하위 배정이 모두 시작한 지 24시간이 지난 것만 닫는다: 방금 끝난 부모의 하위 worker가 아직 워크트리에 쓰고 있을 수 있다.
 - 결과를 모르는 배정의 예약 기록은 지우지 않는다. 지우면 다시 보낼 때 요청 ID가 바뀌어 worker가 둘 뜰 수 있다.
 - 통합된 과제의 dispatch·completion·처리한 메시지와 닫힌 결정(닫힌 때와 기한 가운데 늦은 쪽에서 30일 경과)은 `merge`가 `archive.jsonl`로 옮긴다. 기한이 남은 상시 승인이 있는 동안 승인 결정의 거절은 옮기지 않는다: 먼저 치우면 거절한 명령이 그 상시 승인으로 돈다(8.10절). 닫힌 snapshot은 M-04가 구현자 세션을 확인하는 근거라 지우지 않는다. 닫힌 Run과 완료 보고 없이 끝난 dispatch도 남는다(다른 판정에 걸리지 않는다). 결정은 `archive.jsonl`에 `{"decision":{…}}` 줄로 남긴다.
-- 열린 채 만료됐고 그 과제가 이미 보관된 결정은 과제를 보관하는 정리(`merge`·`settle`)가 사유 `만료`로 닫는다. 만료가 없는 결정과, 같은 키의 배정이나 보고가 아직 남은 결정은 저절로 닫지 않는다.
+- 열린 채 만료됐고 그 과제가 이미 보관된 결정은 과제를 보관하는 정리(`merge`·`settle`)가 사유 `만료`로 닫고 그 ID를 출력에 적는다(뒤에서 도는 병합은 끝난 뒤의 알림에). 보관된 과제에도 배포처럼 답이 필요한 결정이 붙을 수 있어서다. 만료가 없는 결정과, 같은 키의 배정이나 보고가 아직 남은 결정은 저절로 닫지 않는다.
 - `turns.jsonl`·`archive.jsonl`은 지우지 않는다.
 - `usage/`: 날 파일이 60개 이상이면 새 날 파일을 만들 때 오래된 것부터 지운다. 하루 파일은 1MB에서 멈춘다. `merge`의 자동 정리·snapshot 정리·세션 정리는 건드리지 않는다(6.2.4절).
 
@@ -839,7 +839,7 @@ pub struct ToolCall {                    // 어댑터가 호스트의 도구 이
 }
 ```
 
-환경 변수는 `ORCA_TERMINAL_HANDLE`, `ORCA_AGENT_SESSION_ID`, `ORCA_CLI_COMMAND`, `GROK_HOOK_EVENT`(7.1절)를 읽는다. `stop_hook_active`는 쓰지 않는다(7.6절). Stop의 `background_tasks`(Claude Code)는 X-01·X-03이 기다리는 중인지 볼 때만 쓴다: `status`가 `running`인 `subagent`·`workflow`, 그리고 명령이 끝이 있는 결과(시험·빌드·lint·CI·바깥을 확인하는 폴링)이거나 끝나는지 모르는 꼴(스크립트, 잘린 명령)인 `shell`·`monitor`를 센다(`running::may_wait`). 끝나지 않는 줄 아는 명령(개발 서버, `tail -f`, 멈추지 않는 반복), 자기만 하는 `sleep`, 그 밖의 종류, `session_crons`는 세지 않는다. 이름이 `dev`인 스크립트는 서버로 보되, 인자에 끝나는 일(`check`, `test`, `build`, `lint`)이 있고 지켜보거나 띄우는 말이 없으면 모르는 꼴로 본다. 명령은 그 작업을 처음 본 Stop부터 한 시간(`running::WAIT_LIMIT`)까지만 센다. 호스트가 시작 시각을 주지 않으므로 세션 파일의 `waits`에 처음 본 시각을 적는다. 하위 에이전트와 워크플로에는 한계가 없다. X-05는 쓰지 않는다.
+환경 변수는 `ORCA_TERMINAL_HANDLE`, `ORCA_AGENT_SESSION_ID`, `ORCA_CLI_COMMAND`, `GROK_HOOK_EVENT`(7.1절)를 읽는다. `stop_hook_active`는 쓰지 않는다(7.6절). Stop의 `background_tasks`(Claude Code)는 X-01·X-03이 기다리는 중인지 볼 때만 쓴다: `status`가 `running`인 `subagent`·`workflow`, 그리고 명령이 끝이 있는 결과(시험·빌드·lint·CI·바깥을 확인하는 폴링)이거나 끝나는지 모르는 꼴(스크립트, 잘린 명령)인 `shell`·`monitor`를 센다(`running::may_wait`). 끝나지 않는 줄 아는 명령(개발 서버, `tail -f`, 멈추지 않는 반복), 자기만 하는 `sleep`, 그 밖의 종류, `session_crons`는 세지 않는다. 이름에 `dev`가 든 스크립트는 서버로 보되, 이름이 바로 `dev`이고(`dev.mjs`, `./dev`) 인자에 끝나는 일(`check`, `test`, `build`, `lint`)이 있고 지켜보거나 띄우거나 머무는 말이 없으면 모르는 꼴로 본다. 옵션이나 방향 바꾸기(`>`, `<`) 바로 뒤의 낱말은 일로 치지 않는다. 붙여 쓴 PowerShell 대입(`$w='…/dev'`)은 값이 따옴표로 감싼 폴더이고 그 이름(대소문자를 가리지 않는다)이 `cd`나 `Set-Location`의 인자로만 다시 나올 때 명령으로 읽지 않는다. 명령은 그 작업을 처음 본 Stop부터 한 시간(`running::WAIT_LIMIT`)까지만 센다. 호스트가 시작 시각을 주지 않으므로 세션 파일의 `waits`에 처음 본 시각을 적는다. 하위 에이전트와 워크플로에는 한계가 없다. X-05는 쓰지 않는다.
 
 하위 에이전트의 도구 호출도 부모의 세션 ID로 PreToolUse를 탄다(`agent_id`가 붙는다). v1은 부모의 호출과 구분하지 않는다. 호스트의 worktree 격리로 다른 워크트리에서 도는 서브에이전트의 호출은 그 워크트리에서 레포를 찾으므로 세션 파일이 없고 좌석이 브랜치로만 정해진다. 병렬 안내(8.15절)는 격리를 쓰지 않게 한다.
 
@@ -1614,7 +1614,8 @@ Orca의 사실 넷이 이 명령의 모양을 정한다(`docs/contracts/orca.md`
 - 리뷰가 필요 없거나 수락됐다. 면제는 세지 않는다.
 - 그 과제에 리뷰를 맡긴 적이 있으면, 크기나 증분 판정(M-04)과 상관없이 셋이 모두 맞아야 한다: 가장 늦은 리뷰가 통과했다, 통과한 커밋이 보고한 SHA와 같거나 그 조상이다, 그 사이 이 과제가 바꾼 것이 문서(`.md`)와 흐름 기록(6.6절의 기록 경로)뿐이다. 거절, `review check`로 확인하지 않은 결과, 끝나지 않은 리뷰, 묶음의 면제는 통과가 아니다. amend나 rebase로 통과한 커밋이 사라졌으면 하지 않는다. 결론 없이 버린(`--abandon`) 리뷰는 맡기지 않은 것으로 본다. 기본 브랜치에서 받은 변경은 세지 않는다. 기록은 이 체크아웃과 기본 브랜치 워크트리에서 찾고, 순서는 `result.json`을 쓴 시각과 확인한 시각 가운데 앞의 것으로 정한다. `fullops merge`는 이 조건을 보지 않는다.
 - 같은 과제에 통합되지 않은 더 새 성공 보고가 없다(보류한 것도 센다). `review check`에 이어지는 자동 병합은 통과한 커밋의 보고만 넣는다.
-- 보류, 레포 전체 보류, 그 과제에 걸린 열린 결정, 아직 도는 그 과제의 배정이 없다.
+- 그 과제에 풀지 않은 보류가 없다(`State::on_hold`). 다른 보고나 배정에 건 것도 센다: 재작업의 보고가 새로 와도, 재작업이 보고 없이 끝나도 `resume` 전에는 병합하지 않는다. `hold --completion <ID>`로 보고를 골라 건 것은 그 보고만의 보류라 세지 않는다.
+- 레포 전체 보류, 그 과제에 걸린 열린 결정, 아직 도는 그 과제의 배정이 없다.
 - 배포·공개·삭제가 없다: 바뀐 파일의 이름에 `deploy`·`release`·`publish`·`rollback`·`migration`·`backfill`이 낱말로 없고 워크플로 파일이 아니다. 지시서에 `운영 배포 작업` 절이 없거나 `해당 없음`이다. 지시서에 적힌 명령이 T-21의 승인 대상이 아니다. 지시서를 찾지 못하면 있는 것으로 본다.
 - 앞서 자동 병합을 하지 않은 보고다. 실패한 것을 되풀이하지 않는다. 그 과제의 가장 늦은 보고가 실패가 아니다.
 
@@ -1711,7 +1712,7 @@ worker·설계 역할·dev 주 담당이 자기 워크트리에서 실행한다.
 fullops merge <KEY> [--completion <메시지 ID>] [--accept-missing-lint "<사유>"] [--no-push] [--foreground] [--alone] [--continue | --abort]
 fullops merge <KEY> <KEY>… [--background] [--accept-missing-lint "<사유>"] [--no-push]
 fullops merge --status
-fullops hold <KEY> --reason "<사유>" --owner "<담당>" --resume "<재개 조건>" [--completion <ID>]   (통합 대기 보고가 없거나 그 뒤에 재작업이 돌면 그 과제의 도는 배정을 멈춰 둔다. lead만. 배정 기록의 `hold`에 적고 `status`가 나이와 함께 보인다. 그 과제의 성공 보고가 오면 보류를 그 보고로 옮긴다: 자동 병합하지 않고 `resume`을 기다린다. 다시 배정해도 `resume` 전까지 남는다)
+fullops hold <KEY> --reason "<사유>" --owner "<담당>" --resume "<재개 조건>" [--completion <ID>]   (통합 대기 보고가 없거나 그 뒤에 재작업이 돌면 그 과제의 도는 배정을 멈춰 둔다. lead만. 배정 기록의 `hold`에 적고 `status`가 나이와 함께 보인다. 그 과제의 성공 보고가 오면 보류를 그 보고로 옮긴다: 자동 병합하지 않고 `resume`을 기다린다. KEY로 건 보류는 과제의 것이라 다시 배정하거나 보고가 더 와도 `resume` 전까지 자동 병합을 막는다. `--completion`으로 건 것은 그 보고만 막는다)
 fullops hold --completion <ID> --reason "<사유>" --owner "<담당>" --resume "<재개 조건>"   (키 없는 보고)
 fullops resume <KEY> [--completion <ID>]
 fullops hold --all --reason "<사유>" --owner "<담당>" --resume "<재개 조건>"   (레포 전체 병합 보류)
@@ -1770,7 +1771,7 @@ M-04에서 `need.required`일 때:
 - M-03의 '깨끗하다'는 기록 경로(6.6절 5번) 밖에 변경이 없다는 뜻이다. 리뷰 뒤의 lead 체크아웃에는 항상 미커밋 리뷰 파일이 있고 M-08이 그것을 병합 기록 커밋에 넣기 때문이다.
 - M-04 표에 없던 두 경우. (1) 리뷰 기록은 있는데 결론이 없거나 수락되지 않았으면 거절하고 탈출구는 `fullops review check`다. (2) 그 SHA의 열린 결정이 만료됐으면 `dropped`(`drop_reason`은 '만료')로 닫고 새 결정을 연다. '그 SHA에 묶인 결정'은 `sha`가 같은 것으로만 가린다. 수정 커밋으로 SHA가 바뀌면 이전 SHA의 '진행' 답을 새 SHA로 잇지 않는다: 표대로 결정을 새로 열고 종료 코드 3이며 글에 `FullOps[M-04]`를 넣는다(`review.auto`가 참이면 종료 코드 2).
 - M-04의 base는 `merge-base(기본 워크트리 HEAD, sha)`이고 8.9절의 리뷰 base와 같은 값이다.
-- 레포 전체 병합 보류(이슈 #89): `hold --all`은 지금 통합 대기인 보고를 모두 같은 사유로 보류하고 `state.json`의 `merge_gate`에 그 보류를 남긴다. `merge_gate`가 있는 동안 `auto_merge_on_accept`는 수락된 보고를 병합하지 않고 같은 사유로 보류한다. 손으로 부른 `fullops merge`는 막지 않는다. `resume --all`은 `merge_gate`를 지우고 보류된 보고를 모두 통합 대기로 돌린다. `--merge`면 그 과제들을 백그라운드 병합 작업 하나로 넣는다.
+- 레포 전체 병합 보류(이슈 #89): `hold --all`은 지금 통합 대기인 보고를 모두 같은 사유로 보류하고 `state.json`의 `merge_gate`에 그 보류를 남긴다. `merge_gate`가 있는 동안 `auto_merge_on_accept`는 수락된 보고를 병합하지 않고 같은 사유로 보류한다. 손으로 부른 `fullops merge`는 막지 않는다. `resume --all`은 `merge_gate`를 지우고 보류된 보고를 모두 통합 대기로 돌린다. 배정에 건 보류는 worker를 멈춰 둔 것일 수 있어 남기고, 그 키와 푸는 명령을 적는다. `--merge`면 그 과제들을 백그라운드 병합 작업 하나로 넣는다.
 - 배치·백그라운드 병합(이슈 #89): 키를 여럿 주면 아래 '함께 병합'으로 처리한다. `--completion`이나 `--continue`처럼 하나씩 이어 갈 과제는 전처럼 `fullops merge <KEY>` 하나로 처리한다. `--background`는 같은 배치를 분리된 프로세스로 돌리고 바로 끝난다. 진행 기록은 `<git-common-dir>/fullops/merges/<작업 ID>.json`(키, 시작·끝 시각, 키별 결과, 알림 결과)과 `.log`이고, 도는 프로세스는 `.lock`을 잡고 있다. 끝나면 lead 세션(`ORCA_AGENT_SESSION_ID`는 `orca_session_id:` 주소, 없으면 `ORCA_TERMINAL_HANDLE`)에 `orchestration send --type merge_ready`로 결과를 보낸다. 보내지 못해도 결과는 기록과 `merge --status`·`status --summary`에 남는다. 같은 키가 끝나지 않은 작업에 있으면 새 작업을 받지 않는다. 잠금이 풀렸는데 끝나지 않은 작업은 죽은 것이다: `status`·`merge`·`dispatch`·`wait`와 Stop hook이 알아보고 결과를 적고 보고를 통합 대기로 돌려놓고 lead에게 한 번 알린다.
 - 함께 병합: 과제마다 M-02·M-04·M-05를 판정하고, 통과한 것을 워크트리 없이 합쳐(`git merge-tree`) 통합 후보 커밋을 만든다. M-07의 검사는 이 커밋에서 한 번 돈다. 기본 브랜치는 이 검사를 통과한 뒤에만 움직인다. 원격이 먼저 나아가 원격의 변경을 합칠 때도 통합 후보에만 담는다. 넣기 바로 전에 지금의 기록을 다시 읽어, 검사하는 동안 보류했거나 결정이 새로 열렸거나 보고가 바뀐 과제는 빼고 나머지를 다시 합쳐 검사한다. 통과하면 기본 워크트리에서 과제마다 `git merge`와 병합 기록 커밋을 하고, 그 글이 검사한 글과 같은지 본 뒤 push도 한 번 한다. 실패하면 반으로 나누어 다시 돌려 원인 과제만 뺀다(`M-07`). 충돌하는 과제는 빼고 하나씩 병합하라고 알린다. 검사하는 동안 기본 브랜치의 코드가 움직였으면 다시 검사한다.
 - 통합 워크트리: 함께 병합의 검사는 `<레포 부모>/.fullops-integration-<지문>`(detached)에서 돌고 그동안 `landing.lock`을 놓는다. 그래서 병합 중에도 `dispatch`가 된다. 여기서는 돌지 않고 기본 워크트리에서는 도는 검사가 있으면(의존성이 없다 등) `integration.json`에 적고 기본 워크트리에서 돌린다. 실패를 과제 탓으로 보는 것은 여기서 실제로 돌아 통과한 적이 있는 명령이 실패했을 때뿐이고, 아니면 기본 워크트리에서 한 번 더 가린다. `[integration] setup`을 적으면 의존성을 깔고 쓴다.

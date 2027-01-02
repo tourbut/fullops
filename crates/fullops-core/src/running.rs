@@ -254,22 +254,37 @@ const APPS: &[&str] = &[
     "remix-serve",
 ];
 
-/// 이름의 마디가 `dev`뿐인 실행기(`dev.mjs`, `dev.sh`)가 끝나는 일을 맡았는가: `node dev.mjs app check units`.
-/// 옵션이나 `>` 바로 뒤의 낱말은 그 값일 수 있어 세지 않는다. 지켜보거나 띄우는 말이 하나라도 있으면 아니다.
+/// 이름이 `dev`인 스크립트(`dev.mjs`, `./dev`)인가. 마디가 더 있는 이름(`start-dev.sh`)은 서버를 띄우는 것일 수 있다.
+fn named_dev(path: &str) -> bool {
+    let file = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    let code = [
+        "js", "mjs", "cjs", "ts", "mts", "cts", "py", "rb", "php", "sh", "bash", "ps1", "cmd",
+        "bat", "exe",
+    ];
+    file == "dev"
+        || file
+            .strip_prefix("dev.")
+            .is_some_and(|ext| code.contains(&ext))
+}
+
+/// 이름이 `dev`인 스크립트가 끝나는 일을 맡았는가: `node dev.mjs app check units`.
+/// 옵션이나 방향 바꾸기(`>`, `<`) 바로 뒤의 낱말은 일이 아니다. 지켜보거나 띄우거나 머무는 말이 하나라도 있으면 아니다.
 fn runs_task(path: &str, args: &[Token]) -> bool {
-    let only_dev = parts(path).all(|part| part == "dev" || !STAYING.contains(&part));
     let lower: Vec<String> = args.iter().map(|t| t.text.to_lowercase()).collect();
     let task = |at: usize, word: &String| {
         let first = word.split([':', '-']).next().unwrap_or_default();
         finite(word)
             && ["check", "test", "build", "lint"].contains(&first)
-            && (at == 0 || !(lower[at - 1].starts_with('-') || lower[at - 1].ends_with('>')))
+            && (at == 0 || !(lower[at - 1].starts_with('-') || lower[at - 1].ends_with(['>', '<'])))
     };
-    only_dev
+    let lasting = |part: &str| {
+        opens(part) || STAYING.contains(&part) || ["up", "listen", "live", "follow"].contains(&part)
+    };
+    named_dev(path)
         && lower.iter().enumerate().any(|(at, word)| task(at, word))
         && !lower.iter().any(|word| {
             word == "-w"
-                || word.split([':', '-', '=']).any(opens)
+                || word.split([':', '-', '=']).any(lasting)
                 || SERVERS.contains(&word.as_str())
         })
 }
@@ -537,9 +552,21 @@ fn rough(text: &str) -> bool {
         })
 }
 
+/// 소문자로 바꾼 글에 `name`이 `cd`나 `Set-Location`의 인자 말고 다시 나오는가.
+fn reused(text: &str, name: &str) -> bool {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let moves = ["cd $", "cd \"$", "set-location $", "set-location \"$"];
+    text.match_indices(name).any(|(at, _)| {
+        let (head, tail) = (&text[..at], &text[at + name.len()..]);
+        let piece = head.rsplit([';', '\n', '&', '|', '(', '{']).next();
+        let moved = piece.is_some_and(|p| moves.contains(&p.trim_start()));
+        !(moved || head.ends_with(word) || tail.starts_with(word))
+    })
+}
+
 /// 붙여 쓴 PowerShell 대입(`$w='C:/a/dev'`)의 값이 폴더면 `$w = 값`으로 나눈다: 폴더 이름을 실행으로 읽지 않는다.
-/// 확장자가 있거나 경로가 아닌 값은 실행일 수 있어 그대로 둔다.
-fn folder_value(tokens: &mut Vec<Token>) {
+/// 따옴표로 감싸지 않았거나, 확장자가 있거나, 그 이름을 폴더로 옮겨 가는 데 말고도 쓰면 실행일 수 있어 그대로 둔다.
+fn folder_value(tokens: &mut Vec<Token>, text: &str) {
     let [only] = tokens.as_slice() else {
         return;
     };
@@ -547,7 +574,13 @@ fn folder_value(tokens: &mut Vec<Token>) {
         return;
     };
     let file = value.rsplit(['/', '\\']).next().unwrap_or(value);
-    if var_name(name).is_none() || file == value || file.contains('.') {
+    let Some(bare) = var_name(name).filter(|_| file != value && !file.contains('.')) else {
+        return;
+    };
+    let quoted = ['\'', '"'].map(|q| format!("{name}={q}{value}{q}"));
+    let around = quoted.iter().find_map(|q| text.split_once(q.as_str()));
+    let again = |side: &str| reused(&side.to_lowercase(), &bare.to_lowercase());
+    if around.is_none_or(|(before, after)| again(before) || again(after)) {
         return;
     }
     let token = |text: &str, var| Token {
@@ -567,7 +600,7 @@ fn look(text: &str, dialect: Dialect, depth: u8) -> Result<bool, Miss> {
     let ticks = text.contains('`');
     let (mut commands, subs) = split(text, dialect).ok_or(Miss::Unknown)?;
     for tokens in &mut commands {
-        folder_value(tokens);
+        folder_value(tokens, text);
     }
     // 모르는 조각이 있어도 끝까지 본다: 뒤에 끝나지 않는 줄 아는 조각이 있을 수 있다
     let mut unsure = false;
@@ -946,6 +979,8 @@ mod tests {
             // 붙여 쓴 PowerShell 대입의 폴더 이름
             "$w='C:/w/app/dev'; cargo test",
             "$w='C:\\w\\app\\dev'; cd $w; npm test",
+            "$w=\"C:/w/app/dev\"; Set-Location $W\nnpm test",
+            "$w='C:/w/app/dev'; cd \"$w\"; cargo test",
         ] {
             assert!(may_wait(command), "{command}");
         }
@@ -1003,6 +1038,45 @@ mod tests {
             "$s='C:/w/app/serve.sh'; cargo test",
             "$s='C:/w/bin/serve'; & $s",
             "$w=npm run dev",
+            // 이름에 다른 마디가 있으면 `dev` 스크립트가 아니다
+            "bash scripts/start-dev.sh test",
+            "./start-dev.sh build",
+            "node start-dev.mjs test",
+            "npx start-dev test",
+            "bash scripts/run-dev.sh test",
+            "./run-dev.sh build",
+            "sh dev-up.sh test",
+            "sh dev-up test",
+            "bash scripts/dev_up.sh build",
+            "bash scripts/dev-all.sh build",
+            "bash scripts/dev-stack.sh up build",
+            "node next-dev.js build",
+            "node scripts/start-dev.mjs --port 3000 build",
+            "node scripts/dev.server.mjs test",
+            "./dev.server test",
+            // 머무는 말이나 입력 파일
+            "node scripts/dev.mjs daemon test",
+            "node scripts/dev.mjs --daemon test",
+            "node scripts/dev.mjs up test",
+            "node scripts/dev.mjs server test",
+            "node scripts/dev.mjs < test",
+            "node scripts/dev.mjs < build",
+            // 따옴표가 없거나, 그 이름을 폴더로 옮겨 가는 데 말고도 쓰는 대입
+            "$out=./node_modules/.bin/vite; npm test",
+            "$log=C:/w/bin/serve; gh pr checks 3",
+            "$log=C:/w/bin/nginx; cargo build",
+            "$w=C:/w/app/dev; cargo test",
+            "$s='C:/w/bin/dev-server'; node $s",
+            "$s='C:/w/bin/dev-server'; . $s",
+            "$s='C:/w/bin/dev-server'; Start-Process $s",
+            "$s='C:/w/bin/dev-server'; cmd /c $s",
+            "$s='C:/w/bin/dev-server'; Invoke-Expression $s",
+            "$s='C:/w/bin/dev-server'; $t=$s; & $t",
+            "$s='C:/w/bin/dev-server'; cd $s; & $s",
+            "$s='C:/w/bin/serve'; & \"$s/run\"",
+            "$S='C:/w/bin/serve'; & $s",
+            "$s='C:/w/a'; $s='C:/w/bin/dev-server'; & $s",
+            "$s='C:/w/bin/dev-server'; & (Get-Variable s).Value",
         ] {
             assert!(!may_wait(command), "{command}");
         }

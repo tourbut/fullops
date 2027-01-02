@@ -5069,8 +5069,10 @@ fn a_worker_waits_for_the_decision_or_hold_of_its_own_task() {
     let (dev, lead) = (h.sb.path("dev"), h.sb.path("lead"));
     let live = orca_shapes::worker("run_9", "ctx_9", "task_9", "term_9", false, "live");
     h.sb.orca_rule(json!({"when": ["worker-show"], "stdout": {"ok": true, "result": live}}));
+    let done = json!({"how": "done", "outcome": "succeeded", "message": "msg_s", "at": 20});
     h.set_state(json!({"v": 1, "runs": [run_of("run_9", "lead", None)],
-        "dispatches": [dispatch("ctx_9", "run_9", "term_9", &dev, json!({}))]}));
+        "dispatches": [dispatch("ctx_9", "run_9", "term_9", &dev, json!({})),
+            dispatch("ctx_s", "run_9", "term_s", &dev, json!({"sub_of": "ctx_9", "settled": done}))]}));
     let ok = |at: &Path, args: &[&str], env: &[(&str, &str)]| {
         let run = h.sb.fullops(at, args, env, b"");
         assert_eq!(run.code, Some(0), "{args:?} {}{}", run.stdout, run.stderr);
@@ -5110,6 +5112,8 @@ fn a_worker_waits_for_the_decision_or_hold_of_its_own_task() {
     // worker가 자기 워크트리에서, 또는 lead 체크아웃으로 옮겨 가 스스로 연 결정
     ok(&dev, &ask("A-1"), &[]);
     ok(&lead, &ask("A-1"), &[("ORCA_TERMINAL_HANDLE", "term_9")]);
+    // 끝난 하위 worker도 worker다
+    ok(&lead, &ask("A-1"), &[("ORCA_TERMINAL_HANDLE", "term_s")]);
     blocked("own");
     ok(&lead, &ask("A-1"), &[]);
     assert_eq!(stops("open"), "");

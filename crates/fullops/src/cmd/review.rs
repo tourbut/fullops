@@ -1147,8 +1147,9 @@ fn auto_merge(ctx: &Ctx, passed: &[(TaskKey, Sha)]) -> String {
         .iter()
         .filter(|c| !stops.iter().any(|(k, _)| c.key.as_ref() == Some(k)))
         .collect();
-    let stopped = |(k, why): &(TaskKey, String)| {
-        format!("{k}: 자동 병합하지 않습니다({why}). 다음: `fullops merge {k}`")
+    let stopped = |(k, why): &(TaskKey, String)| match state.on_hold(k) {
+        true => format!("{k}: 자동 병합하지 않습니다({why})."),
+        false => format!("{k}: 자동 병합하지 않습니다({why}). 다음: `fullops merge {k}`"),
     };
     left.extend(stops.iter().map(stopped));
     if go.is_empty() {
