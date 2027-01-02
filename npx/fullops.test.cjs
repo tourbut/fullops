@@ -317,6 +317,12 @@ test('디자인 규칙: 어긴 번호만 내고, 일부만 쟀거나 재지 못�
   const skill = path.join(__dirname, '../plugin/skills/fullops-frontend');
   assert.equal(linkedIds(fs.readFileSync(path.join(skill, 'samples/apple/DESIGN.md'), 'utf8')).length, 108);
   assert.deepEqual(linkedIds('- **COL-4** 파랑은 링크에만 쓴다.\n- **LAY-4** 칸은 넷이다.\n'), []);
+  // 까닭을 적고 뺀 번호도 가진 것으로 센다. 절반 넘게 빼도 남은 규칙에는 잇는다
+  const ibm = fs.readFileSync(path.join(skill, 'samples/ibm/DESIGN.md'), 'utf8');
+  const keep = ['COL-4', 'LAY-4', 'CMP-2'];
+  const cut = why => ibm.replace(/^- \*\*([A-Z]{2,3}-\d+)\*\* .*$/gm, (line, id) => (keep.includes(id) ? line : `- 뺀 규칙 ${id}:${why}`));
+  assert.deepEqual(linkedIds(cut(' 쓰지 않는다 [결정 D012]')).filter(id => /-\d/.test(id)).sort(), [...keep].sort());
+  assert.deepEqual(linkedIds(cut('')), []);
   // 작은 고침은 값과 늘 볼 묶음, 맞는 묶음만 읽는다
   assert.match(fs.readFileSync(path.join(skill, 'SKILL.md'), 'utf8'), /큰 변경\(3절\)은 정본을 다 읽고, 작은 고침은 머리 값과 COL·CMP·ACC, 맞는 묶음만 읽는다/);
 });

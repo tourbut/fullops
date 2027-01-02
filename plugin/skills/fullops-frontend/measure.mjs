@@ -96,15 +96,17 @@ export function rawStyles(text) {
 
 /** `DESIGN.md`의 번호 붙은 규칙: `- **COL-1** 글 [근거]` 줄의 [번호, 글]. */
 export const designRules = text => [...text.matchAll(/^- \*\*([A-Z]{2,3}-[A-Z]?\d+)\*\* (.+)$/gm)].map(([, id, rule]) => [id, rule])
+/** 까닭을 적고 뺀 번호: `- 뺀 규칙 LAY-4: <까닭>` 줄. */
+const droppedIds = text => [...text.matchAll(/^- 뺀 규칙 ([A-Z]{2,3}-[A-Z]?\d+): \S/gm)].map(m => m[1])
 
 const isFile = path => statSync(path, { throwIfNoEntry: false })?.isFile() ?? false
 const sampleOf = name => join(dirname(fileURLToPath(import.meta.url)), 'samples', name)
 /** 빈 틀에 있는 공통 번호. */
 const commonIds = () => { const file = join(sampleOf('guide'), 'DESIGN.md'); return isFile(file) ? designRules(readFileSync(file, 'utf8')).map(r => r[0]) : [] }
-/** 잰 결과를 이을 번호들. 공통 번호를 절반 넘게 가진 파일만이다: 자기 뜻으로 `COL-4`를 쓰는 레포에 잇지 않는다. */
+/** 잰 결과를 이을 번호들. 공통 번호를 절반 넘게 가진(까닭을 적고 뺀 것도 센다) 파일만이다: 자기 뜻으로 `COL-4`를 쓰는 레포에 잇지 않는다. */
 export function linkedIds(text) {
-  const ids = designRules(text).map(r => r[0]), common = commonIds()
-  return common.filter(id => ids.includes(id)).length > common.length / 2 ? ids : []
+  const ids = designRules(text).map(r => r[0]), common = commonIds(), known = [...ids, ...droppedIds(text)]
+  return common.filter(id => known.includes(id)).length > common.length / 2 ? ids : []
 }
 
 /** 잰 결과로 어긴 규칙을 가린다. 나머지는 0이든 재지 못했든 `look`(눈으로 볼 것)이다. */
@@ -207,7 +209,7 @@ export function checkDesign(source) {
   for (const line of body.match(/^- \*\*[A-Z]{2,}-.*$/gm) ?? []) if (!designRules(line).length) problems.push(`번호의 꼴이 다르다: ${line.slice(0, 40)}`)
   for (const id of new Set(ids.filter((id, i) => ids.indexOf(id) !== i))) problems.push(`번호가 겹친다: ${id}`)
   // 공통 번호를 빼면 잰 결과가 이어지지 않는다. 주인이 뺄 수 있으므로 막지 않고 알린다
-  const dropped = [...body.matchAll(/^- 뺀 규칙 ([A-Z]{2,3}-[A-Z]?\d+): \S/gm)].map(m => m[1])
+  const dropped = droppedIds(body)
   const gone = commonIds().filter(id => !ids.includes(id) && !dropped.includes(id))
   if (gone.length) notes.push(`없는 공통 번호: ${gone.join(', ')}. 일부러 뺐으면 본문에 \`- 뺀 규칙 ${gone[0]}: <까닭>\`을 적는다`)
   const groups = new Set(ids.map(id => id.split('-')[0]))
