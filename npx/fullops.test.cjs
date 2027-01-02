@@ -230,3 +230,68 @@ test('화면 견주기: 나빠진 것과 기준에 못 미친 것을 가르고, 
 
   assert.deepEqual(rawStyles('<a href="#abc">글</a><path fill="#fff"/><p class="bg-[#eee]">&#123;</p>'), { colors: 2, raw: 0, tokens: 0 });
 });
+
+test('DESIGN.md: 샘플은 검사를 통과하고, 빈 틀과 망가뜨린 파일은 까닭을 낸다', async () => {
+  const { checkDesign } = await import('../plugin/skills/fullops-frontend/measure.mjs');
+  const samples = path.join(__dirname, '../plugin/skills/fullops-frontend/samples');
+  const text = name => fs.readFileSync(path.join(samples, name, 'DESIGN.md'), 'utf8');
+  const numbered = name => checkDesign(text(name)).rules.map(r => r[0]).filter(id => /-\d+$/.test(id));
+  for (const [name, count] of [['apple', 108], ['google', 111], ['microsoft', 116], ['ibm', 111]]) {
+    const { rules, problems } = checkDesign(text(name));
+    assert.deepEqual([rules.length, problems], [count, []], name);
+    assert.match(text(name), /공식 파일이 아니다/);
+    assert.deepEqual(numbered(name), numbered('guide'), name);
+  }
+  assert.match(checkDesign(text('guide')).problems.join(), /채우지 않은 줄/);
+
+  const good = text('ibm').replaceAll('\n', '\r\n');
+  assert.deepEqual(checkDesign(good).problems, []);
+  for (const [from, to, want] of [
+    ['label-secondary: "#525252"', 'label-secondary: "#A8A8A8"', /label-secondary\/background 대비 2\.\d+ < 4\.5/],
+    ['control-border: "#8D8D8D"', 'control-border: "#E0E0E0"', /control-border\/background 대비/],
+    ['  primary: "#0F62FE"', '  primary: #0F62FE', /색 primary: 없거나/],
+    ['"{colors.fill}"', '"{colors.nope}"', /없는 값 colors\.nope/],
+    ['fontSize: 12px', 'fontSize: 0.6rem', /11px보다 작거나 px이 아니다/],
+    ['rounded: { none: 0px, full: 9999px }', 'rounded: [0px]\r\n  - x', /읽지 못한 값의 줄/],
+    ['## Dark Mode', '## Night', /절이 빠졌거나/],
+    ['**COL-2**', '**COL-1**', /번호가 겹친다: COL-1/],
+    ['**COL-2**', '**COL-b2**', /번호의 꼴이 다르다/],
+    [/(\*\*COL-1\*\* .*) \[[^\]]+\]/, '$1', /근거가 없다: COL-1/],
+    [/(\*\*COL-1\*\* .*) \[[^\]]+\]/, '$1 [Primer color]', /COL-1: 근거 \[Primer\]의 뜻을/],
+    ['CMP-2의 영역', 'CMP-9의 영역', /없는 규칙을 가리킨다: CMP-9/],
+  ]) assert.match(checkDesign(good.replace(from, to)).problems.join('\n'), want, String(from));
+  const decided = checkDesign(good.replace(/(\*\*COL-1\*\* .*) \[[^\]]+\]/, '$1 [결정 D012]'));
+  assert.deepEqual([decided.problems, decided.sources.owner], [[], 1]);
+});
+
+test('DESIGN.md: 있는 파일을 덮지 않고 시작한다', t => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'design-md-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(cwd, '.fullops'));
+  const measure = (...args) => spawnSync(process.execPath, [path.join(__dirname, '../plugin/skills/fullops-frontend/measure.mjs'), ...args], { cwd, encoding: 'utf8' });
+  assert.equal(measure('start', '../ibm').status, 2);
+  fs.writeFileSync(path.join(cwd, 'DESIGN.sources.md'), '내 것');
+  assert.equal(measure('start', 'google').status, 2);
+  assert.ok(!fs.existsSync(path.join(cwd, 'DESIGN.md')), '하나라도 있으면 아무것도 쓰지 않는다');
+  fs.rmSync(path.join(cwd, 'DESIGN.sources.md'));
+  assert.equal(measure('start', 'google').status, 0);
+  const made = fs.readFileSync(path.join(cwd, 'DESIGN.md'), 'utf8');
+  assert.match(made, /옆의 `DESIGN\.sources\.md`/);
+  assert.equal(measure('check').status, 0);
+  assert.equal(measure('start', 'guide').status, 2);
+  assert.equal(fs.readFileSync(path.join(cwd, 'DESIGN.md'), 'utf8'), made);
+});
+
+test('디자인 규칙: 잰 것을 번호에 잇고, 재지 못한 규칙을 지킨 것으로 세지 않는다', async () => {
+  const { byRule } = await import('../plugin/skills/fullops-frontend/measure.mjs');
+  const ids = ['COL-4', 'TYP-2', 'LAY-2', 'LAY-5', 'CMP-2', 'ACC-3', 'FRM-2', 'NAV-1', 'COL-I1'];
+  const zero = { overflow: 0, clipped: 0, contrast: 0, targets: 0, touch: null, misaligned: 0, offscale: null, zoomed: null, axe: null };
+  const short = ({ broken, clean, look, hints }) => [broken.map(r => `${r.id} ${r.count}`), clean.map(r => r.id), look, hints];
+  assert.deepEqual(short(byRule(ids, [{ numbers: zero }])), [[], ['COL-4', 'CMP-2'], ['TYP-2', 'LAY-2', 'LAY-5', 'ACC-3', 'FRM-2', 'NAV-1', 'COL-I1'], []]);
+  const phone = { numbers: { ...zero, contrast: 2, touch: 1, misaligned: 1, offscale: 3, axe: 2 }, examples: ['대비: p "글" 2.0 < 4.5'], axe: [['button-name', 1, '.x'], ['html-has-lang', 1, 'html']] };
+  // 모바일 전용의 PC 폭은 크게 깨진 것만 본다. offscale은 소스의 수라 화면마다 더하지 않는다
+  const wide = { numbers: { ...zero, contrast: 1, targets: 4, offscale: 3, axe: 0, zoomed: 0 }, loose: true };
+  const got = byRule(ids, [phone, wide]);
+  assert.deepEqual(short(got), [['COL-4 3', 'CMP-2 1', 'ACC-3 1'], ['TYP-2', 'FRM-2'], ['LAY-2', 'LAY-5', 'NAV-1', 'COL-I1'], ['LAY-2(1~4px 어긋난 줄 1)', 'LAY-5(var() 없이 바로 쓴 간격·글꼴 3)']]);
+  assert.match(got.broken[0].why, /예: 대비: p "글"/);
+});
