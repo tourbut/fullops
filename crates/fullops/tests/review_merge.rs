@@ -5219,3 +5219,260 @@ fn a_waiting_lint_keeps_the_earlier_pass() {
         expect(&lint.join().unwrap(), 0, &[]);
     });
 }
+
+/// 보고 전에 `hold <KEY>`를 건 과제는 작은 완료여도 스스로 병합하지 않는다. 리뷰를 맡길 수 있고, 풀면 전처럼 병합한다.
+#[test]
+fn a_hold_before_the_report_stops_the_auto_merge_until_resumed() {
+    let mut w = World::new();
+    w.no_terminals();
+    w.auto_merge();
+    w.git("dev", &["checkout", "-q", "--detach", "main"]);
+    let brief = format!("{BRIEF}\n과제 키 A-1\n");
+    w.commit("dev", ".fullops/tasks/A-1/dev.r1.md", &brief);
+    let sha = w.work("src/a.py", 5);
+    w.lint_result(&sha);
+    w.dispatched("A-1", Purpose::Build, &sha, false);
+    let hold = [
+        "hold",
+        "A-1",
+        "--reason",
+        "작아도 리뷰받는다",
+        "--owner",
+        "lead",
+        "--resume",
+        "리뷰 수락",
+    ];
+    expect(&w.cli(&hold), 0, &["자동으로 병합하지 않는다"]);
+    let done = orca_shapes::message(
+        "msg_9",
+        "worker_done",
+        "ctx_1",
+        "task_1",
+        "끝",
+        "A-1 끝",
+        Some("succeeded"),
+    );
+    w.sb.orca_mail("run_1", done);
+    let other = w.briefed("B-2", BRIEF, &[("src/b.py", 5)]);
+    let run = w.wait();
+    expect(
+        &run,
+        0,
+        &[
+            "뒤에서 병합한다: B-2.",
+            "작아도 리뷰받는다",
+            "fullops resume A-1",
+        ],
+    );
+    w.until("자동 병합", |s| s.pending().count() == 0);
+    assert!(w.contains(other.as_str(), "origin/main"));
+    assert!(!w.contains(sha.as_str(), "origin/main"));
+    assert!(w.state().completions.iter().any(|c| c.hold.is_some()));
+    // 보류한 채 리뷰를 맡길 수 있다
+    expect(
+        &w.cli(&["review", "snapshot", "A-1", "--sha", sha.as_str()]),
+        0,
+        &[],
+    );
+    w.judged("A-1", &sha, &[], &[]);
+    assert!(!w.contains(sha.as_str(), "origin/main"));
+
+    expect(&w.cli(&["resume", "A-1"]), 0, &["통합 대기로 돌아갔습니다"]);
+    expect(&w.wait(), 0, &["뒤에서 병합한다: A-1."]);
+    w.until("풀린 뒤의 자동 병합", |s| s.completions.is_empty());
+    assert!(w.contains(sha.as_str(), "origin/main"));
+}
+
+/// 병합의 정리는 만료됐고 과제도 보관된 열린 결정만 사유 `만료`로 닫는다.
+#[test]
+fn a_merge_closes_expired_decisions_of_archived_tasks() {
+    let mut w = World::new();
+    let sha = w.work("src/a.py", 3);
+    w.report("A-1", &sha);
+    expect(&w.cli(&["merge", "A-1"]), 0, &[]);
+    assert_eq!(w.archive().len(), 1);
+    for key in ["A-1", "A-1", "B-2"] {
+        let ask = ["decision", "add", "--key", key, "--question", "배포할까요"];
+        expect(&w.cli(&ask), 0, &[]);
+    }
+    w.edit(|s| {
+        s.decisions[0].expires_at = Some(5);
+        s.decisions[2].expires_at = Some(5);
+    });
+    let sha = w.work("src/c.py", 3);
+    w.report("C-3", &sha);
+    let run = w.cli(&["merge", "C-3"]);
+    expect(&run, 0, &["만료된 결정을 닫았습니다", ": D001."]);
+    let state = w.state();
+    let seen: Vec<_> = state
+        .decisions
+        .iter()
+        .map(|d| (d.status, d.drop_reason.as_deref()))
+        .collect();
+    use fullops_core::model::DecisionStatus::{Dropped, Open};
+    // 만료된 것, 만료가 없는 것, 보관되지 않은 과제의 것
+    assert_eq!(seen, [(Dropped, Some("만료")), (Open, None), (Open, None)]);
+    assert!(state.decisions[0].closed_at.is_some());
+    // 뒤에서 도는 병합은 알림으로, `settle`은 출력으로 알린다
+    let expire = |at: usize| w.edit(|s| s.decisions[at].expires_at = Some(5));
+    expire(1);
+    expect(
+        &w.cli(&["settle"]),
+        0,
+        &["만료된 결정을 닫았습니다", ": D002."],
+    );
+    let ask = [
+        "decision",
+        "add",
+        "--key",
+        "A-1",
+        "--question",
+        "배포할까요",
+    ];
+    expect(&w.cli(&ask), 0, &[]);
+    expire(3);
+    let sha = w.work("src/e.py", 3);
+    w.report("E-5", &sha);
+    w.no_terminals();
+    let lead = [("ORCA_AGENT_SESSION_ID", "lead-session")];
+    let merge = ["merge", "E-5", "--background"];
+    expect(&w.sb.fullops(&w.lead(), &merge, &lead, b""), 0, &[]);
+    w.until("알림", |_| {
+        let sent = w.sb.orca_calls().into_iter().map(|c| c.to_string());
+        sent.filter(|c| c.contains("merge_ready"))
+            .any(|c| c.contains("만료된 결정을 닫았습니다") && c.contains("D004"))
+    });
+}
+
+const HOLD_A1: [&str; 8] = [
+    "hold",
+    "A-1",
+    "--reason",
+    "리뷰 전",
+    "--owner",
+    "lead",
+    "--resume",
+    "리뷰 수락",
+];
+
+impl World {
+    /// 지시서와 작은 변경을 커밋한 A-1. 자동 병합을 켠 레포다.
+    fn small_a1() -> (Self, Sha) {
+        let w = Self::new();
+        w.no_terminals();
+        w.auto_merge();
+        w.git("dev", &["checkout", "-q", "--detach", "main"]);
+        let brief = format!("{BRIEF}\n과제 키 A-1\n");
+        w.commit("dev", ".fullops/tasks/A-1/dev.r1.md", &brief);
+        let sha = w.work("src/a.py", 5);
+        w.lint_result(&sha);
+        (w, sha)
+    }
+
+    /// `n`번째 배정의 완료 보고가 Orca로 온다.
+    fn mail(&self, n: u32, outcome: &str) {
+        let [id, ctx, task] = ["msg_9", "ctx_", "task_"].map(|p| format!("{p}{n}"));
+        let done = orca_shapes::message(&id, "worker_done", &ctx, &task, "끝", "끝", Some(outcome));
+        self.sb.orca_mail("run_1", done);
+    }
+
+    /// 보류가 남아 병합하지 않고 그 까닭을 알린다.
+    fn stays_held(&self, run: &fullops_testkit::Run, shas: &[&Sha]) {
+        expect(run, 0, &["보류를 풀지 않았다", "`fullops resume A-1`"]);
+        for word in ["뒤에서 병합한다", "`fullops merge A-1"] {
+            assert!(!run.stdout.contains(word), "{}", run.stdout);
+        }
+        let tried = |c: &Completion| c.extra.contains_key("auto_merge");
+        assert!(!self.state().completions.iter().any(tried));
+        for sha in shas {
+            assert!(!self.contains(sha.as_str(), "origin/main"), "{sha}");
+        }
+    }
+}
+
+/// 과제의 보류는 `resume` 전까지 듣는다: 보류한 보고 뒤에 재작업의 성공 보고가 와도 스스로 병합하지 않는다.
+#[test]
+fn a_held_task_stays_held_when_the_rework_reports() {
+    let (mut w, first) = World::small_a1();
+    w.dispatched("A-1", Purpose::Build, &first, false);
+    expect(&w.cli(&HOLD_A1), 0, &[]);
+    w.mail(1, "succeeded");
+    w.wait();
+    after(fullops_store::now());
+    let second = w.work("src/a.py", 6);
+    w.lint_result(&second);
+    w.dispatched("A-1", Purpose::Build, &second, false);
+    w.edit(|s| s.dispatches.last_mut().unwrap().started_at = fullops_store::now());
+    after(fullops_store::now());
+    w.mail(2, "succeeded");
+    let run = w.wait();
+    w.stays_held(&run, &[&first, &second]);
+    expect(&run, 0, &["다음: A-1는 보류한 과제다."]);
+
+    // 풀면 보고가 둘인 과제가 되어 전처럼 lead가 고른다
+    expect(&w.cli(&["resume", "A-1"]), 0, &["통합 대기로 돌아갔습니다"]);
+    expect(&w.wait(), 0, &["--completion"]);
+    // 보고를 골라 걸면 그 보고만의 보류라고 알린다
+    let one = [&HOLD_A1[..], &["--completion", "msg_91"]].concat();
+    expect(
+        &w.cli(&one),
+        0,
+        &["이 보고만 보류하고, 뒤에 오는 보고는 막지 않는다"],
+    );
+    let pick = ["merge", "A-1", "--completion", "msg_92"];
+    expect(&w.cli(&pick), 0, &[]);
+    assert!(w.contains(second.as_str(), "origin/main"));
+}
+
+/// 보류한 과제는 새 보고의 리뷰가 통과해도 `review check`가 병합하지 않는다.
+#[test]
+fn a_passed_review_does_not_lift_the_hold_of_the_task() {
+    let mut w = World::new();
+    w.no_terminals();
+    w.auto_merge();
+    let old = w.briefed("A-1", BRIEF, &[("src/a.py", 5)]);
+    let held = w.cli(&HOLD_A1);
+    expect(&held, 0, &["A-1 보류"]);
+    assert!(!held.stdout.contains("이 보고만"), "{}", held.stdout);
+    let new = w.on("A-1", &[("src/a.py", 400)]);
+    let snapshot = ["review", "snapshot", "A-1", "--sha", new.as_str()];
+    expect(&w.cli(&snapshot), 0, &[]);
+    w.review("A-1", &new, "sid-reviewer", None);
+    let run = w.cli(&["review", "check", "A-1", "--sha", new.as_str()]);
+    expect(&run, 0, &["결론 accept"]);
+    w.stays_held(&run, &[&old, &new]);
+}
+
+/// 재작업에 건 보류는 그 재작업이 보고 없이 끝나도 남아, 앞의 보고를 스스로 병합하지 않는다. 풀면 전처럼 병합한다.
+#[test]
+fn a_hold_outlives_a_rework_that_never_reports() {
+    let (mut w, sha) = World::small_a1();
+    w.report("A-1", &sha);
+    w.dispatched("A-1", Purpose::Build, &sha, false);
+    w.edit(|s| s.dispatches.last_mut().unwrap().started_at = fullops_store::now() - 5);
+    expect(&w.cli(&HOLD_A1), 0, &["도는 배정 1건"]);
+    let lost = json!({"how": "lost", "outcome": null, "message": null, "at": 99});
+    w.edit(|s| {
+        let lost = serde_json::from_value(lost).unwrap();
+        s.dispatches.last_mut().unwrap().settled = Some(lost);
+    });
+    w.stays_held(&w.wait(), &[&sha]);
+
+    // `resume --all`은 배정의 보류를 남기고 그렇다고 알린다
+    let all = w.cli(&["resume", "--all"]);
+    expect(
+        &all,
+        0,
+        &["배정에 건 보류는 남았습니다", "`fullops resume A-1`"],
+    );
+    w.stays_held(&w.wait(), &[&sha]);
+    // 끝난 배정의 보류도 푼다
+    expect(
+        &w.cli(&["resume", "A-1"]),
+        0,
+        &["배정 1건의 보류를 풀었습니다"],
+    );
+    expect(&w.wait(), 0, &["뒤에서 병합한다: A-1."]);
+    w.until("풀린 뒤의 자동 병합", |s| s.completions.is_empty());
+    assert!(w.contains(sha.as_str(), "origin/main"));
+}

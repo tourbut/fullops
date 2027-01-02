@@ -180,6 +180,39 @@ pub fn fix_round(key: &str, role: Option<&str>, design: Option<&str>) -> String 
     )
 }
 
+/// 보고 전에 건 보류가 이어진 완료 보고의 알림(`wait`).
+pub fn held_report(key: &crate::model::TaskKey, hold: &crate::model::Hold) -> String {
+    format!(
+        "보고 전에 건 보류가 이어진다({}. 재개 조건 {}). 자동으로 병합하지 않는다. 리뷰받기로 했으면 지금 맡기고, 풀 때 `fullops resume {key}`",
+        hold.reason, hold.resume
+    )
+}
+
+/// 처리 표시할 메시지의 종류별 개수: `질문 1개, 완료 보고 2개, 알림 3개`. 없는 종류는 뺀다.
+pub fn tally<'a>(kinds: impl IntoIterator<Item = &'a str>) -> String {
+    let mut counts = [("질문", 0), ("완료 보고", 0), ("알림", 0)];
+    for kind in kinds {
+        let at = match kind {
+            "question" | "decision_gate" => 0,
+            "worker_done" => 1,
+            _ => 2,
+        };
+        counts[at].1 += 1;
+    }
+    let some = counts.iter().filter(|(_, n)| *n > 0);
+    let some: Vec<String> = some.map(|(name, n)| format!("{name} {n}개")).collect();
+    some.join(", ")
+}
+
+/// 처리 표시 명령. 하나면 그 ID, 여럿이면 `all`이다.
+pub fn ack_command(run: &str, ids: &[&str]) -> String {
+    let which = match ids {
+        [one] => one,
+        _ => "all",
+    };
+    format!("`fullops wait --run {run} --ack {which} --no-wait`")
+}
+
 /// 질문 메시지 한 건의 답하기 안내(`wait`의 다음). 스킬 `fullops-orca`의 "질문: lead가 전달한다"와 같은 절차다.
 pub fn answer_question(run: &str, id: &str, key: Option<&str>) -> String {
     let key = key.unwrap_or("<KEY>");

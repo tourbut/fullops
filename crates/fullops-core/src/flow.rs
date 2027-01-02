@@ -11,7 +11,7 @@ use crate::facts::Facts;
 use crate::messages::{self, MsgId};
 use crate::model::{
     ArchiveLine, BriefAt, Completion, Dispatch, DispatchId, DispatchReason, DispatchRequest, Extra,
-    Inbox, Known, Message, MessageNote, Metrics, ModelTuple, OrcaMessage, Parallel, Plan,
+    Hold, Inbox, Known, Message, MessageNote, Metrics, ModelTuple, OrcaMessage, Parallel, Plan,
     PlanStatus, Purpose, REVIEWER_SLOT, Refusal, RoleId, RoleKind, RouteClass, RunId, RunOwner,
     Seat, Settled, SettledHow, Sha, ShaSource, SnapshotState, State, TaskKey, TaskNewRequest,
     TestLevel, Turn, TurnKind, WorkOutcome, candidates_text, host_of_agent, sha256_hex,
@@ -858,6 +858,12 @@ fn complete(
         note.notes.push("보고에 브랜치가 없다".into());
     }
     if !state.completions.iter().any(|c| c.id == msg.id) {
+        let held = key.as_ref().filter(|_| outcome == WorkOutcome::Succeeded);
+        let hold = held.and_then(|key| take_hold(state, key));
+        if let (Some(key), Some(hold)) = (&key, &hold) {
+            note.notes
+                .push(crate::messages::flow::held_report(key, hold));
+        }
         state.completions.push(Completion {
             id: msg.id.clone(),
             dispatch: dispatch.map(|d| d.id.clone()),
@@ -869,7 +875,7 @@ fn complete(
             direct: false,
             outcome,
             received_at: at,
-            hold: None,
+            hold,
             released_hold: None,
             landed_at: None,
             drift: None,
@@ -884,6 +890,21 @@ fn complete(
         outcome: Some(outcome),
     });
     note
+}
+
+/// lead가 보고 전에 그 과제의 배정에 건 보류를 꺼낸다. 다시 배정했어도 `resume` 전이면 남아 있다.
+fn take_hold(state: &mut State, key: &TaskKey) -> Option<Hold> {
+    let mut last: Option<Hold> = None;
+    for d in &mut state.dispatches {
+        if &d.key == key
+            && d.counts()
+            && let Some(hold) = d.hold()
+        {
+            d.extra.remove("hold");
+            last = last.filter(|l| l.at > hold.at).or(Some(hold));
+        }
+    }
+    last
 }
 
 #[cfg(test)]
@@ -1037,6 +1058,67 @@ mod tests {
             let how = settled(other, None, None);
             assert_eq!(how, Some(SettledHow::Escalated), "{other:?}");
         }
+    }
+
+    /// 보고 전에 건 보류는 다시 배정해도 남아 그 과제의 첫 성공 보고로 옮겨 가고, 보고가 더 와도 과제는 보류된 채다.
+    #[test]
+    fn a_hold_before_the_report_moves_to_the_next_success() {
+        let dispatch = |id: &str, key: &str, more: serde_json::Value| {
+            let mut d = serde_json::json!({"id": id, "request": "r", "task_id": id, "run": "run_1", "key": key, "role": "dev",
+                "purpose": "build", "tuple": {"agent": "claude", "model": "m", "effort": "medium"}, "terminal": null,
+                "worktree": "w", "session_mode": "fresh", "reason": null, "started_at": 10, "bound_session": null,
+                "sub_of": null, "brief": null, "reported": null, "settled": null});
+            let more = more.as_object().unwrap().clone();
+            d.as_object_mut().unwrap().extend(more);
+            d
+        };
+        let hold = serde_json::json!({"reason": "리뷰 전", "owner": "lead", "resume": "리뷰 수락", "at": 11});
+        let lost =
+            serde_json::json!({"how": "escalated", "outcome": null, "message": null, "at": 12});
+        let mut state: State = serde_json::from_value(serde_json::json!({"v": 1, "dispatches": [
+            dispatch("ctx_1", "A-1", serde_json::json!({"hold": hold, "settled": lost})),
+            dispatch("ctx_2", "A-1", serde_json::json!({})),
+            dispatch("ctx_3", "A-1", serde_json::json!({})),
+            dispatch("ctx_4", "A-1", serde_json::json!({})),
+            dispatch("ctx_5", "B-2", serde_json::json!({})),
+        ]}))
+        .unwrap();
+        let run = RunId::new("run_1").unwrap();
+        let mut report = |id: &str, outcome: &str| {
+            let msg = OrcaMessage {
+                id: crate::model::MessageId::new(format!("msg_{id}")).unwrap(),
+                kind: "worker_done".into(),
+                from: None,
+                subject: None,
+                body: None,
+                task_id: None,
+                dispatch_id: Some(DispatchId::new(format!("ctx_{id}")).unwrap()),
+                outcome: Some(outcome.into()),
+                notice: None,
+            };
+            let note = record_message(
+                &mut state,
+                &run,
+                &msg,
+                20,
+                &mut |_| None,
+                &mut |_| None,
+                &mut |_, _| false,
+            );
+            let held = state.completions.last().unwrap().hold.clone();
+            let told = note.notes.iter().any(|n| n.contains("fullops resume A-1"));
+            assert_eq!(held.is_some(), told, "{:?}", note.notes);
+            held.map(|h| h.reason)
+        };
+        assert_eq!(report("5", "succeeded"), None);
+        assert_eq!(report("2", "failed"), None);
+        assert_eq!(report("3", "succeeded").as_deref(), Some("리뷰 전"));
+        // 뒤의 보고에는 옮길 것이 없다. 앞 보고에 남은 보류가 과제를 계속 붙든다
+        assert_eq!(report("4", "succeeded"), None);
+        let held = |state: &State, key: &str| state.on_hold(&TaskKey::new(key).unwrap());
+        assert!(held(&state, "A-1") && !held(&state, "B-2"));
+        state.completions.iter_mut().for_each(|c| c.hold = None);
+        assert!(!held(&state, "A-1"));
     }
 
     /// RSI-43: 성공한 직접 작업 보고는 landed_at 없이도 첫 사람 턴 뒤면 완료 과제다. 실패한 보고와 첫 사람 턴 전 보고는 세지 않는다.

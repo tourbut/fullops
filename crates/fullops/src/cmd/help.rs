@@ -35,7 +35,8 @@ fullops dispatch --next [--role <R>]   # `[integration] take_next`를 켠 레포
     ),
     (
         "wait",
-        "fullops wait [--run <ID>] [--take] [--ack <메시지 ID>]... [--max-minutes <N>] [--no-wait]",
+        "fullops wait [--run <ID>] [--take] [--ack <메시지 ID>]... [--max-minutes <N>] [--no-wait]
+fullops wait --run <ID> --ack all --no-wait   # 이미 받은 메시지를 한꺼번에 처리 표시한다. 병합할 완료 보고는 빼고, Run은 가져오지 않는다",
     ),
     (
         "done",
@@ -49,8 +50,8 @@ fullops merge --status\n(--job <ID>는 --background 작업의, --ahead는 미리
     ),
     (
         "hold",
-        "fullops hold <KEY> --reason \"<사유>\" --owner \"<담당>\" --resume \"<재개 조건>\" [--completion <ID>]   # 보고 전이면 도는 배정을 멈춰 둔다(lead만)
-fullops hold --completion <ID> --reason \"<사유>\" --owner \"<담당>\" --resume \"<재개 조건>\"
+        "fullops hold <KEY> --reason \"<사유>\" --owner \"<담당>\" --resume \"<재개 조건>\" [--completion <ID>]   # 보고 전이면 도는 배정에 건다(lead만). 보고가 와도 `resume` 전에는 자동으로 병합하지 않는다
+fullops hold --completion <ID> --reason \"<사유>\" --owner \"<담당>\" --resume \"<재개 조건>\"   # --completion을 주면 이 보고만 보류하고, 뒤에 오는 보고는 막지 않는다
 fullops hold --all --reason \"<사유>\" --owner \"<담당>\" --resume \"<재개 조건>\"",
     ),
     (

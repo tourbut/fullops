@@ -5,9 +5,9 @@ use crate::cli::{CliError, Ctx, EXIT_OK};
 use fullops_core::layout;
 use fullops_core::messages::merge as msg;
 use fullops_core::model::{
-    ArchiveLine, ArchivedDispatch, ArchivedTask, Completion, Config, DecisionStatus, Derived,
-    Dispatch, DispatchId, Hold, Known, Landing, Message, MessageId, Route, Run, RunId, RunOwner,
-    Settled, SettledHow, Sha, ShaSource, State, TaskKey, WorkOutcome,
+    ArchiveLine, ArchivedDispatch, ArchivedTask, Completion, Config, Decision, DecisionId,
+    DecisionStatus, Derived, Dispatch, DispatchId, Hold, Known, Landing, Message, MessageId, Route,
+    Run, RunId, RunOwner, Settled, SettledHow, Sha, ShaSource, State, TaskKey, WorkOutcome,
 };
 use fullops_core::rules::approval::NO;
 use fullops_ext::{Git, GitCli};
@@ -303,12 +303,12 @@ pub(super) fn sweep_old(repo: &Repo, state: &mut State, now: i64) {
 
 /// 통합되고 열린 dispatch가 없는 과제를 `archive.jsonl`로 옮긴다(설계 6.2.1절). `update_state`의 잠금 안에서 부른다.
 /// 줄을 먼저 쓰고 state에서 뺀다: 중간에 죽으면 줄이 겹칠 수는 있어도 과제가 사라지지는 않는다.
-/// `spent`는 잠금 밖에서 센 토큰이다(`spent::collect`).
+/// `spent`는 잠금 밖에서 센 토큰이다(`spent::collect`). 옮긴 과제와, 함께 닫은 만료된 결정을 돌려준다.
 pub(crate) fn archive_done(
     repo: &Repo,
     state: &mut State,
     spent: &super::spent::Tokens,
-) -> Vec<TaskKey> {
+) -> (Vec<TaskKey>, Vec<DecisionId>) {
     super::spent::keep(state, spent);
     let keys: BTreeSet<TaskKey> = state
         .completions
@@ -399,7 +399,51 @@ pub(crate) fn archive_done(
         state.tasks.remove(&key);
         done.push(key);
     }
-    done
+    (done, drop_expired(repo, state))
+}
+
+/// 정리가 닫은 만료된 결정을 알리는 글.
+pub(super) fn told_expired(ids: &[DecisionId]) -> String {
+    let ids: Vec<&str> = ids.iter().map(DecisionId::as_str).collect();
+    format!(
+        "만료된 결정을 닫았습니다(과제가 이미 보관됐다): {}. 답이 아직 필요하면 다시 묻습니다.",
+        ids.join(", ")
+    )
+}
+
+/// 답을 받지 못한 채 만료됐고 과제도 보관된 결정을 사유 `만료`로 닫고 그 ID를 돌려준다.
+/// 만료가 없는 결정과, 같은 키의 일이 아직 남은 결정은 그대로 둔다.
+fn drop_expired(repo: &Repo, state: &mut State) -> Vec<DecisionId> {
+    let now = fullops_store::now();
+    let over = |d: &Decision| {
+        let key = d.key.as_ref().filter(|_| d.status == DecisionStatus::Open);
+        key.is_some_and(|key| {
+            super::decision::expired(d, now)
+                && !state.dispatches.iter().any(|x| &x.key == key)
+                && !state
+                    .completions
+                    .iter()
+                    .any(|c| c.key.as_ref() == Some(key))
+        })
+    };
+    let old: Vec<usize> = (0..state.decisions.len())
+        .filter(|&at| over(&state.decisions[at]))
+        .collect();
+    let mut dropped = Vec::new();
+    if old.is_empty() {
+        return dropped;
+    }
+    let archived = fullops_store::archive_keys(repo).yes().unwrap_or_default();
+    for at in old {
+        let d = &mut state.decisions[at];
+        if d.key.as_ref().is_some_and(|key| archived.contains(key)) {
+            d.status = DecisionStatus::Dropped;
+            d.drop_reason = Some("만료".into());
+            d.closed_at = Some(now);
+            dropped.push(d.id.clone());
+        }
+    }
+    dropped
 }
 
 /// 통합 시점에 기본 브랜치가 보고 SHA 뒤의 역할 브랜치 커밋(기록 경로만 바꾼 커밋 제외)을 함께 담았으면 그 수(설계 8.8절).
@@ -512,6 +556,9 @@ fn hold(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     }
     let picked = pick(&state, key.as_ref(), id.as_deref(), false)?;
     let running = running_merge(&[&picked], now);
+    // 보고를 골라 걸면 그 보고만의 보류다. 과제의 뒤 보고는 붙들지 않는다(`State::on_hold`)
+    let only = id.iter().map(|_| ("report".to_string(), json!(true)));
+    let extra: fullops_core::model::Extra = only.collect();
     ctx.update_state(None, |state| {
         let open = |c: &&mut Completion| c.id == picked.id;
         if let Some(completion) = state.completions.iter_mut().find(open) {
@@ -520,7 +567,7 @@ fn hold(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                 owner: owner.clone(),
                 resume: resume.clone(),
                 at: now,
-                extra: Default::default(),
+                extra: extra.clone(),
             });
         }
         // 보류는 lead가 그 보고를 처리했다는 뜻이다
@@ -535,7 +582,11 @@ fn hold(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             id = picked.id
         ),
     };
-    let human = format!("{human}{running}");
+    let only = match id {
+        Some(_) => ". 이 보고만 보류하고, 뒤에 오는 보고는 막지 않는다",
+        None => "",
+    };
+    let human = format!("{human}{only}{running}");
     ctx.print(
         &human,
         json!({ "key": key, "completion": picked.id, "held": true }),
@@ -561,13 +612,14 @@ fn running(state: &State, key: &TaskKey, which: impl Fn(&Dispatch) -> bool) -> V
 }
 
 /// lead가 불렀는가. 워크트리로 가른 좌석만으로는 lead 체크아웃으로 옮겨 가 부른 worker를 모른다: 터미널도 본다.
-fn by_lead(ctx: &Ctx) -> Result<bool, CliError> {
+pub(super) fn by_lead(ctx: &Ctx) -> Result<bool, CliError> {
     let mine =
         ["ORCA_AGENT_SESSION_ID", "ORCA_TERMINAL_HANDLE"].map(|name| std::env::var(name).ok());
     let worker = load_state(ctx)?
         .dispatches
         .iter()
-        .any(|d| d.settled.is_none() && d.terminal.is_some() && mine.contains(&d.terminal));
+        .filter(|d| d.settled.is_none() || d.is_sub())
+        .any(|d| d.terminal.is_some() && mine.contains(&d.terminal));
     Ok(!worker && ctx.caller()?.actor.is_lead())
 }
 
@@ -583,7 +635,7 @@ fn hold_running(ctx: &Ctx, key: &TaskKey, ids: &[DispatchId], hold: Hold) -> Res
     })?;
     ctx.print(
         &format!(
-            "{key}의 도는 배정 {}건 보류: {} (담당 {}, 재개 조건 {}). worker에게 멈추라고 알린다. 재개는 `fullops resume {key}`",
+            "{key}의 도는 배정 {}건 보류: {} (담당 {}, 재개 조건 {}). 멈출 것이면 worker에게 알린다. 그 전에 완료 보고가 와도 자동으로 병합하지 않는다. 재개는 `fullops resume {key}`",
             ids.len(),
             hold.reason,
             hold.owner,
@@ -638,7 +690,7 @@ fn hold_all(ctx: &Ctx, reason: String, owner: String, resume: String) -> Result<
 
 /// `resume --all [--merge]`: 레포 전체 보류를 풀고 보류된 보고를 모두 통합 대기로 돌린다. `--merge`면 그 과제들을 백그라운드로 병합한다.
 fn resume_all(ctx: &Ctx, merge: bool) -> Result<u8, CliError> {
-    let released = ctx.update_state(None, |state| {
+    let (released, left) = ctx.update_state(None, |state| {
         state.merge_gate = None;
         let mut keys: Vec<TaskKey> = Vec::new();
         for c in state
@@ -651,11 +703,23 @@ fn resume_all(ctx: &Ctx, merge: bool) -> Result<u8, CliError> {
                 keys.push(key);
             }
         }
-        keys
+        let held = |d: &&Dispatch| d.counts() && d.hold().is_some();
+        let left = state.dispatches.iter().filter(held);
+        let left: BTreeSet<TaskKey> = left.map(|d| d.key.clone()).collect();
+        (keys, left)
     })?;
     let list: Vec<&str> = released.iter().map(TaskKey::as_str).collect();
+    // 배정의 보류는 worker를 멈춰 둔 것일 수 있어 함께 풀지 않는다
+    let each: Vec<String> = left
+        .iter()
+        .map(|k| format!("`fullops resume {k}`"))
+        .collect();
+    let rest = match each.as_slice() {
+        [] => String::new(),
+        each => format!(" 배정에 건 보류는 남았습니다. 풀 때: {}", each.join(", ")),
+    };
     if merge && !released.is_empty() {
-        ctx.note(&format!("보류를 풀었습니다: {}", list.join(", ")));
+        ctx.note(&format!("보류를 풀었습니다: {}.{rest}", list.join(", ")));
         let opts = super::merge_jobs::Options {
             no_push: false,
             accept_lint: None,
@@ -672,8 +736,8 @@ fn resume_all(ctx: &Ctx, merge: bool) -> Result<u8, CliError> {
         ),
     };
     ctx.print(
-        &format!("병합 보류를 풀었습니다. {next}"),
-        json!({ "released": released, "gate": false }),
+        &format!("병합 보류를 풀었습니다. {next}{rest}"),
+        json!({ "released": released, "gate": false, "held_dispatches": left }),
     );
     Ok(EXIT_OK)
 }
@@ -703,7 +767,10 @@ fn resume(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let key = task_key(key)?;
     let state = load_state(ctx)?;
     let picked = pick(&state, Some(&key), id.as_deref(), true);
-    let held = running(&state, &key, |d| d.hold().is_some());
+    // 한도나 실패로 정산된 배정의 보류도 다음 보고에 이어지므로 함께 푼다
+    let held = state.dispatches.iter();
+    let held = held.filter(|d| d.key == key && d.counts() && d.hold().is_some());
+    let held: Vec<DispatchId> = held.map(|d| d.id.clone()).collect();
     if id.is_none() && !held.is_empty() {
         ctx.update_state(None, |state| {
             for d in state.dispatches.iter_mut().filter(|d| held.contains(&d.id)) {
@@ -711,7 +778,7 @@ fn resume(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             }
         })?;
         let text = format!(
-            "{key}의 도는 배정 {}건의 보류를 풀었습니다. worker에게 이어 가라고 알린다.",
+            "{key}의 배정 {}건의 보류를 풀었습니다. 멈춘 worker가 있으면 이어 가라고 알린다.",
             held.len()
         );
         if picked.is_err() {
@@ -754,7 +821,7 @@ fn settle(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     }
     let now = fullops_store::now();
     let spent = super::spent::closing(&state, &ids);
-    let archived = ctx.update_state(Some(&derived), |state| {
+    let (archived, expired) = ctx.update_state(Some(&derived), |state| {
         for (id, drift) in &landed {
             mark_landed(state, id, *drift, now);
         }
@@ -777,9 +844,12 @@ fn settle(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             drifted.join(", ")
         ));
     }
+    if !expired.is_empty() {
+        human.push_str(&format!(" {}", told_expired(&expired)));
+    }
     ctx.print(
         &human,
-        json!({ "landed": ids, "archived": archived, "pending": derived.landing }),
+        json!({ "landed": ids, "archived": archived, "pending": derived.landing, "expired": expired }),
     );
     Ok(EXIT_OK)
 }

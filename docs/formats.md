@@ -396,6 +396,7 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 | `outcome` | `succeeded` \| `failed` | 타입은 `WorkOutcome`. `failed`는 통합 대기로 세지 않는다 | `wait`·T-11 |
 | `received_at` | 시각 | | 같음 |
 | `hold` | `Hold` \| null | 보류 | `hold` |
+| `hold.report` | 불 | `hold --completion <ID>`로 건 보류에만 있다. 그 보고만의 보류라 과제의 다른 보고의 자동 병합을 막지 않는다(설계 8.6절) | `hold` |
 | `hold.batch` | `{lines, key}` | 묶음 리뷰를 기다린다는 표시. `lines`는 그 과제의 코드 줄 수, `key`는 든 묶음(아직 열지 않았으면 null). 옛 판은 보통 보류로 읽는다 | `merge`, `review` |
 | `auto_merge` | 글 | 자동 병합을 띄운 작업 ID. 있으면 다시 자동으로 병합하지 않는다 | `wait`, `review` |
 | `replaced` | `MessageId` | 이 커밋을 담은 같은 과제의 뒤 보고가 묶음 리뷰로 모였다. 있으면 통합 대기로 세지 않는다. 그 보고를 닫으면 지운다 | `merge`, `completion close` |
@@ -454,6 +455,7 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 | `repository` | 글 | `--repository`. 값이 있을 때만 있는 필드다 |
 | `drop_reason` | 글 | `drop --reason`. 값이 있을 때만 있는 필드다 |
 | `human_turn` | 불 | 답한 결정에만 있다. 결정을 연 뒤의 사람 턴을 확인하고 받은 답이면 참(DC-04. 설계 8.10절). 타입의 필드가 아니라 `extra`에 쓴다 |
+| `by_lead` | 불 | lead가 `decision add`로 연 결정에만 있다. X-01과 X-03은 이 표시가 있는 결정만 worker의 기다림으로 친다(설계 7.5절). `extra`에 쓴다 |
 | `card` | 불 | 질문 카드로 물은 결정에만 있다(hook의 T-16이 쓴다). `sha`가 없는 결정은 이 표시가 있으면 사람 턴 없이도 답을 받는다(설계 8.10절). `extra`에 쓴다 |
 
 ### 4.2 `archive.jsonl`

@@ -62,7 +62,7 @@ pub(in crate::cmd) fn record(
         for id in &ids {
             mark_landed(state, id, None, now);
         }
-        archive_done(repo, state, &spent).contains(key)
+        archive_done(repo, state, &spent).0.contains(key)
     })
 }
 

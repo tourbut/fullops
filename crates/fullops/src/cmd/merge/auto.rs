@@ -201,6 +201,12 @@ fn judge(
             new.id
         ));
     }
+    // 재작업의 새 보고도, 재작업 앞의 보고도 과제의 보류를 지나치지 않는다
+    if state.on_hold(key) {
+        return why(&format!(
+            "그 과제의 보류를 풀지 않았다. 풀 때 `fullops resume {key}`"
+        ));
+    }
     if asked(state, key, sha).next().is_some() {
         return why("답을 기다리는 결정이 있다");
     }

@@ -5,6 +5,7 @@ use super::dispatch::{step_refusal, usage, value};
 use super::{merge::auto, merge_jobs};
 use crate::cli::{CliError, Ctx, EXIT_OK, session_handle};
 use fullops_core::flow::{self, body_shas};
+use fullops_core::messages::flow as text;
 use fullops_core::model::{
     AckBy, Config, Dispatch, DispatchId, Extra, Known, Landing, MessageId, OrcaMessage, RoleId,
     Run, RunId, RunOwner, Settled, SettledHow, Sha, State, TaskKey, Waiter, WorkOutcome, ack_by,
@@ -675,6 +676,10 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             Some(_) => true,
             None => found.is_none_or(|r| r.held_elsewhere(handle.as_deref())),
         };
+    // 한꺼번에 표시만 할 때는 아무도 맡지 않은 Run도 가져오지 않는다
+    let every = acks.iter().any(|id| id == "all");
+    let marks = every && no_wait && !take;
+    let elsewhere = elsewhere || (marks && !orca_wakes(handle.as_deref(), coordinator.as_deref()));
     // 처리 표시는 `state.json`만 쓰므로 Run을 가져오지 않고 한다
     if elsewhere && (acks.is_empty() || !known) {
         return Err(held(config, &run, coordinator.as_deref()));
@@ -692,10 +697,11 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let wakes = orca_wakes(handle.as_deref(), coordinator.as_deref());
 
     // 3. 처리 표시. Orca는 부르지 않는다
+    let mut marked = String::new();
     if !known || inherit || !acks.is_empty() {
-        let unknown = ctx.update_state(None, |s| {
+        let (unknown, kinds) = ctx.update_state(None, |s| {
             match s.runs.iter_mut().find(|r| r.id == run) {
-                Some(found) if inherit => found.owner = owner.clone(),
+                Some(found) if inherit && !marks => found.owner = owner.clone(),
                 Some(_) => {}
                 None => s.runs.push(Run {
                     id: run.clone(),
@@ -706,6 +712,15 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                     extra: Extra::new(),
                 }),
             }
+            // `all`: 이 호출 전에 받은 것만이다. 병합이 처리하는 완료 보고는 남긴다
+            let open = |m: &&fullops_core::model::Message| {
+                every && m.run == run && m.acked_at.is_none() && ack_by(s, &m.id) == AckBy::Ack
+            };
+            let open = s.messages.iter().filter(open);
+            let (ids, kinds): (Vec<String>, Vec<String>) =
+                open.map(|m| (m.id.to_string(), m.kind.clone())).unzip();
+            acks.retain(|id| id != "all");
+            acks.extend(ids);
             let mut unknown = Vec::new();
             for id in &acks {
                 match s.messages.iter_mut().find(|m| m.id.as_str() == id) {
@@ -713,8 +728,15 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
                     None => unknown.push(id.clone()),
                 }
             }
-            unknown
+            (unknown, kinds)
         })?;
+        if every {
+            let kinds = kinds.iter().map(String::as_str);
+            marked = match text::tally(kinds) {
+                none if none.is_empty() => "처리 표시할 메시지가 없다.".into(),
+                some => format!("처리 표시를 적었다: {some}."),
+            };
+        }
         for id in unknown {
             ctx.note(&format!("모르는 메시지 ID다: {id}"));
         }
@@ -724,7 +746,11 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
         let holder = coordinator.as_deref().unwrap_or("모르는 세션");
         ctx.print(
             &format!(
-                "처리 표시를 적었다. Run `{run}`은 이 세션이 맡고 있지 않아(맡은 세션: {holder}) 메시지는 받지 않았다."
+                "{} Run `{run}`은 이 세션이 맡고 있지 않아(맡은 세션: {holder}) 메시지는 받지 않았다.",
+                match marked.is_empty() {
+                    true => "처리 표시를 적었다.",
+                    false => marked.as_str(),
+                }
             ),
             json!({"run": run, "acked": acks, "held_by": coordinator}),
         );
@@ -740,6 +766,7 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     record_missed(ctx, &git, &orca, &run, &mut received)?;
     let (mut idle_timeout, mut expired, mut lost) = (false, false, Vec::new());
     let mut swept = auto::Swept::default();
+    swept.notes.extend((!marked.is_empty()).then_some(marked));
     loop {
         // 5·6. 받기: 미리 보기를 기록한 뒤에 소비한다
         let peeked = retry(ctx, &orca, &run, take, handle.as_deref(), || {
@@ -1026,6 +1053,7 @@ fn report(
     review: &[(TaskKey, String)],
 ) -> (Vec<Json>, String) {
     let (mut merges, mut ack_ids): (Vec<String>, Vec<&str>) = (Vec::new(), Vec::new());
+    let mut ack_kinds: Vec<&str> = Vec::new();
     let mut questions = Vec::new();
     // 과제 키 → 통합 대기인 보고들(받은 순서)
     let mut by_key: Vec<(&TaskKey, Vec<&MessageId>)> = Vec::new();
@@ -1057,7 +1085,10 @@ fn report(
                     key.map(TaskKey::as_str),
                 ))
             }
-            (AckBy::Ack, _) => ack_ids.push(m.id.as_str()),
+            (AckBy::Ack, _) => {
+                ack_ids.push(m.id.as_str());
+                ack_kinds.push(m.kind.as_str());
+            }
         }
         let seen = received.seen.get(&m.id);
         let outcome = completion.map(|c| c.outcome).or(dispatch
@@ -1084,6 +1115,9 @@ fn report(
                 let found = review.iter().find(|(k, _)| k == *key);
                 found.map(|(_, next)| next.clone()).unwrap_or_default()
             }
+            _ if state.on_hold(key) => {
+                format!("{key}는 보류한 과제다. 풀 때 `fullops resume {key}`")
+            }
             [.., last] if state.pending().filter(|c| c.key.as_ref() == Some(*key)).count() > 1 => format!(
                 "`fullops merge {key} --completion {last}`(처리 표시까지 한다. 그 SHA에 담긴 앞선 보고도 함께 닫는다)"
             ),
@@ -1092,10 +1126,15 @@ fn report(
         .collect();
     next.append(&mut merges);
     if !ack_ids.is_empty() {
-        let flags: Vec<String> = ack_ids.iter().map(|id| format!("--ack {id}")).collect();
+        // `all`은 질문도 표시한다
+        let first = match ack_ids.len() > 1 && !questions.is_empty() {
+            true => format!("질문 {}개에 답하고 ", questions.len()),
+            false => String::new(),
+        };
         next.push(format!(
-            "그 밖의 메시지는 처리한 뒤 `fullops wait --run {run} {} --no-wait`",
-            flags.join(" ")
+            "그 밖의 {}는 {first}처리한 뒤 {}(표시만으로는 Run을 가져오지 않는다)",
+            text::tally(ack_kinds),
+            text::ack_command(run.as_str(), &ack_ids)
         ));
     }
     next.append(&mut questions);

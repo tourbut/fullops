@@ -1136,7 +1136,7 @@ fn all_landed(git: &GitCli, config: &fullops_core::model::Config, shas: &[&Sha])
 }
 
 /// M-10: 원격까지 들어갔으면 그 과제들의 보고를 닫는다. 통합 위치는 준 차례대로 돌려준다.
-/// `done.landed`가 아니면 통합 위치를 과제마다 본다.
+/// `done.landed`가 아니면 통합 위치를 과제마다 본다. 함께 닫은 만료된 결정을 알리는 글도 돌려준다.
 fn close(
     ctx: &Ctx,
     git: &GitCli,
@@ -1144,7 +1144,7 @@ fn close(
     merged: &[(&TaskKey, &Completion, &Sha)],
     spent: &super::spent::Tokens,
     done: &land::Done,
-) -> Result<Vec<Landing>, CliError> {
+) -> Result<(Vec<Landing>, Option<String>), CliError> {
     let (repo, config) = (ctx.repo()?, ctx.config()?);
     let place = |sha: &Sha| match done.landed {
         true => Ok(Landing::Landed),
@@ -1161,7 +1161,7 @@ fn close(
         .map(|(m, _)| m)
         .collect();
     if closing.is_empty() && done.synced.is_none() {
-        return Ok(places);
+        return Ok((places, None));
     }
     let ids: Vec<_> = closing.iter().map(|(_, c, _)| &c.id).collect();
     if let Err(e) = super::hold::settle_merged(ctx, git, &ids, super::hold::SETTLE_ASIDE) {
@@ -1180,7 +1180,7 @@ fn close(
     });
     let earlier = super::hold::recompute(repo, git, config, &others).0;
     let now = fullops_store::now();
-    ctx.update_state(None, |state| {
+    let expired = ctx.update_state(None, |state| {
         if let Some((report, tip)) = &done.synced {
             sync::settle(state, report, tip);
         }
@@ -1202,9 +1202,10 @@ fn close(
             m.kind == "worker_done" && m.dispatch.as_ref().is_some_and(|d| ours.contains(d))
         });
         sweep_old(repo, state, now);
-        archive_done(repo, state, spent);
+        archive_done(repo, state, spent).1
     })?;
-    Ok(places)
+    let told = (!expired.is_empty()).then(|| super::hold::told_expired(&expired));
+    Ok((places, told))
 }
 
 /// 병합 뒤의 정리(M-11~M-13)와 다음 할 일.
@@ -1796,14 +1797,18 @@ pub fn run(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
 
     // M-10
     let spent = super::spent::collect(&state, std::slice::from_ref(&key));
-    let place = close(
+    let (places, expired) = close(
         ctx,
         &git,
         &state,
         &[(&key, &completion, &sha)],
         &spent,
         &land::Done::default(),
-    )?[0];
+    )?;
+    let place = places[0];
+    if let Some(told) = expired {
+        ctx.note(&told);
+    }
     drop(landing_guard);
     let After {
         synced,

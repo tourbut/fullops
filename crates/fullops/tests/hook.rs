@@ -4991,3 +4991,161 @@ fn a_relay_address_without_its_prefix_is_not_borrowed() {
         assert_eq!(h.bash("lead", "s", command), json!({}), "{command}");
     }
 }
+
+/// X-05의 글은 Run마다 개수와 명령 한 줄이다. `--ack all --no-wait`는 이미 받은 것만 표시하고, 병합할 보고는 남기고, Run을 가져오지 않는다.
+#[test]
+fn ack_all_marks_what_was_received_without_taking_the_run() {
+    for holder in [Some("term_old"), None, Some("term_win")] {
+        let h = Hooks::new(&Setup::default());
+        let dev = h.sb.path("dev");
+        let sha = h.commit("dev", "src/a.py", "print(1)\n");
+        let done = json!({"how": "done", "outcome": "succeeded", "message": "msg_done", "at": 20});
+        let message = |id: &str, run: &str, kind: &str| json!({"id": id, "delivery": null, "run": run, "type": kind, "dispatch": "ctx_1", "received_at": 20, "acked_at": null});
+        let mut messages = vec![
+            message("msg_done", "run_1", "worker_done"),
+            message("msg_q", "run_1", "question"),
+            message("msg_other", "run_2", "escalation"),
+        ];
+        messages.extend((0..30).map(|i| message(&format!("msg_n{i}"), "run_1", "escalation")));
+        h.set_state(json!({"v": 1,
+            "runs": [run_of("run_1", "lead", holder), run_of("run_2", "lead", Some("term_win"))],
+            "dispatches": [dispatch("ctx_1", "run_1", "term_w", &dev, json!({"settled": done}))],
+            "completions": [{"id": "msg_done", "dispatch": "ctx_1", "key": "A-1", "role": "dev", "branch": null,
+                "sha": sha, "sha_source": "done", "outcome": "succeeded", "received_at": 20}],
+            "messages": messages}));
+        // 표시하는 사이에 새 질문이 온다
+        let late = orca_shapes::message(
+            "msg_late",
+            "question",
+            "ctx_1",
+            "task_ctx_1",
+            "질문",
+            "새 질문",
+            None,
+        );
+        h.orca(&["check"], orca_shapes::checked(vec![late]));
+        let text = reason(&h.stop("lead", "l", &WINDOW)).to_string();
+        assert!(
+            text.contains("질문 1개, 알림 30개")
+                && text.contains("`fullops wait --run run_1 --ack all --no-wait`")
+                && text.contains("`fullops wait --run run_2 --ack msg_other --no-wait`")
+                && text.contains("표시만으로는 Run을 가져오지 않는다")
+                && !text.contains("msg_n"),
+            "{text}"
+        );
+        let (code, text) = window(&h, &["wait", "--run", "run_1", "--ack", "all", "--no-wait"]);
+        assert_eq!(code, Some(0), "{text}");
+        assert!(text.contains("질문 1개, 알림 30개"), "{text}");
+        let state = h.state();
+        let left: Vec<&str> = state
+            .messages
+            .iter()
+            .filter(|m| m.acked_at.is_none())
+            .map(|m| m.id.as_str())
+            .collect();
+        // 이 세션이 맡은 Run에서는 전처럼 새 메시지도 받지만 표시하지 않는다
+        let mine = holder == Some("term_win");
+        let expected = match mine {
+            true => vec!["msg_done", "msg_other", "msg_late"],
+            false => vec!["msg_done", "msg_other"],
+        };
+        assert_eq!(
+            left.iter().filter(|id| expected.contains(id)).count(),
+            left.len(),
+            "{left:?}"
+        );
+        assert_eq!(left.len(), expected.len(), "{left:?}");
+        assert!(h.orca_calls("run-use").is_empty());
+        assert_eq!(state.runs[0].coordinator.as_deref(), holder);
+        assert_eq!(state.runs[1].coordinator.as_deref(), Some("term_win"));
+    }
+}
+
+/// X-01·X-03: 배정된 worker의 과제에 lead가 연 결정이나 건 보류가 있는 동안은 기다린다. 닫히거나 풀리면 다시 막는다.
+/// 다른 과제의 결정, 만료된 것, 카드, worker가 스스로 연 결정으로는 풀리지 않는다.
+#[test]
+fn a_worker_waits_for_the_decision_or_hold_of_its_own_task() {
+    let h = Hooks::new(&Setup::default());
+    let (dev, lead) = (h.sb.path("dev"), h.sb.path("lead"));
+    let live = orca_shapes::worker("run_9", "ctx_9", "task_9", "term_9", false, "live");
+    h.sb.orca_rule(json!({"when": ["worker-show"], "stdout": {"ok": true, "result": live}}));
+    let done = json!({"how": "done", "outcome": "succeeded", "message": "msg_s", "at": 20});
+    h.set_state(json!({"v": 1, "runs": [run_of("run_9", "lead", None)],
+        "dispatches": [dispatch("ctx_9", "run_9", "term_9", &dev, json!({})),
+            dispatch("ctx_s", "run_9", "term_s", &dev, json!({"sub_of": "ctx_9", "settled": done}))]}));
+    let ok = |at: &Path, args: &[&str], env: &[(&str, &str)]| {
+        let run = h.sb.fullops(at, args, env, b"");
+        assert_eq!(run.code, Some(0), "{args:?} {}{}", run.stdout, run.stderr);
+    };
+    let ask = |key| {
+        [
+            "decision",
+            "add",
+            "--key",
+            key,
+            "--question",
+            "어느 쪽으로 할까요",
+        ]
+    };
+    let drop = |id| ["decision", "drop", id, "--reason", "시험"];
+    let edit = |change: &dyn Fn(&mut fullops_core::model::Decision)| {
+        fullops_store::update_state(&h.repo("lead"), fullops_store::CLI_WAIT, None, |s| {
+            change(s.decisions.last_mut().unwrap())
+        })
+        .unwrap()
+    };
+    let stops = |sid: &str| {
+        h.prompt("dev", sid, PREAMBLE);
+        h.sb.write(&dev.join("src/a.py"), &format!("print('{sid}')\n"));
+        reason(&h.stop("dev", sid, &[])).to_string()
+    };
+    let blocked = |sid: &str| {
+        let text = stops(sid);
+        assert!(
+            text.starts_with("FullOps[X-01]: ") && text.contains("X-03 완료 보고 없음"),
+            "{sid}: {text}"
+        );
+    };
+    blocked("none");
+    ok(&lead, &ask("B-2"), &[]);
+    blocked("other task");
+    // worker가 자기 워크트리에서, 또는 lead 체크아웃으로 옮겨 가 스스로 연 결정
+    ok(&dev, &ask("A-1"), &[]);
+    ok(&lead, &ask("A-1"), &[("ORCA_TERMINAL_HANDLE", "term_9")]);
+    // 끝난 하위 worker도 worker다
+    ok(&lead, &ask("A-1"), &[("ORCA_TERMINAL_HANDLE", "term_s")]);
+    blocked("own");
+    ok(&lead, &ask("A-1"), &[]);
+    assert_eq!(stops("open"), "");
+    edit(&|d| d.expires_at = Some(5));
+    blocked("expired");
+    edit(&|d| {
+        d.expires_at = None;
+        d.extra.insert("card".into(), json!(true));
+    });
+    blocked("card");
+    edit(&|d| drop_card(d));
+    assert_eq!(stops("open again"), "");
+    let id = h.state().decisions.last().unwrap().id.to_string();
+    ok(&lead, &drop(&id), &[]);
+    blocked("closed");
+
+    let hold = [
+        "hold",
+        "A-1",
+        "--reason",
+        "답을 기다린다",
+        "--owner",
+        "lead",
+        "--resume",
+        "답",
+    ];
+    ok(&lead, &hold, &[]);
+    assert_eq!(stops("held"), "");
+    ok(&lead, &["resume", "A-1"], &[]);
+    blocked("resumed");
+}
+
+fn drop_card(d: &mut fullops_core::model::Decision) {
+    d.extra.remove("card");
+}

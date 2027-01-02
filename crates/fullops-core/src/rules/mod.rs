@@ -238,7 +238,7 @@ pub static RULES: &[Rule] = &[
         [("", "`fullops task new`와 `fullops dispatch`로 배정하거나 `fullops plan add <KEY> --status \"보류(<사유>)\"`")],
         "Stop 분류 후 미배정"),
     rule!("X-05", Stop, lead_or_bound, BlockOnce, stop::x05,
-        [("a", "미처리 메시지를 처리한다. 통합 대기인 완료 보고는 `fullops merge <KEY>`(또는 `fullops hold`)가 처리 표시까지 한다. 그 밖의 메시지는 처리한 뒤 `fullops wait --run <R> --ack <메시지 ID> --no-wait`"),
+        [("a", "미처리 메시지를 처리한다. 통합 대기인 완료 보고는 `fullops merge <KEY>`(또는 `fullops hold`)가 처리 표시까지 한다. 그 밖의 메시지는 처리한 뒤 `fullops wait --run <R> --ack <메시지 ID> --no-wait`. `--ack all`은 이미 받은 것을 한꺼번에 표시하니 질문에 먼저 답한다. 표시만으로는 Run을 가져오지 않는다"),
          ("b", "`fullops wait --run <R>`. 세션 핸들이 있는 세션에서는 Run을 이 세션에 묶고 받은 것만 돌려준 뒤 바로 끝난다. 다른 세션이 맡은 Run은 그 세션이 끝났을 때만 `--take`를 붙여 이어받는다. 세션 핸들이 없는 세션에서는 기다린다: 백그라운드 명령이 세션을 깨우는 호스트는 백그라운드로 한 번 걸고 끝내고, 그 밖의 호스트는 포그라운드로 실행해 결과를 기다린다")],
         "Stop Run 대기(백그라운드 대기 통과)"),
     rule!("X-06", Stop, lead, BlockAlways, stop::x06,
