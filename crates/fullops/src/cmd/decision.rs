@@ -1,6 +1,6 @@
 //! `fullops decision`: 사용자 결정 기록(설계 8.10절). 묻기 전에 기록하고, 닫힌 결정은 덮어쓰지 않는다.
 
-use super::hold::{commit, load_state, refused, task_key, value};
+use super::hold::{by_lead, commit, load_state, refused, task_key, value};
 use crate::cli::{CliError, Ctx, EXIT_OK};
 use fullops_core::model::{
     Choice, Config, Decision, DecisionId, DecisionStatus, Dialect, OrcaMessage, Origin, SessionId,
@@ -463,9 +463,18 @@ fn add(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let now = fullops_store::now();
     let floor = floor(ctx.repo()?);
     let (question, approves) = (ask.question.clone(), ask.approval.is_some());
+    // 배정된 worker가 스스로 연 결정으로 종료 막힘(X-01, X-03)을 피하지 못하게 한다
+    let lead = by_lead(ctx)?;
     let (id, expires) = ctx.update_state(None, |state| {
         let id = open(state, ask, now, floor);
-        (id, state.decisions.last().and_then(|d| d.expires_at))
+        let opened = state.decisions.last_mut();
+        let expires = opened.and_then(|d| {
+            if lead {
+                d.extra.insert("by_lead".into(), true.into());
+            }
+            d.expires_at
+        });
+        (id, expires)
     })?;
     let text = if approves {
         format!(

@@ -5219,3 +5219,97 @@ fn a_waiting_lint_keeps_the_earlier_pass() {
         expect(&lint.join().unwrap(), 0, &[]);
     });
 }
+
+/// 보고 전에 `hold <KEY>`를 건 과제는 작은 완료여도 스스로 병합하지 않는다. 리뷰를 맡길 수 있고, 풀면 전처럼 병합한다.
+#[test]
+fn a_hold_before_the_report_stops_the_auto_merge_until_resumed() {
+    let mut w = World::new();
+    w.no_terminals();
+    w.auto_merge();
+    w.git("dev", &["checkout", "-q", "--detach", "main"]);
+    let brief = format!("{BRIEF}\n과제 키 A-1\n");
+    w.commit("dev", ".fullops/tasks/A-1/dev.r1.md", &brief);
+    let sha = w.work("src/a.py", 5);
+    w.lint_result(&sha);
+    w.dispatched("A-1", Purpose::Build, &sha, false);
+    let hold = [
+        "hold",
+        "A-1",
+        "--reason",
+        "작아도 리뷰받는다",
+        "--owner",
+        "lead",
+        "--resume",
+        "리뷰 수락",
+    ];
+    expect(&w.cli(&hold), 0, &["자동으로 병합하지 않는다"]);
+    let done = orca_shapes::message(
+        "msg_9",
+        "worker_done",
+        "ctx_1",
+        "task_1",
+        "끝",
+        "A-1 끝",
+        Some("succeeded"),
+    );
+    w.sb.orca_mail("run_1", done);
+    let other = w.briefed("B-2", BRIEF, &[("src/b.py", 5)]);
+    let run = w.wait();
+    expect(
+        &run,
+        0,
+        &[
+            "뒤에서 병합한다: B-2.",
+            "작아도 리뷰받는다",
+            "fullops resume A-1",
+        ],
+    );
+    w.until("자동 병합", |s| s.pending().count() == 0);
+    assert!(w.contains(other.as_str(), "origin/main"));
+    assert!(!w.contains(sha.as_str(), "origin/main"));
+    assert!(w.state().completions.iter().any(|c| c.hold.is_some()));
+    // 보류한 채 리뷰를 맡길 수 있다
+    expect(
+        &w.cli(&["review", "snapshot", "A-1", "--sha", sha.as_str()]),
+        0,
+        &[],
+    );
+    w.judged("A-1", &sha, &[], &[]);
+    assert!(!w.contains(sha.as_str(), "origin/main"));
+
+    expect(&w.cli(&["resume", "A-1"]), 0, &["통합 대기로 돌아갔습니다"]);
+    expect(&w.wait(), 0, &["뒤에서 병합한다: A-1."]);
+    w.until("풀린 뒤의 자동 병합", |s| s.completions.is_empty());
+    assert!(w.contains(sha.as_str(), "origin/main"));
+}
+
+/// 병합의 정리는 만료됐고 과제도 보관된 열린 결정만 사유 `만료`로 닫는다.
+#[test]
+fn a_merge_closes_expired_decisions_of_archived_tasks() {
+    let mut w = World::new();
+    let sha = w.work("src/a.py", 3);
+    w.report("A-1", &sha);
+    expect(&w.cli(&["merge", "A-1"]), 0, &[]);
+    assert_eq!(w.archive().len(), 1);
+    for key in ["A-1", "A-1", "B-2"] {
+        let ask = ["decision", "add", "--key", key, "--question", "배포할까요"];
+        expect(&w.cli(&ask), 0, &[]);
+    }
+    w.edit(|s| {
+        s.decisions[0].expires_at = Some(5);
+        s.decisions[2].expires_at = Some(5);
+    });
+    let sha = w.work("src/c.py", 3);
+    w.report("C-3", &sha);
+    expect(&w.cli(&["merge", "C-3"]), 0, &[]);
+    let state = w.state();
+    let seen: Vec<_> = state
+        .decisions
+        .iter()
+        .map(|d| (d.status, d.drop_reason.as_deref()))
+        .collect();
+    use fullops_core::model::DecisionStatus::{Dropped, Open};
+    // 만료된 것, 만료가 없는 것, 보관되지 않은 과제의 것
+    assert_eq!(seen, [(Dropped, Some("만료")), (Open, None), (Open, None)]);
+    assert!(state.decisions[0].closed_at.is_some());
+}

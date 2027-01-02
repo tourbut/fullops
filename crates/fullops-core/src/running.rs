@@ -254,6 +254,35 @@ const APPS: &[&str] = &[
     "remix-serve",
 ];
 
+/// 이름의 마디가 `dev`뿐인 실행기(`dev.mjs`, `dev.sh`)가 끝나는 일을 맡았는가: `node dev.mjs app check units`.
+/// 옵션이나 `>` 바로 뒤의 낱말은 그 값일 수 있어 세지 않는다. 지켜보거나 띄우는 말이 하나라도 있으면 아니다.
+fn runs_task(path: &str, args: &[Token]) -> bool {
+    let only_dev = parts(path).all(|part| part == "dev" || !STAYING.contains(&part));
+    let lower: Vec<String> = args.iter().map(|t| t.text.to_lowercase()).collect();
+    let task = |at: usize, word: &String| {
+        let first = word.split([':', '-']).next().unwrap_or_default();
+        finite(word)
+            && ["check", "test", "build", "lint"].contains(&first)
+            && (at == 0 || !(lower[at - 1].starts_with('-') || lower[at - 1].ends_with('>')))
+    };
+    only_dev
+        && lower.iter().enumerate().any(|(at, word)| task(at, word))
+        && !lower.iter().any(|word| {
+            word == "-w"
+                || word.split([':', '-', '=']).any(opens)
+                || SERVERS.contains(&word.as_str())
+        })
+}
+
+/// 띄워 두는 것을 뜻하는 이름의 마디.
+const STAYING: &[&str] = &["serve", "server", "watch", "dev", "devserver", "daemon"];
+
+/// 파일 이름의 마디(`dev-server.mjs`, `./serve.sh`). 폴더 이름은 보지 않는다.
+fn parts(path: &str) -> impl Iterator<Item = &str> {
+    let file = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    file.split(['-', '_', '.', ':'])
+}
+
 /// 끝나지 않는 줄 아는 명령인가. 넓게 잡는다: 잘못 잡으면 전처럼 막을 뿐이다.
 fn stays(name: &str, args: &[Token]) -> bool {
     let lower: Vec<String> = args.iter().map(|t| t.text.to_lowercase()).collect();
@@ -279,12 +308,7 @@ fn stays(name: &str, args: &[Token]) -> bool {
                 .iter()
                 .any(|w| t.contains(w))
     });
-    // 파일 이름의 마디(`dev-server.mjs`, `./serve.sh`). 폴더 이름은 보지 않는다
-    let served = |path: &str| {
-        let file = path.rsplit(['/', '\\']).next().unwrap_or(path);
-        file.split(['-', '_', '.', ':'])
-            .any(|part| ["serve", "server", "watch", "dev", "devserver", "daemon"].contains(&part))
-    };
+    let served = |path: &str| parts(path).any(|part| STAYING.contains(&part));
     let manager = ["npm", "pnpm", "yarn", "bun"].contains(&name);
     let runner = manager
         || [
@@ -297,8 +321,12 @@ fn stays(name: &str, args: &[Token]) -> bool {
     ]
     .contains(&name);
     (SERVERS.contains(&name) && words.first() != Some(&"build"))
-        || served(name)
-        || (script && words.first().is_some_and(|w| served(w)))
+        || (served(name) && !runs_task(name, args))
+        || (script
+            && words.first().is_some_and(|w| {
+                let at = lower.iter().position(|t| t == w).map_or(0, |at| at + 1);
+                served(w) && !runs_task(w, &args[at..])
+            }))
         || words.iter().any(|w| {
             ["dev", "serve", "server", "runserver", "watch", "preview"].contains(w)
                 || (runner && SERVERS.contains(w))
@@ -509,11 +537,38 @@ fn rough(text: &str) -> bool {
         })
 }
 
+/// 붙여 쓴 PowerShell 대입(`$w='C:/a/dev'`)의 값이 폴더면 `$w = 값`으로 나눈다: 폴더 이름을 실행으로 읽지 않는다.
+/// 확장자가 있거나 경로가 아닌 값은 실행일 수 있어 그대로 둔다.
+fn folder_value(tokens: &mut Vec<Token>) {
+    let [only] = tokens.as_slice() else {
+        return;
+    };
+    let Some((name, value)) = only.text.split_once('=') else {
+        return;
+    };
+    let file = value.rsplit(['/', '\\']).next().unwrap_or(value);
+    if var_name(name).is_none() || file == value || file.contains('.') {
+        return;
+    }
+    let token = |text: &str, var| Token {
+        text: text.to_string(),
+        var,
+    };
+    *tokens = vec![
+        token(name, true),
+        token("=", false),
+        token(value, value.contains('$')),
+    ];
+}
+
 /// 모든 조각을 알면 결과를 기다리는 것인지를 준다.
 fn look(text: &str, dialect: Dialect, depth: u8) -> Result<bool, Miss> {
     // 따옴표 밖 백틱에서는 조각이 끊겨 조건이 비어 보인다: 상수로 치지 않고 시간 한계에 맡긴다
     let ticks = text.contains('`');
-    let (commands, subs) = split(text, dialect).ok_or(Miss::Unknown)?;
+    let (mut commands, subs) = split(text, dialect).ok_or(Miss::Unknown)?;
+    for tokens in &mut commands {
+        folder_value(tokens);
+    }
     // 모르는 조각이 있어도 끝까지 본다: 뒤에 끝나지 않는 줄 아는 조각이 있을 수 있다
     let mut unsure = false;
     // 같은 명령 안에서 한 번 대입된 이름의 값
@@ -881,6 +936,16 @@ mod tests {
             "python - <<'EOF'\nwhile True:\n    dev = 1\n    break\nEOF",
             "while read -r x; do ./one.sh $x; done < list.txt",
             "python - <<'EOF'\nt = 길다… [+900 chars]",
+            // 이름이 dev여도 끝나는 일을 맡았다
+            "node scripts/dev.mjs one-app check units",
+            "node --no-warnings scripts/dev.mjs test",
+            "bash scripts/dev.sh test",
+            "sh scripts/dev.sh build",
+            "./dev.sh lint 2>&1 | tail -5",
+            "node scripts/dev.mjs check:units --port 3000",
+            // 붙여 쓴 PowerShell 대입의 폴더 이름
+            "$w='C:/w/app/dev'; cargo test",
+            "$w='C:\\w\\app\\dev'; cd $w; npm test",
         ] {
             assert!(may_wait(command), "{command}");
         }
@@ -920,6 +985,24 @@ mod tests {
             "python -c 'while True: pass'",
             "npm run dev \"열린 따옴표… [+900 chars]",
             "docker compose up web… [+20 chars]",
+            // dev 실행기가 계속 도는 꼴
+            "node scripts/dev.mjs",
+            "node scripts/dev.mjs serve",
+            "node scripts/dev.mjs test --watch",
+            "node scripts/dev.mjs test -w",
+            "node scripts/dev.mjs test:watch",
+            "node scripts/dev.mjs test --ui",
+            "node scripts/dev.mjs build start",
+            "node scripts/dev.mjs --mode test",
+            "node scripts/dev.mjs > build",
+            "node scripts/dev-server.mjs test",
+            "bash scripts/watch.sh test",
+            "./serve.sh build",
+            "npm run dev test",
+            "$w='C:/w/app/dev'; npm run dev",
+            "$s='C:/w/app/serve.sh'; cargo test",
+            "$s='C:/w/bin/serve'; & $s",
+            "$w=npm run dev",
         ] {
             assert!(!may_wait(command), "{command}");
         }

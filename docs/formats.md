@@ -454,6 +454,7 @@ front matter는 파일 맨 앞의 `---` 줄과 다음 `---` 줄 사이다. 읽�
 | `repository` | 글 | `--repository`. 값이 있을 때만 있는 필드다 |
 | `drop_reason` | 글 | `drop --reason`. 값이 있을 때만 있는 필드다 |
 | `human_turn` | 불 | 답한 결정에만 있다. 결정을 연 뒤의 사람 턴을 확인하고 받은 답이면 참(DC-04. 설계 8.10절). 타입의 필드가 아니라 `extra`에 쓴다 |
+| `by_lead` | 불 | lead가 `decision add`로 연 결정에만 있다. X-01과 X-03은 이 표시가 있는 결정만 worker의 기다림으로 친다(설계 7.5절). `extra`에 쓴다 |
 | `card` | 불 | 질문 카드로 물은 결정에만 있다(hook의 T-16이 쓴다). `sha`가 없는 결정은 이 표시가 있으면 사람 턴 없이도 답을 받는다(설계 8.10절). `extra`에 쓴다 |
 
 ### 4.2 `archive.jsonl`

@@ -4,10 +4,11 @@ use super::{Effect, Finding, call, hit, hit_case, known};
 use crate::derive::ready;
 use crate::facts::Facts;
 use crate::layout;
+use crate::messages::flow::{ack_command, tally};
 use crate::model::{
-    AckBy, Actor, Completion, Dispatch, DispatchId, HookInput, Known, Landing, MessageId, Plan,
-    RoleId, RunId, RunOwner, Seat, Settled, SettledHow, Sha, Snapshot, State, TaskKey, WorkOutcome,
-    ack_by, orca_wakes, same_path,
+    AckBy, Actor, Completion, Decision, Dispatch, DispatchId, HookInput, Known, Landing, MessageId,
+    Plan, RoleId, RunId, RunOwner, Seat, Settled, SettledHow, Sha, Snapshot, State, TaskKey,
+    WorkOutcome, ack_by, orca_wakes, same_path,
 };
 use crate::model::{DecisionStatus, Purpose};
 use crate::running::WAIT_LIMIT;
@@ -54,7 +55,7 @@ pub(super) fn x00(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
 
 /// X-01. 하위 작업 남음이면 걸리지 않는다: 하위 worker가 아직 이 워크트리에 쓰고 있다.
 ///
-/// 기다리는 중이면 걸리지 않는다: 도는 백그라운드 결과, 답이 없는 질문, 그 과제에 배정한 살아 있는 worker. 모두 호스트나 기록에서 확인한다.
+/// 기다리는 중이면 걸리지 않는다: 도는 백그라운드 결과, 답이 없는 질문, lead가 연 결정이나 건 보류, 그 과제에 배정한 살아 있는 worker. 모두 호스트나 기록에서 확인한다.
 pub(super) fn x01(input: &HookInput, facts: &mut dyn Facts) -> Finding {
     let actor = known!(call::actor(facts));
     if sub_open(facts, &actor) {
@@ -120,6 +121,9 @@ fn still_fresh(ids: &[String], facts: &mut dyn Facts) -> bool {
 /// X-01: 이 과제가 다른 사람이나 세션의 답을 기다린다는 기록이 있는가. 확인하지 못하면 아니다.
 fn waiting_for_others(facts: &mut dyn Facts, actor: &Actor) -> bool {
     if let Some(id) = &actor.dispatch {
+        if paused(facts, id) {
+            return true;
+        }
         // 처리 표시가 안 된 질문은 답이 왔어도 남는다: 답이 없는지는 Orca에 묻는다
         let settled = facts
             .state()
@@ -148,17 +152,33 @@ fn waiting_for_others(facts: &mut dyn Facts, actor: &Actor) -> bool {
     asked(facts, &inbox.key) || sent.is_some_and(|id| facts.orca_running(&id) == Known::Yes(true))
 }
 
+/// 그 과제에 묶여 아직 답을 받을 수 있는 열린 결정인가.
+/// 만료된 결정은 답을 받을 수 없다. 카드의 답은 도구가 바로 돌려주므로 턴 끝에는 기다릴 것이 없다.
+fn unanswered(d: &Decision, key: &TaskKey, now: i64) -> bool {
+    d.status == DecisionStatus::Open
+        && d.key.as_ref() == Some(key)
+        && d.expires_at.is_none_or(|at| now <= at)
+        && !d.extra.contains_key("card")
+}
+
+/// lead가 이 배정을 멈춰 두었거나, 이 과제에 lead가 연 결정이 답을 기다리는가(X-01, X-03).
+/// worker가 스스로 연 결정은 세지 않는다. 하위 배정은 부모가 답하므로 보지 않는다.
+fn paused(facts: &mut dyn Facts, id: &DispatchId) -> bool {
+    let now = facts.now();
+    facts.state().yes().is_some_and(|state| {
+        let open = |d: &&Dispatch| d.settled.is_none() && d.counts();
+        state.dispatch(id).filter(open).is_some_and(|d| {
+            let asks = |q: &Decision| q.by_lead() && unanswered(q, &d.key, now);
+            d.hold().is_some() || state.decisions.iter().any(asks)
+        })
+    })
+}
+
 /// 그 과제의 열린 결정이 사람의 답을 기다리는가. 확인하지 못하면 아니다(X-01, X-07).
 fn asked(facts: &mut dyn Facts, key: &TaskKey) -> bool {
     let now = facts.now();
-    // 만료된 결정은 답을 받을 수 없다. 카드의 답은 도구가 바로 돌려주므로 턴 끝에는 기다릴 것이 없다
     let at = facts.state().yes().and_then(|state| {
-        let open = state.decisions.iter().filter(|d| {
-            d.status == DecisionStatus::Open
-                && d.key.as_ref() == Some(key)
-                && d.expires_at.is_none_or(|at| now <= at)
-                && !d.extra.contains_key("card")
-        });
+        let open = state.decisions.iter().filter(|d| unanswered(d, key, now));
         open.map(|d| d.asked_at).max()
     });
     // 물은 뒤 사람이 말했으면 답이 왔을 수 있다: 결정을 닫을 때까지 기다림으로 치지 않는다
@@ -218,16 +238,13 @@ pub(super) fn x03(input: &HookInput, facts: &mut dyn Facts) -> Finding {
     let Some(id) = actor.dispatch else {
         return Finding::None;
     };
-    if awaiting(input, facts) {
+    // lead가 멈춰 두었거나 답을 기다리는 worker는 풀릴 때까지 할 일이 없다
+    if awaiting(input, facts) || paused(facts, &id) {
         return Finding::None;
     }
     // state.json의 기록: 없으면(또는 읽지 못하면) Orca에 묻는다
     let recorded = match facts.state() {
         Known::Yes(state) if state.sub_open(&id) || state.asking(&id) => return Finding::None,
-        // lead가 멈춰 둔 worker다. 풀 때까지 할 일이 없다
-        Known::Yes(state) if state.dispatch(&id).is_some_and(|d| d.hold().is_some()) => {
-            return Finding::None;
-        }
         Known::Yes(state) => state.dispatch(&id).map(|d| d.settled.is_some()),
         Known::Unknown(_) => None,
     };
@@ -348,8 +365,8 @@ struct RunView {
     merge: Vec<(String, Option<Completion>)>,
     /// 리뷰·재작업·결정이 끝나기를 기다리는 보고가 있다. 막지 않지만 Run을 닫지도 않는다.
     waiting: bool,
-    /// 처리한 뒤 `wait --ack`로 표시할 메시지 ID.
-    ack: Vec<MessageId>,
+    /// 처리한 뒤 `wait --ack`로 표시할 메시지 ID와 종류.
+    ack: Vec<(MessageId, String)>,
     /// 정산되지 않은 배정. 풀린 Run은 아래 `unread`의 배정도 센다: 세지 않으면 보고를 받지 않은 채 Run을 닫는다.
     unsettled: Vec<DispatchId>,
     /// worker의 종료 hook이 먼저 정산해 보고를 아직 받지 않은 배정이 있다.
@@ -380,7 +397,7 @@ pub(super) fn x05(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
                     let key = key.map_or("키 없음".to_string(), |k| k.to_string());
                     merge.push((format!("{key}({})", m.id), done.cloned()));
                 } else {
-                    ack.push(m.id.clone());
+                    ack.push((m.id.clone(), m.kind.clone()));
                 }
             }
             let released = run.released().is_some();
@@ -444,7 +461,7 @@ pub(super) fn x05(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
         if !(run.merge.is_empty() && run.ack.is_empty()) {
             // (a) 미처리 메시지
             case = "a";
-            let ack: Vec<&str> = run.ack.iter().map(|id| id.as_str()).collect();
+            let ack: Vec<&str> = run.ack.iter().map(|(id, _)| id.as_str()).collect();
             let merge: Vec<&str> = run.merge.iter().map(|(text, _)| text.as_str()).collect();
             fp.push(format!(
                 "{}:a:{}:{}",
@@ -454,16 +471,21 @@ pub(super) fn x05(_input: &HookInput, facts: &mut dyn Facts) -> Finding {
             ));
             let mut text = format!("Run {}에 처리하지 않은 메시지가 있다.", run.id);
             if !merge.is_empty() {
+                let more = match merge.len().saturating_sub(5) {
+                    0 => String::new(),
+                    n => format!(" 외 {n}개"),
+                };
                 text.push_str(&format!(
-                    " `fullops merge <KEY>`로 처리할 완료 보고: {}.",
-                    merge.join(", ")
+                    " `fullops merge <KEY>`로 처리할 완료 보고 {}개: {}{more}.",
+                    merge.len(),
+                    merge.iter().take(5).copied().collect::<Vec<_>>().join(", ")
                 ));
             }
             if !ack.is_empty() {
                 text.push_str(&format!(
-                    " 처리한 뒤 `fullops wait --run {} --ack {} --no-wait`로 표시한다.",
-                    run.id,
-                    ack.join(" --ack ")
+                    " 그 밖의 {}는 처리한 뒤 {}로 표시한다.",
+                    tally(run.ack.iter().map(|(_, kind)| kind.as_str())),
+                    ack_command(run.id.as_str(), &ack)
                 ));
             }
             // 이미 읽은 메시지라 중계의 `check`에는 나오지 않는다

@@ -5,9 +5,9 @@ use crate::cli::{CliError, Ctx, EXIT_OK};
 use fullops_core::layout;
 use fullops_core::messages::merge as msg;
 use fullops_core::model::{
-    ArchiveLine, ArchivedDispatch, ArchivedTask, Completion, Config, DecisionStatus, Derived,
-    Dispatch, DispatchId, Hold, Known, Landing, Message, MessageId, Route, Run, RunId, RunOwner,
-    Settled, SettledHow, Sha, ShaSource, State, TaskKey, WorkOutcome,
+    ArchiveLine, ArchivedDispatch, ArchivedTask, Completion, Config, Decision, DecisionStatus,
+    Derived, Dispatch, DispatchId, Hold, Known, Landing, Message, MessageId, Route, Run, RunId,
+    RunOwner, Settled, SettledHow, Sha, ShaSource, State, TaskKey, WorkOutcome,
 };
 use fullops_core::rules::approval::NO;
 use fullops_ext::{Git, GitCli};
@@ -399,7 +399,40 @@ pub(crate) fn archive_done(
         state.tasks.remove(&key);
         done.push(key);
     }
+    drop_expired(repo, state);
     done
+}
+
+/// 답을 받지 못한 채 만료됐고 과제도 보관된 결정을 사유 `만료`로 닫는다: 다시 물을 일이 없다.
+/// 만료가 없는 결정과, 같은 키의 일이 아직 남은 결정은 그대로 둔다.
+fn drop_expired(repo: &Repo, state: &mut State) {
+    let now = fullops_store::now();
+    let over = |d: &Decision| {
+        let key = d.key.as_ref().filter(|_| d.status == DecisionStatus::Open);
+        key.is_some_and(|key| {
+            super::decision::expired(d, now)
+                && !state.dispatches.iter().any(|x| &x.key == key)
+                && !state
+                    .completions
+                    .iter()
+                    .any(|c| c.key.as_ref() == Some(key))
+        })
+    };
+    let old: Vec<usize> = (0..state.decisions.len())
+        .filter(|&at| over(&state.decisions[at]))
+        .collect();
+    if old.is_empty() {
+        return;
+    }
+    let archived = fullops_store::archive_keys(repo).yes().unwrap_or_default();
+    for at in old {
+        let d = &mut state.decisions[at];
+        if d.key.as_ref().is_some_and(|key| archived.contains(key)) {
+            d.status = DecisionStatus::Dropped;
+            d.drop_reason = Some("만료".into());
+            d.closed_at = Some(now);
+        }
+    }
 }
 
 /// 통합 시점에 기본 브랜치가 보고 SHA 뒤의 역할 브랜치 커밋(기록 경로만 바꾼 커밋 제외)을 함께 담았으면 그 수(설계 8.8절).
@@ -561,7 +594,7 @@ fn running(state: &State, key: &TaskKey, which: impl Fn(&Dispatch) -> bool) -> V
 }
 
 /// lead가 불렀는가. 워크트리로 가른 좌석만으로는 lead 체크아웃으로 옮겨 가 부른 worker를 모른다: 터미널도 본다.
-fn by_lead(ctx: &Ctx) -> Result<bool, CliError> {
+pub(super) fn by_lead(ctx: &Ctx) -> Result<bool, CliError> {
     let mine =
         ["ORCA_AGENT_SESSION_ID", "ORCA_TERMINAL_HANDLE"].map(|name| std::env::var(name).ok());
     let worker = load_state(ctx)?
@@ -583,7 +616,7 @@ fn hold_running(ctx: &Ctx, key: &TaskKey, ids: &[DispatchId], hold: Hold) -> Res
     })?;
     ctx.print(
         &format!(
-            "{key}의 도는 배정 {}건 보류: {} (담당 {}, 재개 조건 {}). worker에게 멈추라고 알린다. 재개는 `fullops resume {key}`",
+            "{key}의 도는 배정 {}건 보류: {} (담당 {}, 재개 조건 {}). 멈출 것이면 worker에게 알린다. 그 전에 완료 보고가 와도 자동으로 병합하지 않는다. 재개는 `fullops resume {key}`",
             ids.len(),
             hold.reason,
             hold.owner,
@@ -703,7 +736,10 @@ fn resume(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
     let key = task_key(key)?;
     let state = load_state(ctx)?;
     let picked = pick(&state, Some(&key), id.as_deref(), true);
-    let held = running(&state, &key, |d| d.hold().is_some());
+    // 한도나 실패로 정산된 배정의 보류도 다음 보고에 이어지므로 함께 푼다
+    let held = state.dispatches.iter();
+    let held = held.filter(|d| d.key == key && d.counts() && d.hold().is_some());
+    let held: Vec<DispatchId> = held.map(|d| d.id.clone()).collect();
     if id.is_none() && !held.is_empty() {
         ctx.update_state(None, |state| {
             for d in state.dispatches.iter_mut().filter(|d| held.contains(&d.id)) {
@@ -711,7 +747,7 @@ fn resume(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             }
         })?;
         let text = format!(
-            "{key}의 도는 배정 {}건의 보류를 풀었습니다. worker에게 이어 가라고 알린다.",
+            "{key}의 배정 {}건의 보류를 풀었습니다. 멈춘 worker가 있으면 이어 가라고 알린다.",
             held.len()
         );
         if picked.is_err() {

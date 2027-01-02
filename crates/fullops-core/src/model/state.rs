@@ -585,6 +585,13 @@ pub struct Decision {
     pub extra: Extra,
 }
 
+impl Decision {
+    /// lead가 `decision add`로 연 결정인가. 배정된 worker가 연 것과 이 표시가 없던 옛 기록은 아니다(X-01, X-03).
+    pub fn by_lead(&self) -> bool {
+        self.extra.get("by_lead") == Some(&serde_json::json!(true))
+    }
+}
+
 /// `archive.jsonl`의 한 줄. 과제 줄이거나 `{"decision":{…}}` 줄이다.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
