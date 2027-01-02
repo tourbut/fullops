@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// 화면을 같은 조건으로 찍고, 결함을 세고, 전후를 견준다. 레포에 이미 있는 Playwright와 axe-core만 쓴다.
-// 도구가 없으면 숫자를 만들지 않고 `못 잼` 줄을 낸 뒤 0으로 끝난다. 쓰는 법은 compare.md에 있다.
+// 화면을 같은 조건으로 찍고, 결함을 세고, 전후를 견준다. `DESIGN.md`를 만들고(start) 검사한다(check). 레포에 이미 있는 Playwright와 axe-core만 쓴다.
+// 도구가 없으면 숫자를 만들지 않고 `못 잼` 줄을 낸 뒤 0으로 끝난다. 쓰는 법은 compare.md와 design-md.md에 있다.
 import { execFileSync } from 'node:child_process'
 import { randomInt } from 'node:crypto'
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -38,6 +38,24 @@ export const METRICS = [
   ['misaligned', '1~4px 어긋난 줄', null],
   ['offscale', 'var() 없이 바로 쓴 간격·글꼴', null],
 ]
+// 결함의 수를 `DESIGN.md`의 규칙 번호에 잇는다: 번호 → [센 것, axe 규칙]. 샘플과 틀이 함께 쓰는 공통 번호다.
+// 모두 규칙의 일부만 재므로 어긴 것만 말할 수 있다. 0이어도 지킨 것이 아니다
+const LINKS = {
+  'COL-4': [['contrast'], []],
+  'TYP-2': [['zoomed'], ['meta-viewport']],
+  'TYP-4': [['clipped'], []],
+  'LAY-4': [['overflow'], []],
+  'CMP-2': [['targets', 'touch'], []],
+  'FRM-2': [[], ['label', 'select-name']],
+  'FRM-6': [[], ['autocomplete-valid']],
+  'ACC-1': [[], ['scrollable-region-focusable']],
+  'ACC-3': [[], ['button-name', 'link-name', 'input-button-name', 'summary-name', 'aria-command-name', 'aria-toggle-field-name', 'image-alt', 'input-image-alt', 'svg-img-alt', 'role-img-alt', 'area-alt', 'object-alt']],
+  'ACC-6': [[], ['no-autoplay-audio']],
+  'ACC-7': [[], ['list', 'listitem', 'definition-list', 'dlitem']],
+}
+// 어겼다고 단정하지 못하지만 먼저 볼 곳을 알려 주는 것
+const HINTS = { 'LAY-2': 'misaligned', 'LAY-5': 'offscale' }
+const PLACES = { contrast: '대비: ', zoomed: '200% 확대 ', clipped: '잘림: ', overflow: '넘침: ', targets: '누르는 영역: ', touch: '44px 미만: ', misaligned: '줄 맞춤: ' }
 const INFO = [['sizes', '글자 크기 가짓수'], ['colors', '색 가짓수'], ['fonts', '글꼴 가짓수']]
 
 /** 한 화면의 전후를 견준다. 잴 수 없던 값(null)은 어느 쪽으로도 세지 않는다. `loose`면 크게 깨진 것만 본다. */
@@ -74,6 +92,147 @@ export function rawStyles(text) {
     else if (/[1-9][\d.]*(?:px|r?em)\b|\.\d+r?em\b|,/.test(value)) raw++
   }
   return { colors: colors?.length ?? 0, raw, tokens }
+}
+
+/** `DESIGN.md`의 번호 붙은 규칙: `- **COL-1** 글 [근거]` 줄의 [번호, 글]. */
+export const designRules = text => [...text.matchAll(/^- \*\*([A-Z]{2,3}-[A-Z]?\d+)\*\* (.+)$/gm)].map(([, id, rule]) => [id, rule])
+/** 까닭을 적고 뺀 번호: `- 뺀 규칙 LAY-4: <까닭>` 줄. */
+const droppedIds = text => [...text.matchAll(/^- 뺀 규칙 ([A-Z]{2,3}-[A-Z]?\d+): \S/gm)].map(m => m[1])
+
+const isFile = path => statSync(path, { throwIfNoEntry: false })?.isFile() ?? false
+const sampleOf = name => join(dirname(fileURLToPath(import.meta.url)), 'samples', name)
+/** 빈 틀에 있는 공통 번호. */
+const commonIds = () => { const file = join(sampleOf('guide'), 'DESIGN.md'); return isFile(file) ? designRules(readFileSync(file, 'utf8')).map(r => r[0]) : [] }
+/** 잰 결과를 이을 번호들. 공통 번호를 절반 넘게 가진(까닭을 적고 뺀 것도 센다) 파일만이다: 자기 뜻으로 `COL-4`를 쓰는 레포에 잇지 않는다. */
+export function linkedIds(text) {
+  const ids = designRules(text).map(r => r[0]), common = commonIds(), known = [...ids, ...droppedIds(text)]
+  return common.filter(id => known.includes(id)).length > common.length / 2 ? ids : []
+}
+
+/** 잰 결과로 어긴 규칙을 가린다. 나머지는 0이든 재지 못했든 `look`(눈으로 볼 것)이다. */
+export function byRule(ids, screens) {
+  const label = k => METRICS.find(m => m[0] === k)[1]
+  const sum = k => {
+    const seen = screens.filter(s => !s.loose || LOOSE.includes(k)).map(s => s.numbers[k]).filter(v => typeof v === 'number')
+    if (!seen.length) return null
+    return k === 'offscale' ? seen[0] : seen.reduce((a, b) => a + b) // offscale은 소스에서 세어 화면마다 같은 값이다
+  }
+  const place = k => screens.flatMap(s => s.examples ?? []).find(line => PLACES[k] && line.startsWith(PLACES[k]))
+  const broken = [], look = [], hints = []
+  for (const id of ids) {
+    const [metrics, axe] = LINKS[id] ?? [[], []]
+    const counted = metrics.map(k => [label(k), sum(k), place(k)])
+    const found = screens.flatMap(s => s.axe ?? []).filter(([rule]) => axe.includes(rule))
+    counted.push(['접근성 위반(axe)', found.reduce((a, [, n]) => a + n, 0), found[0] && `${found[0][0]}: ${found[0][2]}`])
+    const bad = counted.filter(c => c[1] > 0)
+    if (bad.length) broken.push({ id, count: bad.reduce((a, c) => a + c[1], 0), why: bad.map(([what, n, at]) => `${what} ${n}${at ? `, 예: ${at}` : ''}`).join('; ') })
+    else look.push(id)
+    if (sum(HINTS[id]) > 0) hints.push(`${id}(${[`${label(HINTS[id])} ${sum(HINTS[id])}`, place(HINTS[id])].filter(Boolean).join(', ')})`)
+  }
+  return { broken, look, hints }
+}
+
+// 아래는 `DESIGN.md` 파일 자체의 검사다. 화면은 보지 않는다
+const SECTIONS = ['Overview', 'Colors', 'Typography', 'Layout', 'Elevation & Depth', 'Shapes', 'Motion & Micro-interaction', 'Voice & Content Strategy', 'Components', 'Navigation & Structure', 'States & Feedback', 'Errors & Recovery', 'Forms & Input', 'Accessibility', 'Dark Mode', 'Privacy & Permissions', 'AI Features', "Do's and Don'ts"]
+const BACKS = ['background', 'background-grouped', 'surface']
+const INKS = ['label', 'label-secondary', 'link', 'error', 'success', 'warning']
+const PAIRS = [...INKS.flatMap(ink => BACKS.map(back => [ink, back])), ['on-primary', 'primary'], ['on-primary', 'primary-pressed'], ['on-error', 'error'], ['on-fill', 'fill']]
+
+/** 머리의 YAML 가운데 `DESIGN.md`가 쓰는 꼴만 읽는다: 들여쓴 `이름: 값`과 한 줄 `{ 이름: 값, … }`. 다른 꼴은 오류다. */
+function readTokens(head) {
+  const plain = v => /^(["'])(.*?)\1/.exec(v)?.[2] ?? v.replace(/(^|\s+)#.*$/, '').trim()
+  const root = {}, stack = [[-1, root]]
+  for (const line of head.split('\n')) {
+    if (/^\s*(#|$)/.test(line)) continue
+    const [, indent, key, value] = /^( *)([\w-]+):\s*(.*?)\s*$/.exec(line) ?? []
+    if (!key) throw new Error(`읽지 못한 값의 줄: ${line.trim()}`)
+    while (stack.at(-1)[0] >= indent.length) stack.pop()
+    const into = stack.at(-1)[1]
+    if (value.startsWith('{')) {
+      const pairs = [...value.slice(1).matchAll(/([\w-]+):\s*("[^"]*"|'[^']*'|[^,{}]+)\s*[,}]/g)]
+      if (pairs.map(m => m[0]).join('').replace(/\s/g, '') !== value.slice(1).replace(/\s+#.*$/, '').replace(/\s/g, '')) throw new Error(`읽지 못한 값의 줄: ${line.trim()}`)
+      into[key] = Object.fromEntries(pairs.map(m => [m[1], plain(m[2])]))
+    } else if (value) into[key] = plain(value)
+    else stack.push([indent.length, into[key] = {}])
+  }
+  return root
+}
+
+/** `DESIGN.md`의 절, 값, 대비, 규칙 번호와 근거를 본다. */
+export function checkDesign(source) {
+  const text = source.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n'), problems = [], notes = []
+  const [, head, body] = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(text) ?? []
+  if (!head) return { rules: [], problems: ['맨 앞에 `---`로 감싼 값이 없다'] }
+  const rules = designRules(body), ids = rules.map(r => r[0])
+  const blank = text.split('\n').flatMap((line, i) => (line.includes('<채울 것') ? [i + 1] : []))
+  if (blank.length) return { rules, problems: [`채우지 않은 줄 ${blank.length}개: ${blank.slice(0, 30).join(', ')}`] }
+  let tokens
+  try { tokens = readTokens(head) } catch (error) { return { rules, problems: [error.message] } }
+
+  const heads = [...body.matchAll(/^## (.+)$/gm)].map(m => m[1]).filter(h => SECTIONS.includes(h))
+  if (heads.join('|') !== SECTIONS.join('|')) problems.push(`절이 빠졌거나 차례가 다르다. 차례: ${SECTIONS.join(', ')}`)
+
+  const { colors = {}, typography = {}, spacing = {}, components = {} } = tokens
+  // 가리킨 것은 값 하나이거나 글자 묶음(`{typography.body}`)이다. 묶음 전체나 값 속의 값은 아니다
+  const at = ref => ref.split('.').reduce((o, k) => (typeof o === 'object' && Object.hasOwn(o, k) ? o[k] : undefined), tokens)
+  const points = ref => { const to = at(ref); return typeof to === 'string' || (typeof to === 'object' && /^typography\.[^.]+$/.test(ref)) }
+  const refs = (where, value) => {
+    if (typeof value === 'object') return Object.entries(value).forEach(([k, v]) => refs(`${where}.${k}`, v))
+    for (const [, ref] of value.matchAll(/\{([^{}]*)\}/g)) if (!points(ref)) problems.push(`${where}: 없는 값 ${ref}`)
+    if (/[{}]/.test(value.replace(/\{[^{}]*\}/g, ''))) problems.push(`${where}: 괄호가 맞지 않는 참조 ${value}`)
+  }
+  for (const name of ['colors', 'typography', 'spacing', 'rounded', 'motion', 'components']) refs(name, tokens[name] ?? {})
+  const px = v => (/^[\d.]+px$/.test(v ?? '') ? parseFloat(v) : NaN)
+  const flat = v => (v ?? '').replace(/\{([^{}]*)\}/g, (_, ref) => at(ref))
+  const pairs = [...PAIRS]
+  for (const [name, part] of Object.entries(components)) {
+    const [ink, back] = [part.textColor, part.backgroundColor].map(v => /^\{colors\.([\w-]+)\}$/.exec(v)?.[1])
+    if (ink && back) pairs.push([ink, back])
+    const pads = flat(part.padding).split(/\s+/).filter(Boolean)
+    if (ids.includes('LAY-5') && pads.some(v => !/^0(px)?$/.test(v) && !Object.values(spacing).includes(v))) problems.push(`${name}: 여백 ${pads.join(' ')}에 spacing에 없는 값이 있다(LAY-5)`)
+    const need = px(at(/typography\.[\w-]+/.exec(part.typography)?.[0] ?? '')?.lineHeight) + px(pads[0]) + px(pads[2] ?? pads[0])
+    if (need > px(flat(part.height))) problems.push(`${name}: 줄 높이와 위아래 여백의 합 ${need}px이 height ${flat(part.height)}보다 크다`)
+  }
+  const light = v => { const [r, g, b] = [1, 3, 5].map(i => parseInt(v.slice(i, i + 2), 16) / 255).map(c => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b }
+  const low = []
+  const { dark = {}, ...day } = colors
+  for (const [mode, set] of [['밝은 화면', day], ['어두운 화면', dark]]) {
+    for (const name of new Set([...pairs.flat(), 'control-border', ...Object.keys(day), ...Object.keys(dark)])) if (!/^#[\da-f]{6}$/i.test(set[name] ?? '')) problems.push(`${mode}: 색 ${name}: 없거나 #RRGGBB가 아니다`)
+    const seen = new Set()
+    for (const [ink, back, need] of [...pairs.map(p => [...p, 4.5]), ...BACKS.map(back => ['control-border', back, 3])]) {
+      if (seen.has(`${ink}/${back}`) || ![ink, back].every(k => /^#[\da-f]{6}$/i.test(set[k] ?? ''))) continue
+      seen.add(`${ink}/${back}`)
+      const [a, b] = [light(set[ink]), light(set[back])], ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+      if (need === 4.5) low.push(ratio)
+      if (ratio < need) problems.push(`${mode}: ${ink}/${back} 대비 ${ratio.toFixed(2)} < ${need}`)
+    }
+  }
+  if (!Object.keys(typography).length) problems.push('typography가 없다')
+  for (const [name, type] of Object.entries(typography)) if (!(px(type.fontSize) >= 11)) problems.push(`글자 ${name}의 fontSize가 11px보다 작거나 px이 아니다`)
+  if (!(px(spacing['target-min']) >= 44)) problems.push('spacing.target-min이 44px보다 작거나 없다')
+
+  if (!rules.length) problems.push('번호 붙은 규칙이 없다(`- **COL-1** 글 [근거]`)')
+  for (const line of body.match(/^- \*\*[A-Z]{2,}-.*$/gm) ?? []) if (!designRules(line).length) problems.push(`번호의 꼴이 다르다: ${line.slice(0, 40)}`)
+  for (const id of new Set(ids.filter((id, i) => ids.indexOf(id) !== i))) problems.push(`번호가 겹친다: ${id}`)
+  // 공통 번호를 빼면 잰 결과가 이어지지 않는다. 주인이 뺄 수 있으므로 막지 않고 알린다
+  const dropped = droppedIds(body)
+  const gone = commonIds().filter(id => !ids.includes(id) && !dropped.includes(id))
+  if (gone.length) notes.push(`없는 공통 번호: ${gone.join(', ')}. 일부러 뺐으면 본문에 \`- 뺀 규칙 ${gone[0]}: <까닭>\`을 적는다`)
+  const groups = new Set(ids.map(id => id.split('-')[0]))
+  for (const id of new Set(body.match(/\b[A-Z]{2,3}-[A-Z]?\d+\b/g))) if (groups.has(id.split('-')[0]) && !ids.includes(id) && !dropped.includes(id)) problems.push(`없는 규칙을 가리킨다: ${id}`)
+  // 근거: 본문이 `[이름 …]`으로 뜻을 적은 것, 주소를 단 링크, 주인의 결정. 대괄호 하나에 여럿이면 `;`로 나눈다.
+  // 줄 끝에 이어진 대괄호만 근거다. 글 속의 `[저장]` 같은 말은 보지 않는다
+  const named = new Set([...body.matchAll(/`\[([^\]\s]+)[^\]]*\]`/g)].map(m => m[1]))
+  const sources = { official: 0, common: 0, ours: 0, owner: 0 }
+  for (const [id, rule] of rules) {
+    const found = [.../(?:\s*\[[^\]]+\](?:\([^)\s]+\))?)+[.\s]*$/.exec(rule)?.[0].matchAll(/\[([^\]]+)\](\(https:\/\/[^)]+\))?/g) ?? []].flatMap(([, inside, url]) => (url ? ['주소'] : inside.split(/;\s*/).map(part => (/^결정 D\d+/.test(part) ? '결정' : part.split(' ')[0]))))
+    const unknown = found.filter(name => !['주소', '결정'].includes(name) && !named.has(name))
+    if (!found.length) problems.push(`근거가 없다: ${id}`)
+    for (const name of unknown) problems.push(`${id}: 근거 [${name}]의 뜻을 본문에 적지 않았다`)
+    sources[found.includes('결정') ? 'owner' : found.some(name => !['공통', '제안'].includes(name)) ? 'official' : found.includes('공통') ? 'common' : 'ours']++
+  }
+  if (!/https:\/\//.test(body)) problems.push('공식 문서의 주소가 본문에 없다')
+  return { rules, problems, notes, sources, low: Math.min(...low) }
 }
 
 /** 쪽 안에서 돈다. 키보드가 올라온 높이에서 입력칸마다 초점을 주고, 그 자리에 다른 것이 덮였거나 화면 밖이면 센다. */
@@ -225,7 +384,9 @@ function inspect(touching) {
 
 const USAGE = `usage: measure.mjs before|after|ref --task <KEY> [--from <Playwright가 있는 폴더>] [--setup <파일.mjs>] [--theme light|dark] [--base <커밋>] <이름>=<URL>...
        measure.mjs blind --task <KEY>
-       measure.mjs pick --task <KEY> --by model|owner [--why <글>] A|B|same`
+       measure.mjs pick --task <KEY> --by model|owner [--why <글>] A|B|same
+       measure.mjs start apple|google|microsoft|ibm|guide
+       measure.mjs check [<DESIGN.md>]`
 const say = text => process.stdout.write(`${text}\n`)
 const fail = message => { process.stderr.write(`measure.mjs: ${message}\n`); process.exit(2) }
 const read = path => (existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : null)
@@ -303,12 +464,13 @@ async function shoot(pages, { from, setup, theme }, dir, rows) {
       const [tall, top] = await page.evaluate(() => [document.documentElement.scrollHeight, scrollY])
       const clip = { x: 0, y: Math.max(0, Math.min(top, tall - SHOT_HEIGHT)), width, height: Math.min(tall, SHOT_HEIGHT) }
       await page.screenshot({ path: join(dir, `${name}-${width}.png`), fullPage: true, clip, animations: 'disabled' })
+      let violations = []
       const { numbers, examples } = await page.evaluate(inspect, device === '모바일 전용' && width === 390)
       Object.assign(numbers, { axe: null, zoomed: null, covered: null })
       if (axe) {
         await page.evaluate(axe)
         // 대비와 누르는 영역은 위에서 세었다
-        const found = await page.evaluate(async () => (await window.axe.run({ runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'], rules: { 'color-contrast': { enabled: false }, 'target-size': { enabled: false } } })).violations.map(v => [v.id, v.nodes.length, v.nodes[0].target.join(' ')]))
+        const found = violations = await page.evaluate(async () => (await window.axe.run({ runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'], rules: { 'color-contrast': { enabled: false }, 'target-size': { enabled: false } } })).violations.map(v => [v.id, v.nodes.length, v.nodes[0].target.join(' ')]))
         numbers.axe = found.reduce((sum, [, n]) => sum + n, 0)
         for (const [id, , at] of found.slice(0, 3)) examples.push(`axe ${id}: ${at}`)
       }
@@ -325,7 +487,7 @@ async function shoot(pages, { from, setup, theme }, dir, rows) {
         numbers.covered = covered.length
         examples.push(...covered.slice(0, 3).map(name => `키보드에 가림: ${name}`))
       }
-      screens.push({ page: pageOf(url), name, width, theme, device, ...(device === '모바일 전용' && width === 1280 && { loose: true }), numbers, examples })
+      screens.push({ page: pageOf(url), name, width, theme, device, ...(device === '모바일 전용' && width === 1280 && { loose: true }), numbers, examples, axe: violations })
       await context.close()
     }
     const shots = { conditions: { browser: browser.version(), theme, from, setup: setup ?? null }, pages, head: git('rev-parse', 'HEAD')?.trim() ?? null, screens }
@@ -360,7 +522,9 @@ function report(key, qa, raw, before, after, base) {
   })
   const path = join(qa, 'ui.json'), last = read(path)
   const round = last?.base === base ? last.round + 1 : 0
-  write(path, { v: 1, key, round, base, browser: after.conditions.browser, screens })
+  const ids = isFile('DESIGN.md') ? linkedIds(readFileSync('DESIGN.md', 'utf8')) : []
+  const rules = ids.length ? byRule(ids, after.screens.map(s => ({ ...s, numbers: { ...s.numbers, ...newSource } }))) : null
+  write(path, { v: 1, key, round, base, browser: after.conditions.browser, screens, ...(rules && { rules: { broken: Object.fromEntries(rules.broken.map(r => [r.id, r.count])) } }) })
   const main = after.screens[0].name
   const widths = screens.filter(s => s.name === main).map(s => s.width)
   for (const width of widths) for (const side of ['before', 'after']) {
@@ -397,11 +561,39 @@ function report(key, qa, raw, before, after, base) {
     for (const line of [...new Set(after.screens.flatMap(s => s.examples))].slice(0, 12)) say(`- ${line}`)
     say(stop ? `\n${MAX_FIXES}번 고쳤다. 더 고치지 말고 남은 까닭을 아래 줄에 적는다.` : `\n이 과제가 바꾼 자리를 고치고 다시 잰다(${round}/${MAX_FIXES}번 고침).`)
   }
+  if (rules?.broken.length) say(`\n어긴 디자인 규칙(DESIGN.md. 수는 화면과 폭을 더한 것):\n${rules.broken.map(r => `- ${r.id}: ${r.why}`).join('\n')}`)
   if (stop) {
     const verdict = done ? '통과' : [worse.length && `나빠짐 ${label(worse)}(<까닭>)`, left.length && `남음 ${label(left)}(<까닭>)`].filter(Boolean).join(', ')
     say(`\n완료 보고에 적을 줄:\n화면 견주기: ${verdict}, 고친 횟수 ${round}, 기록 qa/ui.json`)
     say(`qa/report.md에 붙일 그림:\n${widths.flatMap(w => ['before', 'after'].map(side => `${main}-${w}-${side}.png`)).filter(f => existsSync(join(qa, f))).map(f => `![${f}](${f})`).join(' ')}`)
+    if (rules) {
+      const list = ids => [...new Set(ids.map(id => id.split('-')[0]))].map(group => `${group} ${ids.filter(id => id.startsWith(`${group}-`)).map(id => id.slice(group.length + 1)).join('·')}`).join(', ') || '없음'
+      say(`\n눈으로 볼 것(수가 0인 것도 일부만 잰 것이다): ${list(rules.look)}`)
+      if (rules.hints.length) say(`먼저 볼 것: ${rules.hints.join(', ')}`)
+      say(`qa/report.md에 적을 줄(보지 않은 규칙을 지킨 것으로 적지 않는다):\n디자인 규칙: 잰 수로 어김 ${rules.broken.map(r => `${r.id}(<까닭>)`).join(', ') || '없음'} | 눈으로 보고 지킴 <번호> | 눈으로 보고 어김 <번호(자리, 까닭)> | 해당 없음 <번호> | 보지 않음 <번호>`)
+    }
   }
+}
+
+/** 샘플이나 빈 틀로 `DESIGN.md`를 만든다. 있는 파일은 덮지 않는다. */
+function start(sample) {
+  const from = sampleOf(sample), sources = join(from, 'sources.md')
+  const files = [['DESIGN.md', join(from, 'DESIGN.md')], ...(existsSync(sources) ? [['DESIGN.sources.md', sources]] : [])]
+  if (!isFile(files[0][1])) fail(`샘플 ${sample}이 없다. 플러그인을 다시 설치한다`)
+  const taken = files.map(f => f[0]).filter(existsSync)
+  if (taken.length) fail(`이미 있는 파일은 덮지 않는다: ${taken.join(', ')}. 있는 것을 정본으로 쓴다`)
+  // 출처 목록은 이름을 바꿔 옆에 두므로 가리키는 말도 맞춘다
+  for (const [to, path] of files) writeFileSync(to, readFileSync(path, 'utf8').replaceAll('`sources.md`', '`DESIGN.sources.md`'), { flag: 'wx' })
+  say(`만들었다: ${files.map(f => f[0]).join(', ')}. 다음은 design-md.md의 차례를 따른다.`)
+}
+
+function check(file) {
+  if (!isFile(file)) fail(`${file}: 그런 파일이 없다`)
+  const { rules, problems, notes = [], sources, low } = checkDesign(readFileSync(file, 'utf8'))
+  say(`${file}: 규칙 ${rules.length}개${sources ? `(공식 문서 ${sources.official}, 주인의 결정 ${sources.owner}, 공통 ${sources.common}, 제안 ${sources.ours}), 가장 낮은 글자 대비 ${low.toFixed(2)}` : ''}`)
+  say(problems.length ? problems.map(p => `- ${p}`).join('\n') : '문제 없음')
+  for (const note of notes) say(`알림: ${note}`)
+  if (problems.length) process.exitCode = 1
 }
 
 function blind(qa, raw) {
@@ -440,8 +632,11 @@ async function main() {
     ({ values: opt, positionals: rest } = parseArgs({ allowPositionals: true, options: Object.fromEntries(['task', 'from', 'setup', 'theme', 'base', 'by', 'why'].map(name => [name, { type: 'string' }])) }))
   } catch (error) { fail(`${error.message}\n${USAGE}`) }
   const [command, ...args] = rest
-  if (!['before', 'after', 'ref', 'blind', 'pick'].includes(command) || (command !== 'ref' && !/^[A-Za-z0-9][\w.-]*$/.test(opt.task ?? ''))) fail(USAGE)
+  if (command === 'check') return check(args[0] ?? 'DESIGN.md')
+  const samples = ['apple', 'google', 'microsoft', 'ibm', 'guide']
+  if (!['before', 'after', 'ref', 'blind', 'pick', 'start'].includes(command) || (command === 'start' ? !samples.includes(args[0]) : command !== 'ref' && !/^[A-Za-z0-9][\w.-]*$/.test(opt.task ?? ''))) fail(USAGE)
   if (!existsSync('.fullops')) fail('레포 루트에서 실행한다')
+  if (command === 'start') return start(args[0])
   const qa = join('.fullops/tasks', opt.task ?? '', 'qa'), raw = join(qa, 'raw', 'ui')
   if (command === 'blind') return blind(qa, raw)
   if (command === 'pick') return ['model', 'owner'].includes(opt.by) && ['A', 'B', 'same'].includes(args[0]) ? pick(opt.task, qa, raw, opt.by, opt.why, args[0]) : fail(USAGE)

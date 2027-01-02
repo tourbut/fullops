@@ -2817,7 +2817,7 @@ fullops install --retire-python --restore <시각> [--apply]
   .claude-plugin/plugin.json       # 의존 플러그인 선언 없음. Context7은 원격 https와 선택 키(userConfig)
 ```
 
-스킬 폴더는 `plugin/skills/<이름>/`을 하위 폴더와 파일째 그대로 복사한다. `fullops-motion`은 `SKILL.md` 옆에 `templates/`(카탈로그와 템플릿 18개), `starter/`, `conventions.md`, `delivery.md`, `toolchain.md`, `render.mjs`를 가진다. `fullops-frontend`는 `SKILL.md` 옆에 `compare.md`와 `measure.mjs`를 가진다. 배포본의 `.mjs`는 이 둘이다(G4). `plugin/skills/` 아래의 파일은 배포 자산이고 hook·CLI의 코드가 아니다. 이 레포가 자기 개발에 fullops를 적용할 때는 `plugin/skills/fullops-motion/render.mjs`, `starter/**`, `templates/**`를 `config/lint.json`과 `config/review.json`의 `exclude`에 넣는다(문서와 템플릿 자산이라 코드 크기 검사와 리뷰 줄 수 판정에서 뺀다. 고치면 스킬의 "스틸·렌더" 절차로 직접 확인한다).
+스킬 폴더는 `plugin/skills/<이름>/`을 하위 폴더와 파일째 그대로 복사한다. `fullops-motion`은 `SKILL.md` 옆에 `templates/`(카탈로그와 템플릿 18개), `starter/`, `conventions.md`, `delivery.md`, `toolchain.md`, `render.mjs`를 가진다. `fullops-frontend`는 `SKILL.md` 옆에 `compare.md`, `design-md.md`, `measure.mjs`, `samples/`(회사 샘플 넷과 빈 틀 `guide`)를 가진다. 배포본의 `.mjs`는 이 둘이다(G4). `plugin/skills/` 아래의 파일은 배포 자산이고 hook·CLI의 코드가 아니다. 이 레포가 자기 개발에 fullops를 적용할 때는 `plugin/skills/fullops-motion/render.mjs`, `starter/**`, `templates/**`를 `config/lint.json`과 `config/review.json`의 `exclude`에 넣는다(문서와 템플릿 자산이라 코드 크기 검사와 리뷰 줄 수 판정에서 뺀다. 고치면 스킬의 "스틸·렌더" 절차로 직접 확인한다).
 
 레포 루트의 마켓플레이스 카탈로그 둘(`.claude-plugin/marketplace.json`, `.agents/plugins/marketplace.json`)이 통합 패키지 폴더를 가리킨다. Claude Code와 Codex는 같은 출처를 마켓플레이스로 등록해 설치한다. 마켓플레이스 이름과 플러그인 이름은 둘 다 `fullops`다(id `fullops@fullops`). grok용 카탈로그(`.grok-plugin/marketplace.json`)는 두지 않는다. grok은 `.claude-plugin/`의 카탈로그도 읽을 수 있어서 사용자가 손으로 통합 패키지를 grok에 설치할 수 있는데, 그때 `hooks/hooks.json`이 부르는 `hook claude`는 `GROK_HOOK_EVENT`를 보고 `{}`만 낸다(7.1절). `INSTALL.md`는 grok과 agy를 `fullops install`로 설치하라고 적는다.
 
@@ -3196,9 +3196,31 @@ Claude Code 세션은 시작할 때 켜진 스킬의 설명과 연결의 도구 
 | `offscale` | `var(--…)` 없이 바로 쓴 간격·글자 크기·글꼴. 토큰을 쓰는 곳이 없으면 `null` | 늘지 않음 | 레포가 정한 간격·글꼴 |
 | `sizes`, `colors`, `fonts` | 글자 크기, 색, 글꼴의 가짓수 | 참고 | - |
 
-- 기록은 `tasks/<KEY>/qa/ui.json`이다: `{"v":1,"key","round","base","browser","screens":[{"page","name","width","theme","device","before","after"}]}`. `device`는 그 화면을 잰 쓰는 기기 값이다. `before`와 `after`는 위 이름의 숫자를 담는다. 재지 못한 값과 새 쪽의 `before`는 `null`이다. 0으로 채우지 않는다.
+- 기록은 `tasks/<KEY>/qa/ui.json`이다: `{"v":1,"key","round","base","browser","screens":[{"page","name","width","theme","device","before","after"}]}`. `device`는 그 화면을 잰 쓰는 기기 값이다. `before`와 `after`는 위 이름의 숫자를 담는다. 재지 못한 값과 새 쪽의 `before`는 `null`이다. 0으로 채우지 않는다. 루트의 `DESIGN.md`가 공통 번호를 쓰면 `rules`(`{"broken":{"<번호>":<수>}}`)가 더 붙는다. 여기에 없는 번호는 지켰다는 뜻이 아니다(11.3.2절).
 - 전후의 브라우저 판이 다르면 견주지 않는다. `round`는 고친 횟수이고 2에서 멈춘다. 대표 화면의 그림은 `qa/<이름>-<폭>-before.png`·`-after.png`, 나머지는 커밋하지 않는 `qa/raw/ui/`에 둔다. 그림은 위에서 1600px까지다. 숫자는 쪽 전체를 센다.
 - 가린 견주기의 결과는 숫자와 따로 적는다. 모델이 고른 것은 `qa/blind.json`, 주인이 고른 것은 `docs/evaluations/blind.jsonl`(`{"at","repo","key","picked_new"}`)이다.
+
+#### 11.3.2 DESIGN.md와 규칙 번호
+
+색, 글자, 간격 같은 값과 사용 경험 규칙을 한 파일에 담은 디자인 정본이다. 만드는 차례와 규칙을 바꾸는 차례는 스킬의 `design-md.md`에 있고, 만들거나 바꿀 때만 읽는다.
+
+- **꼴.** 머리의 YAML에 값(`colors`와 `colors.dark`, `typography`, `spacing`, `rounded`, `motion`, `components`), 본문에 정해진 절 18개와 `- **<번호>** <규칙> [근거]` 줄이 있다. 숫자만 붙은 번호(`COL-4`) 85개는 샘플과 틀이 함께 쓰는 공통 번호이고, 글자가 낀 번호(`COL-I1`)는 그 가이드의 것이다.
+- **시작.** `measure.mjs start`가 `samples/`에서 골라 루트에 놓는다. 있는 파일은 덮지 않는다. 샘플 넷은 공식 가이드를 읽고 새로 쓴 것이고 공식 파일이 아니다. `guide`는 공통 규칙만 남긴 빈 틀이다.
+- **파일 검사.** `measure.mjs check`: 채우지 않은 자리, 절의 차례, 없는 값을 가리킨 곳, 두 화면 모드의 글자 대비 4.5와 입력칸 테두리 3, 가장 작은 글자 11px, `target-min` 44px, 부품의 여백이 `spacing`에 있는 값인지(LAY-5가 있는 파일만), 부품의 줄 높이와 위아래 여백의 합이 `height`를 넘지 않는지, 번호의 겹침, 근거. 공통 번호가 빠졌으면 막지 않고 알린다(`- 뺀 규칙 <번호>: <까닭>` 줄이 있으면 알리지 않는다). 근거는 줄 끝의 대괄호이고, 본문이 뜻을 적은 이름(`[Carbon …]`, `[공통]`, `[제안]`), 주소를 단 링크, 주인의 결정(`[결정 D012]`) 가운데 하나다. 글이 가이드의 뜻과 맞는지는 보지 못한다.
+- **화면 검사.** 새로 재지 않는다. `after`가 11.3.1절의 숫자를 공통 번호에 잇는다. 공통 번호를 절반 넘게 가진 파일에만 잇는다(까닭을 적고 뺀 번호도 가진 것으로 센다): 같은 번호를 자기 뜻으로 쓰는 레포가 있을 수 있다.
+
+| 번호 | 잇는 것 |
+|---|---|
+| `COL-4` | `contrast` |
+| `TYP-2` | `zoomed`, axe `meta-viewport` |
+| `TYP-4` | `clipped` |
+| `LAY-4` | `overflow` |
+| `CMP-2` | `targets`, `touch` |
+| `FRM-2`, `FRM-6`, `ACC-1`, `ACC-3`, `ACC-6`, `ACC-7` | axe의 이름표, 자동 채움, 미는 상자, 읽어 줄 이름, 저절로 나는 소리, 목록 규칙 |
+| `LAY-2`, `LAY-5` | `misaligned`, `offscale`. 어겼다고 정하지 못해 먼저 볼 곳으로만 알린다 |
+
+- 어긴 번호만 낸다. 어느 번호도 규칙의 글을 다 재지는 못하므로(`COL-4`의 테두리와 다른 화면 모드, `CMP-2`의 44px 등) 수가 0이거나 재지 못한 번호는 모두 눈으로 볼 것이다. 지켰다는 칸은 두지 않는다.
+- 규칙을 어긴 것은 `화면 견주기`의 통과를 바꾸지 않는다. 완료를 막는 규칙도 더하지 않았다.
 
 ### 11.4 폐기·변경된 컨셉을 되살리지 않았다는 확인
 
@@ -3639,7 +3661,7 @@ Python 플러그인 제거는 2주 문제없이 쓴 뒤 따로 승인받는다.
 | Context7 MCP | 원격 HTTP | 로컬 Node 프로세스가 없다 | - |
 | 웹·Unity 조작 테스트, 프런트 도구(playwright-cli, impeccable 엔진, shadcn) 설치 | Node·브라우저·Unity | 플러그인에 싣지 않고 설치하지도 않는다. `deps.toml`의 `[[optional]]`로 안내만 한다. 쓰는 레포는 그 도구를 직접 부른다 | 범위 밖 |
 | `fullops-motion` 스킬의 `render.mjs` | Node 20 이상, Playwright, FFmpeg | 프레임 캡처에 브라우저 자동화가 필요하다. 영상 요청이 있을 때만 사람이나 에이전트가 `node <스킬 폴더>/render.mjs`로 직접 실행한다. hook과 CLI는 부르지 않는다. 도구가 없으면 스킬이 설치 명령을 알리고 승인을 받는다 | 없애지 않는다. G4의 명시적 예외다 |
-| `fullops-frontend` 스킬의 `measure.mjs` | Node 20 이상, 쓰는 레포의 Playwright(있으면 axe-core) | 화면을 찍고 결함을 세려면 브라우저가 필요하다. 화면을 크게 바꾼 과제에서만 에이전트가 직접 실행한다. hook과 CLI는 부르지 않는다. 도구가 없으면 `못 잼`을 적고 과제를 막지 않는다 | 없애지 않는다. G4의 명시적 예외다 |
+| `fullops-frontend` 스킬의 `measure.mjs` | Node 20 이상, 쓰는 레포의 Playwright(있으면 axe-core) | 화면을 찍고 결함을 세려면 브라우저가 필요하다. 화면을 크게 바꾼 과제와 `DESIGN.md`를 만들 때(`start`·`check`. Node만 쓴다)만 에이전트가 직접 실행한다. hook과 CLI는 부르지 않는다. 도구가 없으면 `못 잼`을 적고 과제를 막지 않는다 | 없애지 않는다. G4의 명시적 예외다 |
 | 호스트 서브에이전트와 울트라코드(8.15절) | 호스트 소관 | 호스트 세션이 자기 도구로 띄운다. fullops는 안내하고 호출 수만 센다 | - |
 
 ## 15. 비평에 대한 판정

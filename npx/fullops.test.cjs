@@ -230,3 +230,103 @@ test('화면 견주기: 나빠진 것과 기준에 못 미친 것을 가르고, 
 
   assert.deepEqual(rawStyles('<a href="#abc">글</a><path fill="#fff"/><p class="bg-[#eee]">&#123;</p>'), { colors: 2, raw: 0, tokens: 0 });
 });
+
+test('DESIGN.md: 샘플은 검사를 통과하고, 빈 틀과 망가뜨린 파일은 까닭을 낸다', async () => {
+  const { checkDesign } = await import('../plugin/skills/fullops-frontend/measure.mjs');
+  const samples = path.join(__dirname, '../plugin/skills/fullops-frontend/samples');
+  const text = name => fs.readFileSync(path.join(samples, name, 'DESIGN.md'), 'utf8');
+  const numbered = name => checkDesign(text(name)).rules.map(r => r[0]).filter(id => /-\d+$/.test(id));
+  for (const [name, count] of [['apple', 108], ['google', 111], ['microsoft', 116], ['ibm', 111]]) {
+    const { rules, problems } = checkDesign(text(name));
+    assert.deepEqual([rules.length, problems], [count, []], name);
+    assert.match(text(name), /공식 파일이 아니다/);
+    assert.deepEqual(numbered(name), numbered('guide'), name);
+  }
+  assert.match(checkDesign(text('guide')).problems.join(), /채우지 않은 줄/);
+
+  const good = text('ibm').replaceAll('\n', '\r\n');
+  assert.deepEqual(checkDesign(good).problems, []);
+  for (const [from, to, want] of [
+    ['label-secondary: "#525252"', 'label-secondary: "#A8A8A8"', /label-secondary\/background 대비 2\.\d+ < 4\.5/],
+    ['control-border: "#8D8D8D"', 'control-border: "#E0E0E0"', /control-border\/background 대비/],
+    ['  primary: "#0F62FE"', '  primary: #0F62FE', /색 primary: 없거나/],
+    ['"{colors.fill}"', '"{colors.nope}"', /없는 값 colors\.nope/],
+    ['fontSize: 12px', 'fontSize: 0.6rem', /11px보다 작거나 px이 아니다/],
+    ['rounded: { none: 0px, full: 9999px }', 'rounded: [0px]\r\n  - x', /읽지 못한 값의 줄/],
+    ['## Dark Mode', '## Night', /절이 빠졌거나/],
+    ['**COL-2**', '**COL-1**', /번호가 겹친다: COL-1/],
+    ['"{spacing.md} {spacing.lg}"', '15px 16px', /button-primary: 여백 15px 16px에 spacing에 없는 값/],
+    ['"{spacing.sm} {spacing.lg}"', '"{spacing.md} {spacing.lg}"', /text-field: 줄 높이와 위아래 여백의 합 44px이 height 40px보다/],
+    ['**COL-2**', '**COL-b2**', /번호의 꼴이 다르다/],
+    [/(\*\*COL-1\*\* .*) \[[^\]]+\]/, '$1', /근거가 없다: COL-1/],
+    [/(\*\*COL-1\*\* .*) \[[^\]]+\]/, '$1 [Primer color]', /COL-1: 근거 \[Primer\]의 뜻을/],
+    ['CMP-2의 영역', 'CMP-9의 영역', /없는 규칙을 가리킨다: CMP-9/],
+  ]) assert.match(checkDesign(good.replace(from, to)).problems.join('\n'), want, String(from));
+  // BOM은 뗀다. 참조는 값 하나나 글자 묶음을 온전한 괄호로 가리켜야 한다
+  assert.deepEqual(checkDesign('\uFEFF' + good).problems, []);
+  for (const [to, want] of [['"{colors.fill"', /괄호가 맞지 않는 참조/], ['"colors.fill}"', /괄호가 맞지 않는 참조/], ['"{colors}"', /없는 값 colors$/m], ['"{colors.fill.length}"', /없는 값 colors\.fill\.length/]])
+    assert.match(checkDesign(good.replace('"{colors.fill}"', to)).problems.join('\n'), want, to);
+  assert.match(checkDesign(good.replace('control: 48px', 'control: "{spacing.nope}"')).problems.join('\n'), /spacing\.control: 없는 값 spacing\.nope/);
+  // 빠진 공통 번호는 막지 않고 알린다. 까닭을 적고 뺀 것은 알리지 않고, 다른 규칙이 가리켜도 된다
+  assert.deepEqual(checkDesign(good).notes, []);
+  const without = (id, line) => checkDesign(good.replace(new RegExp(`^- \\*\\*${id}\\*\\* .*$`, 'm'), line));
+  assert.deepEqual(without('LAY-4', '').problems, []);
+  assert.match(without('LAY-4', '').notes.join(), /없는 공통 번호: LAY-4\./);
+  assert.match(without('LAY-4', '- 뺀 규칙 LAY-4:').notes.join(), /LAY-4/);
+  assert.match(without('COL-4', '').problems.join(), /없는 규칙을 가리킨다: COL-4/);
+  for (const id of ['LAY-4', 'COL-4']) { const { problems, notes } = without(id, `- 뺀 규칙 ${id}: 한 너비로만 쓴다 [결정 D012]`); assert.deepEqual([problems, notes], [[], []], id); }
+  // LAY-5를 뺀 레포의 여백은 보지 않는다
+  assert.deepEqual(checkDesign(good.replace(/^- \*\*LAY-5\*\* .*$/m, '- 뺀 규칙 LAY-5: 2px 단위로 쓴다 [결정 D012]').replace('"{spacing.md} {spacing.lg}"', '14px 16px')).problems, []);
+  // 근거는 줄 끝의 대괄호다. 글 속의 대괄호는 근거로 읽지 않고, 근거를 대신하지도 못한다
+  assert.deepEqual(checkDesign(good.replace('**COL-1** ', '**COL-1** [저장]을 누른다. ')).problems, []);
+  assert.match(checkDesign(good.replace(/(\*\*COL-1\*\*) .*/, '$1 [공통] 버튼을 쓴다.')).problems.join(), /근거가 없다: COL-1/);
+  const decided = checkDesign(good.replace(/(\*\*COL-1\*\* .*) \[[^\]]+\]/, '$1 [결정 D012]'));
+  assert.deepEqual([decided.problems, decided.sources.owner], [[], 1]);
+});
+
+test('DESIGN.md: 있는 파일을 덮지 않고 시작한다', t => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'design-md-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(cwd, '.fullops'));
+  const measure = (...args) => spawnSync(process.execPath, [path.join(__dirname, '../plugin/skills/fullops-frontend/measure.mjs'), ...args], { cwd, encoding: 'utf8' });
+  assert.equal(measure('start', '../ibm').status, 2);
+  const folder = measure('check', '.fullops');
+  assert.deepEqual([folder.status, folder.stderr], [2, 'measure.mjs: .fullops: 그런 파일이 없다\n']);
+  fs.writeFileSync(path.join(cwd, 'DESIGN.sources.md'), '내 것');
+  assert.equal(measure('start', 'google').status, 2);
+  assert.ok(!fs.existsSync(path.join(cwd, 'DESIGN.md')), '하나라도 있으면 아무것도 쓰지 않는다');
+  fs.rmSync(path.join(cwd, 'DESIGN.sources.md'));
+  assert.equal(measure('start', 'google').status, 0);
+  const made = fs.readFileSync(path.join(cwd, 'DESIGN.md'), 'utf8');
+  assert.match(made, /옆의 `DESIGN\.sources\.md`/);
+  assert.equal(measure('check').status, 0);
+  assert.equal(measure('start', 'guide').status, 2);
+  assert.equal(fs.readFileSync(path.join(cwd, 'DESIGN.md'), 'utf8'), made);
+});
+
+test('디자인 규칙: 어긴 번호만 내고, 일부만 쟀거나 재지 못한 규칙은 모두 눈으로 볼 것이다', async () => {
+  const { byRule, linkedIds } = await import('../plugin/skills/fullops-frontend/measure.mjs');
+  const ids = ['COL-4', 'TYP-2', 'LAY-2', 'LAY-5', 'CMP-2', 'ACC-3', 'FRM-2', 'NAV-1', 'COL-I1'];
+  const zero = { overflow: 0, clipped: 0, contrast: 0, targets: 0, touch: null, misaligned: 0, offscale: null, zoomed: null, axe: null };
+  const short = ({ broken, look, hints }) => [broken.map(r => `${r.id} ${r.count}`), look, hints];
+  // 모두 0이어도, 볼 대상이 없어 axe가 조용해도 지킨 것으로 내지 않는다
+  for (const numbers of [zero, { ...zero, axe: 0, zoomed: 0, touch: 0 }]) assert.deepEqual(byRule(ids, [{ numbers, axe: [] }]), { broken: [], look: ids, hints: [] });
+  const phone = { numbers: { ...zero, contrast: 2, touch: 1, misaligned: 1, offscale: 3, axe: 2 }, examples: ['대비: p "글" 2.0 < 4.5'], axe: [['button-name', 1, '.x'], ['html-has-lang', 1, 'html']] };
+  // 모바일 전용의 PC 폭은 크게 깨진 것만 본다. offscale은 소스의 수라 화면마다 더하지 않는다
+  const wide = { numbers: { ...zero, contrast: 1, targets: 4, offscale: 3, axe: 0, zoomed: 0 }, loose: true };
+  const got = byRule(ids, [phone, wide]);
+  assert.deepEqual(short(got), [['COL-4 3', 'CMP-2 1', 'ACC-3 1'], ['TYP-2', 'LAY-2', 'LAY-5', 'FRM-2', 'NAV-1', 'COL-I1'], ['LAY-2(1~4px 어긋난 줄 1)', 'LAY-5(var() 없이 바로 쓴 간격·글꼴 3)']]);
+  assert.match(got.broken[0].why, /예: 대비: p "글"/);
+  // 공통 번호를 쓰는 파일에만 잇는다. 자기 뜻으로 같은 번호를 쓰는 레포는 그대로 둔다
+  const skill = path.join(__dirname, '../plugin/skills/fullops-frontend');
+  assert.equal(linkedIds(fs.readFileSync(path.join(skill, 'samples/apple/DESIGN.md'), 'utf8')).length, 108);
+  assert.deepEqual(linkedIds('- **COL-4** 파랑은 링크에만 쓴다.\n- **LAY-4** 칸은 넷이다.\n'), []);
+  // 까닭을 적고 뺀 번호도 가진 것으로 센다. 절반 넘게 빼도 남은 규칙에는 잇는다
+  const ibm = fs.readFileSync(path.join(skill, 'samples/ibm/DESIGN.md'), 'utf8');
+  const keep = ['COL-4', 'LAY-4', 'CMP-2'];
+  const cut = why => ibm.replace(/^- \*\*([A-Z]{2,3}-\d+)\*\* .*$/gm, (line, id) => (keep.includes(id) ? line : `- 뺀 규칙 ${id}:${why}`));
+  assert.deepEqual(linkedIds(cut(' 쓰지 않는다 [결정 D012]')).filter(id => /-\d/.test(id)).sort(), [...keep].sort());
+  assert.deepEqual(linkedIds(cut('')), []);
+  // 작은 고침은 값과 늘 볼 묶음, 맞는 묶음만 읽는다
+  assert.match(fs.readFileSync(path.join(skill, 'SKILL.md'), 'utf8'), /큰 변경\(3절\)은 정본을 다 읽고, 작은 고침은 머리 값과 COL·CMP·ACC, 맞는 묶음만 읽는다/);
+});
