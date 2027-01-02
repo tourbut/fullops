@@ -562,7 +562,7 @@ function report(key, qa, raw, before, after, base) {
       const list = ids => [...new Set(ids.map(id => id.split('-')[0]))].map(group => `${group} ${ids.filter(id => id.startsWith(`${group}-`)).map(id => id.slice(group.length + 1)).join('·')}`).join(', ') || '없음'
       say(`\n눈으로 볼 것(수가 0인 것도 일부만 잰 것이다): ${list(rules.look)}`)
       if (rules.hints.length) say(`먼저 볼 것: ${rules.hints.join(', ')}`)
-      say(`qa/report.md에 적을 줄(보지 않은 규칙을 지킨 것으로 적지 않는다):\n디자인 규칙: 어김 ${rules.broken.map(r => `${r.id}(<까닭>)`).join(', ') || '없음'} | 눈으로 보고 지킴 <번호> | 눈으로 보고 어김 <번호(자리, 까닭)> | 해당 없음 <번호> | 보지 않음 <번호>`)
+      say(`qa/report.md에 적을 줄(보지 않은 규칙을 지킨 것으로 적지 않는다):\n디자인 규칙: 잰 수로 어김 ${rules.broken.map(r => `${r.id}(<까닭>)`).join(', ') || '없음'} | 눈으로 보고 지킴 <번호> | 눈으로 보고 어김 <번호(자리, 까닭)> | 해당 없음 <번호> | 보지 않음 <번호>`)
     }
   }
 }
