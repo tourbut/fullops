@@ -255,6 +255,8 @@ test('DESIGN.md: 샘플은 검사를 통과하고, 빈 틀과 망가뜨린 파�
     ['rounded: { none: 0px, full: 9999px }', 'rounded: [0px]\r\n  - x', /읽지 못한 값의 줄/],
     ['## Dark Mode', '## Night', /절이 빠졌거나/],
     ['**COL-2**', '**COL-1**', /번호가 겹친다: COL-1/],
+    ['"{spacing.md} {spacing.lg}"', '15px 16px', /button-primary: 여백 15px 16px에 spacing에 없는 값/],
+    ['"{spacing.sm} {spacing.lg}"', '"{spacing.md} {spacing.lg}"', /text-field: 줄 높이와 위아래 여백의 합 44px이 height 40px보다/],
     ['**COL-2**', '**COL-b2**', /번호의 꼴이 다르다/],
     [/(\*\*COL-1\*\* .*) \[[^\]]+\]/, '$1', /근거가 없다: COL-1/],
     [/(\*\*COL-1\*\* .*) \[[^\]]+\]/, '$1 [Primer color]', /COL-1: 근거 \[Primer\]의 뜻을/],
@@ -273,6 +275,8 @@ test('DESIGN.md: 샘플은 검사를 통과하고, 빈 틀과 망가뜨린 파�
   assert.match(without('LAY-4', '- 뺀 규칙 LAY-4:').notes.join(), /LAY-4/);
   assert.match(without('COL-4', '').problems.join(), /없는 규칙을 가리킨다: COL-4/);
   for (const id of ['LAY-4', 'COL-4']) { const { problems, notes } = without(id, `- 뺀 규칙 ${id}: 한 너비로만 쓴다 [결정 D012]`); assert.deepEqual([problems, notes], [[], []], id); }
+  // LAY-5를 뺀 레포의 여백은 보지 않는다
+  assert.deepEqual(checkDesign(good.replace(/^- \*\*LAY-5\*\* .*$/m, '- 뺀 규칙 LAY-5: 2px 단위로 쓴다 [결정 D012]').replace('"{spacing.md} {spacing.lg}"', '14px 16px')).problems, []);
   // 근거는 줄 끝의 대괄호다. 글 속의 대괄호는 근거로 읽지 않고, 근거를 대신하지도 못한다
   assert.deepEqual(checkDesign(good.replace('**COL-1** ', '**COL-1** [저장]을 누른다. ')).problems, []);
   assert.match(checkDesign(good.replace(/(\*\*COL-1\*\*) .*/, '$1 [공통] 버튼을 쓴다.')).problems.join(), /근거가 없다: COL-1/);

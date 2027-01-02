@@ -1,7 +1,7 @@
 ---
 version: alpha
 name: Microsoft Fluent 2 스타일 (UI+UX)
-description: Microsoft Fluent 2와 Microsoft Learn를 바탕으로 우리 말로 다시 쓴 디자인 표준. 화면 모양과 사용 경험 규칙을 한 파일에 담았다. 공식 파일이 아니다.
+description: Microsoft Fluent 2와 Microsoft Learn을 바탕으로 우리 말로 다시 쓴 디자인 표준. 화면 모양과 사용 경험 규칙을 한 파일에 담았다. 공식 파일이 아니다.
 colors:
   primary: "#0F6CBD"
   on-primary: "#FFFFFF"
@@ -56,15 +56,15 @@ motion:
   surface-enter: { duration: 250ms, delay: 0ms, timingFunction: "cubic-bezier(0, 0, 0, 1)" }
   surface-exit: { duration: 150ms, delay: 0ms, timingFunction: "cubic-bezier(0.8, 0, 0.78, 1)" }
 components:
-  button-primary: { backgroundColor: "{colors.primary}", textColor: "{colors.on-primary}", typography: "{typography.button}", rounded: "{rounded.md}", padding: 5px 12px, height: "{spacing.control}" }
+  button-primary: { backgroundColor: "{colors.primary}", textColor: "{colors.on-primary}", typography: "{typography.button}", rounded: "{rounded.md}", padding: "{spacing.xs} {spacing.md}", height: "{spacing.control}" }
   button-primary-pressed: { backgroundColor: "{colors.primary-pressed}", textColor: "{colors.on-primary}" }
-  button-secondary: { backgroundColor: "{colors.fill}", textColor: "{colors.on-fill}", typography: "{typography.button}", rounded: "{rounded.md}", padding: 5px 12px, height: "{spacing.control}" }
-  button-destructive: { backgroundColor: "{colors.error}", textColor: "{colors.on-error}", typography: "{typography.button}", rounded: "{rounded.md}", padding: 5px 12px, height: "{spacing.control}" }
+  button-secondary: { backgroundColor: "{colors.fill}", textColor: "{colors.on-fill}", typography: "{typography.button}", rounded: "{rounded.md}", padding: "{spacing.xs} {spacing.md}", height: "{spacing.control}" }
+  button-destructive: { backgroundColor: "{colors.error}", textColor: "{colors.on-error}", typography: "{typography.button}", rounded: "{rounded.md}", padding: "{spacing.xs} {spacing.md}", height: "{spacing.control}" }
   text-link: { backgroundColor: "{colors.background}", textColor: "{colors.link}", typography: "{typography.body}" }
-  text-field: { backgroundColor: "{colors.surface}", textColor: "{colors.label}", typography: "{typography.body}", rounded: "{rounded.md}", padding: 5px 12px, height: "{spacing.field}" }
+  text-field: { backgroundColor: "{colors.surface}", textColor: "{colors.label}", typography: "{typography.body}", rounded: "{rounded.md}", padding: "{spacing.xs} {spacing.md}", height: "{spacing.field}" }
   field-hint: { backgroundColor: "{colors.surface}", textColor: "{colors.label-secondary}", typography: "{typography.footnote}" }
   field-error: { backgroundColor: "{colors.surface}", textColor: "{colors.error}", typography: "{typography.footnote}" }
-  list-row: { backgroundColor: "{colors.surface}", textColor: "{colors.label}", typography: "{typography.body}", padding: 11px 16px, height: "{spacing.target-min}" }
+  list-row: { backgroundColor: "{colors.surface}", textColor: "{colors.label}", typography: "{typography.body}", padding: "{spacing.sm} {spacing.lg}", height: "{spacing.target-min}" }
   card: { backgroundColor: "{colors.surface}", textColor: "{colors.label}", rounded: "{rounded.md}", padding: "{spacing.lg}" }
   status-success: { backgroundColor: "{colors.surface}", textColor: "{colors.success}", typography: "{typography.subhead}" }
   status-warning: { backgroundColor: "{colors.surface}", textColor: "{colors.warning}", typography: "{typography.subhead}" }
@@ -80,10 +80,11 @@ components:
 **이 파일을 읽는 법**
 
 - 위쪽 값(토큰)이 기준이고, 아래 글은 그 값을 쓰는 이유와 방법이다. 코드에는 색 코드 대신 토큰 이름을 쓴다.
-- 규칙 번호는 만들 때와 검사할 때 같은 이름으로 쓴다. `NAV-1`처럼 숫자만 있으면 네 회사 샘플이 같은 문장을 쓰는 공통 규칙이고, `NAV-M1`처럼 M가 붙으면 이 샘플에만 해당한다.
+- 규칙 번호는 만들 때와 검사할 때 같은 이름으로 쓴다. `NAV-1`처럼 숫자만 있으면 네 회사 샘플이 같은 문장을 쓰는 공통 규칙이고, `NAV-M1`처럼 M이 붙으면 이 샘플에만 해당한다.
 - 대괄호는 근거다. `[Fluent 이름]`은 `https://fluent2.microsoft.design`의 기본 쪽이나 웹 부품의 사용 쪽, `[Learn 이름]`은 `learn.microsoft.com`, `[HAX 번호]`는 사람과 AI 상호작용 지침 18개의 번호이며 전체 주소는 옆의 `sources.md`에 있다. `[공통]`은 이 회사 문서에서 근거를 찾지 못해 다른 회사 가이드를 따른 것, `[제안]`은 우리가 정한 것이다.
 - 규칙이 부딪히면 접근성 > 데이터 안전 > 사용 경험 > 모양 순으로 따른다. [제안]
 - 실제 코드는 글자 크기를 rem으로 쓴다. 밝은 화면은 `colors`, 어두운 화면은 `colors.dark`의 같은 이름을 쓴다. [제안]
+- 부품의 `height`는 가장 작은 높이다. 글은 위아래 가운데에 두고, 여러 줄이 되면 위아래 여백을 지키며 늘어난다. [제안]
 
 ## Colors
 

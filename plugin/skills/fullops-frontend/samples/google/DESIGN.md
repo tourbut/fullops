@@ -26,8 +26,8 @@ colors:
     primary-pressed: "#C1ACF1"
     link: "#D0BCFF"
     background: "#141218"
-    background-grouped: "#211F26"
-    surface: "#1D1B20"
+    background-grouped: "#1D1B20"
+    surface: "#211F26"
     fill: "#4A4458"
     on-fill: "#E8DEF8"
     label: "#E6E0E9"
@@ -56,15 +56,15 @@ motion:
   surface-enter: { duration: 400ms, delay: 0ms, timingFunction: "cubic-bezier(0.05, 0.7, 0.1, 1)" }
   surface-exit: { duration: 200ms, delay: 0ms, timingFunction: "cubic-bezier(0.3, 0, 0.8, 0.15)" }
 components:
-  button-primary: { backgroundColor: "{colors.primary}", textColor: "{colors.on-primary}", typography: "{typography.button}", rounded: "{rounded.full}", padding: 10px 16px, height: "{spacing.control}" }
+  button-primary: { backgroundColor: "{colors.primary}", textColor: "{colors.on-primary}", typography: "{typography.button}", rounded: "{rounded.full}", padding: "{spacing.sm} {spacing.lg}", height: "{spacing.control}" }
   button-primary-pressed: { backgroundColor: "{colors.primary-pressed}", textColor: "{colors.on-primary}" }
-  button-secondary: { backgroundColor: "{colors.fill}", textColor: "{colors.on-fill}", typography: "{typography.button}", rounded: "{rounded.full}", padding: 10px 16px, height: "{spacing.control}" }
-  button-destructive: { backgroundColor: "{colors.surface}", textColor: "{colors.error}", typography: "{typography.button}", rounded: "{rounded.full}", padding: 10px 16px, height: "{spacing.control}" }
+  button-secondary: { backgroundColor: "{colors.fill}", textColor: "{colors.on-fill}", typography: "{typography.button}", rounded: "{rounded.full}", padding: "{spacing.sm} {spacing.lg}", height: "{spacing.control}" }
+  button-destructive: { backgroundColor: "{colors.surface}", textColor: "{colors.error}", typography: "{typography.button}", rounded: "{rounded.full}", padding: "{spacing.sm} {spacing.lg}", height: "{spacing.control}" }
   text-link: { backgroundColor: "{colors.background}", textColor: "{colors.link}", typography: "{typography.body}" }
-  text-field: { backgroundColor: "{colors.surface}", textColor: "{colors.label}", typography: "{typography.body}", rounded: "{rounded.sm}", padding: 16px, height: "{spacing.field}" }
+  text-field: { backgroundColor: "{colors.surface}", textColor: "{colors.label}", typography: "{typography.body}", rounded: "{rounded.sm}", padding: "{spacing.md} {spacing.lg}", height: "{spacing.field}" }
   field-hint: { backgroundColor: "{colors.surface}", textColor: "{colors.label-secondary}", typography: "{typography.footnote}" }
   field-error: { backgroundColor: "{colors.surface}", textColor: "{colors.error}", typography: "{typography.footnote}" }
-  list-row: { backgroundColor: "{colors.surface}", textColor: "{colors.label}", typography: "{typography.body}", padding: 11px 16px, height: "{spacing.target-min}" }
+  list-row: { backgroundColor: "{colors.surface}", textColor: "{colors.label}", typography: "{typography.body}", padding: "{spacing.sm} {spacing.lg}", height: "{spacing.target-min}" }
   card: { backgroundColor: "{colors.surface}", textColor: "{colors.label}", rounded: "{rounded.md}", padding: "{spacing.lg}" }
   status-success: { backgroundColor: "{colors.surface}", textColor: "{colors.success}", typography: "{typography.subhead}" }
   status-warning: { backgroundColor: "{colors.surface}", textColor: "{colors.warning}", typography: "{typography.subhead}" }
@@ -84,6 +84,7 @@ components:
 - 대괄호는 근거다. `[M3 경로]`는 `https://m3.material.io/경로`(부품은 뒤에 `/guidelines`), `[Android …]`, `[web.dev …]`, `[PAIR …]`, `[Play …]`, `[Material 1 …]`은 구글의 다른 공식 문서이며 전체 주소는 옆의 `sources.md`에 있다. `[공통]`은 이 회사 문서에서 근거를 찾지 못해 다른 회사 가이드를 따른 것, `[제안]`은 우리가 정한 것이다.
 - 규칙이 부딪히면 접근성 > 데이터 안전 > 사용 경험 > 모양 순으로 따른다. [제안]
 - 실제 코드는 글자 크기를 rem으로 쓴다. 밝은 화면은 `colors`, 어두운 화면은 `colors.dark`의 같은 이름을 쓴다. [제안]
+- 부품의 `height`는 가장 작은 높이다. 글은 위아래 가운데에 두고, 여러 줄이 되면 위아래 여백을 지키며 늘어난다. [제안]
 
 ## Colors
 
@@ -95,7 +96,7 @@ components:
 - **COL-G2** 강조는 한 단계씩 낮춘다: `primary`(가장 중요한 행동) → `fill`(선택된 메뉴, 두 번째 버튼) → 테두리 → 글자만. [M3 styles/color/roles, components/buttons]
 - **COL-G3** 본문 속 링크에는 밑줄을 긋는다. 글자 버튼에는 긋지 않는다. [M3 styles/typography/applying-type, components/buttons]
 
-기본(보라) 색 묶음의 값이다. 이름은 다른 샘플과 맞추려고 바꿨다: `background`=surface, `background-grouped`=surface-container, `surface`=surface-container-low, `fill`/`on-fill`=secondary-container 짝, `label`=on-surface, `label-secondary`=on-surface-variant, `separator`=outline-variant, `control-border`=outline [M3 styles/color/roles]. Material에는 완료와 주의 색이 없어 `success`, `warning`은 우리가 정했다 [제안]. 브랜드 색이 있으면 같은 역할 구조로 색 묶음을 새로 만들어 바꾼다.
+기본(보라) 색 묶음의 값이다. 이름은 다른 샘플과 맞추려고 바꿨다: `background`=surface, `background-grouped`=surface-container, `surface`=surface-container-low(어두운 화면은 둘을 맞바꿔 카드가 더 밝다), `fill`/`on-fill`=secondary-container 짝, `label`=on-surface, `label-secondary`=on-surface-variant, `separator`=outline-variant, `control-border`=outline [M3 styles/color/roles]. Material에는 완료와 주의 색이 없어 `success`, `warning`은 우리가 정했다 [제안]. 브랜드 색이 있으면 같은 역할 구조로 색 묶음을 새로 만들어 바꾼다.
 
 ## Typography
 

@@ -174,17 +174,24 @@ export function checkDesign(source) {
 
   const { colors = {}, typography = {}, spacing = {}, components = {} } = tokens
   // 가리킨 것은 값 하나이거나 글자 묶음(`{typography.body}`)이다. 묶음 전체나 값 속의 값은 아니다
-  const points = ref => { const to = ref.split('.').reduce((o, k) => (typeof o === 'object' && Object.hasOwn(o, k) ? o[k] : undefined), tokens); return typeof to === 'string' || (typeof to === 'object' && /^typography\.[^.]+$/.test(ref)) }
+  const at = ref => ref.split('.').reduce((o, k) => (typeof o === 'object' && Object.hasOwn(o, k) ? o[k] : undefined), tokens)
+  const points = ref => { const to = at(ref); return typeof to === 'string' || (typeof to === 'object' && /^typography\.[^.]+$/.test(ref)) }
   const refs = (where, value) => {
     if (typeof value === 'object') return Object.entries(value).forEach(([k, v]) => refs(`${where}.${k}`, v))
     for (const [, ref] of value.matchAll(/\{([^{}]*)\}/g)) if (!points(ref)) problems.push(`${where}: 없는 값 ${ref}`)
     if (/[{}]/.test(value.replace(/\{[^{}]*\}/g, ''))) problems.push(`${where}: 괄호가 맞지 않는 참조 ${value}`)
   }
   for (const name of ['colors', 'typography', 'spacing', 'rounded', 'motion', 'components']) refs(name, tokens[name] ?? {})
+  const px = v => (/^[\d.]+px$/.test(v ?? '') ? parseFloat(v) : NaN)
+  const flat = v => (v ?? '').replace(/\{([^{}]*)\}/g, (_, ref) => at(ref))
   const pairs = [...PAIRS]
-  for (const part of Object.values(components)) {
+  for (const [name, part] of Object.entries(components)) {
     const [ink, back] = [part.textColor, part.backgroundColor].map(v => /^\{colors\.([\w-]+)\}$/.exec(v)?.[1])
     if (ink && back) pairs.push([ink, back])
+    const pads = flat(part.padding).split(/\s+/).filter(Boolean)
+    if (ids.includes('LAY-5') && pads.some(v => !/^0(px)?$/.test(v) && !Object.values(spacing).includes(v))) problems.push(`${name}: 여백 ${pads.join(' ')}에 spacing에 없는 값이 있다(LAY-5)`)
+    const need = px(at(/typography\.[\w-]+/.exec(part.typography)?.[0] ?? '')?.lineHeight) + px(pads[0]) + px(pads[2] ?? pads[0])
+    if (need > px(flat(part.height))) problems.push(`${name}: 줄 높이와 위아래 여백의 합 ${need}px이 height ${flat(part.height)}보다 크다`)
   }
   const light = v => { const [r, g, b] = [1, 3, 5].map(i => parseInt(v.slice(i, i + 2), 16) / 255).map(c => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b }
   const low = []
@@ -200,7 +207,6 @@ export function checkDesign(source) {
       if (ratio < need) problems.push(`${mode}: ${ink}/${back} 대비 ${ratio.toFixed(2)} < ${need}`)
     }
   }
-  const px = v => (/^[\d.]+px$/.test(v ?? '') ? parseFloat(v) : NaN)
   if (!Object.keys(typography).length) problems.push('typography가 없다')
   for (const [name, type] of Object.entries(typography)) if (!(px(type.fontSize) >= 11)) problems.push(`글자 ${name}의 fontSize가 11px보다 작거나 px이 아니다`)
   if (!(px(spacing['target-min']) >= 44)) problems.push('spacing.target-min이 44px보다 작거나 없다')

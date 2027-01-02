@@ -1,7 +1,7 @@
 ---
 version: alpha
 name: IBM Carbon 스타일 (UI+UX)
-description: IBM Carbon Design System v11를 바탕으로 우리 말로 다시 쓴 디자인 표준. 화면 모양과 사용 경험 규칙을 한 파일에 담았다. 공식 파일이 아니다.
+description: IBM Carbon Design System v11을 바탕으로 우리 말로 다시 쓴 디자인 표준. 화면 모양과 사용 경험 규칙을 한 파일에 담았다. 공식 파일이 아니다.
 colors:
   primary: "#0F62FE"
   on-primary: "#FFFFFF"
@@ -56,15 +56,15 @@ motion:
   surface-enter: { duration: 240ms, delay: 0ms, timingFunction: "cubic-bezier(0, 0, 0.38, 0.9)" }
   surface-exit: { duration: 110ms, delay: 0ms, timingFunction: "cubic-bezier(0.2, 0, 1, 0.9)" }
 components:
-  button-primary: { backgroundColor: "{colors.primary}", textColor: "{colors.on-primary}", typography: "{typography.button}", rounded: "{rounded.none}", padding: 15px 16px, height: "{spacing.control}" }
+  button-primary: { backgroundColor: "{colors.primary}", textColor: "{colors.on-primary}", typography: "{typography.button}", rounded: "{rounded.none}", padding: "{spacing.md} {spacing.lg}", height: "{spacing.control}" }
   button-primary-pressed: { backgroundColor: "{colors.primary-pressed}", textColor: "{colors.on-primary}" }
-  button-secondary: { backgroundColor: "{colors.fill}", textColor: "{colors.on-fill}", typography: "{typography.button}", rounded: "{rounded.none}", padding: 15px 16px, height: "{spacing.control}" }
-  button-destructive: { backgroundColor: "{colors.error}", textColor: "{colors.on-error}", typography: "{typography.button}", rounded: "{rounded.none}", padding: 15px 16px, height: "{spacing.control}" }
+  button-secondary: { backgroundColor: "{colors.fill}", textColor: "{colors.on-fill}", typography: "{typography.button}", rounded: "{rounded.none}", padding: "{spacing.md} {spacing.lg}", height: "{spacing.control}" }
+  button-destructive: { backgroundColor: "{colors.error}", textColor: "{colors.on-error}", typography: "{typography.button}", rounded: "{rounded.none}", padding: "{spacing.md} {spacing.lg}", height: "{spacing.control}" }
   text-link: { backgroundColor: "{colors.background}", textColor: "{colors.link}", typography: "{typography.body}" }
-  text-field: { backgroundColor: "{colors.surface}", textColor: "{colors.label}", typography: "{typography.body}", rounded: "{rounded.none}", padding: 11px 16px, height: "{spacing.field}" }
+  text-field: { backgroundColor: "{colors.surface}", textColor: "{colors.label}", typography: "{typography.body}", rounded: "{rounded.none}", padding: "{spacing.sm} {spacing.lg}", height: "{spacing.field}" }
   field-hint: { backgroundColor: "{colors.surface}", textColor: "{colors.label-secondary}", typography: "{typography.footnote}" }
   field-error: { backgroundColor: "{colors.surface}", textColor: "{colors.error}", typography: "{typography.footnote}" }
-  list-row: { backgroundColor: "{colors.surface}", textColor: "{colors.label}", typography: "{typography.body}", padding: 11px 16px, height: "{spacing.target-min}" }
+  list-row: { backgroundColor: "{colors.surface}", textColor: "{colors.label}", typography: "{typography.body}", padding: "{spacing.sm} {spacing.lg}", height: "{spacing.target-min}" }
   card: { backgroundColor: "{colors.surface}", textColor: "{colors.label}", rounded: "{rounded.none}", padding: "{spacing.lg}" }
   status-success: { backgroundColor: "{colors.surface}", textColor: "{colors.success}", typography: "{typography.subhead}" }
   status-warning: { backgroundColor: "{colors.surface}", textColor: "{colors.warning}", typography: "{typography.subhead}" }
@@ -84,6 +84,7 @@ components:
 - 대괄호는 근거다. `[Carbon 경로]`는 `https://carbondesignsystem.com/경로/`. `[공통]`은 이 회사 문서에서 근거를 찾지 못해 다른 회사 가이드를 따른 것, `[제안]`은 우리가 정한 것이다.
 - 규칙이 부딪히면 접근성 > 데이터 안전 > 사용 경험 > 모양 순으로 따른다. [제안]
 - 실제 코드는 글자 크기를 rem으로 쓴다. 밝은 화면은 `colors`, 어두운 화면은 `colors.dark`의 같은 이름을 쓴다. [제안]
+- 부품의 `height`는 가장 작은 높이다. 글은 위아래 가운데에 두고, 여러 줄이 되면 위아래 여백을 지키며 늘어난다. [제안]
 
 ## Colors
 

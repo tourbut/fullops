@@ -49,22 +49,22 @@ typography:
   button: { fontFamily: "-apple-system, system-ui, Apple SD Gothic Neo, Pretendard, sans-serif", fontSize: 17px, fontWeight: 600, lineHeight: 22px }
   footnote: { fontFamily: "-apple-system, system-ui, Apple SD Gothic Neo, Pretendard, sans-serif", fontSize: 13px, fontWeight: 400, lineHeight: 18px }
   caption: { fontFamily: "-apple-system, system-ui, Apple SD Gothic Neo, Pretendard, sans-serif", fontSize: 12px, fontWeight: 400, lineHeight: 16px }
-spacing: { xs: 4px, sm: 8px, md: 12px, lg: 16px, xl: 24px, xxl: 32px, section: 48px, control: 44px, field: 44px, target-min: 44px }
+spacing: { xs: 4px, sm: 8px, md: 12px, lg: 16px, xl: 24px, xxl: 32px, section: 48px, control: 44px, field: 44px, target-min: 44px, button-x: 20px }
 rounded: { sm: 8px, md: 12px, lg: 18px, full: 9999px }
 motion:
   state-change: { duration: 150ms, delay: 0ms, timingFunction: "ease-out" }
   surface-enter: { duration: 300ms, delay: 0ms, timingFunction: "cubic-bezier(0.2, 0, 0, 1)" }
   surface-exit: { duration: 200ms, delay: 0ms, timingFunction: "ease-in" }
 components:
-  button-primary: { backgroundColor: "{colors.primary}", textColor: "{colors.on-primary}", typography: "{typography.button}", rounded: "{rounded.full}", padding: 12px 20px, height: "{spacing.control}" }
+  button-primary: { backgroundColor: "{colors.primary}", textColor: "{colors.on-primary}", typography: "{typography.button}", rounded: "{rounded.full}", padding: "{spacing.sm} {spacing.button-x}", height: "{spacing.control}" }
   button-primary-pressed: { backgroundColor: "{colors.primary-pressed}", textColor: "{colors.on-primary}" }
-  button-secondary: { backgroundColor: "{colors.fill}", textColor: "{colors.on-fill}", typography: "{typography.button}", rounded: "{rounded.full}", padding: 12px 20px, height: "{spacing.control}" }
-  button-destructive: { backgroundColor: "{colors.surface}", textColor: "{colors.error}", typography: "{typography.button}", rounded: "{rounded.full}", padding: 12px 20px, height: "{spacing.control}" }
+  button-secondary: { backgroundColor: "{colors.fill}", textColor: "{colors.on-fill}", typography: "{typography.button}", rounded: "{rounded.full}", padding: "{spacing.sm} {spacing.button-x}", height: "{spacing.control}" }
+  button-destructive: { backgroundColor: "{colors.surface}", textColor: "{colors.error}", typography: "{typography.button}", rounded: "{rounded.full}", padding: "{spacing.sm} {spacing.button-x}", height: "{spacing.control}" }
   text-link: { backgroundColor: "{colors.background}", textColor: "{colors.link}", typography: "{typography.body}" }
-  text-field: { backgroundColor: "{colors.surface}", textColor: "{colors.label}", typography: "{typography.body}", rounded: "{rounded.md}", padding: 11px 12px, height: "{spacing.field}" }
+  text-field: { backgroundColor: "{colors.surface}", textColor: "{colors.label}", typography: "{typography.body}", rounded: "{rounded.md}", padding: "{spacing.sm} {spacing.md}", height: "{spacing.field}" }
   field-hint: { backgroundColor: "{colors.surface}", textColor: "{colors.label-secondary}", typography: "{typography.footnote}" }
   field-error: { backgroundColor: "{colors.surface}", textColor: "{colors.error}", typography: "{typography.footnote}" }
-  list-row: { backgroundColor: "{colors.surface}", textColor: "{colors.label}", typography: "{typography.body}", padding: 11px 16px, height: "{spacing.target-min}" }
+  list-row: { backgroundColor: "{colors.surface}", textColor: "{colors.label}", typography: "{typography.body}", padding: "{spacing.sm} {spacing.lg}", height: "{spacing.target-min}" }
   card: { backgroundColor: "{colors.surface}", textColor: "{colors.label}", rounded: "{rounded.lg}", padding: "{spacing.lg}" }
   status-success: { backgroundColor: "{colors.surface}", textColor: "{colors.success}", typography: "{typography.subhead}" }
   status-warning: { backgroundColor: "{colors.surface}", textColor: "{colors.warning}", typography: "{typography.subhead}" }
@@ -84,6 +84,7 @@ components:
 - 대괄호는 근거다. `[HIG 페이지]`는 `https://developer.apple.com/design/human-interface-guidelines/페이지`, `[샘플]`은 apple.com에서 뽑은 비공식 모음의 값. `[공통]`은 이 회사 문서에서 근거를 찾지 못해 다른 회사 가이드를 따른 것, `[제안]`은 우리가 정한 것이다.
 - 규칙이 부딪히면 접근성 > 데이터 안전 > 사용 경험 > 모양 순으로 따른다. [제안]
 - 실제 코드는 글자 크기를 rem으로 쓴다. 밝은 화면은 `colors`, 어두운 화면은 `colors.dark`의 같은 이름을 쓴다. [제안]
+- 부품의 `height`는 가장 작은 높이다. 글은 위아래 가운데에 두고, 여러 줄이 되면 위아래 여백을 지키며 늘어난다. `button-x`는 버튼의 좌우 여백이다. [제안]
 
 ## Colors
 
