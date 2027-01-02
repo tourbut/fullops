@@ -44,7 +44,7 @@ const LINKS = {
   'TYP-2': [['zoomed'], ['meta-viewport'], '확대해도 기능이 남는지'],
   'TYP-4': [['clipped'], [], '말줄임한 글의 전체를 볼 방법'],
   'LAY-4': [['overflow'], [], '좁아져도 기능이 남는지'],
-  'CMP-2': [['targets', 'touch'], [], '보이는 모양 밖까지 넓힌 영역. 44px은 모바일 전용만 잰다'],
+  'CMP-2': [['targets', 'touch'], [], '보이는 모양 밖까지 넓힌 영역, 44px보다 큰 기준. 44px 미만은 모바일 전용만 잰다'],
   'FRM-2': [[], ['label', 'select-name'], '이름표가 늘 보이고 위에 있는지'],
   'FRM-6': [[], ['autocomplete-valid'], '알맞은 키보드, 붙여넣기'],
   'ACC-1': [[], ['scrollable-region-focusable'], '키보드로 끝까지 되는지, 초점의 차례와 모양'],
