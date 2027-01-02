@@ -51,7 +51,7 @@ fullops merge --status\n(--job <ID>는 --background 작업의, --ahead는 미리
     (
         "hold",
         "fullops hold <KEY> --reason \"<사유>\" --owner \"<담당>\" --resume \"<재개 조건>\" [--completion <ID>]   # 보고 전이면 도는 배정에 건다(lead만). 보고가 와도 `resume` 전에는 자동으로 병합하지 않는다
-fullops hold --completion <ID> --reason \"<사유>\" --owner \"<담당>\" --resume \"<재개 조건>\"
+fullops hold --completion <ID> --reason \"<사유>\" --owner \"<담당>\" --resume \"<재개 조건>\"   # --completion을 주면 이 보고만 보류하고, 뒤에 오는 보고는 막지 않는다
 fullops hold --all --reason \"<사유>\" --owner \"<담당>\" --resume \"<재개 조건>\"",
     ),
     (

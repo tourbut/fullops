@@ -5379,7 +5379,9 @@ impl World {
     /// 보류가 남아 병합하지 않고 그 까닭을 알린다.
     fn stays_held(&self, run: &fullops_testkit::Run, shas: &[&Sha]) {
         expect(run, 0, &["보류를 풀지 않았다", "`fullops resume A-1`"]);
-        assert!(!run.stdout.contains("뒤에서 병합한다"), "{}", run.stdout);
+        for word in ["뒤에서 병합한다", "`fullops merge A-1"] {
+            assert!(!run.stdout.contains(word), "{}", run.stdout);
+        }
         let tried = |c: &Completion| c.extra.contains_key("auto_merge");
         assert!(!self.state().completions.iter().any(tried));
         for sha in shas {
@@ -5403,11 +5405,20 @@ fn a_held_task_stays_held_when_the_rework_reports() {
     w.edit(|s| s.dispatches.last_mut().unwrap().started_at = fullops_store::now());
     after(fullops_store::now());
     w.mail(2, "succeeded");
-    w.stays_held(&w.wait(), &[&first, &second]);
+    let run = w.wait();
+    w.stays_held(&run, &[&first, &second]);
+    expect(&run, 0, &["다음: A-1는 보류한 과제다."]);
 
     // 풀면 보고가 둘인 과제가 되어 전처럼 lead가 고른다
     expect(&w.cli(&["resume", "A-1"]), 0, &["통합 대기로 돌아갔습니다"]);
     expect(&w.wait(), 0, &["--completion"]);
+    // 보고를 골라 걸면 그 보고만의 보류라고 알린다
+    let one = [&HOLD_A1[..], &["--completion", "msg_91"]].concat();
+    expect(
+        &w.cli(&one),
+        0,
+        &["이 보고만 보류하고, 뒤에 오는 보고는 막지 않는다"],
+    );
     let pick = ["merge", "A-1", "--completion", "msg_92"];
     expect(&w.cli(&pick), 0, &[]);
     assert!(w.contains(second.as_str(), "origin/main"));
@@ -5420,18 +5431,15 @@ fn a_passed_review_does_not_lift_the_hold_of_the_task() {
     w.no_terminals();
     w.auto_merge();
     let old = w.briefed("A-1", BRIEF, &[("src/a.py", 5)]);
-    expect(&w.cli(&HOLD_A1), 0, &[]);
+    let held = w.cli(&HOLD_A1);
+    expect(&held, 0, &["A-1 보류"]);
+    assert!(!held.stdout.contains("이 보고만"), "{}", held.stdout);
     let new = w.on("A-1", &[("src/a.py", 400)]);
     let snapshot = ["review", "snapshot", "A-1", "--sha", new.as_str()];
     expect(&w.cli(&snapshot), 0, &[]);
     w.review("A-1", &new, "sid-reviewer", None);
     let run = w.cli(&["review", "check", "A-1", "--sha", new.as_str()]);
     expect(&run, 0, &["결론 accept"]);
-    assert!(
-        !run.stdout.contains("`fullops merge A-1`"),
-        "{}",
-        run.stdout
-    );
     w.stays_held(&run, &[&old, &new]);
 }
 

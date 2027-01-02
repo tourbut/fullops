@@ -1115,6 +1115,9 @@ fn report(
                 let found = review.iter().find(|(k, _)| k == *key);
                 found.map(|(_, next)| next.clone()).unwrap_or_default()
             }
+            _ if state.on_hold(key) => {
+                format!("{key}는 보류한 과제다. 풀 때 `fullops resume {key}`")
+            }
             [.., last] if state.pending().filter(|c| c.key.as_ref() == Some(*key)).count() > 1 => format!(
                 "`fullops merge {key} --completion {last}`(처리 표시까지 한다. 그 SHA에 담긴 앞선 보고도 함께 닫는다)"
             ),

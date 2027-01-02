@@ -582,7 +582,11 @@ fn hold(ctx: &Ctx, mut args: lexopt::Parser) -> Result<u8, CliError> {
             id = picked.id
         ),
     };
-    let human = format!("{human}{running}");
+    let only = match id {
+        Some(_) => ". 이 보고만 보류하고, 뒤에 오는 보고는 막지 않는다",
+        None => "",
+    };
+    let human = format!("{human}{only}{running}");
     ctx.print(
         &human,
         json!({ "key": key, "completion": picked.id, "held": true }),
